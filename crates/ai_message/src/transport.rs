@@ -51,6 +51,7 @@ impl Transport for CancelTransport {
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        let timeout = timeout.for_read();
         let limit = timeout
             .not_zero()
             .map_or(IDLE, |duration| (*duration).min(IDLE));
@@ -63,7 +64,7 @@ impl Transport for CancelTransport {
             }
             let tick = NextTimeout {
                 after: remaining.min(POLL).into(),
-                reason: timeout.reason,
+                ..timeout
             };
             match self.inner.await_input(tick) {
                 Err(ureq::Error::Timeout(_)) => {}
