@@ -32,19 +32,19 @@ runs:
     # Reads rust-toolchain.toml and caches ~/.cargo and target/ (Swatinem/rust-cache inside).
     # build-warnings is emptied: the action defaults to CARGO_BUILD_WARNINGS=deny, clippy already
     # enforces it, and a warning only in a release/`portable` build must not fail the installers.
-    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       with:
         build-warnings: ""
         # Bump to drop a poisoned cache: a restored target/ whose rlibs were pruned makes clippy
         # report "can't find crate" for crates cargo thinks are fresh.
         cache-key: v2
 
-    - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+    - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
       if: inputs.nextest == 'true'
       with:
         tool: cargo-nextest
 
-    - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 24
         cache: npm
