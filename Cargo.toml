@@ -142,6 +142,7 @@ windows-core = "0.62"
 # `GetKeyState`: the accelerator event says which key, never which modifiers. The rest
 # holds a shutdown while operations run: a window subclass and the block reason (R-168).
 windows = { version = "0.62", features = [
+    "Win32_Foundation",
     # Installed font families for Preferences ▸ Font (src-tauri/src/system_font.rs).
     "Win32_Graphics_DirectWrite",
     "Win32_UI_Input_KeyboardAndMouse",

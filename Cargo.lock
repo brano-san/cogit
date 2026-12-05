@@ -1223,6 +1223,7 @@ name = "desktop_entry"
 version = "0.13.5"
 dependencies = [
  "tempfile",
+ "windows",
  "windows-registry",
 ]
 

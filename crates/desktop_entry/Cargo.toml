@@ -11,6 +11,7 @@ description = "The command line before any window: Linux launcher entry and icon
 [target.'cfg(windows)'.dependencies]
 # The user PATH for `--add-to-path`, which the per-user NSIS install runs.
 windows-registry.workspace = true
+windows.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

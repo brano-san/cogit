@@ -30,7 +30,7 @@ pub fn without_entry(value: &str, dir: &str) -> Option<String> {
     (kept.len() != value.split(';').count()).then(|| kept.join(";"))
 }
 
-/// `Ok(false)`: nothing to change. The installer broadcasts `WM_SETTINGCHANGE`.
+/// `Ok(false)`: nothing to change.
 #[cfg(windows)]
 pub fn change_user_path(dir: &str, add: bool) -> std::io::Result<bool> {
     use windows_registry::{CURRENT_USER, Type};
@@ -64,7 +64,31 @@ pub fn change_user_path(dir: &str, add: bool) -> std::io::Result<bool> {
     } else {
         key.set_expand_string("Path", &changed)
     };
-    written.map(|()| true).map_err(std::io::Error::other)
+    written.map_err(std::io::Error::other)?;
+    announce_environment_change();
+    Ok(true)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn announce_environment_change() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    };
+    use windows::core::w;
+    let area = w!("Environment");
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(area.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            1000,
+            None,
+        );
+    }
 }
 
 #[cfg(test)]

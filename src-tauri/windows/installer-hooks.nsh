@@ -11,7 +11,6 @@
 ; PATH. This installer is per-user (installMode currentUser), so both go under HKCU; the MSI
 ; writes the same under HKLM (wix-integration.wxs). Macros, not defines: this file is included
 ; before MAINBINARYNAME is defined, and a macro body is read where it is inserted.
-!include WinMessages.nsh
 
 !macro COGIT_WRITE_MENU KEY
   WriteRegStr HKCU "Software\Classes\${KEY}\shell\Cogit" "" "Open in Cogit"
@@ -30,9 +29,9 @@
 ; PATH is not edited here: an NSIS string holds 1024 characters (NSIS_MAX_STRLEN), so reading
 ; a longer PATH into a variable, appending and writing it back would cut it, and the EnVar
 ; plugin has the same limit. cogit.exe edits HKCU\Environment\Path itself, whole and with its
-; REG_EXPAND_SZ type (crates/desktop_entry/src/path_env.rs); the installer then tells running
-; programs (Explorer) that the environment changed. A failure leaves PATH as it was and the
-; install goes on: PATH is a convenience, Cogit runs without it.
+; REG_EXPAND_SZ type (crates/desktop_entry/src/path_env.rs), and tells running programs
+; (Explorer) that the environment changed only when it did. A failure leaves PATH as it was
+; and the install goes on: PATH is a convenience, Cogit runs without it.
 !macro COGIT_PATH FLAG
   ClearErrors
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" ${FLAG}' $R0
@@ -40,7 +39,6 @@
   ${OrIf} $R0 <> 0
     DetailPrint "Cogit could not change the user PATH ($R0)"
   ${EndIf}
-  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
