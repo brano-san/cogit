@@ -1,4 +1,5 @@
 import {
+  capFraction,
   clampFraction,
   DEFAULT_PERSPECTIVES,
   isVisible,
@@ -137,6 +138,10 @@ export class LayoutStore {
       if (revision === this.#revision) await writeKey(PROFILE_KEY, $state.snapshot(this.#profiles));
     }).catch((err) => errors.report(err, "Could not save the window layout"));
   }
+}
+
+export function resizeLeftColumn(store: LayoutStore, delta: number, width: number, graphMin: number): void {
+  store.set("leftColumn", capFraction(store.fractions.leftColumn + delta, width, graphMin));
 }
 
 export const layout = new LayoutStore(() => settings.current.activeLayout);

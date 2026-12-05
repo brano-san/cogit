@@ -338,7 +338,7 @@
   import { overlap } from "$stores/overlap.svelte";
   import { settings } from "$stores/settings.svelte";
   import { workingTreeFiles } from "$lib/window-layout";
-  import { layout, resetWindowLayout, setWindowLayout } from "$stores/layout.svelte";
+  import { layout, resizeLeftColumn, resetWindowLayout, setWindowLayout } from "$stores/layout.svelte";
   import { repoGroups } from "$stores/repo-groups.svelte";
   import { repository } from "$stores/repository.svelte";
   import { filesView } from "$stores/files-view.svelte";
@@ -4682,8 +4682,7 @@ ${event.error}`,
       value={fractions.leftColumn}
       label="Resize left column"
       extent={workspaceWidth}
-      onchange={(d) =>
-        layout.set("leftColumn", capFraction(fractions.leftColumn + d, workspaceWidth, graphMinPx()))}
+      onchange={(d) => resizeLeftColumn(layout, d, workspaceWidth, graphMinPx())}
       onreset={() => layout.resetOne("leftColumn")}
     />
     {/if}

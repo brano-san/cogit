@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { WINDOW_LAYOUTS, workingTreeFiles } from "$lib/window-layout";
 import { DEFAULT_LAYOUT } from "$lib/perspectives";
 import { DEFAULT_SETTINGS, merge } from "$lib/settings";
-import { LayoutStore } from "./layout.svelte";
+import { LayoutStore, resizeLeftColumn } from "./layout.svelte";
 
 const file = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("$lib/settings-file", () => ({
@@ -79,4 +79,19 @@ it("retains panel state across layout switches and resets only splitter sizes", 
   store.toggleMaximized("diff");
   expect(store.visible("worktrees")).toBe(false);
   await store.saved();
+});
+
+it("persists the clamped left column width and restores it in a fresh store", async () => {
+  const store = new LayoutStore(() => "standard");
+  await store.load();
+  resizeLeftColumn(store, 0.1, 1000, 300);
+  expect(store.fractions.leftColumn).toBeCloseTo(DEFAULT_LAYOUT.leftColumn + 0.1);
+  resizeLeftColumn(store, -1, 1000, 300);
+  expect(store.fractions.leftColumn).toBe(0.12);
+  resizeLeftColumn(store, 1, 1000, 300);
+  expect(store.fractions.leftColumn).toBe(0.7);
+  await store.saved();
+  const restored = new LayoutStore(() => "standard");
+  await restored.load();
+  expect(restored.fractions.leftColumn).toBe(0.7);
 });
