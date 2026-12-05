@@ -1,3 +1,4 @@
+import { listKey, type ListPress } from "$lib/list-keys";
 import type { FileRevision } from "$lib/ipc/investigate";
 import { layoutGraph, type GraphRow } from "./graph";
 
@@ -61,4 +62,17 @@ export function neighbour(items: readonly NavItem[], index: number, step: 1 | -1
   const next = items[index + step];
   if (!next || next.kind === "header" || next.section !== from.section) return null;
   return index + step;
+}
+
+export function navigationTarget(items: readonly NavItem[], current: number, press: ListPress, page: number): number | null {
+  const action = listKey(press, current < 0 ? null : current, items.length, page);
+  if (action?.kind !== "move") return null;
+  let to = action.to;
+  const step = press.key === "Home" || press.key === "ArrowDown" || press.key === "PageDown" ? 1 : -1;
+  while (items[to]?.kind === "header") to += step;
+  if (!items[to]) {
+    to = action.to;
+    while (items[to]?.kind === "header") to -= step;
+  }
+  return items[to] ? to : null;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusListRows } from "$lib/list-keys";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
   import { CopyFeedback } from "$lib/copy-feedback.svelte";
@@ -69,7 +70,7 @@
   {:else if output.shownEntries.length === 0}
     <EmptyState title="Nothing matches the shown kinds." />
   {:else}
-    <div class="list">
+    <div class="list key-list" use:focusListRows>
       <div class="line head">
         <span>Time</span>
         <span>Operation</span>
@@ -82,6 +83,8 @@
         <button
           type="button"
           class="line {kindOf(entry)}"
+          data-key-row={entry.id}
+          data-key-label={entry.operation}
           title="Show the output of this command"
           onclick={() => void output.openRecord(entry.id)}
         >

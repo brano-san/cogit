@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusListRows } from "$lib/list-keys";
   import { SEPARATOR, actionOf } from "$lib/toolbar";
   import {
     addEntry,
@@ -69,12 +70,12 @@
   <div class="columns">
     <section>
       <h4 id="toolbar-available">Available</h4>
-      <ul class="list" role="listbox" aria-labelledby="toolbar-available">
+      <ul class="list" role="listbox" use:focusListRows aria-labelledby="toolbar-available">
         {#each available as entry (entry.id)}
           <li>
             <button
               type="button"
-              role="option"
+              role="option" data-key-row
               aria-selected={pick === entry.id}
               class:selected={pick === entry.id}
               onclick={() => (pick = entry.id)}
@@ -115,12 +116,12 @@
 
     <section>
       <h4 id="toolbar-shown">Toolbar</h4>
-      <ul class="list" role="listbox" aria-labelledby="toolbar-shown">
+      <ul class="list" role="listbox" use:focusListRows aria-labelledby="toolbar-shown">
         {#each layout as entry, index (`${entry}:${index}`)}
           <li>
             <button
               type="button"
-              role="option"
+              role="option" data-key-row
               aria-selected={selected === index}
               class:selected={selected === index}
               class:separator={entry === SEPARATOR}

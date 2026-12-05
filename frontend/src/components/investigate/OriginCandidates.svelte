@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { listKey, pageRows, pressOf } from "$lib/list-keys";
+  import { ON_MAC } from "$lib/platform";
   import EmptyState from "$components/common/EmptyState.svelte";
   import { describeCandidate } from "$lib/investigate/origin";
   import type { InvestigateSession } from "$lib/investigate/session.svelte";
@@ -14,10 +16,15 @@
 
   function onkeydown(event: KeyboardEvent) {
     const count = session.report?.candidates.length ?? 0;
-    if (event.key === "ArrowDown" && session.chosen < count - 1) session.choose(session.chosen + 1);
-    else if (event.key === "ArrowUp" && session.chosen > 0) session.choose(session.chosen - 1);
-    else if (event.key === "Enter") void session.goDeeper();
-    else return;
+    const list = event.currentTarget as HTMLElement;
+    const rows = list.querySelectorAll<HTMLElement>('[role="option"]');
+    const action = listKey(pressOf(event, ON_MAC), count ? session.chosen : null, count, pageRows(list, rows[0]?.offsetHeight ?? 1));
+    if (action?.kind === "move") {
+      session.choose(action.to);
+      rows[action.to]?.scrollIntoView({ block: "nearest" });
+    } else if (action?.kind === "activate") {
+      void session.goDeeper();
+    } else return;
     event.preventDefault();
   }
 </script>

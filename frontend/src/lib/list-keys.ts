@@ -95,3 +95,39 @@ export function moveFocus(container: HTMLElement, event: KeyboardEvent, typing: 
   row.focus();
   return row;
 }
+
+export function moveSelection(event: Event, current: number | null, target: number, select: (row: number) => void) {
+  event.preventDefault();
+  if (target !== current) select(target);
+}
+
+export function focusListRows(element: HTMLElement) {
+  const typing = new TypeAhead();
+  const move = (event: KeyboardEvent) => moveFocus(element, event, typing);
+  element.addEventListener("keydown", move);
+  return { destroy: () => element.removeEventListener("keydown", move) };
+}
+
+export function groupKey(press: ListPress, open: boolean): boolean {
+  const action = listKey(press, 0, 1, 1);
+  return action?.kind === "activate" || (action?.kind === "fold" && action.open !== open)
+    || (!press.ctrl && !press.alt && press.key === " ");
+}
+
+export async function moveVirtualFocus(
+  container: HTMLElement, event: KeyboardEvent, count: number, rowHeight: number,
+  reveal: (row: number) => Promise<void>,
+): Promise<void> {
+  const target = event.target;
+  if (event.defaultPrevented || !(target instanceof HTMLElement)) return;
+  const row = target.closest<HTMLElement>("[data-key-index]");
+  if (!row) return;
+  const action = listKey(pressOf(event, ON_MAC), Number(row.dataset.keyIndex), count, pageRows(container, rowHeight));
+  if (action?.kind !== "move") return;
+  event.preventDefault();
+  const control = target.matches('input[type="checkbox"]') ? 'input[type="checkbox"]:enabled' : 'button:enabled';
+  await reveal(action.to);
+  const next = container.querySelector<HTMLElement>(`[data-key-index="${action.to}"]`);
+  const focus = next?.matches(control) ? next : next?.querySelector<HTMLElement>(control);
+  focus?.focus({ preventScroll: true });
+}

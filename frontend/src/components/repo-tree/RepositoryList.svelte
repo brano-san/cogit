@@ -36,7 +36,7 @@
   import { rowStarts, striped } from "$lib/graph-geometry";
   import { containsFilter } from "$lib/filter-case";
   import { settings } from "$stores/settings.svelte";
-  import { TypeAhead, moveFocus } from "$lib/list-keys";
+  import { TypeAhead, groupKey, moveFocus, pressOf } from "$lib/list-keys";
   import { tick, untrack } from "svelte";
   import { probeRoots, sshHost } from "$lib/ssh-repositories";
   import { backendLabels } from "$lib/ipc/repo-rows";
@@ -227,6 +227,12 @@
     if (wrapper) moveFocus(wrapper, event, typing);
   }
 
+  function groupKeydown(event: KeyboardEvent, row: { id: string; open: boolean }) {
+    if (!groupKey(pressOf(event, ON_MAC), row.open)) return;
+    event.preventDefault();
+    fold(row.id);
+  }
+
   const GROUP_DRAG = "group:";
   const REPO_DRAG = "repo:";
 
@@ -356,7 +362,8 @@
           data-key-row={row.id}
           data-key-label={row.name}
           onclick={() => fold(row.id)}
-          onkeydown={(event) => event.key === "Enter" && fold(row.id)}
+          aria-expanded={row.open}
+          onkeydown={(event) => groupKeydown(event, row)}
         >
           <Disclosure open={row.open} />
           <span class="truncate">{row.name} ({row.count})</span>
@@ -375,7 +382,8 @@
           data-key-label={row.name}
           style:padding-left="calc(var(--tree-base) + {row.depth} * var(--tree-step))"
           onclick={() => fold(row.id)}
-          onkeydown={(event) => event.key === "Enter" && fold(row.id)}
+          aria-expanded={row.open}
+          onkeydown={(event) => groupKeydown(event, row)}
           oncontextmenu={(event) => {
             event.preventDefault();
             ongroupcontext(row.id, event.clientX, event.clientY);

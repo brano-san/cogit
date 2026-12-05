@@ -181,7 +181,7 @@
                 {@const picked = commit === null ? review.commit === null : review.commit === commit.oid}
                 <button
                   type="button"
-                  class="row commit"
+                  class="row commit" data-key-index={index}
                   class:selected={picked}
                   style:top="{index * uiMetricsStore.listRow}px"
                   onclick={() => void review.selectCommit(commit?.oid ?? null)}
@@ -231,7 +231,7 @@
                   {@const state = fileState(file, "commit")}
                   <button
                     type="button"
-                    class="row file"
+                    class="row file" data-key-index={index}
                     class:selected={review.selected === file.path}
                     style:top="{index * uiMetricsStore.listRow}px"
                     title={file.oldPath ? `${state.tooltip}: ${file.oldPath} → ${file.path}` : `${state.tooltip}: ${file.path}`}
@@ -296,7 +296,7 @@
           {#snippet row(ref, index)}
             <button
               type="button"
-              class="row"
+              class="row" data-key-index={index}
               class:selected={review.base === ref}
               style:top="{index * uiMetricsStore.listRow}px"
               title={ref}

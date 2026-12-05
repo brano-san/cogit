@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusListRows } from "$lib/list-keys";
   import EmptyState from "$components/common/EmptyState.svelte";
   import FileStateIcon from "$components/common/FileStateIcon.svelte";
   import { fileState } from "$lib/file-state";
@@ -47,7 +48,7 @@
   });
 </script>
 
-<section class="panel">
+<section class="panel" use:focusListRows>
   {#if session.location.rev === null}
     <EmptyState title="The working tree has no commit yet. Pick a commit in Navigation." />
   {:else if error}
@@ -70,11 +71,14 @@
       </dl>
     </div>
     <header>Changed files <span class="muted tabular">{files.length}</span></header>
-    <ul>
+    <ul class="key-list">
       {#each files as file (file.path)}
         {@const state = fileState(file, "commit")}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <li
+        <li><button
+          type="button"
+          data-key-row={file.path}
+          data-key-label={file.path}
+          onclick={(event) => { if (event.detail === 0) void session.navigate({ path: file.path, rev: session.location.rev, line: null }); }}
           class:investigated={file.path === session.location.path}
           title="Double-click to investigate this file at this commit"
           ondblclick={() =>
@@ -84,7 +88,7 @@
           <span class="mono truncate">{file.path}</span>
           {#if file.oldPath}<span class="muted truncate">from {file.oldPath}</span>{/if}
           <span class="muted state truncate" title={state.tooltip}>{state.text}</span>
-        </li>
+        </button></li>
       {/each}
     </ul>
   {/if}
@@ -145,7 +149,12 @@
     list-style: none;
   }
 
-  li {
+  li button {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     display: flex;
     align-items: center;
     gap: var(--sp-4);
@@ -154,11 +163,11 @@
     cursor: default;
   }
 
-  li:hover {
+  li button:hover {
     background: var(--state-hover);
   }
 
-  li.investigated {
+  li button.investigated {
     background: var(--state-selected);
   }
 

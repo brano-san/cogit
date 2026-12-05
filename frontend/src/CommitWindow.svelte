@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusListRows } from "$lib/list-keys";
   import { prettyKeys } from "$lib/keymap";
   import EmptyState from "$components/common/EmptyState.svelte";
   import { untrack } from "svelte";
@@ -426,11 +427,11 @@
         {#if rows.length === 0}
           <EmptyState title={worktree.loading || !loaded ? "Reading changes…" : "No files to commit."} />
         {:else}
-          <VirtualList items={rows} label="Files to commit">
+          <VirtualList items={rows} rowHeight={24} label="Files to commit">
             {#snippet row(file, at)}
               {@const parts = splitPath(file.path)}
               {@const state = fileState(file, stateSide(mode, file.path, worktree.staged, worktree.unstaged))}
-              <div class="row" style:top="{at * 24}px" class:on={ticked.has(file.path)}>
+              <div class="row" data-key-index={at} style:top="{at * 24}px" class:on={ticked.has(file.path)}>
                 <span class="cell check"
                   ><Checkbox
                     checked={ticked.has(file.path)}
@@ -560,11 +561,12 @@
         picking = false;
       }}
     >
-      <div class="log" role="listbox" aria-label="Commits">
+      <div class="log" role="listbox" use:focusListRows aria-label="Commits">
         {#each history as entry (entry.oid)}
           <button
             type="button"
-            role="option"
+            role="option" data-key-row
+            data-key-label={entry.summary}
             aria-selected={chosen === entry.oid}
             class:on={chosen === entry.oid}
             onclick={() => (chosen = entry.oid)}

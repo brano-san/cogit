@@ -1,3 +1,5 @@
+import { strokeCenter } from "$lib/graph-geometry";
+
 export interface GraphRow {
   lane: number;
   through: number[];
@@ -15,9 +17,11 @@ export function segmentsOf(
   row: GraphRow,
   laneWidth: number,
   height: number,
+  ratio = 1,
 ): { node: Point; lines: [Point, Point][] } {
-  const x = (lane: number) => laneWidth / 2 + lane * laneWidth;
-  const node: Point = [x(row.lane), height / 2];
+  const pixels = Math.max(1, Math.round(1.5 * ratio));
+  const x = (lane: number) => strokeCenter(laneWidth / 2 + lane * laneWidth, ratio, pixels);
+  const node: Point = [x(row.lane), Math.round(height * ratio / 2) / ratio];
   const lines: [Point, Point][] = [];
   for (const lane of row.through) lines.push([[x(lane), 0], [x(lane), height]]);
   if (row.fromAbove) lines.push([[x(row.lane), 0], node]);

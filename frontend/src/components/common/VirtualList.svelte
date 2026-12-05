@@ -1,9 +1,10 @@
 <script lang="ts" generics="T">
-  import { visibleRange } from "$lib/graph-geometry";
+  import { moveVirtualFocus } from "$lib/list-keys";
+  import { scrollRowIntoView, visibleRange } from "$lib/graph-geometry";
   import { anchoredTop, visibleRows, type RowGeometry } from "$lib/diff-wrap";
   import { wheelGlide } from "$lib/wheel-glide";
   import { uiMetricsStore } from "$stores/ui-metrics.svelte";
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
 
   interface Props {
     items: readonly T[];
@@ -63,6 +64,20 @@
     if (ondrawn) untrack(ondrawn);
   });
 
+  function onkeydown(event: KeyboardEvent) {
+    glide.stop();
+    const list = scroller;
+    if (!list) return;
+    void moveVirtualFocus(list, event, items.length, rowHeight, async (at) => {
+      const top = scrollRowIntoView(at, list.scrollTop, list.clientHeight, rowHeight);
+      if (top !== null) {
+        list.scrollTop = top;
+        scrollTop = list.scrollTop;
+      }
+      await tick();
+    });
+  }
+
   let placed: RowGeometry | null = null;
   $effect(() => {
     const now = geometry;
@@ -108,7 +123,7 @@
   onscroll={() => scroller && (scrollTop = scroller.scrollTop)}
   onwheel={glide.onwheel}
   onpointerdown={glide.stop}
-  onkeydown={glide.stop}
+  {onkeydown}
   role={label ? "list" : undefined}
   aria-label={label}
 >

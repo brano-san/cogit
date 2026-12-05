@@ -18,6 +18,15 @@ describe("Navigation graph geometry", () => {
   });
 });
 
+it.each([1, 1.25, 1.5])("keeps nodes and stems on the same device pixels at DPR %s", (ratio) => {
+  const shape = segmentsOf({ lane: 1, through: [], fromAbove: true, joins: [], toParents: [1], width: 2 }, 12, 22, ratio);
+  const [x] = shape.node;
+  const edge = x * ratio - Math.round(1.5 * ratio) / 2;
+  expect(edge).toBeCloseTo(Math.round(edge));
+  expect(shape.lines[0]?.[1]).toEqual(shape.node);
+  expect(shape.lines[1]?.[0]).toEqual(shape.node);
+});
+
 describe("Navigation graph lanes", () => {
   it("draws a linear history as one line", () => {
     const rows = layoutGraph([

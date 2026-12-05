@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { listKey, moveSelection, pageRows, pressOf } from "$lib/list-keys";
   import { prettyKeys } from "$lib/keymap";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
@@ -81,11 +82,10 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (!tables || event.altKey || primary(event, ON_MAC) || foreign(event, ON_MAC)) return;
-    const at = session.selectedLine ?? -1;
-    if (event.key === "ArrowDown" && at < tables.lines.length - 1) session.selectLine(at + 1);
-    else if (event.key === "ArrowUp" && at > 0) session.selectLine(at - 1);
-    else return;
-    event.preventDefault();
+    const action = listKey(pressOf(event, ON_MAC), session.selectedLine, tables.lines.length,
+      pageRows(event.currentTarget as HTMLElement, ROW));
+    if (action?.kind !== "move") return;
+    moveSelection(event, session.selectedLine, action.to, (line) => session.selectLine(line));
   }
 
   /** The origin card starts past the hash, marker, author, age and number columns. */

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusListRows } from "$lib/list-keys";
   import Dialog from "$components/common/Dialog.svelte";
   import { branchReflog, type ReflogEntry, type RepoId } from "$lib/ipc";
   import { shortDate, shortOid } from "$lib/format";
@@ -37,10 +38,10 @@
   {:else if entries.length === 0}
     <p class="why">This branch has no reflog.</p>
   {:else}
-    <ul class="list" role="listbox" aria-label="Reflog entries">
+    <ul class="list" role="listbox" use:focusListRows aria-label="Reflog entries">
       {#each entries as entry, index (entry.selector)}
         <li
-          role="option"
+          role="option" data-key-row
           aria-selected={chosen === index}
           tabindex="0"
           onkeydown={(event) => {

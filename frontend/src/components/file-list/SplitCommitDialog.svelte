@@ -122,13 +122,13 @@
       <div class="list">
         <div class="caption">Files</div>
         {#snippet fileRow(item: SplitFile, at: number)}
-          <button class="positioned list-row truncate" type="button" aria-current={at === fileIndex}
+          <button class="positioned list-row truncate" data-key-index={at} type="button" aria-current={at === fileIndex}
             style:top={`${at * rowHeight}px`} style:height={`${rowHeight}px`}
             onclick={() => { fileIndex = at; blockIndex = 0; }}>
             {item.path}
           </button>
         {/snippet}
-        <VirtualList items={files} row={fileRow} />
+        <VirtualList items={files} {rowHeight} row={fileRow} />
       </div>
       {#if file}
         <div class="list">
@@ -136,7 +136,7 @@
           {#snippet blockRow(label: string, at: number)}
             {@const key = blockKey(file.path, file.whole ? null : at)}
             {@const owner = ownerOf(draft, key)}
-            <div class="positioned assignment" style:top={`${at * rowHeight}px`} style:height={`${rowHeight}px`}>
+            <div class="positioned assignment" data-key-index={at} style:top={`${at * rowHeight}px`} style:height={`${rowHeight}px`}>
               <Checkbox
                 checked={isAssigned(draft, key) && owner === draft.active}
                 disabled={busy}
@@ -149,7 +149,7 @@
             </div>
           {/snippet}
           {#key file.path}
-            <VirtualList items={file.blocks} row={blockRow} />
+            <VirtualList items={file.blocks} {rowHeight} row={blockRow} />
           {/key}
         </div>
       {/if}

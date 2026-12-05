@@ -157,9 +157,13 @@ export function graphStrokeWidth(width: number, ratio: number): number {
   return (normal + extra) / ratio;
 }
 
+export function strokeCenter(x: number, ratio: number, pixels: number, offset = 0): number {
+  return snap(x, ratio, offset, (pixels % 2) / 2);
+}
+
 export function gridLaneX(lane: number, grid?: PixelGrid): number {
   const x = laneX(lane);
-  return grid ? snap(x, grid.ratio, grid.x, (linePixels(grid.ratio) % 2) / 2) : x;
+  return grid ? strokeCenter(x, grid.ratio, linePixels(grid.ratio), grid.x) : x;
 }
 
 function gridY(y: number, grid?: PixelGrid): number {

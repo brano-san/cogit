@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { devicePixelRatio } from "svelte/reactivity/window";
+  import { canvasPixelSize } from "$lib/graph-geometry";
   import Icon from "$components/common/Icon.svelte";
   import { tokenColor } from "$lib/theme-colors";
   import { shortOid } from "$lib/format";
-  import { foreign, ON_MAC, primary } from "$lib/platform";
+  import { foreign, ON_MAC } from "$lib/platform";
   import VirtualList from "$components/common/VirtualList.svelte";
   import { dateOf, shortAuthor } from "$lib/investigate/blame";
   import { segmentsOf, type GraphRow } from "$lib/investigate/graph";
-  import type { NavItem } from "$lib/investigate/navigation";
+  import { moveSelection, pageRows, pressOf } from "$lib/list-keys";
+  import { navigationTarget, type NavItem } from "$lib/investigate/navigation";
   import type { InvestigateSession } from "$lib/investigate/session.svelte";
 
   interface Props {
@@ -36,16 +39,18 @@
     return tokenColor(`--graph-lane-${lane % 8}`);
   }
 
-  function draw(canvas: HTMLCanvasElement, { row, width, hollow }: Drawn) {
-    const ratio = window.devicePixelRatio || 1;
-    canvas.width = width * LANE * ratio;
-    canvas.height = ROW * ratio;
+  const ratio = $derived(devicePixelRatio.current ?? 1);
+
+  function draw(canvas: HTMLCanvasElement, { row, width, hollow, ratio }: Drawn) {
+    const size = canvasPixelSize(width * LANE, ROW, ratio);
+    canvas.width = size.width;
+    canvas.height = size.height;
     canvas.style.width = `${width * LANE}px`;
     const context = canvas.getContext("2d");
     if (!context) return;
     context.scale(ratio, ratio);
-    const { node, lines } = segmentsOf(row, LANE, ROW);
-    context.lineWidth = 1.5;
+    const { node, lines } = segmentsOf(row, LANE, ROW, ratio);
+    context.lineWidth = Math.max(1, Math.round(1.5 * ratio)) / ratio;
     context.strokeStyle = tokenColor("--graph-line");
     for (const [from, to] of lines) {
       context.beginPath();
@@ -65,6 +70,7 @@
     row: GraphRow;
     width: number;
     hollow: boolean;
+    ratio: number;
   }
 
   function graph(canvas: HTMLCanvasElement, drawn: Drawn) {
@@ -72,18 +78,12 @@
     return { update: (next: Drawn) => draw(canvas, next) };
   }
 
-  function move(step: 1 | -1) {
-    let at = session.selectedItem + step;
-    while (session.items[at]?.kind === "header") at += step;
-    if (at >= 0 && at < session.items.length) void session.selectItem(at);
-  }
-
   function onkeydown(event: KeyboardEvent) {
-    if (event.altKey || primary(event, ON_MAC) || foreign(event, ON_MAC)) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      move(event.key === "ArrowDown" ? 1 : -1);
-    }
+    if (foreign(event, ON_MAC)) return;
+    const target = navigationTarget(session.items, session.selectedItem, pressOf(event, ON_MAC),
+      pageRows(event.currentTarget as HTMLElement, ROW));
+    if (target === null) return;
+    moveSelection(event, session.selectedItem, target, (item) => void session.selectItem(item));
   }
 
   function renamed(item: Extract<NavItem, { kind: "commit" }>): string | null {
@@ -124,7 +124,7 @@
               <canvas
                 class="graph"
                 height={ROW}
-                use:graph={{ row: WORKING_TREE, width: lanes, hollow: true }}
+                use:graph={{ row: WORKING_TREE, width: lanes, ratio, hollow: true }}
               ></canvas>
               <span class="summary working">Working Tree</span>
               <span class="author"></span>
@@ -135,7 +135,7 @@
               <canvas
                 class="graph"
                 height={ROW}
-                use:graph={{ row: item.graph, width: lanes, hollow: item.row.parents.length > 1 }}
+                use:graph={{ row: item.graph, width: lanes, ratio, hollow: item.row.parents.length > 1 }}
               ></canvas>
               <span class="summary truncate" title={item.row.summary}
                 >{item.row.summary}{#if note}<span class="note">{note}</span>{/if}</span

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { moveSelection } from "$lib/list-keys";
 import type { FileRevision } from "$lib/ipc/investigate";
-import { flatten, itemFor, makeSection, neighbour } from "./navigation";
+import { flatten, itemFor, makeSection, navigationTarget, neighbour } from "./navigation";
 
 function rev(oid: string, path: string, parents: string[] = []): FileRevision {
   return {
@@ -52,4 +53,27 @@ describe("Navigation log", () => {
     expect(neighbour(items, 2, -1)).toBe(1);
     expect(neighbour(items, 5, -1)).toBeNull();
   });
+});
+
+it("moves to the ends and across pages without selecting section headers", () => {
+  const items = flatten(sections);
+  const target = (key: string, from: number) => navigationTarget(items, from, { key, ctrl: false, alt: false, shift: false }, 2);
+  expect(target("Home", 3)).toBe(1);
+  expect(target("End", 1)).toBe(5);
+  expect(target("PageDown", 2)).toBe(5);
+  expect(target("PageUp", 5)).toBe(3);
+  expect(target("ArrowUp", 5)).toBe(3);
+});
+
+it("keeps the selected line and consumes navigation at either end of the history", () => {
+  const items = flatten(sections);
+  const selectItem = vi.fn();
+  for (const [key, current] of [["ArrowUp", 1], ["Home", 1], ["End", 5], ["ArrowDown", 5]] as const) {
+    const target = navigationTarget(items, current, { key, ctrl: false, alt: false, shift: false }, 2);
+    expect(target).toBe(current);
+    const event = new Event("keydown", { cancelable: true });
+    moveSelection(event, current, target!, selectItem);
+    expect(event.defaultPrevented).toBe(true);
+  }
+  expect(selectItem).not.toHaveBeenCalled();
 });
