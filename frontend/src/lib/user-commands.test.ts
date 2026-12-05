@@ -21,6 +21,7 @@ import {
   type UserCommand,
 } from "./user-commands";
 import { item } from "./context-menu";
+import { ON_MAC } from "./platform";
 import { pageCommand } from "./page-accelerators";
 
 function command(patch: Partial<UserCommand> = {}): UserCommand {
@@ -116,11 +117,11 @@ describe("extended commands", () => {
     const one = command({ shortcut: "CmdOrCtrl+Alt+U" });
     const keys = toolShortcuts([one], {});
     const [row] = toolPaletteCommands([one], NOTHING, () => {}, null, keys);
-    expect(row?.shortcut).toBe("Ctrl+Alt+U");
+    expect(row?.shortcut).toBe(ON_MAC ? "⌥⌘U" : "Ctrl+Alt+U");
     expect(toolsSubmenu([one], "repository", NOTHING, null, keys)?.children?.[0]?.accelerator).toBe(one.shortcut);
     const binding = { id: row!.id, label: one.name, section: "Tools", defaultAccelerator: null, onBar: false };
-    const press = { key: "u", code: "KeyU", ctrlKey: true, altKey: true, metaKey: false, shiftKey: false };
-    expect(pageCommand(press, [binding], keys, { windows: false, mac: false })).toBe(row?.id);
+    const press = { key: "u", code: "KeyU", ctrlKey: !ON_MAC, altKey: true, metaKey: ON_MAC, shiftKey: false };
+    expect(pageCommand(press, [binding], keys, { windows: false, mac: ON_MAC })).toBe(row?.id);
     expect(toolShortcuts([one], { operation: one.shortcut })).toEqual({});
   });
 
@@ -135,7 +136,7 @@ describe("extended commands", () => {
     expect(repositoryToolShortcuts([shared], [own], {})).toEqual({});
     expect(toolPaletteCommands([shared], NOTHING, () => {}, null, {}, true)[0]?.title).toContain("shortcut unavailable");
     expect(toolPaletteCommands([shared], NOTHING, () => {}, null, repositoryToolShortcuts([shared], [], {}), true)[0]?.shortcut)
-      .toBe("Ctrl+Alt+U");
+      .toBe(ON_MAC ? "⌥⌘U" : "Ctrl+Alt+U");
   });
 
   it("appends output by default and preserves a draft when replacement is declined", () => {
