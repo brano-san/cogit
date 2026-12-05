@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { initialsOf } from "$lib/avatars";
   import { avatars } from "$stores/avatars.svelte";
 
   /** One author's face, the same in the commit list and in the Diff panel. Nothing is
@@ -13,22 +12,21 @@
 
   let { name, email, size = 16, tooltip }: Props = $props();
 
-  const face = $derived(avatars.look(email));
-  const letters = $derived(face?.initials || initialsOf(name, email));
+  const face = $derived(avatars.face(name, email));
 </script>
 
 {#if avatars.enabled}
   <span
     class="avatar"
     style:--avatar-size="{size}px"
-    style:background={face?.image ? "transparent" : (face?.color ?? "var(--surface-raised)")}
-    style:color={face?.color ? "var(--fg-on-accent-solid)" : "var(--text-secondary)"}
+    style:background={face.image ? "transparent" : (face.color ?? "var(--surface-raised)")}
+    style:color={face.color ? "var(--fg-on-accent-solid)" : "var(--text-secondary)"}
     data-tip={tooltip ?? email}
   >
-    {#if face?.image}
+    {#if face.image}
       <img src={face.image} alt="" width={size} height={size} />
     {:else}
-      {letters}
+      {face.initials}
     {/if}
   </span>
 {/if}

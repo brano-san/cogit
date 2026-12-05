@@ -271,3 +271,123 @@ fn what_the_downloads_found_is_on_disk_once_they_settle() {
         avatars::Lookup::Missing
     );
 }
+
+#[test]
+fn five_hundred_authors_do_not_block_the_first_graph_window() {
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex, mpsc};
+    use std::time::{Duration, Instant};
+
+    struct Offline {
+        started: mpsc::Sender<()>,
+        active: AtomicUsize,
+        peak: AtomicUsize,
+        released: Mutex<bool>,
+        wake: Condvar,
+    }
+
+    impl avatars::Source for Offline {
+        fn get(&self, _: &str) -> avatars::Fetched {
+            let count = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(count, Ordering::SeqCst);
+            self.started.send(()).unwrap();
+            let guard = self.released.lock().unwrap();
+            drop(
+                self.wake
+                    .wait_timeout_while(guard, Duration::from_secs(5), |released| !*released)
+                    .unwrap(),
+            );
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            avatars::Fetched::Missing
+        }
+    }
+
+    let fixture =
+        test_fixtures::linear_with_authors(500, |i| format!("author-{i}@example.test")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new();
+    let (started, calls) = mpsc::channel();
+    let offline = Arc::new(Offline {
+        started,
+        active: AtomicUsize::new(0),
+        peak: AtomicUsize::new(0),
+        released: Mutex::new(false),
+        wake: Condvar::new(),
+    });
+    state
+        .enable_avatars_with(dir.path().into(), Arc::clone(&offline))
+        .unwrap();
+    let opening = Instant::now();
+    let repo = state.open_repository(fixture.path()).unwrap().repo;
+    let open_time = opening.elapsed();
+    let generation = state.begin_graph();
+    let start = Instant::now();
+    let mut first = None;
+    state
+        .build_graph(
+            repo,
+            &git_engine::CommitQuery::default(),
+            generation,
+            app_state::DEFAULT_CHUNK_SIZE,
+            |step| {
+                if first.is_none() && step.total > 0 {
+                    let window = state.graph_window(repo, generation, 0, 128).unwrap();
+                    let emails: Vec<_> = window
+                        .commits
+                        .iter()
+                        .map(|row| row.author_email.clone())
+                        .collect();
+                    state.avatar_window(&emails);
+                    first = Some(start.elapsed());
+                }
+                true
+            },
+        )
+        .unwrap();
+    for _ in 0..4 {
+        calls.recv_timeout(Duration::from_secs(3)).unwrap();
+    }
+    let authors: Vec<_> = (0..500)
+        .step_by(100)
+        .flat_map(|at| {
+            state
+                .graph_window(repo, generation, at, 100)
+                .unwrap()
+                .commits
+        })
+        .map(|row| Author {
+            name: row.author_name,
+            email: row.author_email,
+        })
+        .collect();
+    let faces = state.avatars(&authors[..128]);
+    let occupied = offline.active.load(Ordering::SeqCst);
+    *offline.released.lock().unwrap() = true;
+    offline.wake.notify_all();
+    state.drain_avatars();
+    assert_eq!(
+        authors
+            .iter()
+            .map(|a| &a.email)
+            .collect::<HashSet<_>>()
+            .len(),
+        500
+    );
+    assert!(
+        faces
+            .iter()
+            .all(|face| face.image.is_none() && !face.initials.is_empty())
+    );
+    assert_eq!(occupied, 4);
+    assert_eq!(offline.peak.load(Ordering::SeqCst), 4);
+    assert!(
+        open_time < test_fixtures::scaled(Duration::from_secs(2)),
+        "{open_time:?}"
+    );
+    let first = first.unwrap();
+    assert!(
+        first < test_fixtures::scaled(Duration::from_millis(300)),
+        "{first:?}"
+    );
+}

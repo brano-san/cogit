@@ -1,6 +1,6 @@
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { authorsOf, keyOf, mergeRows, type Commitish } from "$lib/avatars";
+import { authorsOf, initialsOf, keyOf, mergeRows, type Commitish } from "$lib/avatars";
 import { avatarWindow, avatarsFor, setAvatars, type Author, type AvatarRow } from "$lib/ipc";
 
 class AvatarStore {
@@ -67,6 +67,11 @@ class AvatarStore {
     } catch {
       // Same: the row keeps its initials.
     }
+  }
+
+  face(name: string, email: string) {
+    const cached = this.look(email);
+    return { image: cached?.image, color: cached?.color, initials: cached?.initials || initialsOf(name, email) };
   }
 
   look(email: string): AvatarRow | undefined {

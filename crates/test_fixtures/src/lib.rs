@@ -573,6 +573,10 @@ pub fn with_worktree() -> Result<Fixture> {
 /// Built with `fast-import`: the previous loop spawned two `git` processes per commit, and
 /// three hundred tests pay for this fixture (R-56). The shape is pinned by `tests/linear.rs`.
 pub fn linear(n: i64) -> Result<Fixture> {
+    linear_with_authors(n, |_| AUTHOR_EMAIL.to_owned())
+}
+
+pub fn linear_with_authors(n: i64, email: impl Fn(i64) -> String) -> Result<Fixture> {
     let fixture = Fixture::init()?;
     if n <= 0 {
         return Ok(fixture);
@@ -581,24 +585,23 @@ pub fn linear(n: i64) -> Result<Fixture> {
     run_git_stdin(
         fixture.path(),
         &["fast-import", "--quiet"],
-        &linear_import_stream(n),
+        &linear_import_stream(n, email),
     )?;
     fixture.git(&["reset", "--hard", "main"])?;
     Ok(fixture)
 }
 
-fn linear_import_stream(n: i64) -> String {
+fn linear_import_stream(n: i64, email: impl Fn(i64) -> String) -> String {
     let mut stream = String::new();
     for i in 0..n {
+        let author = email(i);
         let message = format!("commit {i}");
         let content = format!("content {i}\n");
         let stamp = BASE_TIMESTAMP + i * STEP_SECONDS;
 
         stream.push_str("commit refs/heads/main\n");
         stream.push_str(&format!("mark :{}\n", i + 1));
-        stream.push_str(&format!(
-            "author {AUTHOR_NAME} <{AUTHOR_EMAIL}> {stamp} +0000\n"
-        ));
+        stream.push_str(&format!("author {AUTHOR_NAME} <{author}> {stamp} +0000\n"));
         stream.push_str(&format!(
             "committer {AUTHOR_NAME} <{AUTHOR_EMAIL}> {stamp} +0000\n"
         ));
