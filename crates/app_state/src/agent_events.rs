@@ -133,7 +133,7 @@ pub fn forward_agent_events(state: Arc<AppState>, events: agent::Events) {
 
 pub(crate) struct Sink {
     pub(crate) host: Host,
-    pub(crate) remotes: Arc<RwLock<HashMap<RepoId, Remote>>>,
+    pub(crate) remotes: std::sync::Weak<RwLock<HashMap<RepoId, Remote>>>,
     pub(crate) journal: Arc<RwLock<VecDeque<git_engine::GitOutput>>>,
     pub(crate) events: broadcast::Sender<AppEvent>,
     pub(crate) rows: Arc<RwLock<RowCache>>,
@@ -171,6 +171,7 @@ impl Sink {
 
     fn ours(&self, theirs: RepoId) -> Option<RepoId> {
         self.remotes
+            .upgrade()?
             .read()
             .iter()
             .find(|(_, remote)| remote.host() == &self.host && remote.id() == theirs)

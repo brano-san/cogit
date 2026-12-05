@@ -355,3 +355,15 @@ fn a_call_stopped_before_it_was_sent_starts_stopped() {
         Ok(json!(false))
     );
 }
+
+#[test]
+fn dropping_the_client_closes_the_agents_input() {
+    let (client, server) = pair(Box::new(|request, _| Ok(request)));
+    let (done, ended) = mpsc::channel();
+    thread::spawn(move || done.send(server.join().unwrap()).ok());
+    drop(client);
+    ended
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap()
+        .unwrap();
+}

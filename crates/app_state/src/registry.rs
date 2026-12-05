@@ -573,10 +573,17 @@ pub(crate) fn same_root(a: &Path, b: &Path) -> bool {
         return true;
     }
     let (left, right) = (RepoLocation::of(a), RepoLocation::of(b));
-    if matches!(left, RepoLocation::Ssh { .. }) || matches!(right, RepoLocation::Ssh { .. }) {
-        return left == right;
+    match (left, right) {
+        (
+            RepoLocation::Wsl { distro, path },
+            RepoLocation::Wsl {
+                distro: other_distro,
+                path: other_path,
+            },
+        ) => distro.eq_ignore_ascii_case(&other_distro) && path == other_path,
+        (RepoLocation::Local, RepoLocation::Local) => a == b || root_key(a) == root_key(b),
+        (left, right) => left == right,
     }
-    a == b || root_key(a) == root_key(b)
 }
 
 fn root_key(path: &Path) -> PathBuf {
@@ -592,6 +599,16 @@ fn root_key(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::safety;
+
+    #[test]
+    fn wsl_root_identity_ignores_distro_case_and_preserves_path_case() {
+        let root = Path::new(r"\\wsl.localhost\Ubuntu\home\u\x");
+        assert!(same_root(root, Path::new(r"\\wsl$\ubuntu\home\u\x")));
+        assert!(!same_root(
+            root,
+            Path::new(r"\\wsl.localhost\Ubuntu\home\u\X")
+        ));
+    }
 
     #[test]
     fn ssh_root_identity_preserves_remote_case_and_normalizes_the_address() {

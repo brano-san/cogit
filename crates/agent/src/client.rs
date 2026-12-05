@@ -112,7 +112,7 @@ impl Client {
         let waiting = Arc::new(Mutex::new(Waiting::default()));
         let replies = waiting.clone();
         let output: Output = Arc::new(Mutex::new(Box::new(output)));
-        let answers = output.clone();
+        let answers = Arc::downgrade(&output);
         let on_ask = Arc::new(on_ask);
         std::thread::Builder::new()
             .name("agent-replies".into())
@@ -128,6 +128,7 @@ impl Client {
                             let answer = on_ask(question, &|| withdrawn.load(Ordering::Acquire));
                             let still_waiting = waiting.lock().asks.remove(&id).is_some();
                             if still_waiting
+                                && let Some(answers) = answers.upgrade()
                                 && let Err(err) = write_frame(
                                     &mut *answers.lock(),
                                     &ToAgent::Answer { id, answer },
@@ -151,6 +152,11 @@ impl Client {
     #[must_use]
     pub fn is_gone(&self) -> bool {
         self.waiting.lock().gone.is_some()
+    }
+
+    #[must_use]
+    pub fn has_pending_calls(&self) -> bool {
+        !self.waiting.lock().calls.is_empty()
     }
 
     #[must_use]

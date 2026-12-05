@@ -7,15 +7,41 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 const INSIDE_AGENT: &str = "COGIT_INSIDE_AGENT";
 const AGENT_IN_DISTRO: &str = "COGIT_AGENT";
+#[cfg(not(test))]
+const WSL_PROGRAM: &str = "wsl.exe";
+#[cfg(test)]
+const WSL_PROGRAM: &str = "cogit-test-missing-wsl.exe";
+
+#[cfg(test)]
+static WSL_SPAWNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn wsl_shell(distro: &str) -> Command {
+    #[cfg(all(test, not(feature = "loopback")))]
+    if let Some(command) = wsl_tests::local_shell() {
+        return command;
+    }
+    #[cfg(test)]
+    WSL_SPAWNS.fetch_add(1, Ordering::Relaxed);
+    let mut command = Command::new(WSL_PROGRAM);
+    command.args(["-d", distro, "-e", "sh", "-c"]);
+    command
+}
+
+const SSH_BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(180);
+const WSL_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(90);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const START_FAILURE_TTL: Duration = Duration::from_secs(60);
+
 const NOT_INSTALLED: i32 = 97;
 const LAST_WORDS: usize = 40;
 
@@ -101,8 +127,7 @@ impl Host {
                 Ok(command)
             }
             Self::Wsl { distro } => {
-                let mut command = Command::new("wsl.exe");
-                command.args(["-d", distro, "-e", "sh", "-c"]);
+                let mut command = wsl_shell(distro);
                 if let Some(agent) = std::env::var_os(AGENT_IN_DISTRO) {
                     command.args([r#"exec "$1" serve"#, "cogit-agent"]);
                     command.arg(agent);
@@ -132,9 +157,8 @@ impl Host {
             return Ok(false);
         };
         let started = std::time::Instant::now();
-        let mut command = Command::new("wsl.exe");
+        let mut command = wsl_shell(distro);
         command
-            .args(["-d", distro, "-e", "sh", "-c"])
             .arg(concat!(
                 r#"set -e; d="$HOME/.cache/cogit/agent"; mkdir -p "$d/$1"; t="$d/$1/.part.$$"; "#,
                 r#"cat > "$t"; chmod 755 "$t"; mv -f "$t" "$d/$1/cogit-agent"; cd "$d"; "#,
@@ -142,20 +166,56 @@ impl Host {
             ))
             .args(["cogit-install", agent_dir(bytes)])
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::piped());
         hide_window(&mut command);
         let mut child = command.spawn().map_err(|err| self.unreachable(&err))?;
-        let written = child.stdin.take().map(|mut input| input.write_all(bytes));
-        let output = child
-            .wait_with_output()
-            .map_err(|err| self.unreachable(&err))?;
-        if !output.status.success() || !matches!(written, Some(Ok(()))) {
+        let mut input = child
+            .stdin
+            .take()
+            .ok_or_else(|| self.unreachable(&"missing agent input"))?;
+        let mut errors = child
+            .stderr
+            .take()
+            .ok_or_else(|| self.unreachable(&"missing agent diagnostics"))?;
+        let mut diagnostic = Vec::new();
+        let (status, written) = std::thread::scope(|scope| {
+            let writer = scope.spawn(move || input.write_all(bytes));
+            let reader = scope.spawn(|| errors.read_to_end(&mut diagnostic));
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Ok(status),
+                    Ok(None) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(50))
+                    }
+                    result => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err(result.err().unwrap_or_else(|| {
+                            std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "timed out installing the agent",
+                            )
+                        }));
+                    }
+                }
+            };
+            let written = writer
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("agent upload stopped")));
+            let read = reader
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("agent diagnostic reader stopped")));
+            (status.and_then(|status| read.map(|_| status)), written)
+        });
+        if !matches!(status, Ok(status) if status.success()) || written.is_err() {
             return Err(GitError::Unavailable(format!(
-                "Cogit could not install its agent in {}: {}\n{}",
+                "Cogit could not install its agent in {}: {}\n{}\n{}",
                 self.label(),
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
+                status.map_or_else(|err| err.to_string(), |status| status.to_string()),
+                written.err().map(|err| err.to_string()).unwrap_or_default(),
+                String::from_utf8_lossy(&diagnostic)
             )));
         }
         tracing::info!(host = ?self, elapsed_ms = started.elapsed().as_millis(), "agent installed");
@@ -203,6 +263,13 @@ impl Host {
     fn unreachable(&self, err: &dyn std::fmt::Display) -> GitError {
         GitError::Unavailable(format!("Cogit could not reach {}: {err}", self.label()))
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartReason {
+    Open,
+    Command,
+    Background,
 }
 
 #[derive(Default)]
@@ -309,6 +376,71 @@ impl Spawned {
     }
 }
 
+fn during_handshake<T>(
+    child: &mut Child,
+    timeout: Duration,
+    connect: impl FnOnce() -> T,
+) -> Option<T> {
+    std::thread::scope(|scope| {
+        let (done, timer) = std::sync::mpsc::channel::<()>();
+        let watchdog = scope.spawn(move || {
+            let timed_out =
+                timer.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+            if timed_out {
+                let _ = child.kill();
+            }
+            timed_out
+        });
+        let result = connect();
+        drop(done);
+        (!watchdog.join().unwrap_or(true)).then_some(result)
+    })
+}
+
+fn monitor_connection(
+    connection: &std::sync::Weak<agent::Client>,
+    mut exited: impl FnMut() -> bool,
+    interval: Duration,
+    timeout: Duration,
+    poll: Duration,
+) -> bool {
+    let mut now = Duration::ZERO;
+    let mut next = interval;
+    let mut pending: Option<(Duration, std::sync::mpsc::Receiver<()>)> = None;
+    while !exited() {
+        if let Some((deadline, reply)) = &pending {
+            match reply.try_recv() {
+                Ok(()) => {
+                    pending = None;
+                    next = now + interval;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) if now < *deadline => {}
+                Err(_) => return false,
+            }
+        } else if let Some(client) = connection.upgrade() {
+            if !client.has_pending_calls() {
+                next = now + interval;
+            } else if now >= next {
+                let (done, reply) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    if client
+                        .call(serde_json::json!(Request::CheckConnection), None)
+                        .is_ok()
+                    {
+                        let _ = done.send(());
+                    }
+                });
+                pending = Some((now + timeout, reply));
+            }
+        } else if now >= next + timeout {
+            return false;
+        }
+        std::thread::sleep(poll);
+        now += poll;
+    }
+    true
+}
+
 type Failure = (Option<i32>, GitError);
 
 #[derive(Debug)]
@@ -316,7 +448,7 @@ pub(crate) struct Agent {
     host: Host,
     key: Option<git_engine::Credential>,
     pid: u32,
-    client: Option<agent::Client>,
+    client: Option<Arc<agent::Client>>,
     leaving: Arc<AtomicBool>,
     words: Arc<Mutex<LastWords>>,
 }
@@ -331,7 +463,9 @@ impl Agent {
     ) -> Result<Self, GitError> {
         let (client, spawned) =
             match Self::connect(host, login, on_event.clone(), on_ask.clone()) {
-                Err((Some(NOT_INSTALLED), _)) if host.install()? => {
+                Err((Some(NOT_INSTALLED), _))
+                    if std::env::var_os(AGENT_IN_DISTRO).is_none() && host.install()? =>
+                {
                     Self::connect(host, login, on_event, on_ask)
                 }
                 other => other,
@@ -408,31 +542,16 @@ impl Agent {
         let mut output = BufReader::new(output);
         if matches!(host, Host::Ssh { .. }) {
             let bytes = ssh_agent_bytes().map_err(|err| (None, err))?;
-            let result = std::thread::scope(|scope| {
-                let (done, timer) = std::sync::mpsc::channel::<()>();
-                let child = &mut spawned.child;
-                let deadline = scope.spawn(move || {
-                    if timer.recv_timeout(std::time::Duration::from_secs(180))
-                        == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                    {
-                        let _ = child.kill();
-                        return true;
-                    }
-                    false
-                });
-                let connected = crate::ssh_transport::bootstrap(&mut output, &mut input, bytes)
-                    .and_then(|()| {
-                        agent::Client::connect_with(output, input, on_event, on_ask)
-                            .map_err(|err| host.unreachable(&err))
-                    });
-                drop(done);
-                if deadline.join().unwrap_or(false) {
-                    Err(GitError::Unavailable(
-                        "Timed out starting the agent over SSH.".into(),
-                    ))
-                } else {
-                    connected
-                }
+            let result = during_handshake(&mut spawned.child, SSH_BOOTSTRAP_TIMEOUT, || {
+                crate::ssh_transport::bootstrap(&mut output, &mut input, bytes).and_then(|()| {
+                    agent::Client::connect_with(output, input, on_event, on_ask)
+                        .map_err(|err| host.unreachable(&err))
+                })
+            })
+            .unwrap_or_else(|| {
+                Err(GitError::Unavailable(
+                    "Timed out starting the agent over SSH.".into(),
+                ))
             });
             match result {
                 Ok(client) => {
@@ -469,10 +588,29 @@ impl Agent {
                 }
             }
         }
-        match agent::Client::connect_with(output, input, on_event, on_ask) {
+        let timeout = if matches!(host, Host::Wsl { .. }) {
+            WSL_HANDSHAKE_TIMEOUT
+        } else {
+            HANDSHAKE_TIMEOUT
+        };
+        let connected = during_handshake(&mut spawned.child, timeout, || {
+            agent::Client::connect_with(output, input, on_event, on_ask)
+        })
+        .unwrap_or_else(|| {
+            Err(agent::AgentError::Handshake(format!(
+                "Timed out starting {}.",
+                host.label()
+            )))
+        });
+        match connected {
             Ok(client) => Ok((client, spawned)),
             Err(err) => {
-                let (code, told) = spawned.finish();
+                let (code, told) = spawned.finish_failed_start();
+                let code = if matches!(err, agent::AgentError::Protocol { .. }) {
+                    Some(NOT_INSTALLED)
+                } else {
+                    code
+                };
                 Err((
                     code,
                     GitError::Unavailable(format!(
@@ -496,7 +634,24 @@ impl Agent {
         let words = Arc::clone(&spawned.words);
         let pid = spawned.child.id();
         let left = Arc::clone(&leaving);
+        let client = Arc::new(client);
+        let connection = Arc::downgrade(&client);
         std::thread::spawn(move || {
+            let mut spawned = spawned;
+            if !monitor_connection(
+                &connection,
+                || !matches!(spawned.child.try_wait(), Ok(None)),
+                Duration::from_secs(10),
+                Duration::from_secs(30),
+                Duration::from_millis(250),
+            ) {
+                spawned
+                    .words
+                    .lock()
+                    .lines
+                    .push_back("The agent stopped answering connection checks.".into());
+                let _ = spawned.child.kill();
+            }
             let (_, told) = spawned.finish();
             if !left.load(Ordering::Acquire) {
                 tracing::error!(reason = told, "agent lost");
@@ -514,7 +669,7 @@ impl Agent {
     }
 
     fn is_gone(&self) -> bool {
-        self.client.as_ref().is_none_or(agent::Client::is_gone)
+        self.client.as_ref().is_none_or(|client| client.is_gone())
     }
 
     fn ask<T: DeserializeOwned>(
@@ -714,6 +869,7 @@ pub(crate) enum Request {
         path: String,
     },
     GitVersion,
+    CheckConnection,
     RemoteBranches {
         source: String,
         sign_in: Option<crate::SignIn>,
@@ -797,6 +953,7 @@ pub fn serve_agent(
                 })
                 .map(|done| git_engine::slash_path(&done)),
         ),
+        Request::CheckConnection => answer(Ok(())),
         Request::GitVersion => answer(git_engine::git_version()),
         Request::RemoteBranches { source, sign_in } => {
             answer(state.remote_branches(&source, sign_in.as_ref(), None))
@@ -881,7 +1038,7 @@ impl AppState {
         sign_in: Option<&crate::SignIn>,
     ) -> Result<RepoSummary, GitError> {
         let began = self.closes_so_far();
-        let agent = self.connect_agent(host, sign_in, false)?;
+        let agent = self.connect_agent(host, sign_in, StartReason::Open)?;
         let request = Request::Open {
             path: host.agent_path(path),
         };
@@ -925,7 +1082,15 @@ impl AppState {
         background: bool,
     ) -> Result<Remote, GitError> {
         let root = self.root_of(repo)?;
-        let agent = self.connect_agent(&remote.agent.host, None, background)?;
+        let agent = self.connect_agent(
+            &remote.agent.host,
+            None,
+            if background {
+                StartReason::Background
+            } else {
+                StartReason::Open
+            },
+        )?;
         let Opened { summary, .. } = agent.ask(
             &Request::Open {
                 path: agent.host.agent_path(&root),
@@ -1089,7 +1254,7 @@ impl AppState {
             self.live_agent(&host)
                 .ok_or_else(|| GitError::Unavailable(format!("{} is not connected.", host.label())))
         } else {
-            self.agent(&host)
+            self.connect_agent(&host, None, StartReason::Background)
         };
         Some(agent.and_then(|agent| agent.ask(&request, stop)))
     }
@@ -1251,19 +1416,19 @@ impl AppState {
     }
 
     fn agent(&self, host: &Host) -> Result<Arc<Agent>, GitError> {
-        self.connect_agent(host, None, false)
+        self.connect_agent(host, None, StartReason::Command)
     }
 
     fn connect_agent(
         &self,
         host: &Host,
         sign_in: Option<&crate::SignIn>,
-        background: bool,
+        reason: StartReason,
     ) -> Result<Arc<Agent>, GitError> {
         if let Host::Wsl { distro } = host {
             self.hosts_used.lock().remember(distro);
         }
-        self.started_agent(host, sign_in, background)
+        self.start_for(host, sign_in, reason)
     }
 
     fn live_agent(&self, host: &Host) -> Option<Arc<Agent>> {
@@ -1280,17 +1445,58 @@ impl AppState {
         sign_in: Option<&crate::SignIn>,
         background: bool,
     ) -> Result<Arc<Agent>, GitError> {
+        self.start_for(
+            host,
+            sign_in,
+            if background {
+                StartReason::Background
+            } else {
+                StartReason::Open
+            },
+        )
+    }
+
+    fn recent_start_error(&self, host: &Host) -> Option<GitError> {
+        let failures = self.agent_failures.lock();
+        let (at, text) = failures.get(host)?;
+        (at.elapsed() < START_FAILURE_TTL).then(|| {
+            if matches!(host, Host::Wsl { .. }) {
+                let _ = self.events.send(crate::AppEvent::Backend {
+                    host: host.label(),
+                    state: BackendState::Failed,
+                });
+            }
+            GitError::Unavailable(text.clone())
+        })
+    }
+
+    fn start_for(
+        &self,
+        host: &Host,
+        sign_in: Option<&crate::SignIn>,
+        reason: StartReason,
+    ) -> Result<Arc<Agent>, GitError> {
         if let Some(agent) = self.live_agent(host) {
             return Ok(agent);
         }
+        if reason != StartReason::Open
+            && let Some(err) = self.recent_start_error(host)
+        {
+            return Err(err);
+        }
         let gate = Arc::clone(self.agent_starts.lock().entry(host.clone()).or_default());
         let _starting = gate.lock();
+        if reason != StartReason::Open
+            && let Some(err) = self.recent_start_error(host)
+        {
+            return Err(err);
+        }
         if let Some(agent) = self.live_agent(host) {
             return Ok(agent);
         }
         let sink = Arc::new(crate::agent_events::Sink {
             host: host.clone(),
-            remotes: Arc::clone(&self.remotes),
+            remotes: Arc::downgrade(&self.remotes),
             journal: Arc::clone(&self.journal),
             events: self.events.clone(),
             rows: Arc::clone(&self.cached_rows),
@@ -1341,18 +1547,26 @@ impl AppState {
                 };
                 launch(AgentLogin {
                     key: key.as_ref(),
-                    background,
+                    background: reason == StartReason::Background,
                 })
             })
         } else {
             launch(AgentLogin::default())
         };
-        tell(if started.is_ok() {
-            BackendState::Started
-        } else {
-            BackendState::Failed
-        });
-        let agent = Arc::new(started?);
+        let agent = Arc::new(started.inspect_err(|err| {
+            let text = match err {
+                GitError::Command(command) => {
+                    format!("{err}\n{}\n{}", command.stdout, command.stderr)
+                }
+                _ => err.to_string(),
+            };
+            self.agent_failures
+                .lock()
+                .insert(host.clone(), (Instant::now(), text));
+            tell(BackendState::Failed);
+        })?);
+        self.agent_failures.lock().remove(host);
+        tell(BackendState::Started);
         if let Some(bytes) = self.graph_cache_budget()
             && let Err(err) = agent.ask::<()>(&Request::GraphBudget { bytes }, None)
         {
@@ -1360,5 +1574,291 @@ impl AppState {
         }
         self.agents.lock().insert(host.clone(), agent.clone());
         Ok(agent)
+    }
+}
+
+#[cfg(all(test, not(feature = "loopback")))]
+mod wsl_tests {
+    use super::*;
+
+    thread_local! {
+        static SHELL_HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn local_shell() -> Option<Command> {
+        SHELL_HOME.with_borrow(|home| {
+            let home = home.as_ref()?;
+            let shell = if cfg!(windows) {
+                crate::terminal::bash_of(crate::desktop::find_git_bash().as_deref())
+            } else {
+                PathBuf::from("sh")
+            };
+            let mut command = Command::new(shell);
+            command
+                .current_dir(home)
+                .args(["-c", r#"export HOME=.; exec sh -c "$@""#, "fixture"]);
+            Some(command)
+        })
+    }
+
+    fn shell_agent(protocol: u32) -> Vec<u8> {
+        use std::fmt::Write as _;
+        let mut frame = Vec::new();
+        let hello = agent::write_frame(
+            &mut frame,
+            &agent::FromAgent::Welcome {
+                protocol,
+                version: "fixture".into(),
+            },
+        );
+        assert!(hello.is_ok(), "{hello:?}");
+        let mut script = String::from("#!/bin/sh\nprintf '");
+        for byte in frame {
+            assert!(write!(script, "\\{byte:03o}").is_ok());
+        }
+        script.push_str("'\ncat >/dev/null\n");
+        script.into_bytes()
+    }
+
+    fn fixture_agent() -> &'static [u8] {
+        static SCRIPT: OnceLock<Vec<u8>> = OnceLock::new();
+        SCRIPT.get_or_init(|| shell_agent(agent::PROTOCOL))
+    }
+
+    #[test]
+    fn wsl_installs_a_missing_agent_and_replaces_an_incompatible_one() {
+        let home = test_fixtures::tempdir().unwrap();
+        let bytes = fixture_agent();
+        provide_agent_binary(bytes);
+        SHELL_HOME.replace(Some(home.path().to_owned()));
+        let installed = home
+            .path()
+            .join(".cache/cogit/agent")
+            .join(agent_dir(bytes))
+            .join("cogit-agent");
+        let host = Host::Wsl {
+            distro: "fixture".into(),
+        };
+        for missing in [true, false] {
+            if missing {
+                assert!(!installed.exists());
+            } else {
+                std::fs::write(&installed, shell_agent(agent::PROTOCOL + 1)).unwrap();
+            }
+            let agent = Agent::start(
+                &host,
+                &AgentLogin::default(),
+                |_| {},
+                |_, _| Value::Null,
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(agent.client.as_ref().unwrap().version(), "fixture");
+            assert_eq!(std::fs::read(&installed).unwrap(), bytes);
+            drop(agent);
+        }
+        SHELL_HOME.replace(None);
+    }
+
+    type PendingCall = (
+        Arc<agent::Client>,
+        std::io::PipeReader,
+        std::io::PipeWriter,
+        JoinHandle<bool>,
+    );
+
+    fn pending_call() -> Result<PendingCall, Box<dyn std::error::Error>> {
+        let (mut requests, output) = std::io::pipe()?;
+        let (input, mut replies) = std::io::pipe()?;
+        agent::write_frame(
+            &mut replies,
+            &agent::FromAgent::Welcome {
+                protocol: agent::PROTOCOL,
+                version: "fixture".into(),
+            },
+        )?;
+        let client = Arc::new(agent::Client::connect(input, output)?);
+        let waiting = client.clone();
+        let caller = std::thread::spawn(move || {
+            matches!(
+                waiting.call(Value::Null, None),
+                Err(agent::AgentError::Gone(_))
+            )
+        });
+        let _: Option<agent::ToAgent> = agent::read_frame(&mut requests)?;
+        let _: Option<agent::ToAgent> = agent::read_frame(&mut requests)?;
+        Ok((client, requests, replies, caller))
+    }
+
+    #[test]
+    fn a_pending_probe_gets_its_remaining_polls_after_resume() {
+        let (client, mut requests, replies, caller) = pending_call().unwrap();
+        let mut polls = 0;
+        let before = Instant::now();
+        assert!(monitor_connection(
+            &Arc::downgrade(&client),
+            || {
+                polls += 1;
+                if polls == 2 {
+                    let probe = agent::read_frame(&mut requests).unwrap();
+                    assert!(before.elapsed() > Duration::from_nanos(10));
+                    assert!(
+                        matches!(probe, Some(agent::ToAgent::Call { request, .. }) if request == serde_json::json!(Request::CheckConnection))
+                    );
+                }
+                polls == 3
+            },
+            Duration::ZERO,
+            Duration::from_nanos(10),
+            Duration::from_nanos(1),
+        ));
+        drop(replies);
+        assert!(caller.join().unwrap());
+    }
+
+    #[test]
+    fn a_silent_agent_is_detected_while_the_call_is_still_waiting() {
+        let (client, mut requests, replies, caller) = pending_call().unwrap();
+        assert!(!monitor_connection(
+            &Arc::downgrade(&client),
+            || false,
+            Duration::ZERO,
+            Duration::from_millis(80),
+            Duration::from_millis(5)
+        ));
+        let probe: Option<agent::ToAgent> = agent::read_frame(&mut requests).unwrap();
+        assert!(
+            matches!(probe, Some(agent::ToAgent::Call { request, .. }) if request == serde_json::json!(Request::CheckConnection))
+        );
+        drop(replies);
+        assert!(caller.join().unwrap());
+    }
+
+    #[test]
+    fn a_slow_operation_keeps_running_while_the_agent_answers_probes() {
+        let (input, send) = std::io::pipe().unwrap();
+        let (receive, output) = std::io::pipe().unwrap();
+        let (finished, release) = std::sync::mpsc::channel();
+        let release = Mutex::new(release);
+        let probes = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                agent::serve(
+                    input,
+                    output,
+                    |_| {},
+                    |request, _| {
+                        if request == serde_json::json!(Request::CheckConnection) {
+                            probes.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            release.lock().recv_timeout(Duration::from_secs(5)).unwrap();
+                        }
+                        Ok(to_raw(&()))
+                    },
+                )
+            });
+            let client = Arc::new(agent::Client::connect(receive, send).unwrap());
+            let caller = client.clone();
+            let operation = scope.spawn(move || caller.call(Value::Null, None));
+            let started = Instant::now();
+            let alive = monitor_connection(
+                &Arc::downgrade(&client),
+                || {
+                    probes.load(Ordering::Relaxed) >= 3
+                        || started.elapsed() > Duration::from_secs(4)
+                },
+                Duration::from_millis(5),
+                Duration::from_secs(1),
+                Duration::from_millis(5),
+            );
+            finished.send(()).unwrap();
+            assert!(operation.join().unwrap().unwrap().is_ok());
+            drop(client);
+            server.join().unwrap().unwrap();
+            assert!(alive && probes.load(Ordering::Relaxed) >= 3);
+        });
+    }
+
+    #[test]
+    fn disabled_wsl_leaves_local_work_and_background_rows_available() {
+        provide_agent_binary(fixture_agent());
+        let fixture = test_fixtures::linear(3).unwrap();
+        let far = Path::new(r"\\wsl.localhost\Ubuntu\home\repo");
+        let state = AppState::new();
+        let _counter = COUNTER_TEST.lock();
+        let before = WSL_SPAWNS.load(Ordering::Relaxed);
+        let repo = state.open_repository(fixture.path()).unwrap().repo;
+        let work = || {
+            state.refresh_repository(repo, false).unwrap();
+            let generation = state.begin_graph();
+            state
+                .build_graph(
+                    repo,
+                    &git_engine::CommitQuery::default(),
+                    generation,
+                    1,
+                    |_| true,
+                )
+                .unwrap();
+            assert!(state.graph_window(repo, generation, 0, 3).unwrap().complete);
+            assert_eq!(state.overviews().len(), 1);
+            assert!(!state.pulse(fixture.path()).missing);
+        };
+        work();
+        assert_eq!(WSL_SPAWNS.load(Ordering::Relaxed), before);
+        let reason = state.pull_probe(far).unwrap_err().to_string();
+        assert!(reason.contains("WSL: Ubuntu"));
+        assert_eq!(WSL_SPAWNS.load(Ordering::Relaxed), before + 1);
+        for n in 0..20 {
+            let path = far.join(n.to_string());
+            let began = Instant::now();
+            if n % 2 == 0 {
+                assert!(!state.pulse(&path).missing);
+            } else {
+                assert!(
+                    matches!(state.pull_probe(&path), Err(GitError::Unavailable(text)) if text == reason)
+                );
+            }
+            assert!(began.elapsed() < Duration::from_millis(50));
+        }
+        work();
+        assert_eq!(WSL_SPAWNS.load(Ordering::Relaxed), before + 1);
+        let start = Instant::now();
+        assert!(
+            matches!(state.open_repository(far), Err(GitError::Unavailable(text)) if text == reason)
+        );
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert_eq!(WSL_SPAWNS.load(Ordering::Relaxed), before + 2);
+    }
+
+    static COUNTER_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn failed_prewarm_is_remembered_until_the_host_can_be_tried_again() {
+        let _counter = COUNTER_TEST.lock();
+        provide_agent_binary(fixture_agent());
+        let home = test_fixtures::tempdir().unwrap();
+        let file = home.path().join("wsl-used.json");
+        std::fs::write(&file, br#"["Ubuntu"]"#).unwrap();
+        let state = AppState::new();
+        let before = WSL_SPAWNS.load(Ordering::Relaxed);
+        let started = Instant::now();
+        state.start_agents_of_last_run(file);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let root = Path::new(r"\\wsl.localhost\Ubuntu\home\repo");
+        let mut events = state.subscribe();
+        assert!(!state.pulse(root).missing);
+        assert!(matches!(
+            events.try_recv(),
+            Ok(crate::AppEvent::Backend { host, state: BackendState::Failed }) if host == "WSL: Ubuntu"
+        ));
+        assert!(
+            matches!(state.pull_probe(root), Err(GitError::Unavailable(text)) if text.contains("WSL: Ubuntu"))
+        );
+        assert_eq!(WSL_SPAWNS.load(Ordering::Relaxed), before + 1);
+        let host = Host::of(root).unwrap();
+        state.agent_failures.lock().get_mut(&host).unwrap().0 -= START_FAILURE_TTL;
+        assert!(state.pull_probe(root).is_err());
+        assert_eq!(WSL_SPAWNS.load(Ordering::Relaxed), before + 2);
     }
 }

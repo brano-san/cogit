@@ -38,7 +38,7 @@
   import { settings } from "$stores/settings.svelte";
   import { TypeAhead, groupKey, moveFocus, pressOf } from "$lib/list-keys";
   import { tick, untrack } from "svelte";
-  import { probeRoots, sshHost } from "$lib/ssh-repositories";
+  import { probeRoots, rowAvailability } from "$lib/ssh-repositories";
   import { backendLabels } from "$lib/ipc/repo-rows";
   import { moduleTitle } from "$lib/module-tree";
   import { ON_MAC, primary } from "$lib/platform";
@@ -413,6 +413,7 @@
           remoteAhead: repoPulse.remoteAhead.has(row.root),
           conflictedBelow: conflictsIn(row.root, ownsTree(listed?.overview ?? null)).any,
         })}
+        {@const availability = rowAvailability(backends.get(row.root), !!entry, disconnected, sync.missing)}
         {#if listed && entry}
       <div
         class="row"
@@ -426,7 +427,7 @@
         class:menu={repoMenuRow.key === entry.root}
         class:holds-worktree={worktrees.ownerRoot === entry.root}
         class:marked={marked.paths.has(entry.root)}
-        class:missing={entry.missing}
+        class:missing={entry.missing && availability !== "not connected"}
         role="button"
         tabindex="0"
         title={entry.root}
@@ -434,11 +435,11 @@
           const ctrl = primary(event, ON_MAC);
           marked = markRow(marked, entry.root, order, { ctrl, shift: event.shiftKey });
           if (!ctrl && !event.shiftKey) {
-            if (disconnected.has(backends.get(entry.root) ?? "")) onreopen(entry.root);
+            if (availability === "not connected") onreopen(entry.root);
             else onselect(entry);
           }
         }}
-        onkeydown={(event) => event.key === "Enter" && (disconnected.has(backends.get(entry.root) ?? "") ? onreopen(entry.root) : onselect(entry))}
+        onkeydown={(event) => event.key === "Enter" && (availability === "not connected" ? onreopen(entry.root) : onselect(entry))}
         oncontextmenu={(event) => {
           event.preventDefault();
           oncontext(listed, event.clientX, event.clientY);
@@ -454,8 +455,8 @@
         {#if repoStateTag(entry.state)}
           <span class="op" title={STATE_TAG_HINT}>{repoStateTag(entry.state)}</span>
         {/if}
-        {#if disconnected.has(backends.get(row.root) ?? "")}<span class="branch truncate shrink-first">not connected</span>{/if}
-        {#if sync.missing}
+        {#if availability === "not connected"}<span class="branch truncate shrink-first">{availability}</span>{/if}
+        {#if availability === "missing"}
           <span class="gone" title={MISSING_REPOSITORY}>missing</span>
         {/if}
         {#if sync.sparse !== null}<span class="sparse" title={sparseTooltip(sync.sparse)}>sparse</span>{/if}
@@ -474,7 +475,7 @@
             data-key-label={listed.name}
             role="button"
             tabindex="0"
-            title="{listed.root} — {sshHost(backends.get(listed.root)) ? 'not connected; click to connect' : 'closed; click to open'}"
+            title="{listed.root} — {availability === 'not connected' ? 'not connected; click to connect' : 'closed; click to open'}"
             style:padding-left="calc(var(--tree-base) + {row.depth} * var(--tree-step))"
             onclick={() => onreopen(listed.root)}
             onkeydown={(event) => event.key === "Enter" && onreopen(listed.root)}
@@ -486,9 +487,9 @@
             {@render topDisclosure(listed.root, false, true)}
             {@render nodeIcon("repository", sync)}
             <span class="name truncate shrink-last">{listed.name}</span>
-            {#if sshHost(backends.get(listed.root))}<span class="branch truncate shrink-first">not connected</span>{/if}
+            {#if availability === "not connected"}<span class="branch truncate shrink-first">{availability}</span>{/if}
             {#if listed.pinned}<span class="pin" title="Pinned to the top of its group">⊤</span>{/if}
-            {#if sync.missing}<span class="gone" title={MISSING_REPOSITORY}>missing</span>{/if}
+            {#if availability === "missing"}<span class="gone" title={MISSING_REPOSITORY}>missing</span>{/if}
             {#if sync.sparse !== null}<span class="sparse" title={sparseTooltip(sync.sparse)}>sparse</span>{/if}
             {#if sync.branch ?? sync.branchAt}<span class="branch truncate shrink-first">({sync.branch ?? sync.branchAt})</span>{/if}
           </div>

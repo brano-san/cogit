@@ -89,6 +89,8 @@ fn local_and_agent_repositories_keep_their_own_ids() {
     let first = state.open_repository_on(&host, two.path()).unwrap();
     let second = state.open_repository_on(&host, three.path()).unwrap();
 
+    let pid = state.agent_process_id(first.repo).unwrap();
+    assert_eq!(state.agent_process_id(second.repo), Some(pid));
     let ids = [near.repo, first.repo, second.repo];
     assert_eq!(
         ids.len(),
@@ -439,11 +441,22 @@ fn a_repository_in_wsl_opens_through_its_agent() {
     assert_eq!((status.staged, status.untracked), (1, 1), "{status:?}");
 
     let mut events = state.subscribe();
-    let killed = std::process::Command::new("wsl.exe")
-        .args(["-d", &distro, "-e", "pkill", "-9", "-x", "cogit-agent"])
-        .output()
+    state
+        .write_hook(
+            summary.repo,
+            "pre-commit",
+            "#!/bin/sh\nread -r parent < \"/proc/$PPID/comm\" && [ \"$parent\" = cogit-agent ] && kill -KILL \"$PPID\"\n",
+        )
         .unwrap();
-    assert!(killed.status.success(), "{killed:?}");
+    let stopped = state.run_hook(
+        summary.repo,
+        "pre-commit",
+        &git_engine::NetworkStop::default(),
+    );
+    assert!(
+        matches!(stopped, Err(git_engine::GitError::Unavailable(_))),
+        "{stopped:?}"
+    );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !matches!(
         events.try_recv(),

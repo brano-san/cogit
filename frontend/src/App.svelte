@@ -91,8 +91,8 @@
   import { branchPrefix, effectiveRule, headBranch, repoRule } from "$lib/commit-prefix";
   import PromptDialog from "$components/layout/PromptDialog.svelte";
   import OpenRepositoryDialog from "$components/repo-tree/OpenRepositoryDialog.svelte";
-  import { backendLabels, desktopBlock } from "$lib/ipc/repo-rows";
-  import { retrySshHost, sshHost } from "$lib/ssh-repositories";
+  import { backendLabels, desktopBlock, submoduleOutline } from "$lib/ipc/repo-rows";
+  import { retryHost, sshHost, trackDisconnected, WSL_RETRY_MS } from "$lib/ssh-repositories";
   import SignInDialog from "$components/layout/SignInDialog.svelte";
   import HostingAccountDialog from "$components/layout/HostingAccountDialog.svelte";
   import MasterPasswordDialog from "$components/layout/MasterPasswordDialog.svelte";
@@ -1307,18 +1307,28 @@
   let startingBackends = $state<string[]>([]);
   const agentRestarts = new Map<string, number>();
 
-  const reconnecting = new Set<string>();
+  const reconnecting = new Map<string, symbol>();
   let disconnected = $state.raw<ReadonlySet<string>>(new Set());
 
-  async function reconnectSsh(host: string) {
+  async function reconnectHost(host: string) {
     if (reconnecting.has(host)) return;
-    reconnecting.add(host);
+    const attempt = Symbol();
+    reconnecting.set(host, attempt);
+    const wsl = host.startsWith("WSL: ");
     try {
-      await retrySshHost(async () => {
+      await retryHost(async () => {
+        if (reconnecting.get(host) !== attempt) return;
         const entries = repository.openRepos;
         const active = repository.current;
         const affected = active && !entries.some((entry) => entry.repo === active.repo) ? [...entries, active] : entries;
         const labels = await backendLabels(affected.map((entry) => entry.root));
+        if (wsl && !labels.includes(host)) {
+          const roots = repoList.list.closed;
+          const hosts = await backendLabels(roots);
+          const root = roots[hosts.indexOf(host)];
+          if (root && disconnected.has(host)) await submoduleOutline(root);
+          return;
+        }
         for (const [index, entry] of affected.entries()) {
           if (labels[index] !== host) continue;
           if (!repository.openRepos.some((open) => open.repo === entry.repo) && repository.current?.repo !== entry.repo) continue;
@@ -1328,25 +1338,24 @@
         if (shown && affected.some((entry, index) => entry.repo === shown && labels[index] === host)) {
           for (const kind of EVERYTHING) diskPasses.add(kind);
         }
-      });
+      }, wsl ? WSL_RETRY_MS : undefined);
     } catch (err) {
       notices.report(err, `Could not reconnect to ${host}. Refresh (F5) to retry.`);
     } finally {
-      reconnecting.delete(host);
+      if (reconnecting.get(host) === attempt) reconnecting.delete(host);
     }
   }
 
   function onBackendChanged(event: import("$lib/ipc").BackendChanged) {
     startingBackends = trackStarting(startingBackends, event);
-    if (event.state.state === "started" && disconnected.has(event.host)) {
-      const online = new Set(disconnected);
-      online.delete(event.host);
-      disconnected = online;
+    disconnected = trackDisconnected(disconnected, event);
+    if (event.host.startsWith("WSL: ")) {
+      if (event.state.state === "started") reconnecting.delete(event.host);
+      if (event.state.state === "failed" || event.state.state === "lost") void reconnectHost(event.host);
     }
     if (event.state.state !== "lost") return;
     if (sshHost(event.host)) {
-      disconnected = new Set(disconnected).add(event.host);
-      void reconnectSsh(event.host);
+      void reconnectHost(event.host);
       return;
     }
     const now = Date.now();
