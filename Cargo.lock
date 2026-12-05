@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "git_engine",
  "parking_lot",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "ai_message"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "hosting",
  "serde",
@@ -108,7 +108,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app_state"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "agent",
  "ai_message",
@@ -369,7 +369,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "avatars"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "md-5",
  "parking_lot",
@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "build_info"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "serde_json",
  "test_fixtures",
@@ -829,7 +829,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "cogit"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "anyhow",
  "app_state",
@@ -1285,7 +1285,7 @@ dependencies = [
 
 [[package]]
 name = "desktop_entry"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "tempfile",
  "windows",
@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "diff_engine"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "imara-diff",
  "insta",
@@ -1737,7 +1737,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "fs_watcher"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "notify",
  "serde",
@@ -2019,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "git_engine"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "encoding_rs",
  "getrandom 0.3.4",
@@ -2971,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "graph_engine"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "serde",
  "smallvec",
@@ -3147,7 +3147,7 @@ dependencies = [
 
 [[package]]
 name = "hosting"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "jiff 0.2.46",
  "serde",
@@ -4907,7 +4907,7 @@ dependencies = [
 
 [[package]]
 name = "portable"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -5930,7 +5930,7 @@ dependencies = [
 
 [[package]]
 name = "spellcheck"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "serde",
  "specta",
@@ -6641,7 +6641,7 @@ dependencies = [
 
 [[package]]
 name = "test_fixtures"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
