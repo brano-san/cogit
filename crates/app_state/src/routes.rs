@@ -28,12 +28,44 @@ use git_engine::SubtreeOp;
 use std::borrow::Borrow;
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+#[path = "route_samples.rs"]
+mod samples;
+
+macro_rules! call_fields {
+    ($name:ident { $($field:ident: $ty:ty,)* }) => {
+        #[allow(non_camel_case_types)]
+        #[derive(Debug, Serialize, Deserialize)]
+        pub(crate) struct $name {
+            repo: RepoId,
+            $($field: $ty,)*
+        }
+
+        #[cfg(test)]
+        impl $name {
+            fn sample() -> Self {
+                Self { repo: RepoId(37), $($field: samples::Sample::sample(),)* }
+            }
+        }
+    };
+}
+
 macro_rules! routed {
     ($(fn $name:ident($($args:tt)*) -> $answer:ty = $local:ident $(, $mode:ident)?;)*) => {
         #[allow(non_camel_case_types)]
         #[derive(Debug, Serialize, Deserialize)]
         pub(crate) enum RepoCall {
             $($name($name),)*
+        }
+
+        #[test]
+        fn every_routed_command_round_trips() {
+            $({
+                let request = Request::Repo(RepoCall::$name($name::sample()));
+                let bytes = serde_json::to_vec(&request).unwrap();
+                let decoded: Request = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes, "{}", stringify!($name));
+            })*
         }
 
         impl RepoCall {
@@ -108,12 +140,7 @@ macro_rules! route {
             [$($p)* $n: $t,] [$($f)* $n: $t,] [$($o)* $n,] [$($l)* $call.$n,] [$($c)* $n,] [$stop] [$sink]; $($($rest)*)?);
     };
     (@munch [$call:ident $agent:ident] [] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];) => {
-        #[allow(non_camel_case_types)]
-        #[derive(Debug, Serialize, Deserialize)]
-        pub(crate) struct $name {
-            repo: RepoId,
-            $($f)*
-        }
+        call_fields!($name { $($f)* });
 
         impl $name {
             #[allow(unused_variables)]
@@ -137,12 +164,7 @@ macro_rules! route {
         }
     };
     (@munch [$call:ident $agent:ident] [quiet] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];) => {
-        #[allow(non_camel_case_types)]
-        #[derive(Debug, Serialize, Deserialize)]
-        pub(crate) struct $name {
-            repo: RepoId,
-            $($f)*
-        }
+        call_fields!($name { $($f)* });
 
         impl $name {
             #[allow(unused_variables)]
