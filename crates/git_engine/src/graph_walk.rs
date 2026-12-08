@@ -281,6 +281,10 @@ impl<'a> CommitReader<'a> {
         Self { repo, graph }
     }
 
+    pub(crate) fn divergence_graph(&self) -> crate::repo::DivergenceGraph<'a, '_> {
+        self.repo.revision_graph(self.graph.as_ref())
+    }
+
     pub(crate) fn level(&self, id: &ObjectId) -> Option<u32> {
         let graph = self.graph.as_ref()?;
         Some(graph.commit_at(graph.lookup(id)?).generation())

@@ -145,6 +145,12 @@ pub(crate) fn env_free() -> gix::open::Options {
     options.config_overrides(["core.useReplaceRefs=false", "gitoxide.core.useNsec=true"])
 }
 
+pub(crate) type DivergenceGraph<'repo, 'cache> = gix::revwalk::Graph<
+    'repo,
+    'cache,
+    gix::revwalk::graph::Commit<gix::revision::plumbing::merge_base::Flags>,
+>;
+
 #[derive(Clone)]
 pub struct RepoHandle {
     pub(crate) repo: gix::Repository,
@@ -302,7 +308,7 @@ impl RepoHandle {
     }
 
     /// `branches` without ahead and behind, left at 0: the upstream is a config read, the
-    /// divergence a merge base and two walks per tracking branch. For callers that need
+    /// divergence a walk per tracking branch. For callers that need
     /// only names, tips and upstreams — a search as the user types, a branch to delete.
     pub fn branches_without_divergence(&self) -> Result<Vec<Branch>> {
         self.branch_list(false)
@@ -333,9 +339,12 @@ impl RepoHandle {
         );
 
         let reader = divergence.then(|| crate::graph_walk::CommitReader::new(&self.repo));
+        let mut graph = reader
+            .as_ref()
+            .map(crate::graph_walk::CommitReader::divergence_graph);
         for branch in &mut branches {
             if branch.kind == BranchKind::Local {
-                self.fill_upstream(branch, reader.as_ref());
+                self.fill_upstream(branch, reader.as_ref().zip(graph.as_mut()));
             }
         }
 
@@ -390,7 +399,10 @@ impl RepoHandle {
     fn fill_upstream(
         &self,
         branch: &mut Branch,
-        reader: Option<&crate::graph_walk::CommitReader<'_>>,
+        walk: Option<(
+            &crate::graph_walk::CommitReader<'_>,
+            &mut DivergenceGraph<'_, '_>,
+        )>,
     ) {
         let Ok(full) = gix::refs::FullName::try_from(branch.full_name.as_str()) else {
             return;
@@ -415,7 +427,7 @@ impl RepoHandle {
         .filter(|pushed| pushed.as_ref() != tracking.as_ref());
         branch.push_target = pushed.as_ref().map(|name| name.shorten().to_string());
         branch.upstream = Some(tracking.shorten().to_string());
-        let Some(reader) = reader else {
+        let Some((reader, graph)) = walk else {
             return;
         };
         let tip_of = |name: &gix::refs::FullName| {
@@ -433,12 +445,12 @@ impl RepoHandle {
             return;
         };
 
-        if let Some((ahead, behind)) = self.divergence_by(reader, local_id, upstream_id) {
+        if let Some((ahead, behind)) = self.divergence_by(graph, local_id, upstream_id) {
             branch.ahead = ahead;
             branch.behind = behind;
         }
         if let Some((ahead, behind)) =
-            pushed_id.and_then(|id| self.divergence_by(reader, local_id, id))
+            pushed_id.and_then(|id| self.divergence_by(graph, local_id, id))
         {
             branch.push_ahead = Some(ahead);
             branch.push_behind = Some(behind);
@@ -457,29 +469,28 @@ impl RepoHandle {
         if local == upstream {
             return Some((0, 0));
         }
-        self.divergence_by(
-            &crate::graph_walk::CommitReader::new(&self.repo),
-            local,
-            upstream,
-        )
+        let reader = crate::graph_walk::CommitReader::new(&self.repo);
+        self.divergence_by(&mut reader.divergence_graph(), local, upstream)
     }
 
     fn divergence_by(
         &self,
-        reader: &crate::graph_walk::CommitReader<'_>,
+        graph: &mut DivergenceGraph<'_, '_>,
         local: gix::ObjectId,
         upstream: gix::ObjectId,
     ) -> Option<(u32, u32)> {
         if local == upstream {
             return Some((0, 0));
         }
-        let count = |tip, hidden| {
-            u32::try_from(
-                crate::published::only_reachable_by(reader, Some(tip), Some(hidden)).len(),
-            )
-            .ok()
-        };
-        Some((count(local, upstream)?, count(upstream, local)?))
+        let counts = self
+            .repo
+            .ahead_behind_counts_with_graph(local, upstream, graph)
+            .inspect_err(|err| tracing::warn!(error = %err, "ahead and behind not counted"))
+            .ok()?;
+        Some((
+            u32::try_from(counts.ahead).ok()?,
+            u32::try_from(counts.behind).ok()?,
+        ))
     }
 
     pub fn tags(&self) -> Result<Vec<Tag>> {
