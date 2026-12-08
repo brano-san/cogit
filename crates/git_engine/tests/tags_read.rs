@@ -83,3 +83,41 @@ fn a_repository_without_tags_returns_an_empty_list() {
     let repo = RepoHandle::open(f.path()).unwrap();
     assert!(repo.tags().unwrap().is_empty());
 }
+
+#[test]
+fn tags_of_trees_and_of_tags_peel_like_git() {
+    let f = tagged();
+    let tree = f.oid("HEAD^{tree}").unwrap();
+    f.git(&["tag", "tree-tag", &tree]).unwrap();
+    f.git_at(30, &["tag", "-a", "nested", "v2.0.0", "-m", "tag of a tag"])
+        .unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let tags = repo.tags().unwrap();
+    let find = |name: &str| tags.iter().find(|t| t.name == name).unwrap();
+
+    let tree_tag = find("tree-tag");
+    assert_eq!(tree_tag.oid, tree);
+    assert!(!tree_tag.is_annotated);
+    assert!(!tree_tag.points_to_commit);
+
+    let nested = find("nested");
+    assert_eq!(nested.oid, f.oid("HEAD").unwrap());
+    assert!(nested.is_annotated);
+    assert!(nested.points_to_commit);
+    assert!(find("v1.0.0").points_to_commit);
+}
+
+#[test]
+fn packing_the_refs_changes_no_tag() {
+    let f = tagged();
+    let tree = f.oid("HEAD^{tree}").unwrap();
+    f.git(&["tag", "tree-tag", &tree]).unwrap();
+    f.git_at(30, &["tag", "-a", "nested", "v2.0.0", "-m", "tag of a tag"])
+        .unwrap();
+    let loose = RepoHandle::open(f.path()).unwrap().tags().unwrap();
+
+    f.git(&["pack-refs", "--all"]).unwrap();
+    let packed = RepoHandle::open(f.path()).unwrap().tags().unwrap();
+
+    assert_eq!(loose, packed);
+}

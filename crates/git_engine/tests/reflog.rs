@@ -623,3 +623,36 @@ fn a_new_pack_is_found_through_a_warm_cache() {
 
     assert!(lost(&open(&f), &mut cache).contains(&dangling));
 }
+
+#[test]
+fn other_refs_are_found_packed_loose_and_at_the_top_of_refs() {
+    let f = test_fixtures::linear(2).unwrap();
+    let tip = f.oid("HEAD").unwrap();
+    let tree = f.oid("HEAD^{tree}").unwrap();
+    f.git(&["tag", "-a", "v1", "-m", "one"]).unwrap();
+    let tag_object = f.oid("refs/tags/v1").unwrap();
+    f.git(&["update-ref", "refs/pull/7/head", &tip]).unwrap();
+    f.git(&["update-ref", "refs/custom", &tip]).unwrap();
+    f.git(&["update-ref", "refs/trees/root", &tree]).unwrap();
+    f.git(&["update-ref", "refs/annotated/v1", &tag_object])
+        .unwrap();
+    f.git(&["pack-refs", "--all"]).unwrap();
+    f.git(&["update-ref", "refs/notes/commits", &tip]).unwrap();
+    f.git(&["update-ref", "refs/pull/8/head", &tip]).unwrap();
+
+    let mut found = open(&f).other_refs().unwrap();
+    found.retain(|other| other.full_name.starts_with("refs/"));
+
+    let names: Vec<&str> = found.iter().map(|o| o.full_name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "refs/annotated/v1",
+            "refs/custom",
+            "refs/notes/commits",
+            "refs/pull/7/head",
+            "refs/pull/8/head",
+        ]
+    );
+    assert!(found.iter().all(|other| other.oid == tip), "{found:?}");
+}

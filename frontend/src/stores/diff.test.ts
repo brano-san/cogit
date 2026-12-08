@@ -390,6 +390,16 @@ describe("discarding lines while the diff changes", () => {
 
     expect(commands.discardSelection).not.toHaveBeenCalled();
   });
+
+  it("keeps the diff of the same file read again unchanged, and the lines chosen in it", async () => {
+    await diff.load(REPO, SPEC, "a.txt");
+    const chosen = diff.diff!;
+    await diff.reload();
+
+    expect(diff.diff).toBe(chosen);
+    await diff.discardLines(new Set(["d:1"]), chosen);
+    expect(commands.discardSelection).toHaveBeenCalledOnce();
+  });
 });
 
 // Stage, Unstage and Discard were offered alike on both sides of the index. On the

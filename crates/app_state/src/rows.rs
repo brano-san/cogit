@@ -123,14 +123,7 @@ impl AppState {
             }
             _ => {}
         }
-        if let Ok(branches) = handle
-            .branches()
-            .inspect_err(logged("repository row: branches"))
-            && let Some(current) = branches.into_iter().find(|b| b.is_head)
-        {
-            row.ahead = current.ahead;
-            row.behind = current.behind;
-        }
+        (row.ahead, row.behind) = handle.head_divergence().unwrap_or_default();
         if let Ok(status) = self
             .walked(open.id)
             .map(|files| files.state.status)

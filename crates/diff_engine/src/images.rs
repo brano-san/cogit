@@ -59,28 +59,51 @@ const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 
 #[must_use]
 pub fn data_url(mime: &str, data: &[u8]) -> String {
-    format!("data:{mime};base64,{}", base64(data))
+    let prefix = ["data:", mime, ";base64,"];
+    let head: usize = prefix.iter().map(|part| part.len()).sum();
+    let mut out = Vec::with_capacity(head + encoded_len(data.len()));
+    for part in prefix {
+        out.extend_from_slice(part.as_bytes());
+    }
+    encode_into(&mut out, data);
+    ascii_string(out)
 }
 
 #[must_use]
 pub fn base64(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        let indices = [n >> 18, (n >> 12) & 63, (n >> 6) & 63, n & 63];
+    let mut out = Vec::with_capacity(encoded_len(data.len()));
+    encode_into(&mut out, data);
+    ascii_string(out)
+}
 
-        for (position, index) in indices.iter().enumerate() {
-            if position > chunk.len() {
-                out.push('=');
-            } else {
-                out.push(char::from(ALPHABET[*index as usize]));
-            }
-        }
+fn encoded_len(bytes: usize) -> usize {
+    bytes.div_ceil(3) * 4
+}
+
+fn sextet(n: u32, shift: u32) -> u8 {
+    ALPHABET[((n >> shift) & 63) as usize]
+}
+
+fn encode_into(out: &mut Vec<u8>, data: &[u8]) {
+    let (chunks, remainder) = data.as_chunks::<3>();
+    for &[a, b, c] in chunks {
+        let n = (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c);
+        out.extend_from_slice(&[sextet(n, 18), sextet(n, 12), sextet(n, 6), sextet(n, 0)]);
     }
-    out
+    match *remainder {
+        [a] => {
+            let n = u32::from(a) << 16;
+            out.extend_from_slice(&[sextet(n, 18), sextet(n, 12), b'=', b'=']);
+        }
+        [a, b] => {
+            let n = (u32::from(a) << 16) | (u32::from(b) << 8);
+            out.extend_from_slice(&[sextet(n, 18), sextet(n, 12), sextet(n, 6), b'=']);
+        }
+        _ => {}
+    }
+}
+
+fn ascii_string(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }

@@ -127,15 +127,11 @@ impl RepoHandle {
         tips: impl IntoIterator<Item = ObjectId>,
         hidden: impl IntoIterator<Item = ObjectId>,
     ) -> Vec<ObjectId> {
-        let reader = crate::graph_walk::CommitReader::new(&self.repo);
-        let mut walk = Exclusion::default();
-        for id in hidden {
-            walk.add(&reader, id, true);
-        }
-        for id in tips {
-            walk.add(&reader, id, false);
-        }
-        walk.run(&reader, usize::MAX).unwrap_or_default()
+        only_reachable_by(
+            &crate::graph_walk::CommitReader::new(&self.repo),
+            tips,
+            hidden,
+        )
     }
 
     /// `git rev-list <tip> --not <hidden>`, or `None` once more than `cap` commits are kept.
@@ -212,6 +208,21 @@ const SLOP: u32 = 5;
 struct Node {
     hidden: bool,
     parents: crate::graph_walk::Parents,
+}
+
+pub(crate) fn only_reachable_by(
+    reader: &crate::graph_walk::CommitReader<'_>,
+    tips: impl IntoIterator<Item = ObjectId>,
+    hidden: impl IntoIterator<Item = ObjectId>,
+) -> Vec<ObjectId> {
+    let mut walk = Exclusion::default();
+    for id in hidden {
+        walk.add(reader, id, true);
+    }
+    for id in tips {
+        walk.add(reader, id, false);
+    }
+    walk.run(reader, usize::MAX).unwrap_or_default()
 }
 
 #[derive(Default)]

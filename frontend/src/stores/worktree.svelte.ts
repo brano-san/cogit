@@ -1,6 +1,7 @@
 import { untrack } from "svelte";
 import { backendView } from "$lib/file-view";
 import { stagesEverything } from "$lib/stage-all";
+import { keptIfSame } from "$lib/same-data";
 import { settings } from "$stores/settings.svelte";
 import { filesView } from "$stores/files-view.svelte";
 import {
@@ -61,10 +62,10 @@ class WorktreeStore {
       const [view, apart] = untrack(() => [backendView(filesView.current), this.everyFile && !filesView.current.unchanged]);
       const files = await worktreeFiles(repo, apart ? { ...view, unchanged: true } : view);
       if (generation !== this.#generation) return null;
-      this.staged = files.staged;
-      this.unstaged = apart ? files.unstaged.filter((file) => file.status !== "unchanged") : files.unstaged;
+      this.staged = keptIfSame(this.staged, files.staged);
+      this.unstaged = keptIfSame(this.unstaged, apart ? files.unstaged.filter((file) => file.status !== "unchanged") : files.unstaged);
       // The search may have stopped while the read was on its way.
-      this.found = apart && this.everyFile ? files.unstaged.filter((file) => file.status === "unchanged") : [];
+      this.found = keptIfSame(this.found, apart && this.everyFile ? files.unstaged.filter((file) => file.status === "unchanged") : []);
       this.loaded = true;
       this.#listed = repo;
       return files.state;

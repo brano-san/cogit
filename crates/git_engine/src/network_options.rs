@@ -393,7 +393,7 @@ impl RepoHandle {
 
     /// Commits HEAD has that its upstream lacks, and the other way round; `None` when that
     /// cannot be told.
-    fn head_divergence(&self) -> Option<(u32, u32)> {
+    pub fn head_divergence(&self) -> Option<(u32, u32)> {
         let name = self.repo.head_name().ok()??;
         let tracking = self
             .repo

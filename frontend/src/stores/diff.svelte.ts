@@ -19,6 +19,7 @@ import { isAbsentFromBothSides } from "$lib/diff-toolbar";
 import { settings } from "./settings.svelte";
 import { diffEdit, type Opened } from "./diff-edit.svelte";
 import { diffEdited } from "$lib/ipc/editable";
+import { keptIfSame } from "$lib/same-data";
 
 const DEFAULT_CONTEXT = 3;
 
@@ -142,12 +143,13 @@ class DiffStore {
       if (open && revision !== diffEdit.revision) return;
       const images = result.kind === "image" ? await imageSides(repo, spec, path) : null;
       if (generation !== this.#generation) return;
-      this.diff = result;
-      this.images = images ?? [null, null];
       // The same file again keeps its `#shown`: a view reading it would start over (scroll,
       // selection, open folds) on every re-diff of it: a stage, a discard, a change on disk.
       const shown = this.#shown;
-      if (shown?.repo !== repo || shown.path !== path || !sameSpec(shown.spec, spec)) this.#shown = { repo, path, spec };
+      const sameFile = shown?.repo === repo && shown.path === path && sameSpec(shown.spec, spec);
+      this.diff = sameFile ? keptIfSame(this.diff, result) : result;
+      this.images = sameFile ? keptIfSame(this.images, images ?? [null, null]) : (images ?? [null, null]);
+      if (!sameFile) this.#shown = { repo, path, spec };
     } catch (err) {
       if (generation !== this.#generation) return;
       this.diff = null;

@@ -345,7 +345,8 @@
   import { scan } from "$stores/scan.svelte";
   import { refs } from "$stores/refs.svelte";
   import { stashView } from "$stores/stash-view.svelte";
-  import { buildRefTree, visibleTips, type RefNode } from "$lib/ref-nodes";
+  import { buildRefTree, visibleTips, type RefNode, type RefTreeInput } from "$lib/ref-nodes";
+  import { keptIfSameFields } from "$lib/same-data";
   import { withTracked } from "$lib/selected-refs";
 
   const measure = measurer((label, ms, detail) => void reportTiming(label, ms, detail));
@@ -1610,7 +1611,8 @@ ${event.error}`,
     await afterMutation([], state);
   }
 
-  const refTreeBase = $derived({
+  let refTreeBefore: Omit<RefTreeInput, "collapsed" | "filter"> | null = null;
+  const refTreeBase = $derived((refTreeBefore = keptIfSameFields(refTreeBefore, {
     head: repo?.head,
     branches: repo?.branches ?? [],
     tags: repo?.tags ?? [],
@@ -1621,7 +1623,7 @@ ${event.error}`,
     remoteUrls: refs.urls,
     remotes: network.remotes,
     tagSeparator: repo?.tagGroupSeparator,
-  });
+  })));
   const refTreeInput = $derived({ ...refTreeBase, collapsed: refs.collapsed, filter: refFilter });
 
   // A heading that arrives after the open — stashes, lost commits — arrives folded (R-154).

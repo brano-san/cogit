@@ -5,6 +5,7 @@ import {
 } from "$lib/ipc/repo-rows";
 import { PulseQueue } from "$lib/pulse-queue";
 import { within } from "$lib/within";
+import { sameData } from "$lib/same-data";
 
 /** A server that has not answered in this long stops holding the queue; the process runs
     on, its answer is not listened to, and its root is not asked again until it ends. */
@@ -75,7 +76,7 @@ class RepoPulseStore {
     onPulse: (root, pulse) => {
       // Read before the panels took it over; they keep it current now.
       if (root === this.#owned) return;
-      this.pulses = new Map(this.pulses).set(root, pulse);
+      if (!sameData(this.pulses.get(root), pulse)) this.pulses = new Map(this.pulses).set(root, pulse);
       const fetchedSince =
         (this.#probesAnswered.get(root) ?? 0) !==
         this.#probesBeforeRead.get(root);

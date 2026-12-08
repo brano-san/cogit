@@ -324,9 +324,10 @@ impl RepoHandle {
             &mut branches,
         );
 
+        let reader = divergence.then(|| crate::graph_walk::CommitReader::new(&self.repo));
         for branch in &mut branches {
             if branch.kind == BranchKind::Local {
-                self.fill_upstream(branch, divergence);
+                self.fill_upstream(branch, reader.as_ref());
             }
         }
 
@@ -334,7 +335,11 @@ impl RepoHandle {
         Ok(branches)
     }
 
-    fn fill_upstream(&self, branch: &mut Branch, divergence: bool) {
+    fn fill_upstream(
+        &self,
+        branch: &mut Branch,
+        reader: Option<&crate::graph_walk::CommitReader<'_>>,
+    ) {
         let Ok(full) = gix::refs::FullName::try_from(branch.full_name.as_str()) else {
             return;
         };
@@ -355,29 +360,30 @@ impl RepoHandle {
             .filter(|pushed| pushed.as_ref() != tracking.as_ref());
         branch.push_target = pushed.as_ref().map(|name| name.shorten().to_string());
         branch.upstream = Some(tracking.shorten().to_string());
-        if !divergence {
-            return;
-        }
-        let pushed_id = pushed.and_then(|name| {
-            let mut reference = self.repo.find_reference(name.as_ref()).ok()?;
-            reference.peel_to_id().ok().map(gix::Id::detach)
-        });
-
-        let Ok(mut reference) = self.repo.find_reference(tracking.as_ref()) else {
+        let Some(reader) = reader else {
             return;
         };
-        let Ok(upstream_id) = reference.peel_to_id() else {
+        let tip_of = |name: &gix::refs::FullName| {
+            let mut reference = self.repo.find_reference(name.as_ref()).ok()?;
+            match reference.try_id() {
+                Some(id) if reader.level(&id.detach()).is_some() => Some(id.detach()),
+                _ => reference.peel_to_id().ok().map(gix::Id::detach),
+            }
+        };
+        let pushed_id = pushed.as_ref().and_then(tip_of);
+        let Some(upstream_id) = tip_of(&tracking) else {
             return;
         };
         let Ok(local_id) = gix::ObjectId::from_hex(branch.oid.as_bytes()) else {
             return;
         };
 
-        if let Some((ahead, behind)) = self.count_divergence(local_id, upstream_id.detach()) {
+        if let Some((ahead, behind)) = self.divergence_by(reader, local_id, upstream_id) {
             branch.ahead = ahead;
             branch.behind = behind;
         }
-        if let Some((ahead, behind)) = pushed_id.and_then(|id| self.count_divergence(local_id, id))
+        if let Some((ahead, behind)) =
+            pushed_id.and_then(|id| self.divergence_by(reader, local_id, id))
         {
             branch.push_ahead = Some(ahead);
             branch.push_behind = Some(behind);
@@ -396,14 +402,29 @@ impl RepoHandle {
         if local == upstream {
             return Some((0, 0));
         }
-        Some((
-            self.count_only(local, upstream)?,
-            self.count_only(upstream, local)?,
-        ))
+        self.divergence_by(
+            &crate::graph_walk::CommitReader::new(&self.repo),
+            local,
+            upstream,
+        )
     }
 
-    fn count_only(&self, tip: gix::ObjectId, hidden: gix::ObjectId) -> Option<u32> {
-        u32::try_from(self.only_reachable(Some(tip), Some(hidden)).len()).ok()
+    fn divergence_by(
+        &self,
+        reader: &crate::graph_walk::CommitReader<'_>,
+        local: gix::ObjectId,
+        upstream: gix::ObjectId,
+    ) -> Option<(u32, u32)> {
+        if local == upstream {
+            return Some((0, 0));
+        }
+        let count = |tip, hidden| {
+            u32::try_from(
+                crate::published::only_reachable_by(reader, Some(tip), Some(hidden)).len(),
+            )
+            .ok()
+        };
+        Some((count(local, upstream)?, count(upstream, local)?))
     }
 
     pub fn tags(&self) -> Result<Vec<Tag>> {
@@ -420,20 +441,34 @@ impl RepoHandle {
             let full_name = reference.name().as_bstr().to_string();
             let name = reference.name().shorten().to_string();
             let direct = reference.try_id().map(|id| id.detach());
-            let Ok(peeled) = reference.into_fully_peeled_id() else {
-                tracing::warn!(tag = %name, "skipping a tag that does not peel to an object");
-                continue;
+            let direct_kind = direct.and_then(|id| {
+                self.repo
+                    .find_header(id)
+                    .ok()
+                    .map(|header| (id, header.kind()))
+            });
+            let (peeled, kind) = match direct_kind {
+                Some((id, kind)) if kind != gix::object::Kind::Tag => (id, Some(kind)),
+                _ => {
+                    let Ok(peeled) = reference.into_fully_peeled_id() else {
+                        tracing::warn!(tag = %name, "skipping a tag that does not peel to an object");
+                        continue;
+                    };
+                    let peeled = peeled.detach();
+                    let kind = self
+                        .repo
+                        .find_header(peeled)
+                        .ok()
+                        .map(|header| header.kind());
+                    (peeled, kind)
+                }
             };
-            let peeled = peeled.detach();
             tags.push(Tag {
                 name,
                 full_name,
                 oid: peeled.to_string(),
                 is_annotated: direct != Some(peeled),
-                points_to_commit: self
-                    .repo
-                    .find_header(peeled)
-                    .is_ok_and(|header| header.kind() == gix::object::Kind::Commit),
+                points_to_commit: kind == Some(gix::object::Kind::Commit),
             });
         }
         tags.sort_by(|a, b| a.name.cmp(&b.name));
