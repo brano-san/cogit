@@ -142,9 +142,7 @@ pub fn warm_up() {
 pub(crate) fn env_free() -> gix::open::Options {
     let mut options = gix::open::Options::default();
     options.permissions.env.git_prefix = gix::sec::Permission::Deny;
-    // gix 0.87-0.88 reads this key upside down: `true` is what keeps replacements out, and
-    // `false` would let the graph mix a replaced object with the commit-graph's parents.
-    options.config_overrides(["core.useReplaceRefs=true", "gitoxide.core.useNsec=true"])
+    options.config_overrides(["core.useReplaceRefs=false", "gitoxide.core.useNsec=true"])
 }
 
 #[derive(Clone)]
@@ -345,6 +343,50 @@ impl RepoHandle {
         Ok(branches)
     }
 
+    fn triangular_push_tracking(
+        &self,
+        full: &gix::refs::FullNameRef,
+    ) -> Option<gix::refs::FullName> {
+        let short = full.shorten();
+        let push = self
+            .repo
+            .branch_remote_name(short, gix::remote::Direction::Push)?;
+        let fetch = self
+            .repo
+            .branch_remote_name(short, gix::remote::Direction::Fetch)?;
+        if push.as_bstr() == fetch.as_bstr() {
+            return None;
+        }
+        let simple = self
+            .repo
+            .config_snapshot()
+            .string("push.default")
+            .is_none_or(|value| value.as_slice() == b"simple");
+        if !simple {
+            return None;
+        }
+        let remote = self
+            .repo
+            .branch_remote(short, gix::remote::Direction::Push)?
+            .ok()?;
+        if !remote.refspecs(gix::remote::Direction::Push).is_empty() {
+            return None;
+        }
+        let group = gix::refspec::MatchGroup::from_fetch_specs(
+            remote
+                .refspecs(gix::remote::Direction::Fetch)
+                .iter()
+                .map(gix::refspec::RefSpec::to_ref),
+        );
+        let outcome = group.match_lhs(std::iter::once(gix::refspec::match_group::Item {
+            full_ref_name: full.as_bstr(),
+            target: None,
+            object: None,
+        }));
+        let rhs = outcome.mappings.into_iter().next()?.rhs?;
+        gix::refs::FullName::try_from(rhs.into_owned()).ok()
+    }
+
     fn fill_upstream(
         &self,
         branch: &mut Branch,
@@ -363,11 +405,14 @@ impl RepoHandle {
         else {
             return;
         };
-        let pushed = self
+        let pushed = match self
             .repo
             .branch_remote_tracking_ref_name(full.as_ref(), gix::remote::Direction::Push)
-            .and_then(std::result::Result::ok)
-            .filter(|pushed| pushed.as_ref() != tracking.as_ref());
+        {
+            Some(found) => found.ok(),
+            None => self.triangular_push_tracking(full.as_ref()),
+        }
+        .filter(|pushed| pushed.as_ref() != tracking.as_ref());
         branch.push_target = pushed.as_ref().map(|name| name.shorten().to_string());
         branch.upstream = Some(tracking.shorten().to_string());
         let Some(reader) = reader else {

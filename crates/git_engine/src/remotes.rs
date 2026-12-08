@@ -39,7 +39,7 @@ impl RepoHandle {
             url: value("url"),
             push_url: value("pushurl"),
             background_fetch: self.background_fetch_of(name),
-            shallow: self.repo.is_shallow(),
+            shallow: self.repo.is_shallow().unwrap_or(false),
         })
     }
 

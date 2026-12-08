@@ -120,7 +120,7 @@ impl RepoHandle {
                 is_main: false,
                 locked,
                 record: proxy.git_dir().to_path_buf(),
-                id: proxy.id().to_string(),
+                id: proxy.id().map(ToString::to_string).unwrap_or_default(),
             });
         }
 
@@ -503,7 +503,7 @@ impl RepoHandle {
             entry.mode.is_submodule()
                 && self
                     .root()
-                    .join(gix::path::from_bstr(entry.path(&index)))
+                    .join(gix::path::from_bstr(entry.path(&index)).unwrap_or_default())
                     .join(".git")
                     .exists()
         })

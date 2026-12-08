@@ -178,7 +178,7 @@ impl RepoHandle {
         credential: impl FnOnce(&str) -> Option<crate::Credential>,
         on_line: impl FnMut(&str),
     ) -> Result<()> {
-        if !self.repo.is_shallow() {
+        if !self.repo.is_shallow().unwrap_or(false) {
             return Err(GitError::InvalidState(
                 "The repository is not shallow: it has all of its history already.".to_owned(),
             ));

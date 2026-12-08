@@ -189,18 +189,22 @@ impl RepoHandle {
         };
 
         let mut search = gix::ignore::Search::default();
-        search.add_patterns_buffer(
-            text_of(IgnoreScope::Global, "")?.as_bytes(),
-            GLOBAL_SOURCE,
-            None,
-            parse,
-        );
-        search.add_patterns_buffer(
-            text_of(IgnoreScope::Exclude, "")?.as_bytes(),
-            EXCLUDE_SOURCE,
-            None,
-            parse,
-        );
+        search
+            .add_patterns_buffer(
+                text_of(IgnoreScope::Global, "")?.as_bytes(),
+                GLOBAL_SOURCE,
+                None,
+                parse,
+            )
+            .map_err(unreadable_patterns)?;
+        search
+            .add_patterns_buffer(
+                text_of(IgnoreScope::Exclude, "")?.as_bytes(),
+                EXCLUDE_SOURCE,
+                None,
+                parse,
+            )
+            .map_err(unreadable_patterns)?;
 
         let mut folders: Vec<String> = tracked_folders
             .into_iter()
@@ -220,12 +224,14 @@ impl RepoHandle {
         folders.dedup();
         for dir in folders {
             let text = text_of(IgnoreScope::Folder, &dir)?;
-            search.add_patterns_buffer(
-                text.as_bytes(),
-                self.folder_file(&dir),
-                Some(self.root()),
-                parse,
-            );
+            search
+                .add_patterns_buffer(
+                    text.as_bytes(),
+                    self.folder_file(&dir),
+                    Some(self.root()),
+                    parse,
+                )
+                .map_err(unreadable_patterns)?;
         }
         Ok(search)
     }
@@ -330,4 +336,8 @@ impl RepoHandle {
         }
         Ok(preview)
     }
+}
+
+fn unreadable_patterns(err: std::io::Error) -> GitError {
+    GitError::InvalidState(format!("cannot read the ignore patterns: {err}"))
 }

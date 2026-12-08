@@ -377,7 +377,7 @@ impl RepoHandle {
                     {
                         sources.insert(location.to_string(), source_location.to_string());
                     }
-                    Ok::<_, gix::Exn>(std::ops::ControlFlow::Continue(()))
+                    Ok::<_, gix::Error>(std::ops::ControlFlow::Continue(()))
                 },
             )
             .map_err(|err| {
@@ -532,7 +532,10 @@ impl RepoHandle {
         if is_symlink(&file) {
             let target = std::fs::read_link(&file)
                 .map_err(|err| GitError::Io(format!("cannot read the link {path}: {err}")))?;
-            let target = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(target));
+            let target = gix::path::to_unix_separators_on_windows(
+                gix::path::into_bstr(target)
+                    .map_err(|err| GitError::Io(format!("cannot read the link {path}: {err}")))?,
+            );
             return Ok(Some(target.into_owned().into()));
         }
         match std::fs::read(&file) {

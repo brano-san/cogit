@@ -287,9 +287,7 @@ impl RepoHandle {
                 continue;
             };
             let source: &gix::bstr::BStr = source_rela_path.as_ref();
-            if !gix::path::try_from_bstr(source)
-                .is_ok_and(|path| missing_source(self.root(), &path))
-            {
+            if !gix::path::from_bstr(source).is_ok_and(|path| missing_source(self.root(), &path)) {
                 continue;
             }
             let mut row = entry_of(

@@ -46,14 +46,10 @@ impl SharedRepo {
         if !root.exists() {
             return Err(GitError::RepoMissing(root.display().to_string()));
         }
-        let options = env_free();
         let mut template = gix::ThreadSafeRepository::discover_opts(
             root,
             gix::discover::upwards::Options::default(),
-            gix::sec::trust::Mapping {
-                full: options.clone(),
-                reduced: options,
-            },
+            |_, _| env_free(),
         )
         .map_err(|err| crate::repo::not_opened(root, &err))?;
         crate::repo::rooted_at(
@@ -101,7 +97,7 @@ impl SharedRepo {
             },
         )
         .map_err(|err| GitError::Internal(format!("cannot open the object store: {err}")))?;
-        sync.objects = gix::features::threading::OwnShared::new(store);
+        sync.objects = gix::parallel::OwnShared::new(store);
         Ok(RepoHandle::from_repo(sync.to_thread_local()))
     }
 }

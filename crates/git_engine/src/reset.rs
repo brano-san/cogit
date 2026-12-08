@@ -88,10 +88,7 @@ impl RepoHandle {
         if ancestor == descendant {
             return Ok(true);
         }
-        Ok(self
-            .repo
-            .merge_base(ancestor, descendant)
-            .is_ok_and(|base| base.detach() == ancestor))
+        Ok(self.repo.is_ancestor(ancestor, descendant).unwrap_or(false))
     }
 
     pub fn files_between(&self, from: &str, to: &str) -> Result<Vec<crate::FileEntry>> {

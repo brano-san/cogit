@@ -243,8 +243,7 @@ impl RepoHandle {
         let Ok(head) = gix::ObjectId::from_hex(oid.as_bytes()) else {
             return Ok(None);
         };
-        let base = self.repo.merge_base(head, tip).map(gix::Id::detach);
-        Ok(Some(!matches!(base, Ok(base) if base == tip)))
+        Ok(Some(!self.repo.is_ancestor(tip, head).unwrap_or(false)))
     }
 
     /// Journalled like any command, and stoppable: `stop` kills git where it is.

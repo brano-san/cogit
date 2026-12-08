@@ -492,7 +492,7 @@ impl RepoHandle {
                 if let Some(entry) = to_entry(&change) {
                     files.push(entry);
                 }
-                Ok::<_, gix::Exn>(ControlFlow::Continue(()))
+                Ok::<_, gix::Error>(ControlFlow::Continue(()))
             })
             .map_err(|err| GitError::Internal(format!("tree diff failed: {err}")))?;
         Ok(files)
@@ -592,17 +592,10 @@ fn to_entry(change: &gix::object::tree::diff::Change<'_, '_, '_>) -> Option<File
             source_entry_mode,
             entry_mode,
             copy,
-            diff,
+            similarity,
             ..
         } => {
-            // The figure gix accepted the pair by, as git's `R<nnn>`: a count of our own
-            // could differ from git's and even sit under the threshold that let it through.
-            let percent = diff.map_or(100, |stats| {
-                // In 0.0..=1.0, so the cast cannot truncate or wrap.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let percent = (stats.similarity.clamp(0.0, 1.0) * 100.0).floor() as u32;
-                percent
-            });
+            let percent = similarity.map_or(100, |score| u32::from(score.percentage()));
             let changed =
                 (entry_mode.kind() != source_entry_mode.kind()).then(|| mode_of_entry(*entry_mode));
             (

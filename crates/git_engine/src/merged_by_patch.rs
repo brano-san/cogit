@@ -241,7 +241,11 @@ impl RepoHandle {
         if tip == target || self.reaches_in_process(target, tip) == Some(true) {
             return Scan::Done(MergeKind::Merged);
         }
-        let Ok(base) = self.repo.merge_base(tip, target).map(gix::Id::detach) else {
+        let Ok(Some(base)) = self
+            .repo
+            .merge_base(tip, target)
+            .map(|base| base.map(gix::Id::detach))
+        else {
             return Scan::Done(MergeKind::NotMerged);
         };
         if base == tip {

@@ -14,10 +14,7 @@ impl RepoHandle {
         if let Some(reached) = self.reaches_in_process(head, target) {
             return Ok(reached);
         }
-        match self.repo.merge_base(target, head) {
-            Ok(base) => Ok(base.detach() == target),
-            Err(_) => Ok(false),
-        }
+        Ok(self.repo.is_ancestor(target, head).unwrap_or(false))
     }
 
     /// Merged into HEAD (also by squash or rebase, F-949), upstream deleted on the remote;

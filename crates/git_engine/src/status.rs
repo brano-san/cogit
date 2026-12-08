@@ -257,7 +257,7 @@ fn watched_paths(repo: &RepoHandle) -> Vec<std::path::PathBuf> {
         }
     };
     for module in modules {
-        if let Ok(work_dir) = module.work_dir() {
+        if let Ok(Some(work_dir)) = module.work_dir() {
             watched.push(work_dir.join(".git"));
         }
         if let Ok(git_dir) = module.git_dir() {

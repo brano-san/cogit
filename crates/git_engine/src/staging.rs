@@ -63,7 +63,7 @@ impl RepoHandle {
                     {
                         all.push(source_location.to_string());
                     }
-                    Ok::<_, gix::Exn>(std::ops::ControlFlow::Continue(()))
+                    Ok::<_, gix::Error>(std::ops::ControlFlow::Continue(()))
                 },
             )
             .map_err(|err| {

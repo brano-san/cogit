@@ -146,7 +146,7 @@ impl RepoHandle {
 
     pub fn sparse_preview(&self, change: &SparseChange) -> Result<SparsePreview> {
         let listed = self.read_git(&["-c", "core.quotePath=false", "ls-files", "-z", "-t"])?;
-        let keeps = Keeps::new(change, self.ignore_case());
+        let keeps = Keeps::new(change, self.ignore_case())?;
         let mut preview = SparsePreview::default();
         let mut leaving = Vec::new();
         let mut last: Option<&str> = None;
@@ -333,18 +333,22 @@ enum Keeps {
 }
 
 impl Keeps {
-    fn new(change: &SparseChange, ignore_case: bool) -> Self {
-        match change {
+    fn new(change: &SparseChange, ignore_case: bool) -> Result<Self> {
+        Ok(match change {
             SparseChange::Disable => Self::All,
             SparseChange::Set { cone: true, set } => Self::Cone(normalized(true, set)),
             SparseChange::Set { cone: false, set } => {
                 let mut search = gix::ignore::Search::default();
-                search.add_patterns_buffer(
-                    normalized(false, set).join("\n").as_bytes(),
-                    "sparse-checkout",
-                    None,
-                    gix::ignore::search::Ignore::default(),
-                );
+                search
+                    .add_patterns_buffer(
+                        normalized(false, set).join("\n").as_bytes(),
+                        "sparse-checkout",
+                        None,
+                        gix::ignore::search::Ignore::default(),
+                    )
+                    .map_err(|err| {
+                        GitError::InvalidState(format!("cannot read the sparse patterns: {err}"))
+                    })?;
                 let case = if ignore_case {
                     gix::glob::pattern::Case::Fold
                 } else {
@@ -352,7 +356,7 @@ impl Keeps {
                 };
                 Self::Patterns(Box::new(search), case)
             }
-        }
+        })
     }
 
     fn keeps(&self, path: &str) -> bool {
@@ -438,7 +442,8 @@ mod tests {
                 set: set(&["/*", "!/*/", "/docs/", "!/docs/draft/", "*.md"]),
             },
             false,
-        );
+        )
+        .expect("the patterns parse");
         assert!(keeps.keeps("top.txt"));
         assert!(keeps.keeps("docs/a.txt"));
         assert!(keeps.keeps("docs/deep/a.txt"));
