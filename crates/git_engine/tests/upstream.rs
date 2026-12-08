@@ -232,3 +232,59 @@ fn a_plain_upstream_is_also_the_push_target() {
         "ahead and behind already say it"
     );
 }
+
+#[test]
+fn divergence_through_the_commit_graph_matches_git() {
+    let f = test_fixtures::with_remote().unwrap();
+    f.git(&["reset", "-q", "--hard", "HEAD~1"]).unwrap();
+    f.commit_file(10, "local.txt", "local\n").unwrap();
+    f.commit_file(11, "local.txt", "local again\n").unwrap();
+    f.git(&["commit-graph", "write", "--reachable"]).unwrap();
+
+    let branch = head_branch(&open(&f));
+
+    assert_eq!(
+        (branch.ahead, branch.behind),
+        git_counts(&f, "main", "origin/main")
+    );
+    assert!(branch.ahead > 1 && branch.behind > 0);
+}
+
+#[test]
+fn a_divergence_past_the_bounded_walk_matches_git() {
+    use std::io::Write as _;
+    let f = test_fixtures::with_remote().unwrap();
+    let tip = f.oid("HEAD").unwrap();
+    let mut stream = String::new();
+    for index in 0..700 {
+        let from = if index == 0 {
+            format!("from {tip}\n")
+        } else {
+            String::new()
+        };
+        stream.push_str(&format!(
+            "commit refs/heads/main\ncommitter T <t@example.com> {} +0000\ndata 1\nx\n{from}\n",
+            1_800_000_000 + index
+        ));
+    }
+    let mut import = test_fixtures::git_command_in(f.path())
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    import
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(import.wait().unwrap().success());
+
+    let branch = head_branch(&open(&f));
+
+    assert_eq!(
+        (branch.ahead, branch.behind),
+        git_counts(&f, "main", "origin/main")
+    );
+    assert!(branch.ahead >= 700);
+}

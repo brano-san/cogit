@@ -145,6 +145,8 @@ pub(crate) fn env_free() -> gix::open::Options {
     options.config_overrides(["core.useReplaceRefs=false", "gitoxide.core.useNsec=true"])
 }
 
+const WALKED_APART: usize = 512;
+
 pub(crate) type DivergenceGraph<'repo, 'cache> = gix::revwalk::Graph<
     'repo,
     'cache,
@@ -445,12 +447,12 @@ impl RepoHandle {
             return;
         };
 
-        if let Some((ahead, behind)) = self.divergence_by(graph, local_id, upstream_id) {
+        if let Some((ahead, behind)) = self.divergence_by(reader, graph, local_id, upstream_id) {
             branch.ahead = ahead;
             branch.behind = behind;
         }
         if let Some((ahead, behind)) =
-            pushed_id.and_then(|id| self.divergence_by(graph, local_id, id))
+            pushed_id.and_then(|id| self.divergence_by(reader, graph, local_id, id))
         {
             branch.push_ahead = Some(ahead);
             branch.push_behind = Some(behind);
@@ -470,17 +472,27 @@ impl RepoHandle {
             return Some((0, 0));
         }
         let reader = crate::graph_walk::CommitReader::new(&self.repo);
-        self.divergence_by(&mut reader.divergence_graph(), local, upstream)
+        self.divergence_by(&reader, &mut reader.divergence_graph(), local, upstream)
     }
 
     fn divergence_by(
         &self,
+        reader: &crate::graph_walk::CommitReader<'_>,
         graph: &mut DivergenceGraph<'_, '_>,
         local: gix::ObjectId,
         upstream: gix::ObjectId,
     ) -> Option<(u32, u32)> {
         if local == upstream {
             return Some((0, 0));
+        }
+        if reader.level(&local).is_none() || reader.level(&upstream).is_none() {
+            let count = |tip, hidden| {
+                crate::published::reachable_within(reader, tip, hidden, WALKED_APART)
+                    .and_then(|found| u32::try_from(found.len()).ok())
+            };
+            if let (Some(ahead), Some(behind)) = (count(local, upstream), count(upstream, local)) {
+                return Some((ahead, behind));
+            }
         }
         let counts = self
             .repo

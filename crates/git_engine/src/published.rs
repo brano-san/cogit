@@ -141,11 +141,12 @@ impl RepoHandle {
         hidden: ObjectId,
         cap: usize,
     ) -> Option<Vec<ObjectId>> {
-        let reader = crate::graph_walk::CommitReader::new(&self.repo);
-        let mut walk = Exclusion::default();
-        walk.add(&reader, hidden, true);
-        walk.add(&reader, tip, false);
-        walk.run(&reader, cap)
+        reachable_within(
+            &crate::graph_walk::CommitReader::new(&self.repo),
+            tip,
+            hidden,
+            cap,
+        )
     }
 
     pub(crate) fn commit_of(&self, rev: &str) -> Option<ObjectId> {
@@ -223,6 +224,18 @@ pub(crate) fn only_reachable_by(
         walk.add(reader, id, false);
     }
     walk.run(reader, usize::MAX).unwrap_or_default()
+}
+
+pub(crate) fn reachable_within(
+    reader: &crate::graph_walk::CommitReader<'_>,
+    tip: ObjectId,
+    hidden: ObjectId,
+    cap: usize,
+) -> Option<Vec<ObjectId>> {
+    let mut walk = Exclusion::default();
+    walk.add(reader, hidden, true);
+    walk.add(reader, tip, false);
+    walk.run(reader, cap)
 }
 
 #[derive(Default)]
