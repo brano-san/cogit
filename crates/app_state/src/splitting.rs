@@ -72,6 +72,14 @@ fn selection(
     hunks: &[diff_engine::Hunk],
     chosen: &[bool],
 ) -> diff_engine::PatchRequest {
+    selection_owning(request_path, hunks.to_vec(), chosen)
+}
+
+fn selection_owning(
+    request_path: &str,
+    hunks: Vec<diff_engine::Hunk>,
+    chosen: &[bool],
+) -> diff_engine::PatchRequest {
     let mut selected_deletes = Vec::new();
     let mut selected_inserts = Vec::new();
     for (hunk, _) in hunks.iter().zip(chosen).filter(|(_, on)| **on) {
@@ -85,7 +93,7 @@ fn selection(
     }
     diff_engine::PatchRequest {
         path: request_path.to_owned(),
-        hunks: hunks.to_vec(),
+        hunks,
         selected_deletes,
         selected_inserts,
     }
@@ -121,9 +129,20 @@ impl AppState {
         let oid = handle.commit_id(rev)?;
         let spec = git_engine::DiffSpec::CommitVsParent { oid: oid.clone() };
         let options = options();
-        let mut files = Vec::new();
-        for entry in handle.commit_files(&oid)? {
-            let diff = self.local_diff_file(repo, &spec, &entry.path, &options)?;
+        let snapshot = handle.diff_snapshot(&spec)?;
+        let mut attributes = handle.diff_attributes();
+        let entries = handle.commit_files(&oid)?;
+        let mut files = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let diff = crate::diffing::diff_in(
+                &handle,
+                &snapshot,
+                &mut attributes,
+                &spec,
+                &entry.path,
+                &options,
+                None,
+            )?;
             let mut notes: Vec<String> = Vec::new();
             if entry.status == FileStatus::Renamed
                 && let Some(old) = &entry.old_path
@@ -145,24 +164,28 @@ impl AppState {
                     converted: None,
                     lossy_encoding: false,
                     ..
-                } => {
-                    let splittable = plain
-                        && hunks.len() > 1
-                        && match self.selection_patch(
-                            repo,
-                            &selection(&entry.path, &hunks, &vec![true; hunks.len()]),
-                            &spec,
-                            false,
-                        ) {
-                            Ok(_) => true,
-                            Err(err @ GitError::InvalidState(_)) => {
-                                tracing::warn!(error = ?err, path = entry.path, "split treats an unpatchable text file as one block");
-                                false
-                            }
-                            Err(err) => return Err(err),
-                        };
-                    (hunks, !splittable)
+                } if plain && hunks.len() > 1 => {
+                    let chosen = vec![true; hunks.len()];
+                    let request = selection_owning(&entry.path, hunks, &chosen);
+                    let source = snapshot.rename_source(&entry.path)?;
+                    let sides = snapshot.sides(source.unwrap_or(&entry.path), &entry.path)?;
+                    let patched = crate::diffing::patch_of(&handle, &request, &spec, false, sides);
+                    let splittable = match patched {
+                        Ok(_) => true,
+                        Err(err @ GitError::InvalidState(_)) => {
+                            tracing::warn!(error = ?err, path = entry.path, "split treats an unpatchable text file as one block");
+                            false
+                        }
+                        Err(err) => return Err(err),
+                    };
+                    (request.hunks, !splittable)
                 }
+                diff_engine::FileDiff::Text {
+                    hunks,
+                    converted: None,
+                    lossy_encoding: false,
+                    ..
+                } => (hunks, true),
                 diff_engine::FileDiff::Text { hunks, .. } => (hunks, true),
                 _ => (Vec::new(), true),
             };

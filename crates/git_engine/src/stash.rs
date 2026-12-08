@@ -489,9 +489,7 @@ impl RepoHandle {
         // `stash@{n}` rather than `stash list`: the reflog selector resolves inside gix, so
         // looking at a stash costs no process at all.
         let selector = format!("stash@{{{index}}}");
-        let id = self
-            .repo
-            .rev_parse_single(selector.as_str())
+        let id = crate::repo::rev_id(&self.repo, selector.as_str())
             .map_err(|_| GitError::InvalidState(format!("no {selector}")))?;
         let stash = self
             .repo

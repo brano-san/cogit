@@ -212,8 +212,7 @@ impl RepoHandle {
                     .then(|| "HEAD:.mailmap".to_owned())
             });
         let blob = spec.and_then(|spec| {
-            self.repo
-                .rev_parse_single(spec.as_str())
+            crate::repo::rev_id(&self.repo, spec.as_str())
                 .map_err(|err| tracing::debug!(error = %err, spec, "no mailmap.blob"))
                 .ok()
                 .map(gix::Id::detach)

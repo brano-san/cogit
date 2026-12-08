@@ -84,7 +84,12 @@ class FilesViewStore {
 
   setWidth(key: ColumnKey, width: number): void {
     const min = MIN_COLUMN_WIDTH[key] ?? 40;
-    this.widths = { ...this.widths, [key]: Math.max(min, Math.round(width)) };
+    const next = Math.max(min, Math.round(width));
+    if (this.widths[key] === next) return;
+    this.widths = { ...this.widths, [key]: next };
+  }
+
+  keepWidths(): void {
     this.#rememberTable();
   }
 

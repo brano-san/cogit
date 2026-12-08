@@ -101,9 +101,7 @@ impl RepoHandle {
     }
 
     pub(crate) fn resolve_commit(&self, rev: &str) -> Result<gix::ObjectId> {
-        let id = self
-            .repo
-            .rev_parse_single(rev)
+        let id = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
         let commit = id
             .object()

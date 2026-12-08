@@ -204,27 +204,23 @@ impl RepoHandle {
             .repo
             .references()
             .map_err(|err| GitError::Internal(format!("cannot read references: {err}")))?;
-        let refs = platform
-            .all()
-            .map_err(|err| GitError::Internal(format!("cannot list references: {err}")))?;
-
+        let reader = crate::graph_walk::CommitReader::new(&self.repo);
         let mut dates = Vec::new();
-        for reference in refs.flatten() {
-            let full_name = reference.name().as_bstr().to_string();
-            if !["refs/heads/", "refs/remotes/", "refs/tags/"]
-                .iter()
-                .any(|prefix| full_name.starts_with(prefix))
-            {
-                continue;
-            }
-            let Some(id) = reference.try_id() else {
-                continue;
-            };
-            if let Some(timestamp) = self.date_of(id.detach()) {
-                dates.push(RefDate {
-                    full_name,
-                    timestamp,
-                });
+        for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+            let refs = platform
+                .prefixed(prefix)
+                .map_err(|err| GitError::Internal(format!("cannot list references: {err}")))?;
+            for reference in refs.flatten() {
+                let Some(id) = reference.try_id().map(gix::Id::detach) else {
+                    continue;
+                };
+                let timestamp = reader.committed_at(&id).or_else(|| self.date_of(id));
+                if let Some(timestamp) = timestamp {
+                    dates.push(RefDate {
+                        full_name: reference.name().as_bstr().to_string(),
+                        timestamp,
+                    });
+                }
             }
         }
         Ok(dates)

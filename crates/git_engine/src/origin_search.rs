@@ -286,8 +286,7 @@ impl RepoHandle {
         } else {
             format!("{commit}^")
         };
-        self.repo
-            .rev_parse_single(rev.as_str())
+        crate::repo::rev_id(&self.repo, rev.as_str())
             .ok()
             .map(|id| id.detach().to_string())
     }
@@ -295,29 +294,27 @@ impl RepoHandle {
     /// Files the commit did not touch that a block may have been copied from: those with
     /// the same extension, nearest folders first, a bounded number (R-281).
     fn copy_sources(&self, rev: &str, path: &str, searched: &HashSet<String>) -> Vec<String> {
-        let Ok(tree) = self
-            .repo
-            .rev_parse_single(rev)
+        let Ok(tree) = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| err.to_string())
             .and_then(|id| id.object().map_err(|err| err.to_string()))
             .and_then(|object| object.peel_to_tree().map_err(|err| err.to_string()))
         else {
             return Vec::new();
         };
-        let mut recorder = gix::traverse::tree::Recorder::default();
-        if tree.traverse().breadthfirst(&mut recorder).is_err() {
+        let extension = extension_of(path);
+        let mut paths: Vec<String> = Vec::new();
+        let walked = crate::tree_files::each_file(&tree, |candidate, entry| {
+            if entry.mode.is_blob() {
+                let candidate = crate::search::lossy(candidate);
+                if extension_of(&candidate) == extension && !searched.contains(candidate.as_ref()) {
+                    paths.push(candidate.into_owned());
+                }
+            }
+            std::ops::ControlFlow::Continue(())
+        });
+        if walked.is_err() {
             return Vec::new();
         }
-        let extension = extension_of(path);
-        let mut paths: Vec<String> = recorder
-            .records
-            .into_iter()
-            .filter(|entry| entry.mode.is_blob())
-            .map(|entry| entry.filepath.to_string())
-            .filter(|candidate| {
-                extension_of(candidate) == extension && !searched.contains(candidate)
-            })
-            .collect();
         paths.sort_by_key(|candidate| {
             (
                 std::cmp::Reverse(shared_folders(candidate, path)),

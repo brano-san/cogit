@@ -840,6 +840,11 @@ impl AppState {
             graph.skipped.clone_from(&skipped);
             if graph.ended {
                 graph.complete = true;
+                if let Some(laid) = Arc::get_mut(&mut graph.shown.laid) {
+                    laid.commits.shrink_to_fit();
+                    laid.texts.shrink_to_fit();
+                    laid.rows.shrink_to_fit();
+                }
                 if let Some(record) = record {
                     graph.bytes += record.bytes();
                     Arc::make_mut(&mut graph.shown.laid).history = Some(record);

@@ -18,6 +18,8 @@ pub struct LineCounts {
     pub removed: Option<u32>,
 }
 
+const COUNTED_TOGETHER: usize = 32;
+
 impl AppState {
     pub(crate) fn local_review_base(
         &self,
@@ -62,29 +64,27 @@ impl AppState {
     ) -> Result<Vec<LineCounts>, GitError> {
         let handle = self.handle(repo)?;
         let snapshot = handle.diff_snapshot(spec)?;
-        files
-            .iter()
-            .map(|file| {
-                let old_path = file.old_path.as_deref().unwrap_or(&file.path);
-                let (old_size, new_size) = snapshot.sizes(old_path, &file.path)?;
-                let size = old_size.unwrap_or(0).max(new_size.unwrap_or(0));
-                let counts = if size >= diff_engine::MAX_TEXT_BYTES {
-                    None
-                } else {
-                    match snapshot.sides(old_path, &file.path)? {
-                        (None, None) => None,
-                        (old, new) => diff_engine::line_counts(
-                            old.as_deref().unwrap_or_default(),
-                            new.as_deref().unwrap_or_default(),
-                        ),
+        let mut counts = Vec::with_capacity(files.len());
+        for batch in files.chunks(COUNTED_TOGETHER) {
+            let sides = batch
+                .iter()
+                .map(|file| {
+                    let old_path = file.old_path.as_deref().unwrap_or(&file.path);
+                    let (old_size, new_size) = snapshot.sizes(old_path, &file.path)?;
+                    let size = old_size.unwrap_or(0).max(new_size.unwrap_or(0));
+                    if size >= diff_engine::MAX_TEXT_BYTES {
+                        return Ok(None);
                     }
-                };
-                Ok(LineCounts {
-                    path: file.path.clone(),
-                    added: counts.map(|(added, _)| added),
-                    removed: counts.map(|(_, removed)| removed),
+                    snapshot.sides(old_path, &file.path).map(Some)
                 })
-            })
-            .collect()
+                .collect::<Result<Vec<_>, GitError>>()?;
+            let found = diff_engine::line_counts_of(&sides);
+            counts.extend(batch.iter().zip(found).map(|(file, found)| LineCounts {
+                path: file.path.clone(),
+                added: found.map(|(added, _)| added),
+                removed: found.map(|(_, removed)| removed),
+            }));
+        }
+        Ok(counts)
     }
 }

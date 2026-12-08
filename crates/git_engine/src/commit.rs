@@ -116,8 +116,23 @@ pub(crate) fn decode_message(
 pub(crate) fn split_message(text: &str) -> (String, String) {
     let text = text.trim_start_matches('\n');
     let (head, body) = text.split_once("\n\n").unwrap_or((text, ""));
-    let summary = head.lines().map(str::trim).collect::<Vec<_>>().join(" ");
-    (summary, body.trim_end().to_owned())
+    (joined_lines(head), body.trim_end().to_owned())
+}
+
+fn split_summary(text: &str) -> String {
+    let text = text.trim_start_matches('\n');
+    joined_lines(text.split_once("\n\n").map_or(text, |(head, _)| head))
+}
+
+fn joined_lines(head: &str) -> String {
+    let mut summary = String::with_capacity(head.len());
+    for (index, line) in head.lines().enumerate() {
+        if index > 0 {
+            summary.push(' ');
+        }
+        summary.push_str(line.trim());
+    }
+    summary
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -229,6 +244,15 @@ impl RepoHandle {
         rev: &str,
         mailmap: &crate::Mailmap,
     ) -> Result<CommitDetails> {
+        self.commit_details_using(rev, mailmap, &self.notes_trees())
+    }
+
+    pub(crate) fn commit_details_using(
+        &self,
+        rev: &str,
+        mailmap: &crate::Mailmap,
+        notes: &[(String, gix::Tree<'_>)],
+    ) -> Result<CommitDetails> {
         let commit = self.find_commit(rev)?;
 
         let decoded = commit
@@ -237,10 +261,10 @@ impl RepoHandle {
         let signed = carries_signature(&decoded);
         let (text, encoding) = self.decoded_commit_message(decoded.message, decoded.encoding);
         let (summary, body) = split_message(&text);
-        let author = commit
+        let author = decoded
             .author()
             .map_err(|err| GitError::Internal(format!("cannot read commit author: {err}")))?;
-        let committer = commit
+        let committer = decoded
             .committer()
             .map_err(|err| GitError::Internal(format!("cannot read committer: {err}")))?;
 
@@ -252,10 +276,30 @@ impl RepoHandle {
             body,
             author: signature(author, mailmap),
             committer: signature(committer, mailmap),
-            notes: self.notes_of(commit.id),
+            notes: self.notes_in_trees(notes, commit.id),
             signed,
             encoding,
         })
+    }
+
+    pub(crate) fn commit_headline(
+        &self,
+        id: gix::ObjectId,
+        mailmap: &crate::Mailmap,
+    ) -> Result<(String, Signature)> {
+        let commit = self
+            .repo
+            .find_commit(id)
+            .map_err(|err| GitError::Internal(format!("cannot read commit {id}: {err}")))?;
+        let decoded = commit
+            .decode()
+            .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
+        let (text, _) = self.decoded_commit_message(decoded.message, decoded.encoding);
+        let summary = split_summary(&text);
+        let author = decoded
+            .author()
+            .map_err(|err| GitError::Internal(format!("cannot read commit author: {err}")))?;
+        Ok((summary, signature(author, mailmap)))
     }
 
     /// Verified by gpg or ssh-keygen as `gpg.format` says, through git's own `%G` fields.
@@ -285,30 +329,31 @@ impl RepoHandle {
         if self.git_refuses() {
             return Ok(Vec::new());
         }
-        let present: Vec<&str> = oids
-            .iter()
-            .map(String::as_str)
-            .filter(|oid| {
-                !oid.is_empty()
-                    && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    && self.find_commit(oid).is_ok()
-            })
-            .collect();
-        if present.is_empty() {
-            return Ok(Vec::new());
-        }
         // A commit without a signature header is "N" without asking git: most histories sign
         // nothing, and every window of the graph cost a process for that answer.
-        let (signed, unsigned): (Vec<&str>, Vec<&str>) =
-            present.into_iter().partition(|oid| self.is_signed(oid));
-        let mut statuses: Vec<SignatureStatus> = unsigned
-            .into_iter()
-            .map(|oid| SignatureStatus {
-                oid: oid.to_owned(),
-                status: "N".to_owned(),
-                signer: String::new(),
-            })
-            .collect();
+        let mut signed = Vec::new();
+        let mut statuses = Vec::new();
+        for oid in oids {
+            if oid.is_empty() || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                continue;
+            }
+            let Ok(commit) = self.find_commit(oid) else {
+                continue;
+            };
+            let carries = commit
+                .decode()
+                .ok()
+                .is_none_or(|decoded| carries_signature(&decoded));
+            if carries {
+                signed.push(oid.as_str());
+            } else {
+                statuses.push(SignatureStatus {
+                    oid: oid.clone(),
+                    status: "N".to_owned(),
+                    signer: String::new(),
+                });
+            }
+        }
         if signed.is_empty() {
             return Ok(statuses);
         }
@@ -334,19 +379,6 @@ impl RepoHandle {
             })
         }));
         Ok(statuses)
-    }
-
-    /// Whether the commit carries a signature header; one that cannot be read is asked about.
-    fn is_signed(&self, rev: &str) -> bool {
-        self.find_commit(rev)
-            .ok()
-            .and_then(|commit| {
-                commit
-                    .decode()
-                    .ok()
-                    .map(|decoded| carries_signature(&decoded))
-            })
-            .unwrap_or(true)
     }
 
     fn status_of_signed(&self, rev: &str, status: String) -> String {
@@ -378,7 +410,7 @@ impl RepoHandle {
             .0)
     }
 
-    fn decoded_commit_message(
+    pub(crate) fn decoded_commit_message(
         &self,
         raw: &[u8],
         header: Option<&gix::bstr::BStr>,
@@ -420,18 +452,41 @@ impl RepoHandle {
         after: &gix::Tree<'_>,
         similarity: u32,
     ) -> Result<Vec<FileEntry>> {
+        let plain = Self::tree_changes(before, after, None)?;
+        let has_destinations = plain.iter().any(|file| file.status == FileStatus::Added);
+        let has_sources = plain
+            .iter()
+            .any(|file| matches!(file.status, FileStatus::Deleted | FileStatus::Modified));
+        let mut files = if has_destinations && has_sources {
+            Self::tree_changes(
+                before,
+                after,
+                Some(gix::diff::Rewrites {
+                    copies: Some(gix::diff::rewrites::Copies::default()),
+                    percentage: Some(similarity as f32 / 100.0),
+                    limit: RENAME_PAIRS,
+                    track_empty: false,
+                }),
+            )?
+        } else {
+            plain
+        };
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    fn tree_changes(
+        before: &gix::Tree<'_>,
+        after: &gix::Tree<'_>,
+        rewrites: Option<gix::diff::Rewrites>,
+    ) -> Result<Vec<FileEntry>> {
         let mut files = Vec::new();
         before
             .changes()
             .map_err(|err| GitError::Internal(format!("cannot start a tree diff: {err}")))?
             .options(|options| {
                 options.track_path();
-                options.track_rewrites(Some(gix::diff::Rewrites {
-                    copies: Some(gix::diff::rewrites::Copies::default()),
-                    percentage: Some(similarity as f32 / 100.0),
-                    limit: RENAME_PAIRS,
-                    track_empty: false,
-                }));
+                options.track_rewrites(rewrites);
             })
             .for_each_to_obtain_tree(after, |change| {
                 if let Some(entry) = to_entry(&change) {
@@ -440,8 +495,6 @@ impl RepoHandle {
                 Ok::<_, gix::Exn>(ControlFlow::Continue(()))
             })
             .map_err(|err| GitError::Internal(format!("tree diff failed: {err}")))?;
-
-        files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }
 
@@ -454,9 +507,7 @@ impl RepoHandle {
     }
 
     pub(crate) fn find_commit(&self, rev: &str) -> Result<gix::Commit<'_>> {
-        let id = self
-            .repo
-            .rev_parse_single(rev)
+        let id = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
         id.object()
             .map_err(|err| GitError::Internal(format!("cannot read {rev}: {err}")))?

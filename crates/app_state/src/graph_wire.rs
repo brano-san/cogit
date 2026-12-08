@@ -89,6 +89,7 @@ pub(crate) fn encode_rows<C: WireCommit>(
     rows: &[GraphRow],
 ) -> Vec<u8> {
     let segments: usize = rows.iter().map(|row| row.segments.len()).sum();
+    let links: usize = rows.iter().map(|row| row.links.len()).sum();
     let oid_bytes = commits.first().map_or(0, WireCommit::oid_len);
     let has_committer = commits.iter().any(|c| !c.texts()[3].is_empty());
     let fields = if has_committer { 4 } else { 3 };
@@ -98,7 +99,11 @@ pub(crate) fn encode_rows<C: WireCommit>(
         .sum();
 
     let mut out = Vec::with_capacity(
-        32 + rows.len() * (8 + 4 + fields * 4 + 4 + 4 + 2 + oid_bytes) + segments * 6 + text + 8,
+        32 + rows.len() * (8 + 4 + 4 + fields * 4 + 4 + 2 + 2 + 1 + 1 + oid_bytes)
+            + segments * 6
+            + links * (2 + oid_bytes)
+            + text
+            + 12,
     );
     for value in [
         WIRE_VERSION,

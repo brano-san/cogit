@@ -1,5 +1,22 @@
 use imara_diff::{Algorithm, Diff, InternedInput, sources::byte_lines};
+use rayon::prelude::*;
 use std::borrow::Cow;
+
+pub type Sides = (Option<Vec<u8>>, Option<Vec<u8>>);
+
+#[must_use]
+pub fn line_counts_of(sides: &[Option<Sides>]) -> Vec<Option<(u32, u32)>> {
+    sides
+        .par_iter()
+        .map(|sides| match sides {
+            None | Some((None, None)) => None,
+            Some((old, new)) => line_counts(
+                old.as_deref().unwrap_or_default(),
+                new.as_deref().unwrap_or_default(),
+            ),
+        })
+        .collect()
+}
 
 #[must_use]
 pub fn line_counts(old: &[u8], new: &[u8]) -> Option<(u32, u32)> {

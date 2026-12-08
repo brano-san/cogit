@@ -1,4 +1,4 @@
-use crate::{GitError, RepoHandle, Result};
+use crate::{GitError, RepoHandle, Result, Signature};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -33,9 +33,7 @@ impl RepoHandle {
     /// — because the commit added it, or because it is the root commit and there is no
     /// "before" at all.
     pub fn file_before(&self, oid: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        let commit = self
-            .repo
-            .rev_parse_single(oid)
+        let commit = crate::repo::rev_id(&self.repo, oid)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {oid}: {err}")))?;
 
         let has_parent = commit
@@ -109,9 +107,7 @@ impl RepoHandle {
     }
 
     fn blame_raw(&self, path: &str, rev: &str) -> Result<Vec<BlameLine>> {
-        let suspect = self
-            .repo
-            .rev_parse_single(rev)
+        let suspect = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?
             .detach();
 
@@ -136,20 +132,26 @@ impl RepoHandle {
         // a mistyped mapping must not cost the user their blame.
         let mailmap = self.mailmap();
 
+        let mut headlines: std::collections::HashMap<gix::ObjectId, (String, String, Signature)> =
+            std::collections::HashMap::new();
         for entry in &outcome.entries {
-            let oid = entry.commit_id.to_string();
-            let details = self.commit_details_with(&oid, &mailmap)?;
-            let (author, email) = (&details.author.name, &details.author.email);
+            let (oid, summary, author) = match headlines.entry(entry.commit_id) {
+                std::collections::hash_map::Entry::Occupied(found) => found.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    let (summary, author) = self.commit_headline(entry.commit_id, &mailmap)?;
+                    slot.insert((entry.commit_id.to_string(), summary, author))
+                }
+            };
             for offset in 0..entry.len.get() {
                 let index = (entry.start_in_blamed_file + offset) as usize;
                 out.push(BlameLine {
                     line: u32::try_from(index + 1).unwrap_or(u32::MAX),
                     text: lines.get(index).copied().unwrap_or_default().to_owned(),
                     oid: oid.clone(),
-                    summary: details.summary.clone(),
-                    author: author.clone(),
-                    email: email.clone(),
-                    timestamp: details.author.timestamp,
+                    summary: summary.clone(),
+                    author: author.name.clone(),
+                    email: author.email.clone(),
+                    timestamp: author.timestamp,
                 });
             }
         }

@@ -201,7 +201,7 @@ impl RepoHandle {
 
         let mut tips = Tips::default();
         for rev in names {
-            let Ok(id) = self.repo.rev_parse_single(rev.as_str()) else {
+            let Ok(id) = crate::repo::rev_id(&self.repo, rev.as_str()) else {
                 tracing::debug!(rev, "a ticked ref no longer resolves");
                 continue;
             };
@@ -589,12 +589,14 @@ impl ShownBy<'_> {
         let Ok(commit) = handle.repo.find_commit(id) else {
             return false;
         };
-        let (Ok(message), Ok(author), Ok(time)) =
-            (commit.message(), commit.author(), commit.time())
-        else {
+        let Ok((author, committer)) = crate::history::header_signatures(&commit) else {
             return false;
         };
-        let summary = message.summary();
+        let Ok(time) = committer.time() else {
+            return false;
+        };
+        let summary =
+            gix::objs::commit::MessageRef::from_bytes(commit.message_raw_sloppy()).summary();
         let summary = lossy(&summary);
         let (name, email) = (lossy(author.name), lossy(author.email));
         let (author_name, author_email) = self.mailmap.canonical(&name, &email);

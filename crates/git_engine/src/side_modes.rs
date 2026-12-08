@@ -28,7 +28,7 @@ impl RepoHandle {
     }
 
     fn mode_at(&self, rev: &str, path: &str) -> Option<String> {
-        let id = self.repo.rev_parse_single(rev).ok()?;
+        let id = crate::repo::rev_id(&self.repo, rev).ok()?;
         let tree = self.repo.find_commit(id.detach()).ok()?.tree().ok()?;
         let entry = tree.lookup_entry_by_path(path).ok()??;
         Some(entry.mode().kind().as_octal_str().to_string())

@@ -303,9 +303,7 @@ impl RepoHandle {
 
     /// Under `dir/<commit>/<path>`; a commit's file never changes, so a copy is reused.
     pub fn export_read_only(&self, rev: &str, path: &str, dir: &Path) -> Result<PathBuf> {
-        let commit = self
-            .repo
-            .rev_parse_single(rev)
+        let commit = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?
             .to_string();
         let options = gix::validate::path::component::Options {

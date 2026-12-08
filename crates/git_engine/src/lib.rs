@@ -92,6 +92,7 @@ mod tags;
 mod text_search;
 mod textconv;
 mod topo;
+mod tree_files;
 mod user_command;
 mod worktree;
 mod worktree_scan;

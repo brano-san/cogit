@@ -45,7 +45,9 @@ export function describeTarget(target: EventTarget | null): string {
 export function watchFrameStalls(target: Window, log: (message: string) => void): () => void {
   let sampling = false;
   let lastLog = -Infinity;
-  let lastInput = "none";
+  let lastType = "";
+  let lastTarget: EventTarget | null = null;
+  const lastInput = () => (lastType ? `${lastType} on ${lastType === "resize" ? "window" : describeTarget(lastTarget)}` : "none");
 
   let hiddenAt = -Infinity;
   const onvisibility = () => {
@@ -54,11 +56,12 @@ export function watchFrameStalls(target: Window, log: (message: string) => void)
   document.addEventListener("visibilitychange", onvisibility);
 
   const sample = (event: Event) => {
-    const where = event.type === "resize" ? "window" : describeTarget(event.target);
-    lastInput = `${event.type} on ${where}`;
+    lastType = event.type;
+    lastTarget = event.target;
     if (sampling || performance.now() - lastLog < QUIET_MS) return;
     if (event.type === "pointermove" && (event as PointerEvent).buttons === 0) return;
     sampling = true;
+    const where = event.type === "resize" ? "window" : describeTarget(event.target);
     const started = performance.now();
     const breakdown: Breakdown = { delay: Math.max(0, started - event.timeStamp), handlers: 0, firstFrame: 0, busy: [] };
     const channel = new MessageChannel();
@@ -102,13 +105,14 @@ export function watchFrameStalls(target: Window, log: (message: string) => void)
     expected = now + WATCHDOG_MS;
     if (document.hidden || late < BLOCKED_MS || now - lastBlocked < QUIET_MS) return;
     lastBlocked = now;
-    log(`main thread blocked ${Math.round(late)}ms; last input ${lastInput}`);
+    log(`main thread blocked ${Math.round(late)}ms; last input ${lastInput()}`);
   }, WATCHDOG_MS);
 
   const kinds = ["pointerdown", "pointermove", "wheel", "keydown", "resize"] as const;
   for (const kind of kinds) target.addEventListener(kind, sample, { capture: true, passive: true });
   return () => {
     clearInterval(watchdog);
+    lastTarget = null;
     document.removeEventListener("visibilitychange", onvisibility);
     for (const kind of kinds) target.removeEventListener(kind, sample, { capture: true });
   };

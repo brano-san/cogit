@@ -345,22 +345,23 @@ impl RepoHandle {
             let directory = self.repo.find_tree(entry.object_id()).map_err(|err| {
                 GitError::Internal(format!("cannot read directory {path}: {err}"))
             })?;
-            let mut recorder = gix::traverse::tree::Recorder::default();
-            directory
-                .traverse()
-                .breadthfirst(&mut recorder)
-                .map_err(|err| {
-                    GitError::Internal(format!("cannot walk directory {path}: {err}"))
-                })?;
-            for child in recorder
-                .records
-                .into_iter()
-                .filter(|entry| !entry.mode.is_tree())
-            {
-                let prior = format!("{path}/{}", child.filepath);
-                if !removed.contains(prior.as_str()) {
-                    return Err(blocked(&prior));
+            let mut kept = None;
+            let mut prior = String::new();
+            crate::tree_files::each_file(&directory, |child, _| {
+                prior.clear();
+                prior.push_str(path);
+                prior.push('/');
+                prior.push_str(&crate::search::lossy(child));
+                if removed.contains(prior.as_str()) {
+                    std::ops::ControlFlow::Continue(())
+                } else {
+                    kept = Some(prior.clone());
+                    std::ops::ControlFlow::Break(())
                 }
+            })
+            .map_err(|err| GitError::Internal(format!("cannot walk directory {path}: {err}")))?;
+            if let Some(prior) = kept {
+                return Err(blocked(&prior));
             }
         }
         Ok(())

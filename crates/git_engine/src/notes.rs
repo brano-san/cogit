@@ -97,45 +97,65 @@ impl RepoHandle {
     }
 
     pub(crate) fn notes_of(&self, oid: gix::ObjectId) -> Vec<CommitNote> {
+        self.notes_in_trees(&self.notes_trees(), oid)
+    }
+
+    pub(crate) fn notes_trees(&self) -> Vec<(String, gix::Tree<'_>)> {
         let Ok(platform) = self.repo.references() else {
             return Vec::new();
         };
         let Ok(refs) = platform.prefixed("refs/notes/") else {
             return Vec::new();
         };
-        let hex = oid.to_string();
-        let mut notes = Vec::new();
+        let mut trees = Vec::new();
         for mut reference in refs.flatten() {
-            let name = reference.name().as_bstr().to_string();
             let Some(tree) = reference.peel_to_commit().ok().and_then(|c| c.tree().ok()) else {
                 continue;
             };
-            if let Some(text) = self.note_in(tree, &hex) {
-                notes.push(CommitNote {
-                    namespace: name.trim_start_matches("refs/notes/").to_owned(),
-                    text,
-                });
-            }
+            let name = reference.name().as_bstr().to_string();
+            trees.push((name.trim_start_matches("refs/notes/").to_owned(), tree));
         }
-        notes
+        trees
+    }
+
+    pub(crate) fn notes_in_trees(
+        &self,
+        trees: &[(String, gix::Tree<'_>)],
+        oid: gix::ObjectId,
+    ) -> Vec<CommitNote> {
+        if trees.is_empty() {
+            return Vec::new();
+        }
+        let mut buffer = [0_u8; 64];
+        let hex: &str = oid.hex_to_buf(&mut buffer);
+        trees
+            .iter()
+            .filter_map(|(namespace, tree)| {
+                Some(CommitNote {
+                    namespace: namespace.clone(),
+                    text: self.note_in(tree, hex)?,
+                })
+            })
+            .collect()
     }
 
     /// Notes trees fan out as `ab/cdef…` once they grow; each level eats a prefix.
-    fn note_in(&self, tree: gix::Tree<'_>, hex: &str) -> Option<String> {
+    fn note_in(&self, tree: &gix::Tree<'_>, hex: &str) -> Option<String> {
         for entry in tree.iter().flatten() {
-            let name = entry.filename().to_string();
-            if entry.mode().is_blob() && name == hex {
+            let name: &[u8] = entry.filename();
+            if entry.mode().is_blob() && name == hex.as_bytes() {
                 let blob = self.repo.find_object(entry.oid()).ok()?;
                 return Some(String::from_utf8_lossy(&blob.data).trim_end().to_owned());
             }
-            if entry.mode().is_tree() && hex.len() > name.len() && hex.starts_with(&name) {
+            if entry.mode().is_tree() && hex.len() > name.len() && hex.as_bytes().starts_with(name)
+            {
                 let sub = self
                     .repo
                     .find_object(entry.oid())
                     .ok()?
                     .try_into_tree()
                     .ok()?;
-                return self.note_in(sub, &hex[name.len()..]);
+                return self.note_in(&sub, &hex[name.len()..]);
             }
         }
         None

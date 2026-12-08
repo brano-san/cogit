@@ -127,9 +127,7 @@ impl RepoHandle {
 
     /// `None` when the path is absent from that tree: an addition, not an empty file.
     pub fn blob_at(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        let id = self
-            .repo
-            .rev_parse_single(rev)
+        let id = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
         let tree = self
             .repo
@@ -209,7 +207,7 @@ impl RepoHandle {
 
     /// The object id a tree records for `path` when the entry is a gitlink.
     fn gitlink_at(&self, rev: &str, path: &str) -> Option<String> {
-        let id = self.repo.rev_parse_single(rev).ok()?;
+        let id = crate::repo::rev_id(&self.repo, rev).ok()?;
         let tree = self.repo.find_commit(id.detach()).ok()?.tree().ok()?;
         let entry = tree.lookup_entry_by_path(path).ok()??;
         if entry.mode().is_commit() {
@@ -330,9 +328,7 @@ impl RepoHandle {
     }
 
     fn commit_at(&self, rev: &str) -> Result<gix::Commit<'_>> {
-        let id = self
-            .repo
-            .rev_parse_single(rev)
+        let id = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
         self.repo
             .find_commit(id.detach())
@@ -547,9 +543,7 @@ impl RepoHandle {
     }
 
     pub(crate) fn first_parent(&self, rev: &str) -> Result<Option<String>> {
-        let id = self
-            .repo
-            .rev_parse_single(rev)
+        let id = crate::repo::rev_id(&self.repo, rev)
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
         let commit = self
             .repo

@@ -204,6 +204,7 @@ impl RepoHandle {
             .head_id()
             .map_err(|err| GitError::Internal(format!("cannot read HEAD: {err}")))?;
         let mailmap = self.mailmap();
+        let notes = self.notes_trees();
         head.ancestors()
             .all()
             .map_err(|err| GitError::Internal(format!("cannot walk the history: {err}")))?
@@ -211,7 +212,7 @@ impl RepoHandle {
             .map(|step| {
                 let info = step
                     .map_err(|err| GitError::Internal(format!("cannot walk the history: {err}")))?;
-                self.commit_details_with(&info.id.to_string(), &mailmap)
+                self.commit_details_using(&info.id.to_string(), &mailmap, &notes)
             })
             .collect()
     }

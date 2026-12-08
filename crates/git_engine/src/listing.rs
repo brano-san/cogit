@@ -157,18 +157,13 @@ impl RepoHandle {
             .find_commit(rev)?
             .tree()
             .map_err(|err| GitError::Internal(format!("cannot read the tree of {rev}: {err}")))?;
-        let mut recorder = gix::traverse::tree::Recorder::default();
-        tree.traverse()
-            .breadthfirst(&mut recorder)
-            .map_err(|err| GitError::Internal(format!("cannot walk the tree of {rev}: {err}")))?;
-
-        let mut paths: Vec<String> = recorder
-            .records
-            .into_iter()
-            .filter(|entry| !entry.mode.is_tree())
-            .map(|entry| entry.filepath.to_string())
-            .collect();
-        paths.sort();
+        let mut paths: Vec<String> = Vec::new();
+        crate::tree_files::each_file(&tree, |path, _| {
+            paths.push(path.to_string());
+            std::ops::ControlFlow::Continue(())
+        })
+        .map_err(|err| GitError::Internal(format!("cannot walk the tree of {rev}: {err}")))?;
+        paths.sort_unstable();
         Ok(paths)
     }
 

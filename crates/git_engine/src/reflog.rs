@@ -162,9 +162,10 @@ impl RepoHandle {
         dated.truncate(limit);
 
         let mailmap = self.mailmap();
+        let notes = self.notes_trees();
         let mut lost = Vec::with_capacity(dated.len());
         for (_, id) in dated {
-            if let Ok(details) = self.commit_details_with(&id.to_string(), &mailmap) {
+            if let Ok(details) = self.commit_details_using(&id.to_string(), &mailmap, &notes) {
                 let committer_identity = crate::history::distinct_committer(
                     (&details.author.name, &details.author.email),
                     (&details.committer.name, &details.committer.email),

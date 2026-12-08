@@ -51,8 +51,7 @@ fn changed_paths_in(repo: &gix::Repository, rev: &str) -> Result<Vec<String>> {
 }
 
 fn commit_at<'r>(repo: &'r gix::Repository, rev: &str) -> Result<gix::Commit<'r>> {
-    let id = repo
-        .rev_parse_single(rev)
+    let id = crate::repo::rev_id(repo, rev)
         .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
     id.object()
         .map_err(|err| GitError::Internal(format!("cannot read {rev}: {err}")))?

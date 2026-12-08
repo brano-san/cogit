@@ -70,13 +70,7 @@ pub fn diff_one_as(
 /// it and stalls IPC along with everything else ([INV-01](doc/01-architecture.md)).
 #[must_use]
 pub fn diff_many(files: Vec<FileInput>, options: &DiffOptions) -> Vec<FileDiffEntry> {
-    let mut entries: Vec<FileDiffEntry> = files
-        .into_par_iter()
-        .map(|file| FileDiffEntry {
-            diff: diff_one_as(&file.path, &file.old, &file.new, options, &file.content),
-            path: file.path,
-        })
-        .collect();
+    let mut entries = diff_each(files, options);
 
     // Sequential, and only once the parallel pass is done: a block that left one file for
     // another is invisible from inside either of them.
@@ -84,4 +78,15 @@ pub fn diff_many(files: Vec<FileInput>, options: &DiffOptions) -> Vec<FileDiffEn
         crate::link_moves_across_files(&mut entries);
     }
     entries
+}
+
+#[must_use]
+pub fn diff_each(files: Vec<FileInput>, options: &DiffOptions) -> Vec<FileDiffEntry> {
+    files
+        .into_par_iter()
+        .map(|file| FileDiffEntry {
+            diff: diff_one_as(&file.path, &file.old, &file.new, options, &file.content),
+            path: file.path,
+        })
+        .collect()
 }

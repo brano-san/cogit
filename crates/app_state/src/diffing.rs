@@ -23,6 +23,48 @@ pub enum FileContent {
     Missing,
 }
 
+pub(crate) fn patch_of(
+    handle: &git_engine::RepoHandle,
+    request: &diff_engine::PatchRequest,
+    spec: &git_engine::DiffSpec,
+    reverse: bool,
+    (old, new): git_engine::DiffSides,
+) -> Result<String, git_engine::GitError> {
+    // A stand-in character only means a lost byte where a side is not UTF-8: the same
+    // character written in valid UTF-8 is just text (an icon font's, say).
+    let lossy = |side: &Option<Vec<u8>>| {
+        side.as_deref()
+            .is_some_and(|b| std::str::from_utf8(b).is_err())
+    };
+    if diff_engine::carries_undecoded_bytes(request) && (lossy(&old) || lossy(&new)) {
+        return Err(git_engine::GitError::InvalidState(format!(
+            "{} is not valid UTF-8: stage or discard it whole, not line by line",
+            request.path
+        )));
+    }
+    let shape = diff_engine::PatchShape {
+        reverse,
+        old_exists: old.is_some(),
+        new_exists: new.is_some(),
+        new_mode: handle
+            .side_modes(spec, &request.path, &request.path)
+            .1
+            .and_then(|mode| u32::from_str_radix(&mode, 8).ok()),
+    };
+    let sides = diff_engine::PatchSides {
+        old: old.as_deref().unwrap_or_default(),
+        new: new.as_deref().unwrap_or_default(),
+    };
+    diff_engine::build_patch(request, shape, sides).map_err(|err| match err {
+        diff_engine::PatchError::NothingSelected => {
+            git_engine::GitError::InvalidState(err.to_string())
+        }
+        _ => git_engine::GitError::InvalidState(format!("{}: {err}", request.path)),
+    })
+}
+
+const DIFFED_TOGETHER: usize = 256;
+
 impl AppState {
     pub(crate) fn local_diff_file(
         &self,
@@ -59,51 +101,66 @@ impl AppState {
     ) -> Result<diff_engine::FileDiff, git_engine::GitError> {
         let handle = self.handle(repo)?;
         let snapshot = handle.diff_snapshot(spec)?;
-        let old_path = snapshot.rename_source(path)?.unwrap_or(path);
-        if let Some(diff) = too_large(snapshot.sizes(old_path, path)?) {
-            return Ok(named(diff, &snapshot, (old_path, path)));
-        }
-        let (old, new) = snapshot.sides(old_path, path)?;
-        let new = edited.or(new);
-        if old.is_none() && new.is_none() {
-            return pointer_diff(&handle, spec, path);
-        }
-
-        let mut attributes = handle.diff_attributes();
-        let diff = match convert(
+        diff_in(
             &handle,
-            &mut attributes,
-            path,
-            old.as_deref(),
-            new.as_deref(),
-        ) {
-            Some((label, old_bytes, new_bytes)) => mark_converted(
-                diff_engine::diff_one_as(
-                    path,
-                    &old_bytes,
-                    &new_bytes,
-                    options,
-                    &diff_engine::Content::Text,
-                ),
-                label,
-            ),
-            None => diff_engine::diff_one_as(
-                path,
-                old.as_deref().unwrap_or_default(),
-                new.as_deref().unwrap_or_default(),
-                options,
-                &content(attributes.content(path)),
-            ),
-        };
-        let present = (old.is_some(), new.is_some());
-        let diff = explain_unchanged(diff, &handle, spec, (old_path, path), present);
-        Ok(named(
-            mark_absent(diff, present),
             &snapshot,
-            (old_path, path),
-        ))
+            &mut handle.diff_attributes(),
+            spec,
+            path,
+            options,
+            edited,
+        )
+    }
+}
+
+pub(crate) fn diff_in(
+    handle: &git_engine::RepoHandle,
+    snapshot: &git_engine::DiffSnapshot<'_>,
+    attributes: &mut git_engine::DiffAttributes<'_>,
+    spec: &git_engine::DiffSpec,
+    path: &str,
+    options: &diff_engine::DiffOptions,
+    edited: Option<Vec<u8>>,
+) -> Result<diff_engine::FileDiff, git_engine::GitError> {
+    let old_path = snapshot.rename_source(path)?.unwrap_or(path);
+    if let Some(diff) = too_large(snapshot.sizes(old_path, path)?) {
+        return Ok(named(diff, snapshot, (old_path, path)));
+    }
+    let (old, new) = snapshot.sides(old_path, path)?;
+    let new = edited.or(new);
+    if old.is_none() && new.is_none() {
+        return pointer_diff(handle, spec, path);
     }
 
+    let diff = match convert(handle, attributes, path, old.as_deref(), new.as_deref()) {
+        Some((label, old_bytes, new_bytes)) => mark_converted(
+            diff_engine::diff_one_as(
+                path,
+                &old_bytes,
+                &new_bytes,
+                options,
+                &diff_engine::Content::Text,
+            ),
+            label,
+        ),
+        None => diff_engine::diff_one_as(
+            path,
+            old.as_deref().unwrap_or_default(),
+            new.as_deref().unwrap_or_default(),
+            options,
+            &content(attributes.content(path)),
+        ),
+    };
+    let present = (old.is_some(), new.is_some());
+    let diff = explain_unchanged(diff, handle, spec, (old_path, path), present);
+    Ok(named(
+        mark_absent(diff, present),
+        snapshot,
+        (old_path, path),
+    ))
+}
+
+impl AppState {
     /// The side of `path` the spec shows, whole and read-only: an unchanged or ignored file in
     /// the Diff panel. Decoded as its diff would be; past `limit` (the text limit unless Show
     /// anyway raised it, never past the image cap) only its size is read.
@@ -168,7 +225,8 @@ impl AppState {
         // Per text diff, in its order: the old path of a rename, and which sides exist,
         // for a file whose bytes are equal.
         let mut sides = Vec::new();
-        let mut inputs = Vec::with_capacity(paths.len());
+        let mut inputs = Vec::with_capacity(paths.len().min(DIFFED_TOGETHER));
+        let mut diffed = Vec::new();
         // `None` stands for the next text diff, so the answer keeps the order it was asked in.
         let mut slots = Vec::with_capacity(paths.len());
 
@@ -223,9 +281,16 @@ impl AppState {
                 new: new.unwrap_or_default(),
                 content: content(attributes.content(path)),
             });
+            if inputs.len() == DIFFED_TOGETHER {
+                diffed.extend(diff_engine::diff_each(std::mem::take(&mut inputs), options));
+            }
+        }
+        diffed.extend(diff_engine::diff_each(inputs, options));
+        if options.detect_moves {
+            diff_engine::link_moves_across_files(&mut diffed);
         }
 
-        let mut texts = diff_engine::diff_many(inputs, options)
+        let mut texts = diffed
             .into_iter()
             .zip(sides)
             .map(|(entry, (source, present))| {
@@ -325,38 +390,8 @@ impl AppState {
         reverse: bool,
     ) -> Result<String, git_engine::GitError> {
         let handle = self.handle(repo)?;
-        let (old, new) = handle.patch_sides(spec, &request.path)?;
-        // A stand-in character only means a lost byte where a side is not UTF-8: the same
-        // character written in valid UTF-8 is just text (an icon font's, say).
-        let lossy = |side: &Option<Vec<u8>>| {
-            side.as_deref()
-                .is_some_and(|b| std::str::from_utf8(b).is_err())
-        };
-        if diff_engine::carries_undecoded_bytes(request) && (lossy(&old) || lossy(&new)) {
-            return Err(git_engine::GitError::InvalidState(format!(
-                "{} is not valid UTF-8: stage or discard it whole, not line by line",
-                request.path
-            )));
-        }
-        let shape = diff_engine::PatchShape {
-            reverse,
-            old_exists: old.is_some(),
-            new_exists: new.is_some(),
-            new_mode: handle
-                .side_modes(spec, &request.path, &request.path)
-                .1
-                .and_then(|mode| u32::from_str_radix(&mode, 8).ok()),
-        };
-        let sides = diff_engine::PatchSides {
-            old: old.as_deref().unwrap_or_default(),
-            new: new.as_deref().unwrap_or_default(),
-        };
-        diff_engine::build_patch(request, shape, sides).map_err(|err| match err {
-            diff_engine::PatchError::NothingSelected => {
-                git_engine::GitError::InvalidState(err.to_string())
-            }
-            _ => git_engine::GitError::InvalidState(format!("{}: {err}", request.path)),
-        })
+        let sides = handle.patch_sides(spec, &request.path)?;
+        patch_of(&handle, request, spec, reverse, sides)
     }
 
     pub(crate) fn local_merge_preview(

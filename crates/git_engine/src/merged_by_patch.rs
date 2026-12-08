@@ -1,6 +1,6 @@
 //! Branches the target took in by squash or rebase: no ancestry, the same patches (F-949).
 
-use crate::{BranchKind, GitError, RepoHandle, Result};
+use crate::{GitError, RepoHandle, Result};
 use gix::ObjectId;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -103,15 +103,27 @@ impl RepoHandle {
             return Ok(Vec::new());
         };
         let head = head.detach();
-        let branches: Vec<(String, ObjectId)> = self
-            .branches_without_divergence()?
-            .into_iter()
-            .filter(|branch| branch.kind == BranchKind::Local && !branch.is_head)
-            .filter_map(|branch| {
-                Some((branch.name, ObjectId::from_hex(branch.oid.as_bytes()).ok()?))
+        let head_name = self.repo.head_name().ok().flatten();
+        let platform = self
+            .repo
+            .references()
+            .map_err(|err| GitError::Internal(format!("cannot read references: {err}")))?;
+        let mut branches: Vec<(String, ObjectId)> = platform
+            .local_branches()
+            .map_err(|err| GitError::Internal(format!("cannot list local branches: {err}")))?
+            .flatten()
+            .filter(|reference| {
+                head_name
+                    .as_ref()
+                    .is_none_or(|name| name.as_ref() != reference.name())
+            })
+            .filter_map(|reference| {
+                let tip = reference.try_id()?.detach();
+                Some((reference.name().shorten().to_string(), tip))
             })
             .filter(|(_, tip)| *tip != head)
             .collect();
+        branches.sort_by(|a, b| a.0.cmp(&b.0));
         let tips: Vec<ObjectId> = branches.iter().map(|(_, tip)| *tip).collect();
         let kinds = self.merge_kinds(head, &tips, MERGE_SCAN_CAP, cache, cancelled)?;
         Ok(branches

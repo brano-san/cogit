@@ -162,7 +162,8 @@
     const startX = event.clientX;
     const startWidth = widths[key];
     const move = (moved: PointerEvent) => {
-      widths = { ...widths, [key]: columnWidth(startWidth + moved.clientX - startX) };
+      const next = columnWidth(startWidth + moved.clientX - startX);
+      if (widths[key] !== next) widths = { ...widths, [key]: next };
     };
     const stop = () => {
       window.removeEventListener("pointermove", move);

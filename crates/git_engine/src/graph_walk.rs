@@ -286,6 +286,12 @@ impl<'a> CommitReader<'a> {
         Some(graph.commit_at(graph.lookup(id)?).generation())
     }
 
+    pub(crate) fn committed_at(&self, id: &ObjectId) -> Option<i64> {
+        let graph = self.graph.as_ref()?;
+        let commit = graph.commit_at(graph.lookup(id)?);
+        i64::try_from(commit.committer_timestamp()).ok()
+    }
+
     pub(crate) fn has_sound_levels(&self) -> bool {
         self.graph.as_ref().is_some_and(|graph| {
             graph.iter_commits().all(|commit| {

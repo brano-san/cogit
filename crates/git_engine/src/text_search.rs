@@ -239,20 +239,16 @@ impl RepoHandle {
         let Ok(platform) = self.repo.references() else {
             return names;
         };
-        let Ok(all) = platform.all() else {
-            return names;
-        };
-        for mut reference in all.flatten() {
-            let full = reference.name().as_bstr().to_string();
-            if !["refs/heads/", "refs/remotes/", "refs/tags/"]
-                .iter()
-                .any(|prefix| full.starts_with(prefix))
-            {
+        let reader = crate::graph_walk::CommitReader::new(&self.repo);
+        for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+            let Ok(refs) = platform.prefixed(prefix) else {
                 continue;
-            }
-            let short = lower(&reference.name().shorten().to_string());
-            if let Ok(commit) = reference.peel_to_commit() {
-                names.entry(commit.id).or_default().push(short);
+            };
+            for reference in refs.flatten() {
+                let short = lower(&crate::search::lossy(reference.name().shorten()));
+                if let Some(id) = crate::published::commit_tip(&self.repo, &reader, reference) {
+                    names.entry(id).or_default().push(short);
+                }
             }
         }
         names

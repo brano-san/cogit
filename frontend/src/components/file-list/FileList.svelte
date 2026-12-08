@@ -332,6 +332,7 @@
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
+      filesView.keepWidths();
     }
 
     window.addEventListener("pointermove", onPointerMove);

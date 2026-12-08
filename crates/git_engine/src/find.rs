@@ -1,4 +1,5 @@
 use crate::line_history::{LogHeader, new_side, path_of};
+use crate::text_search::contains_lowered;
 use crate::{CommitQuery, GitError, GraphView, RepoHandle, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -32,7 +33,7 @@ impl RepoHandle {
 
         let mut found = Vec::new();
         for branch in self.branches_without_divergence()? {
-            if branch.name.to_lowercase().contains(&needle) {
+            if contains_lowered(&branch.name, &needle) {
                 found.push(Found {
                     kind: FoundKind::Branch,
                     label: branch.name,
@@ -42,7 +43,7 @@ impl RepoHandle {
             }
         }
         for tag in self.tags()? {
-            if tag.name.to_lowercase().contains(&needle) {
+            if contains_lowered(&tag.name, &needle) {
                 found.push(Found {
                     kind: FoundKind::Tag,
                     label: tag.name,
@@ -149,26 +150,18 @@ impl RepoHandle {
             return Ok(Vec::new());
         };
 
-        let mut recorder = gix::traverse::tree::Recorder::default();
-        if tree.traverse().breadthfirst(&mut recorder).is_err() {
-            return Ok(Vec::new());
-        }
-
         let mut paths = Vec::new();
-        for entry in recorder.records {
+        let walked = crate::tree_files::each_file(&tree, |path, _| {
             if paths.len() >= limit {
-                break;
+                return std::ops::ControlFlow::Break(());
             }
-            // Folders have nothing to diff; a gitlink stays, as `tree_files` keeps it.
-            if entry.mode.is_tree() {
-                continue;
+            let path = crate::search::lossy(path);
+            if contains_lowered(&path, needle) {
+                paths.push(path.into_owned());
             }
-            let path = entry.filepath.to_string();
-            if path.to_lowercase().contains(needle) {
-                paths.push(path);
-            }
-        }
-        Ok(paths)
+            std::ops::ControlFlow::Continue(())
+        });
+        Ok(if walked.is_ok() { paths } else { Vec::new() })
     }
 }
 

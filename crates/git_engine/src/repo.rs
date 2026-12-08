@@ -164,6 +164,16 @@ impl std::fmt::Debug for RepoHandle {
     }
 }
 
+pub(crate) fn rev_id<'r>(repo: &'r gix::Repository, rev: &str) -> gix::Result<gix::Id<'r>> {
+    if rev.len() == repo.object_hash().len_in_hex()
+        && let Ok(id) = gix::ObjectId::from_hex(rev.as_bytes())
+        && repo.has_object(id)
+    {
+        return Ok(gix::prelude::ObjectIdExt::attach(id, repo));
+    }
+    repo.rev_parse_single(rev)
+}
+
 impl RepoHandle {
     pub fn open(path: &Path) -> Result<Self> {
         if !path.exists() {

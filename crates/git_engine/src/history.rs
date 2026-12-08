@@ -245,15 +245,8 @@ impl RepoHandle {
             .find_commit(id)
             .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
 
-        let message = commit
-            .message()
-            .map_err(|err| GitError::Internal(format!("cannot read commit message: {err}")))?;
-        let author = commit
-            .author()
-            .map_err(|err| GitError::Internal(format!("cannot read commit author: {err}")))?;
-        let committer = commit
-            .committer()
-            .map_err(|err| GitError::Internal(format!("cannot read committer: {err}")))?;
+        let (author, committer) = header_signatures(&commit)?;
+        let message = gix::objs::commit::MessageRef::from_bytes(commit.message_raw_sloppy());
         let time = committer
             .time()
             .map_err(|err| GitError::Internal(format!("cannot read commit time: {err}")))?;
@@ -277,7 +270,7 @@ impl RepoHandle {
         };
 
         let text = CommitText {
-            summary: message.summary().to_string(),
+            summary: crate::search::lossy(message.summary().as_ref()).into_owned(),
             author_name: names.intern(author_name),
             author_email: names.intern(author_email),
             committer_identity,
@@ -298,6 +291,28 @@ fn collect_tips<'a>(
             tips.push(id.detach());
         }
     }
+}
+
+pub(crate) fn header_signatures<'c>(
+    commit: &'c gix::Commit<'_>,
+) -> Result<(gix::actor::SignatureRef<'c>, gix::actor::SignatureRef<'c>)> {
+    use gix::objs::commit::ref_iter::Token;
+    let mut author = None;
+    for token in commit.iter() {
+        match token.map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))? {
+            Token::Author { signature } => author = Some(signature.trim()),
+            Token::Committer { signature } => {
+                let author = author.ok_or_else(|| {
+                    GitError::Internal("cannot read commit author: missing".to_owned())
+                })?;
+                return Ok((author, signature.trim()));
+            }
+            _ => {}
+        }
+    }
+    Err(GitError::Internal(
+        "cannot read committer: missing".to_owned(),
+    ))
 }
 
 #[cfg(test)]

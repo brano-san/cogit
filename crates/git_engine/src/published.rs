@@ -99,17 +99,17 @@ impl RepoHandle {
             crate::GitError::Internal(format!("cannot list unpushed commits: {err}"))
         };
         let platform = self.repo.references().map_err(|e| internal(&e))?;
+        let reader = crate::graph_walk::CommitReader::new(&self.repo);
         let peeled = |refs: gix::reference::iter::Iter<'_, '_>| -> Vec<ObjectId> {
             refs.filter_map(Result::ok)
-                .filter_map(|mut r| r.peel_to_commit().ok().map(|c| c.id))
+                .filter_map(|reference| commit_tip(&self.repo, &reader, reference))
                 .collect()
         };
         let mut tips = peeled(platform.local_branches().map_err(|e| internal(&e))?);
         tips.extend(self.repo.head_id().ok().map(gix::Id::detach));
         let hidden = peeled(platform.remote_branches().map_err(|e| internal(&e))?);
         let started = std::time::Instant::now();
-        let found: Vec<String> = self
-            .only_reachable(tips, hidden)
+        let found: Vec<String> = only_reachable_by(&reader, tips, hidden)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -149,7 +149,7 @@ impl RepoHandle {
     }
 
     pub(crate) fn commit_of(&self, rev: &str) -> Option<ObjectId> {
-        let object = self.repo.rev_parse_single(rev).ok()?.object().ok()?;
+        let object = crate::repo::rev_id(&self.repo, rev).ok()?.object().ok()?;
         Some(object.peel_to_commit().ok()?.id)
     }
 
@@ -442,4 +442,23 @@ fn parents_above(
         .map(|parent| parent.ok())
         .collect::<Option<Vec<_>>>()
         .map(Some)
+}
+
+pub(crate) fn commit_tip(
+    repo: &gix::Repository,
+    reader: &crate::graph_walk::CommitReader<'_>,
+    mut reference: gix::Reference<'_>,
+) -> Option<ObjectId> {
+    if let Some(id) = reference.try_id().map(gix::Id::detach) {
+        if reader.level(&id).is_some() {
+            return Some(id);
+        }
+        match repo.find_header(id).ok()?.kind() {
+            gix::object::Kind::Commit => return Some(id),
+            gix::object::Kind::Tag => {}
+            _ => return None,
+        }
+    }
+    let id = reference.peel_to_id().ok()?.detach();
+    (repo.find_header(id).ok()?.kind() == gix::object::Kind::Commit).then_some(id)
 }
