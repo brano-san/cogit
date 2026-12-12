@@ -15,7 +15,9 @@ class UnpushedStore {
   async refresh(repo: RepoId): Promise<void> {
     const ask = ++this.#asks;
     const oids = await unpushedCommits(repo).catch(() => [] as string[]);
-    if (ask === this.#asks) this.#oids = new Set(oids);
+    if (ask !== this.#asks) return;
+    if (oids.length === this.#oids.size && oids.every(oid => this.#oids.has(oid))) return;
+    this.#oids = new Set(oids);
   }
 
   clear(): void {

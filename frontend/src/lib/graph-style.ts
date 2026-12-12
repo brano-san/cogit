@@ -38,6 +38,8 @@ export interface RowPaint {
   segmentStyles: readonly number[];
 }
 
+const NO_SEGMENTS: readonly number[] = [];
+
 export function rowPaint(overlay: GraphOverlay, row: number): RowPaint | undefined {
   const at = row - overlay.start;
   if (at < 0 || at >= overlay.nodeStyles.length) return undefined;
@@ -46,8 +48,8 @@ export function rowPaint(overlay: GraphOverlay, row: number): RowPaint | undefin
   return {
     nodeLane: overlay.nodeLanes[at] ?? -1,
     nodeStyle: overlay.nodeStyles[at] ?? 0,
-    segmentLanes: overlay.segmentLanes.slice(from, to),
-    segmentStyles: overlay.segmentStyles.slice(from, to),
+    segmentLanes: from === to ? NO_SEGMENTS : overlay.segmentLanes.slice(from, to),
+    segmentStyles: from === to ? NO_SEGMENTS : overlay.segmentStyles.slice(from, to),
   };
 }
 

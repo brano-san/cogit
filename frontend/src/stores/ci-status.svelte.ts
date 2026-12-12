@@ -1,3 +1,4 @@
+import { keptIfSame } from "$lib/same-data";
 import { SvelteMap } from "svelte/reactivity";
 import { ciMenu, menuUrl, mergeTargets, nextPoll, sameTargets, type CiMenu } from "$lib/ci-status";
 import { ciStatuses, popupContextMenu, type CiStatus, type CiTarget, type RepoId } from "$lib/ipc";
@@ -35,6 +36,15 @@ class CiStatusStore {
 
   dropWindow(source: CiSource): void {
     this.#windows.delete(source);
+    if (!this.#windows.size) {
+      clearTimeout(this.#settle);
+      this.#settle = undefined;
+      if (this.#poll !== undefined) {
+        clearTimeout(this.#poll);
+        this.#poll = undefined;
+        this.#asked = [];
+      }
+    }
   }
 
   async #ask(polled: boolean): Promise<void> {
@@ -55,7 +65,10 @@ class CiStatusStore {
       const batch = await ciStatuses(repo, targets);
       if (repo !== this.#repo) return;
       if (this.statuses.size > MAX_HELD) this.statuses.clear();
-      for (const status of batch.statuses) this.statuses.set(status.sha, status);
+      for (const status of batch.statuses) {
+        const held = this.statuses.get(status.sha);
+        if (!held || keptIfSame(held, status) !== held) this.statuses.set(status.sha, status);
+      }
       retry = nextPoll(batch.retryMs);
     } catch {
       retry = null;
@@ -68,7 +81,10 @@ class CiStatusStore {
       void this.#ask(false);
       return;
     }
-    if (retry !== null) this.#poll = setTimeout(() => void this.#ask(true), retry);
+    if (retry !== null) {
+      if (!this.#windows.size) this.#asked = [];
+      else this.#poll = setTimeout(() => void this.#ask(true), retry);
+    }
   }
 
   look(sha: string): CiStatus | undefined {

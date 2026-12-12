@@ -125,3 +125,9 @@ describe("ciStatus", () => {
     expect(commands.ciStatuses).toHaveBeenCalledTimes(1);
   });
 });
+
+it("cancels the queued check when the last window closes", () => {
+  ciStatus.setWindow(repo, "graph", rows("a"));
+  ciStatus.dropWindow("graph");
+  expect(vi.getTimerCount()).toBe(0);
+});

@@ -37,6 +37,8 @@ export interface OverlayView {
     frame, and the same object back lets them tell an unchanged row by identity. */
 const cut = new WeakMap<GraphOverlay, (RowPaint | undefined)[]>();
 
+const foldIndex = new WeakMap<GraphOverlay, Map<number, number>>();
+
 function paintOf(block: GraphOverlay, row: number): RowPaint | undefined {
   const at = row - block.start;
   if (at < 0 || at >= block.nodeStyles.length) return undefined;
@@ -85,7 +87,15 @@ export class GraphOverlayStore {
     void this.#arrived;
     const index = Math.floor(row / BLOCK);
     const block = this.#blocks.get(index) ?? this.#stale.get(index);
-    return block?.folds.find((fold) => fold.row === row)?.hidden ?? 0;
+    if (!block?.folds.length) return 0;
+    if (block.folds.length === 1) return block.folds[0]!.row === row ? block.folds[0]!.hidden : 0;
+    let indexByRow = foldIndex.get(block);
+    if (!indexByRow) {
+      indexByRow = new Map();
+      for (const fold of block.folds) indexByRow.set(fold.row, fold.hidden);
+      foldIndex.set(block, indexByRow);
+    }
+    return indexByRow.get(row) ?? 0;
   }
 
   show(view: OverlayView): void {
@@ -185,7 +195,10 @@ export class GraphOverlayStore {
     }
     if (key !== this.#key) return;
     this.#asking.delete(index);
-    if (!overlay) return;
+    if (!overlay) {
+      if (!this.#blocks.has(index)) this.#asked.delete(index);
+      return;
+    }
     this.#blocks.set(index, overlay);
     this.#stale.delete(index);
     this.#arrived += 1;
@@ -197,7 +210,10 @@ export class GraphOverlayStore {
     for (const blocks of [this.#blocks, this.#stale]) {
       if (blocks.size <= KEEP) continue;
       const farthest = [...blocks.keys()].sort((a, b) => Math.abs(b - middle) - Math.abs(a - middle));
-      for (const index of farthest.slice(0, blocks.size - KEEP)) blocks.delete(index);
+      for (const index of farthest.slice(0, blocks.size - KEEP)) {
+        blocks.delete(index);
+        if (blocks === this.#blocks) this.#asked.delete(index);
+      }
     }
   }
 }

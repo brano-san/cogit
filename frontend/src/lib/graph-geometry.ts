@@ -458,7 +458,10 @@ export function workingTreeLane(
   headLane: number,
   segments: readonly { from: number; span: string; arrow?: boolean }[],
 ): number {
-  const taken = new Set(segments.filter((segment) => segment.span !== "bottom" && !segment.arrow).map((segment) => segment.from));
+  const taken = new Set<number>();
+  for (const segment of segments) {
+    if (segment.span !== "bottom" && !segment.arrow) taken.add(segment.from);
+  }
   if (!taken.has(headLane)) return headLane;
   let lane = headLane + 1;
   while (taken.has(lane)) lane++;

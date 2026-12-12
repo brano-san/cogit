@@ -1,3 +1,5 @@
+import { untrack } from "svelte";
+import { sameData } from "$lib/same-data";
 import {
   type CogitError,
   EMPTY_QUERY,
@@ -46,6 +48,8 @@ interface Walk {
   /** A merge in progress: the Working Tree row the walk laid out; asked for until found. */
   tree: GraphRow | null;
   treeDone: boolean;
+  treePending: boolean;
+  locating?: Map<string, { total: number; request: Promise<number | null> }>;
 }
 
 const walk = (repo: RepoId, query: CommitQuery = EMPTY_QUERY, reveal?: string): Walk => ({
@@ -61,6 +65,7 @@ const walk = (repo: RepoId, query: CommitQuery = EMPTY_QUERY, reveal?: string): 
   asking: new Map(),
   tree: null,
   treeDone: false,
+  treePending: false,
 });
 
 const asError = (err: unknown) =>
@@ -139,22 +144,26 @@ class GraphStore {
     return this.#shown?.tree ?? null;
   }
 
-  /** Once per progress until the walk has it, or has ended without one. */
   async #askTree(of: Walk): Promise<void> {
-    if (of.treeDone || of.generation === null) return;
+    if (of.treeDone || of.treePending || of.generation === null) return;
+    of.treePending = true;
+    const total = of.total;
     const last = of.complete;
     const row = await graphWorkingTree(of.repo, of.generation).catch(() => null);
-    if (of.treeDone) return;
+    of.treePending = false;
     of.tree = row;
     of.treeDone = row !== null || last;
     if (row !== null && of === this.#shown) this.#publish();
+    if (!of.treeDone && (of.complete || total !== of.total) && (of === this.#shown || of === this.#next)) {
+      void this.#askTree(of);
+    }
   }
 
   /** The walk on screen, for what is fetched beside its rows (paint, #11). */
-  get walk(): { repo: RepoId; generation: number | null; base: number | null; kept: number } | null {
-    void this.#arrived;
-    const shown = this.#shown;
-    return shown && { repo: shown.repo, generation: shown.generation, base: shown.base, kept: shown.kept };
+  #published = $state.raw<Pick<Walk, "repo" | "generation" | "base" | "kept"> | null>(null);
+
+  get walk() {
+    return this.#published;
   }
 
   /** The repository whose graph is loading, else the one on screen: while another
@@ -166,7 +175,7 @@ class GraphStore {
   /** Another view walks the graph again. A filtered list is flat (R-51) and the view
       changes nothing in it: the load that clears the filter takes the view. */
   setView(next: GraphView): void {
-    if (JSON.stringify(next) === JSON.stringify(this.view)) return;
+    if (sameData(next, this.view)) return;
     const reloads = viewReloads(this.view, next, !isEmptyQuery(this.query));
     this.view = next;
     if (!reloads) return;
@@ -215,7 +224,16 @@ class GraphStore {
     if (near !== null) return near;
     const shown = this.#shown;
     if (shown?.generation == null) return null;
-    return graphRowOf(shown.repo, shown.generation, oid);
+    const locating = shown.locating ??= new Map();
+    const pending = locating.get(oid);
+    if (pending?.total === shown.total) return pending.request;
+    const request = graphRowOf(shown.repo, shown.generation, oid);
+    locating.set(oid, { total: shown.total, request });
+    try {
+      return await request;
+    } finally {
+      if (locating.get(oid)?.request === request) locating.delete(oid);
+    }
   }
 
   /** Row and column of `oid` without keeping its block: the dashed line to HEAD reaches
@@ -330,6 +348,14 @@ class GraphStore {
   }
 
   #publish(): void {
+    const shown = this.#shown;
+    const previous = untrack(() => this.#published);
+    if (!shown) this.#published = null;
+    else if (previous?.repo !== shown.repo || previous.generation !== shown.generation ||
+        previous.base !== shown.base || previous.kept !== shown.kept) {
+      const { repo, generation, base, kept } = shown;
+      this.#published = { repo, generation, base, kept };
+    }
     this.total = this.#shown?.total ?? 0;
     this.complete = this.#shown?.complete ?? false;
     this.#arrived += 1;

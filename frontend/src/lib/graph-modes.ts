@@ -87,15 +87,14 @@ export function checkedTips(
   branches: readonly Pick<Branch, "name" | "kind" | "oid">[],
   visible: ReadonlySet<string>,
 ): CheckedTip[] {
-  return branches
-    .filter((branch) => visible.has(`${branch.kind}:${branch.name}`))
-    .map((branch) => ({ name: branch.name, oid: branch.oid, slot: branchSlot(colourName(branch)) }))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return branchTips(branches.filter((branch) => visible.has(`${branch.kind}:${branch.name}`)));
 }
 
 /** Branch Coloring: every branch in the colour of its name. */
 export function branchTips(branches: readonly Pick<Branch, "name" | "kind" | "oid">[]): CheckedTip[] {
-  return checkedTips(branches, new Set(branches.map((branch) => `${branch.kind}:${branch.name}`)));
+  return branches
+    .map((branch) => ({ name: branch.name, oid: branch.oid, slot: branchSlot(colourName(branch)) }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 /** The modes that decide which commits the walk shows; the rest only paint. The opened
@@ -136,12 +135,14 @@ export function viewReloads(before: GraphView, after: GraphView, filtered: boole
 export function paintRequest(
   modes: GraphModes,
   tips: readonly CheckedTip[],
-  selected: string | null = null,
+  selected: string | null | { readonly oid: string | null } = null,
 ): GraphPaintRequest | null {
   const effective = effectiveModes(modes);
   const branch = modes.coloring === "branch";
   const painted = modes.highlightChecked || branch ? tips.map(({ oid, slot }) => ({ oid, slot })) : [];
-  const ancestryOf = effective.ancestry ? selected : null;
+  const ancestryOf = effective.ancestry
+    ? typeof selected === "string" ? selected : selected?.oid ?? null
+    : null;
   const mergeable = modes.coloring === "mergeable";
   const varying = modes.coloring === "varying";
   if (painted.length === 0 && !branch && !effective.collapseMerged && ancestryOf === null && !mergeable && !varying) return null;

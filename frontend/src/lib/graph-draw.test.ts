@@ -220,3 +220,25 @@ describe("paintGraph", () => {
     }
   });
 });
+
+it("avoids rescanning straight neighbors and resolving identical strokes", () => {
+  const previous = g.Path2D;
+  g.Path2D = NullPath;
+  let reads = 0;
+  let colors = 0;
+  const rows = history(200).map((layout, listRow) => ({
+    listRow, layout: { ...layout, segments: Array.from({ length: 6 }, (_, lane) => ({
+      ...seg(lane, lane, "through"),
+      get arrow() { reads++; return false; },
+    })) },
+  }));
+  try {
+    paintGraph(nullContext, scene({ rows, headRow: null, workingTree: null }), name => {
+      if (name === "--graph-line") colors++;
+      return name;
+    });
+  } finally {
+    g.Path2D = previous;
+  }
+  expect({ reads, colors }).toEqual({ reads: 3600, colors: 168 });
+});

@@ -26,7 +26,16 @@ class SignatureStore {
         const missing = rows.filter((oid) => !this.#asked.has(oid));
         if (missing.length === 0) continue;
         for (const oid of missing) this.#asked.add(oid);
-        const found = await commitSignatures(asked, [...missing]).catch(() => []);
+        if (this.#asked.size > 6144) {
+          const visible = new Set(rows);
+          for (const oid of this.#asked) {
+            if (this.#asked.size <= 6144) break;
+            if (visible.has(oid)) continue;
+            this.#asked.delete(oid);
+            this.statuses.delete(oid);
+          }
+        }
+        const found = await commitSignatures(asked, missing).catch(() => []);
         if (asked !== this.#repo) continue;
         for (const status of found) this.statuses.set(status.oid, status);
       }

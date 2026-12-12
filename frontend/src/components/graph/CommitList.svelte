@@ -195,8 +195,7 @@
 
   /** One call per graph load (also after a note is saved: the graph reloads), none while off. */
   $effect(() => {
-    const repo = graph.walk?.repo;
-    void graph.walk?.generation;
+    const repo = graph.walk?.generation == null ? undefined : graph.walk.repo;
     if (repo === undefined || !settings.current.graphShowNotes) return notedCommitsStore.clear();
     untrack(() => void notedCommitsStore.refresh(repo));
   });
@@ -408,6 +407,15 @@
   );
   const commitEdge = (listRow: number) => (listRow <= wtAt ? listRow : Math.max(listRow - headerRows, wtAt));
 
+  $effect(() => () => {
+    graphOverlays.clear();
+    signatures.clear();
+    notedCommitsStore.clear();
+    overlap.clear();
+    ciStatus.dropWindow("graph");
+    void avatars.load([]);
+  });
+
   /** The window drives the queue: rows that scroll away stop being asked for. */
   $effect(() => {
     if (!avatars.enabled) return;
@@ -417,17 +425,13 @@
   $effect(() => {
     const id = repository.current?.repo;
     if (!id) return;
-    void signatures.load(
-      id,
-      visible.map((item) => item.entry.commit.oid),
-    );
+    void signatures.load(id, visibleOids);
   });
 
   $effect(() => {
     const id = repository.current?.repo;
     if (!id || !settings.current.graphCiStatus) return untrack(() => ciStatus.clear());
-    const oids = visible.map((item) => item.entry.commit.oid);
-    const targets = graphTargets(oids, (oid) => unpushed.has(oid));
+    const targets = graphTargets(visibleOids, (oid) => unpushed.has(oid));
     untrack(() => ciStatus.setWindow(id, "graph", targets));
   });
 
@@ -435,11 +439,7 @@
     const id = repository.current?.repo;
     const base = selection.oid;
     if (!id || !base || !overlap.enabled) return;
-    void overlap.load(
-      id,
-      base,
-      visible.map((item) => item.entry.commit.oid),
-    );
+    void overlap.load(id, base, visibleOids);
   });
 
   const labels = $derived(
@@ -497,10 +497,10 @@
       const entry = commitRow === null ? undefined : graph.rowAt(commitRow);
       if (!entry) continue;
       const aboveRow = toCommitRow(listRow - 1, headerRows, wtAt);
-      const above = aboveRow === null ? undefined : graph.rowAt(aboveRow)?.commit.authorEmail;
+      const above = aboveRow === null ? undefined : graph.rowAt(aboveRow)?.commit;
       // The row above may sit in a block not loaded yet: the author stays until it arrives.
-      const author = authorShown(authorLastOnly, entry.commit, aboveRow === null ? undefined : graph.rowAt(aboveRow)?.commit);
-      const avatar = authorLastOnly ? author : avatarShown(avatarsChangedOnly, entry.commit.authorEmail, above);
+      const author = authorShown(authorLastOnly, entry.commit, above);
+      const avatar = authorLastOnly ? author : avatarShown(avatarsChangedOnly, entry.commit.authorEmail, above?.authorEmail);
       const before = lastRows.get(entry.commit.oid);
       const row =
         before && before.listRow === listRow && before.entry === entry && before.author === author && before.avatar === avatar
@@ -512,6 +512,8 @@
     lastRows = kept;
     return rows;
   });
+
+  const visibleOids = $derived(visible.map(item => item.entry.commit.oid));
 
   /** The Working Tree row sits at the top, or right above HEAD when HEAD is further down. */
   function showWorkingTreeRow() {
@@ -554,17 +556,12 @@
 
   /** A filtered list is flat, not a graph (R-51): nothing to colour or fold along it. */
   const filterless = $derived(isEmptyQuery(graph.query));
-  const paint = $derived(
-    filterless
-      ? paintRequest(
-          modes,
-          modes.coloring === "branch"
-            ? branchTips(repository.current?.branches ?? [])
-            : checkedTips(repository.current?.branches ?? [], ticks),
-          selection.oid,
-        )
-      : null,
+  const paintTips = $derived(
+    modes.coloring === "branch"
+      ? branchTips(repository.current?.branches ?? [])
+      : modes.highlightChecked ? checkedTips(repository.current?.branches ?? [], ticks) : [],
   );
+  const paint = $derived(filterless ? paintRequest(modes, paintTips, selection) : null);
   $effect(() => {
     const walk = graph.walk;
     graphOverlays.show({

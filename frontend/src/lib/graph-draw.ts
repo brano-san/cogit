@@ -150,8 +150,15 @@ export function paintGraph(context: CanvasRenderingContext2D, scene: GraphScene,
   segmentsAt.clear();
   for (let at = 0; at < count; at++) {
     const row = at < rows.length ? rows[at]! : wtRow!;
-    segmentsAt.set(row.listRow, row.layout.segments);
+    for (const segment of row.layout.segments) {
+      if (segment.from !== segment.to && !segment.arrow) {
+        segmentsAt.set(row.listRow, row.layout.segments);
+        break;
+      }
+    }
   }
+  let mainPath: Path2D | undefined;
+  let otherPath: Path2D | undefined;
   // Grey first, branch colours over it, the main line on top: where lines cross, the one
   // the eye follows wins. One path per look in a layer: a line's segments meet at every row
   // edge, and stroked one by one their round caps were painted twice there, a tick across
@@ -165,8 +172,15 @@ export function paintGraph(context: CanvasRenderingContext2D, scene: GraphScene,
       const segment = segments[index]!;
       const curve = segment.arrow ? null : segmentCurve(segment, row.listRow, scrollTop, near, into, grid);
       if (!segment.arrow && !curve) continue;
-      const look = segmentStroke(segment, index, row.paint, options);
-      const path = pathFor(look.layer, ink(look.token, look.alpha), look.width === GRAPH.lineWidth ? normalWidth : mainWidth);
+      let path = row.paint ? undefined : segment.primary ? mainPath : otherPath;
+      if (!path) {
+        const look = segmentStroke(segment, index, row.paint, options);
+        path = pathFor(look.layer, ink(look.token, look.alpha), look.width === GRAPH.lineWidth ? normalWidth : mainWidth);
+        if (!row.paint) {
+          if (segment.primary) mainPath = path;
+          else otherPath = path;
+        }
+      }
       // Across the Working Tree row to where the line in HEAD's row starts.
       if (curve && !workingTreeLayout && headerRow > 0 && row.listRow === headRow && segment.span !== "bottom") {
         const x = gridLaneX(segment.from, grid);

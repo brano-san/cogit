@@ -1,3 +1,4 @@
+import { SvelteMap } from "svelte/reactivity";
 import type { RepoId } from "$lib/ipc";
 import { commitNotes, notedCommits } from "$lib/ipc/ref-ops";
 import { noteTip } from "$lib/notes";
@@ -6,7 +7,8 @@ import { noteTip } from "$lib/notes";
     when the pointer reaches its icon. A repository without notes costs the one call. */
 export class NotedCommits {
   oids = $state.raw<ReadonlySet<string>>(new Set());
-  texts = $state.raw<ReadonlyMap<string, string>>(new Map());
+  readonly texts = new SvelteMap<string, string>();
+  #pending = new Map<string, Promise<void>>();
   #repo: RepoId | null = null;
   #serial = 0;
 
@@ -16,27 +18,44 @@ export class NotedCommits {
 
   async refresh(repo: RepoId): Promise<void> {
     const serial = ++this.#serial;
-    if (repo !== this.#repo) this.oids = new Set();
+    this.#pending.clear();
+    if (repo !== this.#repo) {
+      this.oids = new Set();
+      this.texts.clear();
+    }
     this.#repo = repo;
     const list = await notedCommits(repo).catch(() => null);
     if (serial !== this.#serial || list === null) return;
     this.oids = new Set(list);
-    this.texts = new Map();
+    this.texts.clear();
   }
 
   clear(): void {
     this.#serial++;
     this.#repo = null;
+    this.#pending.clear();
+    this.texts.clear();
     if (this.oids.size > 0) this.oids = new Set();
   }
 
   async load(oid: string): Promise<void> {
     const repo = this.#repo;
     if (repo === null || this.texts.has(oid)) return;
-    const serial = this.#serial;
+    const pending = this.#pending.get(oid);
+    if (pending) return pending;
+    const request = this.#read(repo, oid, this.#serial);
+    this.#pending.set(oid, request);
+    try {
+      await request;
+    } finally {
+      if (this.#pending.get(oid) === request) this.#pending.delete(oid);
+    }
+  }
+
+  async #read(repo: RepoId, oid: string, serial: number): Promise<void> {
     const text = noteTip(await commitNotes(repo, oid).catch(() => []));
     if (serial !== this.#serial) return;
-    this.texts = new Map(this.texts).set(oid, text);
+    this.texts.set(oid, text);
   }
 }
 
