@@ -2,6 +2,7 @@
   import EmptyState from "$components/common/EmptyState.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { untrack } from "svelte";
+  import { chooseTool, matches as matchingTools } from "$lib/file-tools";
   import ConfirmDialog from "$components/common/ConfirmDialog.svelte";
   import TooltipLayer from "$components/common/TooltipLayer.svelte";
   import SolverBand from "$components/solver/SolverBand.svelte";
@@ -127,11 +128,11 @@
   }
 
   $effect(() => {
-    void settings.load();
+    const ready = settings.load();
     if (!request) return;
-    void load().then(async () => {
+    void Promise.all([load(), ready]).then(async () => {
       if ((await mergeToolsRunning(request.repo)).includes(request.path)) toolRunning = true;
-      else if (request.tool && data) void runExternal();
+      else if (data && (request.tool || matchingTools(settings.current.mergeRules, request.path).length)) void runExternal();
     });
   });
 
@@ -423,6 +424,8 @@
 
   async function runExternal() {
     if (!request || toolBlock || toolRunning || !data) return;
+    const tool = await chooseTool(settings.current.mergeRules, request.path);
+    if (tool === null || tool?.kind === "builtin") return;
     if (snapshot?.dirty) {
       const go = await confirmation.ask({
         title: "Open in External Tool",
@@ -441,8 +444,8 @@
       await launchMergeTool(
         request.repo,
         request.path,
-        settings.current.mergeExternalTool,
-        settings.current.mergeExternalToolArgs,
+        tool?.program ?? settings.current.mergeExternalTool,
+        tool?.args ?? settings.current.mergeExternalToolArgs,
       );
     } catch (err) {
       toolRunning = false;
@@ -801,7 +804,8 @@
     message={confirmation.open.message}
     confirm={confirmation.open.confirm}
     warning={confirmation.open.warning}
-    onanswer={(yes) => confirmation.answer(yes)}
+    choice={confirmation.open.choice}
+    onanswer={(yes, checked, choice) => confirmation.answer(yes, checked, choice)}
   />
 {/if}
 

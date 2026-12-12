@@ -12,6 +12,8 @@ it.each([
   ["advancedFiles", "Maximum text diff size"],
   ["commit", "Automatically stash before Rebase"],
   ["git", "Run git gc --auto when idle"],
+  ["mergetool", "{mergedTitle}"],
+  ["difftool", "Compare staged files with the working tree"],
 ])("renders the %s preference controls", (start, label) => {
   vi.stubGlobal("document", { activeElement: null });
   vi.stubGlobal("HTMLElement", class {});

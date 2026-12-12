@@ -180,6 +180,7 @@
   import { readsAgain } from "$lib/file-view";
   import { abortAction, bannerQuestion, stateBanner, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
+  import { chooseTool, comparison } from "$lib/file-tools";
   import { autostashDialog } from "$stores/autostash-dialog.svelte";
   import { networkDialog } from "$stores/network-dialog.svelte";
   import { trackedRemote } from "$lib/network-runs";
@@ -2229,9 +2230,7 @@ ${event.error}`,
       case "editor":
         return void openEditorWindow(id, path).catch((err) => errors.report(err, "Could not open the editor"));
       case "compare":
-        return void openCompareWindow(compareUrl(id, path, route.spec), diffWindowTitle(path)).catch((err) =>
-          errors.report(err, "Could not open the file window"),
-        );
+        return void openComparison(id, path, route.spec);
       case "solver":
         return openSolverAt(path);
       case "module":
@@ -2266,9 +2265,25 @@ ${event.error}`,
       void openModuleAt(path);
       return;
     }
-    void openCompareWindow(compareUrl(id, path, spec), diffWindowTitle(path)).catch((err) =>
-      errors.report(err, "Could not open the file window"),
-    );
+    void openComparison(id, path, spec);
+  }
+
+  async function openComparison(id: number, path: string, requested: import("$lib/ipc").DiffSpec, external = false, oldPath: string | null = null) {
+    const { diffRules, diffExternalTool, diffExternalToolArgs, compareWorking } = settings.current;
+    const spec = comparison(requested, compareWorking && !worktree.unstaged.some(f => f.path === path), headOid !== null);
+    const rule = await chooseTool(diffRules, path);
+    if (rule === null || repository.current?.repo !== id) return;
+    try {
+      if (rule ? rule.kind === "builtin" : !external) {
+        await openCompareWindow(compareUrl(id, path, spec), diffWindowTitle(path));
+      } else {
+        const args = rule?.kind === "viewer" ? (rule.args.includes("{file}") ? rule.args : rule.args + " {file}") : rule?.args ?? diffExternalToolArgs;
+        if (rule?.kind === "viewer" && !rule.program.trim()) throw new Error("Choose a viewer program in Preferences.");
+        await fileMenus.launchDiffTool(id, spec, path, oldPath ?? worktree.staged.find(f => f.path === path)?.oldPath ?? worktree.unstaged.find(f => f.path === path)?.oldPath ?? null, rule?.program ?? diffExternalTool, args);
+      }
+    } catch (err) {
+      errors.report(err, "Could not open the comparison");
+    }
   }
 
   /** The Conflict Solver for one file, a window of its own; `externalTool` also starts the
@@ -2979,11 +2994,8 @@ ${event.error}`,
   async function openDiffTool(path: string, oldPath: string | null) {
     const spec = fileSpec(path);
     if (!spec) return;
-    const { diffExternalTool, diffExternalToolArgs } = settings.current;
-    await withRepo(
-      (id) => fileMenus.launchDiffTool(id, spec, path, oldPath, diffExternalTool, diffExternalToolArgs),
-      "Could not open the external diff tool",
-    );
+    const id = repository.current?.repo;
+    if (id) await openComparison(id, path, spec, true, oldPath);
   }
 
   async function withRepo(step: (id: import("$lib/ipc").RepoId) => Promise<unknown>, failure: string) {

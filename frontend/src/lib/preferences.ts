@@ -644,6 +644,10 @@ export const CATEGORIES: Category[] = [
         title: "External merge tool",
         fields: [
           {
+            key: "mergeRules", label: "File patterns", keywords: ["chooser", "built-in", "pattern"],
+            hint: "Separate patterns with semicolons. Multiple matches offer a choice. Use {leftTitle}, {rightTitle}, {baseFile}, {encoding}, {leftEncoding} and {rightEncoding}. Use {mergedTitle} for the result.",
+          },
+          {
             key: "mergeExternalTool",
             label: "Program",
             hint: "Opened by Open in External Tool in the Conflict Solver and in the file menu. Empty: the tool named by merge.tool in the Git config.",
@@ -667,6 +671,11 @@ export const CATEGORIES: Category[] = [
       {
         title: "External diff tool",
         fields: [
+          {
+            key: "diffRules", label: "File patterns", keywords: ["chooser", "built-in", "viewer", "pattern"],
+            hint: "Separate patterns with semicolons. Multiple matches offer a choice. Use {leftTitle}, {rightTitle}, {baseFile}, {encoding}, {leftEncoding} and {rightEncoding}. Viewers receive {file} once per side.",
+          },
+          { key: "compareWorking", label: "Compare staged files with the working tree", hint: "Compare HEAD to the working file when opening a staged comparison." },
           {
             key: "diffExternalTool",
             label: "Program",

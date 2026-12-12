@@ -70,6 +70,14 @@ pub fn diff_tool_shell_command(
     program: &str,
     args: &str,
 ) -> Result<String, ExternalError> {
+    if args.contains("{file}") {
+        let left = diff_tool_shell_command(platform, program, &args.replace("{file}", "{local}"))?;
+        let right =
+            diff_tool_shell_command(platform, program, &args.replace("{file}", "{remote}"))?;
+        return Ok(format!(
+            "({left} & first=$!; {right}; second=$?; wait \"$first\" && exit \"$second\")"
+        ));
+    }
     const TOOL: &str = "diff tool";
     let mut program = program_of(program, TOOL)?;
     if platform == Platform::Windows {
@@ -175,6 +183,33 @@ pub fn editor_command(
     })
 }
 
+pub(crate) fn tool_arguments(args: &str) -> String {
+    args.replace("${", "{")
+}
+
+#[test]
+fn accepts_both_title_spellings() {
+    assert_eq!(
+        tool_arguments("${leftTitle} {rightTitle} ${encoding} $LOCAL"),
+        "{leftTitle} {rightTitle} {encoding} $LOCAL"
+    );
+}
+
+pub(crate) fn encoding_name(
+    bytes: Option<&[u8]>,
+    fallback: Option<&'static encoding_rs::Encoding>,
+) -> &'static str {
+    let bytes = bytes.unwrap_or_default();
+    if let Some((codec, _)) = encoding_rs::Encoding::for_bom(bytes) {
+        return codec.name();
+    }
+    if std::str::from_utf8(bytes).is_ok() {
+        "UTF-8"
+    } else {
+        fallback.map_or("unknown", encoding_rs::Encoding::name)
+    }
+}
+
 impl AppState {
     /// `git difftool` on what the Files pane shows for `path`; an empty `program` leaves the
     /// choice to git's `diff.tool`. Refused for WSL: git would run the tool inside it.
@@ -197,8 +232,29 @@ impl AppState {
         let custom = if program.trim().is_empty() {
             None
         } else {
+            let (left, right) = match spec {
+                DiffSpec::IndexVsHead => ("HEAD", "Index"),
+                DiffSpec::WorkTreeVsIndex => ("Index", "Working-tree"),
+                DiffSpec::CommitVsWorkTree { .. } => ("Commit", "Working-tree"),
+                DiffSpec::CommitVsParent { .. } => ("Parent", "Commit"),
+                DiffSpec::CommitVsCommit { .. } => ("Earlier", "Later"),
+            };
+            let mut args = tool_arguments(args)
+                .replace("{leftTitle}", left)
+                .replace("{rightTitle}", right)
+                .replace("{baseFile}", "{local}");
+            if args.contains("Encoding}") || args.contains("{encoding}") {
+                let handle = self.handle(repo)?;
+                let (old, new) = handle.diff_sides(spec, path)?;
+                let fallback = handle.fallback_encoding();
+                let encoding = encoding_name(new.as_deref(), fallback);
+                args = args
+                    .replace("{leftEncoding}", encoding_name(old.as_deref(), fallback))
+                    .replace("{rightEncoding}", encoding)
+                    .replace("{encoding}", encoding);
+            }
             Some(
-                diff_tool_shell_command(Platform::current(), program, args)
+                diff_tool_shell_command(Platform::current(), program, &args)
                     .map_err(|err| GitError::InvalidState(err.to_string()))?,
             )
         };

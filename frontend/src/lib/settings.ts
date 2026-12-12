@@ -1,3 +1,4 @@
+import { knownRules, type FileTool } from "./file-tools";
 import { SUBJECT_HARD, SUBJECT_SOFT, validGuideColumn } from "$lib/commit-message";
 import { DEFAULT_DATE_PATTERN, validDatePattern, type DateMode } from "$lib/format";
 import type { FileDoubleClickMode } from "$lib/file-edit";
@@ -95,6 +96,9 @@ export interface Settings {
   diffLimit: number;
   pollClosed: boolean;
   idleGc: boolean;
+  diffRules: FileTool[];
+  mergeRules: FileTool[];
+  compareWorking: boolean;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -229,6 +233,9 @@ export const DEFAULT_SETTINGS: Settings = {
   diffLimit: 1000,
   pollClosed: false,
   idleGc: false,
+  diffRules: [],
+  mergeRules: [],
+  compareWorking: false,
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,
@@ -410,6 +417,10 @@ export function merge(stored: Partial<Settings> | null | undefined): Settings {
     }
     if (key === "spellWords") {
       merged.spellWords = knownWords(value) ?? merged.spellWords;
+      continue;
+    }
+    if (key === "diffRules" || key === "mergeRules") {
+      merged[key] = knownRules(value, key === "mergeRules");
       continue;
     }
     if (key === "userCommands") {

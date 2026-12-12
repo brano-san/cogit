@@ -221,7 +221,7 @@
     gitChecker.check(picked);
   }
 
-  async function browseProgram(key: "mergeExternalTool" | "diffExternalTool" | "externalEditor", title: string) {
+  async function browseProgram(key: "mergeExternalTool" | "diffExternalTool" | "externalEditor" | ((path: string) => void), title: string) {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const picked = await open({
       title,
@@ -229,7 +229,9 @@
       directory: false,
       filters: ON_WINDOWS ? [{ name: "Programs", extensions: ["exe", "cmd", "bat"] }] : undefined,
     });
-    if (typeof picked === "string") set(key, picked);
+    if (typeof picked !== "string") return;
+    if (typeof key === "function") key(picked);
+    else set(key, picked);
   }
 
   const prefixProblem = $derived(patternProblem(draft.commitPrefixPattern));
@@ -507,7 +509,7 @@
                   onchange={(e) => set("protectedBranches", protectedNames(e.currentTarget.value))}
                 />
               </div>
-            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "spellEnUs" || field.key === "spellRuRu"}
+            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "compareWorking" || field.key === "spellEnUs" || field.key === "spellRuRu"}
               {@const key = field.key}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />
@@ -557,6 +559,31 @@
                 {:else if gitCheck.state === "checking"}
                   <span class="verdict">{describeCheck(gitCheck)}</span>
                 {/if}
+              </div>
+            {:else if field.key === "mergeRules" || field.key === "diffRules"}
+              {@const key = field.key}
+              {@const rules = draft[key]}
+              <div class="row">
+                {@render caption(field)}
+                {#each rules as rule, i}
+                  {@const patch = (change: Partial<typeof rule>) => set(key, rules.map((r, j) => i === j ? { ...r, ...change } : r))}
+                  <div class="path">
+                    <input class="text" aria-label="File patterns" placeholder="*.txt;*.md" value={rule.patterns} oninput={e => patch({ patterns: e.currentTarget.value })} />
+                    <Select value={rule.kind} label="Tool type"
+                      options={key === "mergeRules" ? [["builtin","Built-in"],["external","External"]] as const : [["builtin","Built-in"],["external","External"],["viewer","Viewer"]] as const}
+                      onchange={kind => patch({ kind })} />
+                    <button class="btn" type="button" onclick={() => set(key, rules.filter((_, j) => j !== i))}>Remove</button>
+                  </div>
+                  {#if rule.kind !== "builtin"}
+                    <div class="path">
+                      <input class="text" aria-label="Program" placeholder="Program" value={rule.program} oninput={e => patch({ program: e.currentTarget.value })} />
+                      <button class="btn browse" type="button" title="Browse…" aria-label="Browse for a program"
+                        onclick={() => browseProgram(program => patch({ program }), "Select Program")}>...</button>
+                    </div>
+                    <input class="text" aria-label="Arguments" placeholder="Arguments" value={rule.args} oninput={e => patch({ args: e.currentTarget.value })} />
+                  {/if}
+                {/each}
+                <button class="btn" type="button" onclick={() => set(key, [...rules, { patterns: "", kind: "builtin", program: "", args: "" }])}>Add File Pattern</button>
               </div>
             {:else if field.key === "mergeExternalTool"}
               <div class="row">

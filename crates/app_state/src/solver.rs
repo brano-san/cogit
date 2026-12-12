@@ -197,6 +197,16 @@ impl AppState {
             sides.theirs.as_deref(),
         )
         .map_err(|err| refused(&err.into()))?;
+        let left = crate::external::encoding_name(sides.ours.as_deref(), None);
+        let right = crate::external::encoding_name(sides.theirs.as_deref(), None);
+        let args = crate::external::tool_arguments(&args)
+            .replace("{leftTitle}", "Ours")
+            .replace("{rightTitle}", "Theirs")
+            .replace("{mergedTitle}", "Result")
+            .replace("{baseFile}", "{base}")
+            .replace("{leftEncoding}", left)
+            .replace("{rightEncoding}", right)
+            .replace("{encoding}", left);
         let command = match merge_tool::build_command(&program, &args, &files) {
             Ok(command) => command,
             Err(err) => {

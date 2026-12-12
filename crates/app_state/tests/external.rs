@@ -145,3 +145,10 @@ fn a_program_from_preferences_receives_both_sides_through_gits_shell() {
         "content 0\non disk\n"
     );
 }
+
+#[test]
+fn viewer_receives_one_side_per_invocation() {
+    let line = diff_tool_shell_command(Platform::Windows, "view", "{file}").unwrap();
+    assert!(line.contains("$LOCAL") && line.contains("$REMOTE"));
+    assert_eq!(line.matches("'view'").count(), 2);
+}
