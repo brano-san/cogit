@@ -8,6 +8,7 @@
   import { errors } from "$stores/errors.svelte";
   import {
     commandProblem,
+    hasFilePatterns,
     MAX_USER_COMMANDS,
     newUserCommand,
     knownUserCommands,
@@ -68,7 +69,9 @@
 
   function edit(patch: Partial<UserCommand>) {
     if (!current) return;
-    onchange(commands.map((command, at) => (at === index ? { ...command, ...patch } : command)));
+    const next = { ...current, ...patch };
+    if (!next.places.includes("file") || !hasFilePatterns(next.patterns)) next.openFiles = false;
+    onchange(commands.map((command, at) => (at === index ? next : command)));
   }
 
   function add() {
@@ -269,7 +272,7 @@
             disabled={!current.places.includes("file")} oninput={(e) => edit({ patterns: e.currentTarget.value })} />
         </label>
         <Checkbox label="Use for Open on matching files" checked={current.openFiles === true}
-          disabled={!current.places.includes("file") || !current.patterns.trim()} onchange={openFiles => edit({ openFiles })} />
+          disabled={!current.places.includes("file") || !hasFilePatterns(current.patterns)} onchange={openFiles => edit({ openFiles })} />
         <div class="field" role="group" aria-label="Shortcut">
           <span>Shortcut</span>
           <div class="path">

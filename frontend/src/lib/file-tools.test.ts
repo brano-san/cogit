@@ -14,6 +14,11 @@ it("only substitutes the working tree for staged comparisons", () => {
   expect(comparison({ kind: "workTreeVsIndex" }, true)).toEqual({ kind: "workTreeVsIndex" });
 });
 
+it("ignores separator-only automatic rules", () => {
+  const rule = { kind: "external" as const, patterns: ";;", program: "app", args: "" };
+  expect(matches([rule], "secret.txt")).toEqual([]);
+});
+
 it("uses the working copy even for partially staged files and scopes rename paths", async () => {
   const { comparisonRequest } = await import("./file-tools");
   const files = {

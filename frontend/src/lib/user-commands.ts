@@ -364,10 +364,14 @@ function matchPath(pattern: string[], path: string): boolean {
   return matched[segments.length] === 1;
 }
 
+export function hasFilePatterns(patterns: string): boolean {
+  return /[^;\s]/.test(patterns);
+}
+
 export function commandMatchesFiles(command: Pick<UserCommand, "patterns">, paths: readonly string[], os: Os = OS): boolean {
   const fold = (path: string) => os === "linux" ? path : path.toLowerCase();
   const patterns = fold(command.patterns).split(";").map((part) => part.trim()).filter(Boolean).map((part) => part.split("/"));
-  return patterns.length === 0 || (paths.length > 0 && paths.every((path) => patterns.some((pattern) => matchPath(pattern, fold(path)))));
+  return !command.patterns.trim() || (paths.length > 0 && paths.every((path) => patterns.some((pattern) => matchPath(pattern, fold(path)))));
 }
 
 export function mergeToolCommands(existing: readonly UserCommand[], incoming: readonly UserCommand[]): UserCommand[] {

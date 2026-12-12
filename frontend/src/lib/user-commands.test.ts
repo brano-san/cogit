@@ -261,3 +261,8 @@ it("pairs the current commit with exactly one other selected commit", () => {
   expect(otherCommit("c", new Set(["a", "b"]))).toBeNull();
   expect(otherCommit("b", new Set(["a", "b", "c"]))).toBeNull();
 });
+
+it("does not turn a list of empty patterns into an Open wildcard", () => {
+  expect(commandMatchesFiles(command({ patterns: " ; ; " }), ["private.txt"])).toBe(false);
+  expect(commandMatchesFiles(command({ patterns: " *.txt; " }), ["notes.txt"])).toBe(true);
+});
