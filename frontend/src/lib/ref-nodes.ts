@@ -105,7 +105,9 @@ function leadDate(timestamp: number): string {
 }
 
 function upstreamRemote(branch: Branch): string | null {
-  return branch.upstream === null ? null : (branch.upstream.split("/")[0] ?? branch.upstream);
+  if (branch.upstream === null) return null;
+  const slash = branch.upstream.indexOf("/");
+  return slash < 0 ? branch.upstream : branch.upstream.slice(0, slash);
 }
 
 /** Only a lost upstream is written out; the counts and status come from the branch. */
@@ -176,12 +178,16 @@ function emit(rows: RefNode[], level: Level, prefix: string[], depth: number, ho
     emit(rows, folder, path, depth + 1, how);
   }
 
-  const dated = (node: RefNode) => ({
-    name: node.label,
-    date: node.rev === undefined ? undefined : how.dates?.get(node.rev),
-  });
-  const leaves = [...level.leaves].sort((a, b) => compareDated(dated(a), dated(b), how.sort));
-  for (const leaf of leaves) rows.push({ ...leaf, depth });
+  if (how.dates && level.leaves.length > 1) {
+    const dated = level.leaves.map(node => ({
+      node, name: node.label, date: node.rev === undefined ? undefined : how.dates?.get(node.rev),
+    }));
+    dated.sort((a, b) => compareDated(a, b, how.sort));
+    for (const { node } of dated) rows.push({ ...node, depth });
+  } else {
+    level.leaves.sort((a, b) => compareNames(a.label, b.label, how.sort.names));
+    for (const leaf of level.leaves) rows.push({ ...leaf, depth });
+  }
 }
 
 function soleFolder(level: Level): [string, Level] | undefined {
@@ -228,8 +234,11 @@ export function buildRefTree(input: RefTreeInput): RefNode[] {
   });
 
   const held = worktreeMarks(input.worktrees ?? [], input.branches);
-  const localTips = input.branches.filter((branch) => branch.kind === "local").map((branch) => [branch.name, branch.oid] as const);
-  const marks = marksByName(input.merges ?? [], new Map(localTips));
+  const localTips = new Map<string, string>();
+  if (input.merges?.length) {
+    for (const branch of input.branches) if (branch.kind === "local") localTips.set(branch.name, branch.oid);
+  }
+  const marks = marksByName(input.merges ?? [], localTips);
   const localBranches = input.branches.filter((branch) => branch.kind === "local" && matches(branch.name, branch.oid, needle));
   const names = new Set(localBranches.some((branch) => branch.upstream !== null) ? input.branches.map((branch) => branch.name) : []);
   const locals = localBranches.map<RefNode>((branch) => ({
@@ -418,6 +427,11 @@ export interface TickState {
   tickable: boolean;
 }
 
+const CHECKED: TickState = Object.freeze({ state: "on", tickable: true });
+const UNCHECKED: TickState = Object.freeze({ state: "off", tickable: true });
+const DISABLED: TickState = Object.freeze({ state: "off", tickable: false });
+const MIXED: TickState = Object.freeze({ state: "mixed", tickable: true });
+
 /** Every row's box, as `checkState` and `leavesUnder` give it, in one pass: asked row by
     row, each box searched the whole tree again. */
 export function tickStates(
@@ -430,7 +444,7 @@ export function tickStates(
     for (let top = open.at(-1); top && top.depth >= depth; top = open.at(-1)) {
       open.pop();
       const state = top.ticked === 0 ? "off" : top.ticked === top.leaves ? "on" : "mixed";
-      states.set(top.id, { state, tickable: top.leaves > 0 });
+      states.set(top.id, !top.leaves ? DISABLED : state === "on" ? CHECKED : state === "mixed" ? MIXED : UNCHECKED);
     }
   };
 
@@ -441,7 +455,7 @@ export function tickStates(
       continue;
     }
     const ticked = !node.disabled && visible.has(node.id);
-    states.set(node.id, { state: ticked ? "on" : "off", tickable: !node.disabled });
+    states.set(node.id, node.disabled ? DISABLED : ticked ? CHECKED : UNCHECKED);
     if (node.rev === undefined || node.disabled) continue;
     for (const heading of open) {
       heading.leaves += 1;
@@ -461,7 +475,7 @@ export function toggleNode(
 ): Set<string> {
   const leaves = leavesUnder(nodes, id);
   const next = new Set(visible);
-  if (checkState(nodes, id, visible) === "on") {
+  if (leaves.every(leaf => visible.has(leaf))) {
     for (const leaf of leaves) next.delete(leaf);
   } else {
     for (const leaf of leaves) next.add(leaf);

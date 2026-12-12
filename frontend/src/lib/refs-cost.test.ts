@@ -1,0 +1,43 @@
+import { expect, it, vi } from "vitest";
+import { buildRefTree, tickStates, toggleNode, type RefTreeInput } from "./ref-nodes";
+import { worktreeMarks } from "./worktree-list";
+import { flatten, subtree } from "./tree";
+
+const branches = Array.from({ length: 500 }, (_, i) => ({
+  kind: "local" as const, name: "feature/" + (i*71%500), oid: String(i), fullName: "refs/heads/" + i,
+  upstream: "origin/topic/" + i, ahead: 1, behind: 0, pushRemote: null, pushTarget: null, isHead: false,
+}));
+const input: RefTreeInput = { head: null, branches, tags: [], stashes: [], lost: [], remoteUrls: {}, filter: "", collapsed: new Set() };
+
+it("looks up each tip date once, skips absent marks and avoids splitting upstream paths", () => {
+  const dates = new Map(branches.map((b, i) => [b.fullName, (i*53)%500]));
+  const get = vi.spyOn(dates, "get");
+  const filter = vi.spyOn(branches, "filter");
+  worktreeMarks([], branches);
+  const work = filter.mock.calls.length;
+  filter.mockClear();
+  const split = vi.spyOn(String.prototype, "split");
+  const rows = buildRefTree({ ...input, dates, sort: { names: "plain", dates: "newest" } });
+  const splits = split.mock.calls.length;
+  split.mockRestore();
+  const filters = filter.mock.calls.length;
+  filter.mockRestore();
+  expect(dates.get(rows[3]!.rev!)).toBe(499);
+  expect({ dateReads: get.mock.calls.length - 1, work, filters, splits }).toEqual({ dateReads: 500, work: 0, filters: 1, splits: 500 });
+});
+
+it("shares check states and locates a toggled folder once", () => {
+  const nodes = buildRefTree(input);
+  const states = tickStates(nodes, new Set());
+  const find = vi.spyOn(nodes, "findIndex");
+  expect(toggleNode(nodes, "group:local", new Set()).size).toBe(500);
+  expect([new Set(states.values()).size, find.mock.calls.length]).toEqual([1, 1]);
+});
+
+it("flattens without copying leaves or slicing the tail to visit one group", () => {
+  const nodes = Array.from({ length: 60000 }, (_, i) => ({ id: String(i), depth: i % 100 ? 1 : 0, children: i % 100 === 0 }));
+  const rows = flatten(nodes, new Set());
+  const slice = vi.spyOn(nodes, "slice");
+  expect(subtree(nodes, "0").length).toBe(99);
+  expect([rows.filter((row,i) => row !== nodes[i]).length, slice.mock.calls.length]).toEqual([600,0]);
+});

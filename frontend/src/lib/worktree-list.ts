@@ -206,6 +206,7 @@ export function worktreeMarks(
   entries: readonly WorktreeEntry[],
   branches: readonly Branch[] = [],
 ): Map<string, WorktreeMark> {
+  if (!entries.some(entry => !entry.isCurrent && entry.branch)) return new Map();
   const locals = new Map(
     branches
       .filter((branch) => branch.kind === "local")

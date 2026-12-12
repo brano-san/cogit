@@ -22,7 +22,7 @@ export function flatten<T extends TreeNode>(
       hiddenBelow = null;
     }
     const open = node.children ? !collapsed.has(node.id) : undefined;
-    rows.push(open === undefined ? { ...node } : { ...node, open });
+    rows.push(open === undefined ? node : { ...node, open });
     if (open === false) hiddenBelow = node.depth;
   }
   return rows;
@@ -35,7 +35,8 @@ export function subtree<T extends TreeNode>(nodes: readonly T[], id: string): T[
   if (!root) return [];
 
   const under: T[] = [];
-  for (const node of nodes.slice(at + 1)) {
+  for (let i = at + 1; i < nodes.length; i++) {
+    const node = nodes[i]!;
     if (node.depth <= root.depth) break;
     under.push(node);
   }
