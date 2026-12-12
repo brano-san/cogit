@@ -1,6 +1,7 @@
 //! Two sides of a file turned into what the Diff panel draws, and a selection applied back.
 
 use crate::{AppState, DiffBatch, Recovery, RepoId};
+use std::borrow::Cow;
 
 /// What `file_content` read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -187,7 +188,8 @@ impl AppState {
         };
         let mut attributes = handle.diff_attributes();
         let bytes = convert(&handle, &mut attributes, path, None, Some(&bytes))
-            .map_or(bytes, |(_, _, decoded)| decoded);
+            .map(|(_, _, decoded)| decoded.into_owned())
+            .unwrap_or(bytes);
         let declared = matches!(
             content(attributes.content(path)),
             diff_engine::Content::Binary(_)
@@ -196,7 +198,8 @@ impl AppState {
             return Ok(FileContent::Binary { size });
         }
         Ok(FileContent::Text {
-            text: String::from_utf8_lossy(&bytes).into_owned(),
+            text: String::from_utf8(bytes)
+                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
         })
     }
 
@@ -227,10 +230,9 @@ impl AppState {
         let mut sides = Vec::new();
         let mut inputs = Vec::with_capacity(paths.len().min(DIFFED_TOGETHER));
         let mut diffed = Vec::new();
-        // `None` stands for the next text diff, so the answer keeps the order it was asked in.
-        let mut slots = Vec::with_capacity(paths.len());
+        let mut summaries = Vec::new();
 
-        for path in paths {
+        for (index, path) in paths.iter().enumerate() {
             // Between files, never inside one: `imara-diff` cannot be interrupted part-way.
             if !self.diff_request_is_current(repo, request) {
                 return Ok(DiffBatch::Superseded);
@@ -239,18 +241,24 @@ impl AppState {
             let source = snapshot.rename_source(path)?;
             let old_path = source.unwrap_or(path);
             if let Some(diff) = too_large(snapshot.sizes(old_path, path)?, options.text_limit()) {
-                slots.push(Some(diff_engine::FileDiffEntry {
-                    path: path.clone(),
-                    diff: named(diff, &snapshot, (old_path, path)),
-                }));
+                summaries.push((
+                    index,
+                    diff_engine::FileDiffEntry {
+                        path: path.clone(),
+                        diff: named(diff, &snapshot, (old_path, path)),
+                    },
+                ));
                 continue;
             }
             let (old, new) = snapshot.sides(old_path, path)?;
             if old.is_none() && new.is_none() {
-                slots.push(Some(diff_engine::FileDiffEntry {
-                    path: path.clone(),
-                    diff: pointer_diff(&handle, spec, path)?,
-                }));
+                summaries.push((
+                    index,
+                    diff_engine::FileDiffEntry {
+                        path: path.clone(),
+                        diff: pointer_diff(&handle, spec, path)?,
+                    },
+                ));
                 continue;
             }
             if let Some((label, old_bytes, new_bytes)) = convert(
@@ -267,14 +275,16 @@ impl AppState {
                     options,
                     &diff_engine::Content::Text,
                 );
-                slots.push(Some(diff_engine::FileDiffEntry {
-                    path: path.clone(),
-                    diff: mark_converted(diff, label),
-                }));
+                summaries.push((
+                    index,
+                    diff_engine::FileDiffEntry {
+                        path: path.clone(),
+                        diff: mark_converted(diff, label),
+                    },
+                ));
                 continue;
             }
-            sides.push((source.map(str::to_owned), (old.is_some(), new.is_some())));
-            slots.push(None);
+            sides.push((source, (old.is_some(), new.is_some())));
             inputs.push(diff_engine::FileInput {
                 path: path.clone(),
                 old: old.unwrap_or_default(),
@@ -282,7 +292,11 @@ impl AppState {
                 content: content(attributes.content(path)),
             });
             if inputs.len() == DIFFED_TOGETHER {
-                diffed.extend(diff_engine::diff_each(std::mem::take(&mut inputs), options));
+                let next = Vec::with_capacity((paths.len() - index - 1).min(DIFFED_TOGETHER));
+                diffed.extend(diff_engine::diff_each(
+                    std::mem::replace(&mut inputs, next),
+                    options,
+                ));
             }
         }
         diffed.extend(diff_engine::diff_each(inputs, options));
@@ -295,15 +309,23 @@ impl AppState {
             .zip(sides)
             .map(|(entry, (source, present))| {
                 let diff_engine::FileDiffEntry { path, diff } = entry;
-                let old_path = source.as_deref().unwrap_or(&path);
+                let old_path = source.unwrap_or(&path);
                 let diff = explain_unchanged(diff, &handle, spec, (old_path, &path), present);
                 let diff = named(mark_absent(diff, present), &snapshot, (old_path, &path));
                 diff_engine::FileDiffEntry { diff, path }
             });
-        let files = slots
-            .into_iter()
-            .filter_map(|slot| slot.or_else(|| texts.next()))
-            .collect();
+        if summaries.is_empty() {
+            return Ok(self.answer(repo, request, texts.collect()));
+        }
+        let mut summaries = summaries.into_iter().peekable();
+        let mut files = Vec::with_capacity(paths.len());
+        files.extend((0..paths.len()).filter_map(|index| {
+            if let Some((_, entry)) = summaries.next_if(|(at, _)| *at == index) {
+                Some(entry)
+            } else {
+                texts.next()
+            }
+        }));
         Ok(self.answer(repo, request, files))
     }
 
@@ -446,14 +468,15 @@ impl AppState {
 /// `diff.<driver>.textconv` first, as `git diff` shows such a file; else a side in UTF-16
 /// by its BOM, or in `working-tree-encoding` when it is not UTF-8, decoded to UTF-8. The
 /// label says which; `None` leaves the bytes as they are.
-fn convert(
+type Converted<'a> = (String, Cow<'a, [u8]>, Cow<'a, [u8]>);
+
+fn convert<'a>(
     handle: &git_engine::RepoHandle,
     attributes: &mut git_engine::DiffAttributes<'_>,
     path: &str,
-    old: Option<&[u8]>,
-    new: Option<&[u8]>,
-) -> Option<(String, Vec<u8>, Vec<u8>)> {
-    let raw = |side: Option<&[u8]>| side.unwrap_or_default().to_vec();
+    old: Option<&'a [u8]>,
+    new: Option<&'a [u8]>,
+) -> Option<Converted<'a>> {
     if let Some(command) = handle.textconv_command(attributes, path) {
         let run = |side: Option<&[u8]>| match side {
             Some(bytes) => handle.textconv(&command, path, bytes).map_err(|err| {
@@ -462,20 +485,23 @@ fn convert(
             None => Ok(Vec::new()),
         };
         return match (run(old), run(new)) {
-            (Ok(old), Ok(new)) => Some((format!("textconv: {command}"), old, new)),
+            (Ok(old), Ok(new)) => Some((
+                format!("textconv: {command}"),
+                Cow::Owned(old),
+                Cow::Owned(new),
+            )),
             _ => None,
         };
     }
     let declared = attributes
         .value(path, "working-tree-encoding")
-        .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()));
+        .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+        .or_else(|| handle.fallback_encoding());
     let decode = |side: Option<&[u8]>| -> Option<(&'static encoding_rs::Encoding, Vec<u8>)> {
         let bytes = side?;
         let (encoding, skip) = match encoding_rs::Encoding::for_bom(bytes) {
             Some((encoding, len)) if encoding != encoding_rs::UTF_8 => (encoding, len),
-            _ if std::str::from_utf8(bytes).is_err() => {
-                (declared.or_else(|| handle.fallback_encoding())?, 0)
-            }
+            _ if declared.is_some() && std::str::from_utf8(bytes).is_err() => (declared?, 0),
             _ => return None,
         };
         let (text, _) = encoding.decode_without_bom_handling(&bytes[skip..]);
@@ -489,8 +515,12 @@ fn convert(
                 .or(new_decoded.as_ref())
                 .map(|(encoding, _)| encoding.name())
                 .unwrap_or_default();
-            let pick = |decoded: Option<(&encoding_rs::Encoding, Vec<u8>)>, side| {
-                decoded.map_or_else(|| raw(side), |(_, bytes)| bytes)
+            let pick = |decoded: Option<(&encoding_rs::Encoding, Vec<u8>)>,
+                        side: Option<&'a [u8]>| {
+                decoded.map_or_else(
+                    || Cow::Borrowed(side.unwrap_or_default()),
+                    |(_, bytes)| Cow::Owned(bytes),
+                )
             };
             Some((
                 format!("decoded from {name}"),

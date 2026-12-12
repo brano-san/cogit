@@ -376,3 +376,36 @@ fn a_submodule_in_the_batch_is_its_pointer_not_a_failure() {
         out[0].diff
     );
 }
+
+#[test]
+fn converted_and_plain_rows_keep_their_order_across_batches() {
+    let f = three_changed_files();
+    f.write_file("alpha.rs", "changed\n").unwrap();
+    std::fs::write(f.path().join("gamma.txt"), [0xff, 0xfe, b'x', 0, b'\n', 0]).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let mut paths = vec![String::from("alpha.rs"); 260];
+    for index in [0, 257, 259] {
+        paths[index] = "gamma.txt".into();
+    }
+    let spec = DiffSpec::WorkTreeVsIndex;
+    let options = DiffOptions::default();
+    let plain = state.diff_file(repo, &spec, "alpha.rs", &options).unwrap();
+    let wide = state.diff_file(repo, &spec, "gamma.txt", &options).unwrap();
+    assert!(matches!(
+        &wide,
+        FileDiff::Text {
+            converted: Some(_),
+            ..
+        }
+    ));
+    let files = ready(state.diff_files(repo, &spec, &paths, &options, 0).unwrap());
+    assert_eq!(files.len(), paths.len());
+    for (entry, path) in files.iter().zip(paths) {
+        assert_eq!(entry.path, path);
+        assert_eq!(
+            serde_json::to_value(&entry.diff).unwrap(),
+            serde_json::to_value(if path == "gamma.txt" { &wide } else { &plain }).unwrap()
+        );
+    }
+}
