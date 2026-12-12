@@ -11,7 +11,7 @@ description = "Git reading via gix and mutations via the system git CLI."
 [dependencies]
 portable.workspace = true
 smallvec.workspace = true
-gix.workspace = true
+gix = { workspace = true, features = ["encoding-legacy", "encoding-asian"] }
 globset.workspace = true
 ignore.workspace = true
 rayon.workspace = true

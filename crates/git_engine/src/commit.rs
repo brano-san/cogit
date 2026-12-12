@@ -100,9 +100,22 @@ pub(crate) fn decode_message(
     header: Option<&str>,
     configured: Option<&str>,
 ) -> (String, Option<String>) {
-    let named = header
-        .or(configured)
-        .and_then(|label| encoding_rs::Encoding::for_label(label.trim().as_bytes()))
+    use gix::filter::plumbing::encoding::{Encoding, convert};
+    let label = header.or(configured).map(|name| name.trim().as_bytes());
+    if let Some(encoding) = label.and_then(Encoding::for_label)
+        && encoding != Encoding::Utf8
+    {
+        match convert(raw, encoding, Encoding::Utf8) {
+            Ok(bytes) => {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    return (text, Some(encoding.name().to_owned()));
+                }
+            }
+            Err(err) => tracing::error!(error = ?err, context = "commit message encoding"),
+        }
+    }
+    let named = label
+        .and_then(encoding_rs::Encoding::for_label)
         .filter(|encoding| *encoding != encoding_rs::UTF_8);
     let encoding = match (named, std::str::from_utf8(raw)) {
         (None, Ok(text)) => return (text.to_owned(), None),
@@ -652,8 +665,21 @@ mod message_tests {
     fn a_latin1_message_is_decoded_by_its_header() {
         let (text, encoding) = decode_message(b"caf\xe9", Some("ISO-8859-1"), None);
         assert_eq!(text, "caf\u{e9}");
-        assert_eq!(encoding.as_deref(), Some("windows-1252"));
+        assert_eq!(encoding.as_deref(), Some("ISO-8859-1"));
         assert_eq!(decode_message(b"plain", None, None), ("plain".into(), None));
+    }
+
+    #[test]
+    fn declared_commit_encodings_follow_git_mappings() {
+        for (label, raw, expected) in [
+            ("ISO-8859-1", b"\x80".as_slice(), "\u{80}"),
+            ("Windows-1252", b"\x80", "€"),
+            ("KOI8-R", b"\xf0\xd2\xc9\xd7\xc5\xd4", "Привет"),
+            ("Shift_JIS", b"\x82\xa0\\", "あ¥"),
+        ] {
+            assert_eq!(decode_message(raw, Some(label), Some("UTF-8")).0, expected);
+            assert_eq!(decode_message(raw, None, Some(label)).0, expected);
+        }
     }
 
     #[test]
