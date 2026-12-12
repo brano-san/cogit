@@ -31,9 +31,17 @@ pub fn with_hunk_context(diff: &mut FileDiff, old_text: &str) {
         let Some(context) = context else {
             continue;
         };
+        let text = context.trim_end();
+        let end = if text.len() <= MAX_CONTEXT {
+            text.len()
+        } else {
+            text.char_indices()
+                .nth(MAX_CONTEXT)
+                .map_or(text.len(), |(i, _)| i)
+        };
+        hunk.header.reserve(1 + end);
         hunk.header.push(' ');
-        hunk.header
-            .extend(context.trim_end().chars().take(MAX_CONTEXT));
+        hunk.header.push_str(&text[..end]);
     }
 }
 

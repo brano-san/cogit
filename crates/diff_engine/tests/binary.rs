@@ -140,3 +140,20 @@ fn configured_text_limit_includes_the_boundary() {
         FileDiff::TooLarge { limit: 4, .. }
     ));
 }
+
+#[test]
+fn first_bad_byte_across_vector_boundaries() {
+    for index in [0, 31, 32, 63, 64, 78] {
+        for byte in 0..=255 {
+            let mut input = [b'x'; 80];
+            input[index] = byte;
+            input[79] = 0;
+            let (bad, _, column) = invalid_character(&input).unwrap();
+            if matches!(byte,0..=8|14..=26|28..=31) {
+                assert_eq!((bad, column), (byte, index as u32 + 1));
+            } else {
+                assert_eq!(bad, 0);
+            }
+        }
+    }
+}

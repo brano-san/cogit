@@ -42,6 +42,9 @@ pub fn diff_bytes_as(old: &[u8], new: &[u8], options: &DiffOptions, content: &Co
 /// What a file is shown as when it is not shown as lines.
 fn summary(old: &[u8], new: &[u8], content: &Content, limit: u64) -> Option<FileDiff> {
     let size = old.len().max(new.len()) as u64;
+    if size < limit && old == new {
+        return Some(FileDiff::Unchanged);
+    }
     let image = crate::image_mime(old).or_else(|| crate::image_mime(new));
     let too_large = match image {
         Some(_) => size > MAX_IMAGE_BYTES,
@@ -59,7 +62,7 @@ fn summary(old: &[u8], new: &[u8], content: &Content, limit: u64) -> Option<File
             },
         });
     }
-    if old == new {
+    if size >= limit && old == new {
         return Some(FileDiff::Unchanged);
     }
     if let Some(mime) = image {
@@ -188,8 +191,18 @@ fn diff_normalized(
         }
     }
 
-    let mut old_keys: Vec<Cow<'_, str>> = keys(&old_lines, options);
-    let mut new_keys: Vec<Cow<'_, str>> = keys(&new_lines, options);
+    let direct =
+        options.ignore_whitespace == Whitespace::None && !phantom && !(open.old && open.new);
+    let mut old_keys: Vec<Cow<'_, str>> = if direct {
+        Vec::new()
+    } else {
+        keys(&old_lines, options)
+    };
+    let mut new_keys: Vec<Cow<'_, str>> = if direct {
+        Vec::new()
+    } else {
+        keys(&new_lines, options)
+    };
     // A key never holds a newline (lines are split on it), so these match no real line.
     // The empty row standing for a newline only one side has is no blank line of the
     // other: matched with one, it named a line the file does not have and staging failed.
@@ -213,15 +226,23 @@ fn diff_normalized(
         }
     }
 
-    let mut interner = Interner::new(old_keys.len() + new_keys.len());
-    let before: Vec<Token> = old_keys
-        .iter()
-        .map(|k| interner.intern(k.as_ref()))
-        .collect();
-    let after: Vec<Token> = new_keys
-        .iter()
-        .map(|k| interner.intern(k.as_ref()))
-        .collect();
+    let mut interner = Interner::new(old_lines.len() + new_lines.len());
+    fn intern<'a>(
+        interner: &mut Interner<&'a str>,
+        lines: &[&'a str],
+        keys: &'a [Cow<'_, str>],
+    ) -> Vec<Token> {
+        if keys.is_empty() {
+            lines
+                .iter()
+                .map(|line| interner.intern(strip_newline(line)))
+                .collect()
+        } else {
+            keys.iter().map(|k| interner.intern(k.as_ref())).collect()
+        }
+    }
+    let before = intern(&mut interner, &old_lines, &old_keys);
+    let after = intern(&mut interner, &new_lines, &new_keys);
     let input = InternedInput {
         before,
         after,
@@ -242,7 +263,6 @@ fn diff_normalized(
 
     let context = options.context_lines as usize;
     let hunks = group(&changes, context)
-        .iter()
         .map(|group| build(group, &old_lines, &new_lines, options, open))
         .collect();
 
@@ -291,6 +311,7 @@ fn key<'a>(line: &'a str, options: &DiffOptions) -> Cow<'a, str> {
         Whitespace::None => Cow::Borrowed(body),
         Whitespace::Trailing => Cow::Borrowed(body.trim_end()),
         // As `git diff -w`: whitespace does not count even where the other line has none.
+        Whitespace::All if !body.contains(char::is_whitespace) => Cow::Borrowed(body),
         Whitespace::All => Cow::Owned(body.split_whitespace().collect()),
     }
 }
@@ -301,23 +322,12 @@ fn strip_newline(line: &str) -> &str {
 
 /// Two changes closer than twice the context share their context lines, so emitting them
 /// apart would print the same lines in both hunks; SHOWN_GAP more are not worth a fold.
-fn group(changes: &[imara_diff::Hunk], context: usize) -> Vec<Vec<imara_diff::Hunk>> {
+fn group(
+    changes: &[imara_diff::Hunk],
+    context: usize,
+) -> impl Iterator<Item = &[imara_diff::Hunk]> {
     let gap = (context * 2) as u32 + SHOWN_GAP;
-    let mut groups: Vec<Vec<imara_diff::Hunk>> = Vec::new();
-
-    for change in changes {
-        match groups.last_mut() {
-            Some(last)
-                if last.last().is_some_and(|prev| {
-                    change.before.start.saturating_sub(prev.before.end) <= gap
-                }) =>
-            {
-                last.push(change.clone());
-            }
-            _ => groups.push(vec![change.clone()]),
-        }
-    }
-    groups
+    changes.chunk_by(move |prev, change| change.before.start.saturating_sub(prev.before.end) <= gap)
 }
 
 fn build(
@@ -362,13 +372,13 @@ fn build(
             old_at += 1;
             new_at += 1;
         }
-        let deleted: Vec<&str> = change.before.clone().map(|i| line(old_lines, i)).collect();
-        let inserted: Vec<&str> = change.after.clone().map(|i| line(new_lines, i)).collect();
+        let deleted = change.before.clone().map(|i| line(old_lines, i));
+        let inserted = change.after.clone().map(|i| line(new_lines, i));
         let (old_words, new_words): (Vec<Spans>, Vec<Spans>) =
             if options.word_diff && block_is_comparable(deleted.len(), inserted.len()) {
                 deleted
-                    .iter()
-                    .zip(&inserted)
+                    .clone()
+                    .zip(inserted.clone())
                     .map(|(old, new)| crate::words::inline_spans_in(old, new, &mut tokens))
                     .unzip()
             } else {

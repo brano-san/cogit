@@ -22,6 +22,13 @@ pub struct EolInfo {
 
 #[must_use]
 pub fn detect_line_ending(text: &str) -> LineEnding {
+    if !text.contains('\r') {
+        return if text.contains('\n') {
+            LineEnding::Lf
+        } else {
+            LineEnding::None
+        };
+    }
     let bytes = text.as_bytes();
     let mut crlf = 0_usize;
     let mut lf = 0_usize;

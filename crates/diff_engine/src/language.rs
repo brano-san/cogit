@@ -2,7 +2,7 @@
 /// the TypeScript parser reads JSX as an error, and a tree with an error settles nothing.
 #[must_use]
 pub fn merge_grammar_for_path(path: &str) -> Option<&'static str> {
-    language_for_path(path).and_then(|name| match name.as_str() {
+    language_name(path).and_then(|name| match name {
         "typescript" => Some("typescript"),
         "tsx" => Some("tsx"),
         "cpp" => Some("cpp"),
@@ -63,6 +63,10 @@ pub fn highlighted(language: &str) -> bool {
 /// has names of its own: without the dialect a closing tag reads as a regular expression.
 #[must_use]
 pub fn language_for_path(path: &str) -> Option<String> {
+    language_name(path).map(str::to_owned)
+}
+
+fn language_name(path: &str) -> Option<&'static str> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let by_name = match name {
         "Makefile" | "makefile" | "GNUmakefile" => Some("makefile"),
@@ -71,14 +75,18 @@ pub fn language_for_path(path: &str) -> Option<String> {
         _ => None,
     };
     if let Some(language) = by_name {
-        return Some(language.to_owned());
+        return Some(language);
     }
 
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext)?
-        .to_ascii_lowercase();
-    let language = match extension.as_str() {
+    let (_, extension) = name.rsplit_once('.')?;
+    let folded;
+    let extension = if extension.bytes().any(|b| b.is_ascii_uppercase()) {
+        folded = extension.to_ascii_lowercase();
+        folded.as_str()
+    } else {
+        extension
+    };
+    let language = match extension {
         "rs" => "rust",
         "ts" => "typescript",
         "tsx" => "tsx",
@@ -118,7 +126,7 @@ pub fn language_for_path(path: &str) -> Option<String> {
         "ps1" | "psm1" | "psd1" => "powershell",
         _ => return None,
     };
-    Some(language.to_owned())
+    Some(language)
 }
 
 #[cfg(test)]

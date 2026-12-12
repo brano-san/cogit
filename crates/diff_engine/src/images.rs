@@ -36,6 +36,12 @@ fn is_bmp(data: &[u8]) -> bool {
 /// A document whose first element is `<svg`, after an optional byte-order mark, the XML
 /// declaration, comments and a doctype. `<svg` anywhere else is text about an SVG.
 fn is_svg(data: &[u8]) -> bool {
+    if data
+        .first()
+        .is_none_or(|&b| b >= 0xf5 || (b.is_ascii() && b != b'<' && !char::from(b).is_whitespace()))
+    {
+        return false;
+    }
     let head = &data[..data.len().min(1024)];
     let text = String::from_utf8_lossy(head);
     let mut rest = text.trim_start_matches('\u{feff}').trim_start();
@@ -85,10 +91,26 @@ fn sextet(n: u32, shift: u32) -> u8 {
 }
 
 fn encode_into(out: &mut Vec<u8>, data: &[u8]) {
-    let (chunks, remainder) = data.as_chunks::<3>();
-    for &[a, b, c] in chunks {
-        let n = (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c);
-        out.extend_from_slice(&[sextet(n, 18), sextet(n, 12), sextet(n, 6), sextet(n, 0)]);
+    let encode = |[a, b, c]: [u8; 3]| {
+        let n = u32::from_be_bytes([0, a, b, c]);
+        [sextet(n, 18), sextet(n, 12), sextet(n, 6), sextet(n, 0)]
+    };
+    let (blocks, tail) = data.as_chunks::<12>();
+    for block in blocks {
+        let mut bytes = [0; 16];
+        for (dest, src) in bytes
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(block.as_chunks::<3>().0)
+        {
+            *dest = encode(*src);
+        }
+        out.extend_from_slice(&bytes);
+    }
+    let (chunks, remainder) = tail.as_chunks::<3>();
+    for chunk in chunks {
+        out.extend_from_slice(&encode(*chunk));
     }
     match *remainder {
         [a] => {

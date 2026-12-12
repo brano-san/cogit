@@ -74,8 +74,14 @@ pub(crate) fn inline_spans_in<'a>(
     new: &'a str,
     tokens: &mut Tokens<'a>,
 ) -> (Spans, Spans) {
+    if old == new {
+        return (Vec::new(), Vec::new());
+    }
     tokenize_into(old, &mut tokens.old);
     tokenize_into(new, &mut tokens.new);
+    if tokens.old.len() == 1 && tokens.new.len() == 1 && old != new {
+        return (vec![(0, utf16_len(old))], vec![(0, utf16_len(new))]);
+    }
     let diff = TextDiff::from_slices(&tokens.old, &tokens.new);
 
     let mut old_spans = Spans::new();
@@ -118,7 +124,11 @@ pub fn block_is_comparable(deleted: usize, inserted: usize) -> bool {
 }
 
 fn utf16_len(text: &str) -> u32 {
-    text.encode_utf16().count() as u32
+    if text.is_ascii() {
+        text.len() as u32
+    } else {
+        text.encode_utf16().count() as u32
+    }
 }
 
 /// Words separated only by whitespace read as one highlight, not as stripes.

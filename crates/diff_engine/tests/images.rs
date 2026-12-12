@@ -180,3 +180,12 @@ fn an_image_past_its_own_cap_is_summarised() {
 
     assert!(matches!(diff, FileDiff::TooLarge { .. }), "{diff:?}");
 }
+
+#[test]
+fn base64_handles_all_tails_after_full_blocks() {
+    for n in 12..=37 {
+        let data = &b"foofoofoofoofoofoofoofoofoofoofoofoofoo"[..n];
+        let tail = ["", "Zg==", "Zm8="][n % 3];
+        assert_eq!(diff_engine::base64(data), "Zm9v".repeat(n / 3) + tail);
+    }
+}

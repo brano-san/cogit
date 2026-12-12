@@ -3,7 +3,7 @@ use crate::{BinaryCause, DiffSide};
 /// A control character no text file holds. Tab, line feed, vertical tab, form feed,
 /// carriage return and escape (terminal colours in a log) are text; so is DEL.
 fn invalid(byte: u8) -> bool {
-    matches!(byte, 0x00..=0x08 | 0x0E..=0x1A | 0x1C..=0x1F)
+    byte < 9 || byte.wrapping_sub(14) < 13 || byte.wrapping_sub(28) < 4
 }
 
 /// The first invalid character of `data`: its code, line and position in the line, both
@@ -11,7 +11,13 @@ fn invalid(byte: u8) -> bool {
 /// limit of a million bytes keeps that cheap (R-531).
 #[must_use]
 pub fn invalid_character(data: &[u8]) -> Option<(u8, u32, u32)> {
-    let at = data.iter().position(|&byte| invalid(byte))?;
+    let (chunks, tail) = data.as_chunks::<32>();
+    let (offset, block) = chunks
+        .iter()
+        .enumerate()
+        .find(|(_, chunk)| chunk.iter().fold(0u8, |bad, &b| bad | u8::from(invalid(b))) != 0)
+        .map_or((chunks.len(), tail), |(i, chunk)| (i, chunk.as_slice()));
+    let at = offset * 32 + block.iter().position(|&byte| invalid(byte))?;
     let before = &data[..at];
     let line_start = before
         .iter()

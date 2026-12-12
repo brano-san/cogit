@@ -139,3 +139,9 @@ fn a_wildly_lopsided_block_disables_word_diff() {
         "comparing 1 deleted line against 201 inserted ones is noise, not a word diff"
     );
 }
+
+#[test]
+fn lone_tokens_keep_utf16_offsets() {
+    assert_eq!(inline_spans("💻", "456"), (vec![(0, 2)], vec![(0, 3)]));
+    assert_eq!(inline_spans("abc", "abc"), (vec![], vec![]));
+}
