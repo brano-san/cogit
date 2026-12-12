@@ -416,6 +416,15 @@ impl RepoHandle {
         self.commit_files_with(rev, DEFAULT_SIMILARITY)
     }
 
+    pub(crate) fn submodule_subject(&self, rev: &str) -> Option<String> {
+        let commit = self.find_commit(rev).ok()?;
+        let decoded = commit.decode().ok()?;
+        decoded.author().ok()?;
+        decoded.committer().ok()?;
+        let (text, _) = self.decoded_commit_message(decoded.message, decoded.encoding);
+        Some(split_summary(&text))
+    }
+
     pub fn commit_message(&self, rev: &str) -> Result<String> {
         let commit = self.find_commit(rev)?;
         let decoded = commit

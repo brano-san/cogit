@@ -88,11 +88,13 @@ pub struct HealthFinding {
 /// the folder, and in a submodule cloned in place, a reload of the parent (R-591). Only an
 /// empty folder gets a probe file.
 pub fn case_sensitive(dir: &Path) -> std::io::Result<bool> {
-    let names: Vec<String> = std::fs::read_dir(dir)?
+    let mut names = std::fs::read_dir(dir)?
         .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    for name in &names {
+        .map(|entry| entry.file_name());
+    while let Some(name) = names.next() {
+        let Ok(name) = name.into_string() else {
+            continue;
+        };
         let flipped: String = name
             .chars()
             .map(|c| {
@@ -103,10 +105,10 @@ pub fn case_sensitive(dir: &Path) -> std::io::Result<bool> {
                 }
             })
             .collect();
-        if flipped == *name {
+        if flipped == name {
             continue;
         }
-        if names.contains(&flipped) {
+        if names.any(|other| other == flipped.as_str()) {
             return Ok(true);
         }
         return match std::fs::symlink_metadata(dir.join(&flipped)) {
@@ -157,25 +159,32 @@ impl RepoHandle {
             return;
         }
 
-        let Ok(modules) = self.submodules() else {
+        let Ok(modules) = self.module_links() else {
             return;
         };
-        for module in modules {
+        for (path, recorded) in modules {
+            let opened = RepoHandle::open_exact(&self.root().join(&path));
             let key = if prefix.is_empty() {
-                module.path.clone()
+                path
             } else {
-                format!("{prefix}/{}", module.path)
+                format!("{prefix}/{path}")
             };
-            if module.state == crate::SubmoduleState::Unknown && module.checked_out.is_some() {
-                found.push(HealthFinding {
-                    module: key.clone(),
-                    issue: HealthIssue::MissingModuleCommit {
-                        commit: module.recorded.clone(),
-                    },
-                });
-            }
-            match RepoHandle::open_exact(&self.root().join(&module.path)) {
-                Ok(inner) => inner.collect_health(&key, depth + 1, found),
+            match opened {
+                Ok(inner) => {
+                    if !recorded.is_empty()
+                        && let Ok(crate::Head::Branch { oid, .. } | crate::Head::Detached { oid }) =
+                            inner.head()
+                        && oid != recorded
+                        && inner.module_position(&oid, &recorded).0
+                            == crate::SubmoduleState::Unknown
+                    {
+                        found.push(HealthFinding {
+                            module: key.clone(),
+                            issue: HealthIssue::MissingModuleCommit { commit: recorded },
+                        });
+                    }
+                    inner.collect_health(&key, depth + 1, found);
+                }
                 Err(GitError::ModuleUnavailable(ModuleProblem::DanglingGitFile {
                     target,
                     foreign,
@@ -241,13 +250,13 @@ impl RepoHandle {
             .filter_map(|entry| {
                 let admin = entry.path();
                 let target = std::fs::read_to_string(admin.join("gitdir")).ok()?;
-                let target = target.trim().to_owned();
+                let target = target.trim();
                 // Relative to the admin entry with `worktree.useRelativePaths`; `join` keeps an
                 // absolute one as it is.
-                (!admin.join(&target).exists()).then(|| HealthIssue::DanglingWorktree {
+                (!admin.join(target).exists()).then(|| HealthIssue::DanglingWorktree {
                     name: entry.file_name().to_string_lossy().into_owned(),
-                    foreign: is_foreign_path(&target),
-                    target,
+                    foreign: is_foreign_path(target),
+                    target: target.to_owned(),
                 })
             })
             .collect()

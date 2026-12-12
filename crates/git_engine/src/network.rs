@@ -216,13 +216,35 @@ impl RepoHandle {
     /// A branch whose tip is `oid`, for a detached HEAD: a local one first, else a
     /// remote-tracking one (`origin/main`); `None` when no branch ends there.
     pub fn branch_at(&self, oid: &str) -> Option<String> {
-        let tips = self.ref_tips(&["refs/heads/", "refs/remotes/"]);
-        let at = |prefix: &str| {
-            tips.iter()
-                .filter(|(name, target)| target == oid && !name.ends_with("/HEAD"))
-                .find_map(|(name, _)| name.strip_prefix(prefix).map(str::to_owned))
-        };
-        at("refs/heads/").or_else(|| at("refs/remotes/"))
+        let platform = self.repo.references().ok()?;
+        let target = gix::ObjectId::from_hex(oid.as_bytes())
+            .ok()
+            .filter(|_| !oid.bytes().any(|b| b.is_ascii_uppercase()));
+        for prefix in ["refs/heads/", "refs/remotes/"] {
+            let Ok(refs) = platform.prefixed(prefix) else {
+                continue;
+            };
+            let first = refs
+                .flatten()
+                .filter_map(|reference| {
+                    let matches = reference
+                        .try_id()
+                        .map_or_else(|| oid.is_empty(), |id| Some(id.detach()) == target);
+                    if !matches {
+                        return None;
+                    }
+                    let name = reference.name().as_bstr().to_string();
+                    if name.ends_with("/HEAD") {
+                        return None;
+                    }
+                    name.strip_prefix(prefix).map(str::to_owned)
+                })
+                .min();
+            if first.is_some() {
+                return first;
+            }
+        }
+        None
     }
 
     /// What a row of the Repositories list calls a detached HEAD: the branch at its commit,
@@ -232,14 +254,14 @@ impl RepoHandle {
         if let Some(branch) = self.branch_at(oid) {
             return branch;
         }
-        let short: String = oid.chars().take(7).collect();
+        let short = oid.char_indices().nth(7).map_or(oid, |(i, _)| &oid[..i]);
         let subject = gix::ObjectId::from_hex(oid.as_bytes())
             .ok()
             .and_then(|id| self.repo.find_commit(id).ok())
             .and_then(|commit| commit.message().ok().map(|m| m.summary().to_string()));
         match subject {
             Some(subject) => format!("{short}: {subject}"),
-            None => short,
+            None => short.to_owned(),
         }
     }
 

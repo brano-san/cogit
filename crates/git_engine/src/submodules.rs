@@ -56,12 +56,16 @@ pub struct Submodule {
 /// URL (or of its folder, without a remote).
 #[must_use]
 pub fn resolve_relative_url(url: &str, base: &str) -> Option<String> {
+    resolve_with(url, || base)
+}
+
+fn resolve_with<'a>(url: &str, base: impl FnOnce() -> &'a str) -> Option<String> {
     if !(url.starts_with("./") || url.starts_with("../")) {
         return None;
     }
-    let mut base = base.trim_end_matches('/').to_owned();
+    let mut base = base().trim_end_matches('/');
     if let Some(stripped) = base.strip_suffix("/.git") {
-        base = stripped.to_owned();
+        base = stripped;
     }
     let mut rest = url;
     loop {
@@ -70,7 +74,7 @@ pub fn resolve_relative_url(url: &str, base: &str) -> Option<String> {
         } else if let Some(next) = rest.strip_prefix("../") {
             rest = next;
             let cut = base.rfind(['/', ':'])?;
-            base.truncate(cut + usize::from(base.as_bytes()[cut] == b':'));
+            base = &base[..cut + usize::from(base.as_bytes()[cut] == b':')];
         } else {
             break;
         }
@@ -111,20 +115,24 @@ struct Inside {
     state: Option<RepoState>,
 }
 
-impl Inside {
+impl RepoHandle {
     /// Where the checkout stands against the recorded commit. Asked only when the two
     /// differ, which in a healthy tree is one submodule in ten, so it is not deferred.
-    fn place(&self, actual: &str, recorded: &str) -> (SubmoduleState, u32, u32) {
+    pub(crate) fn module_position(
+        &self,
+        actual: &str,
+        recorded: &str,
+    ) -> (SubmoduleState, u32, u32) {
         let (Ok(actual), Ok(recorded)) = (
             gix::ObjectId::from_hex(actual.as_bytes()),
             gix::ObjectId::from_hex(recorded.as_bytes()),
         ) else {
             return (SubmoduleState::Unknown, 0, 0);
         };
-        if self.handle.repo.find_object(recorded).is_err() {
+        if self.repo.find_object(recorded).is_err() {
             return (SubmoduleState::Unknown, 0, 0);
         }
-        match self.handle.count_divergence(actual, recorded) {
+        match self.count_divergence(actual, recorded) {
             Some((0, 0)) => (SubmoduleState::InSync, 0, 0),
             Some((ahead, 0)) => (SubmoduleState::Ahead, ahead, 0),
             Some((0, behind)) => (SubmoduleState::Behind, 0, behind),
@@ -166,20 +174,23 @@ impl RepoHandle {
     /// `.gitmodules` and the gitlinks of HEAD, plus two file tests per row; no submodule is
     /// opened, so no status and no history. For the trees of repositories not on screen.
     pub fn submodule_outline(&self) -> Result<Vec<Submodule>> {
-        let base = self.relative_url_base();
-        let mut out = Vec::new();
-        for module in self.modules()? {
+        let base = std::cell::LazyCell::new(|| self.relative_url_base());
+        let modules = self.modules()?;
+        let mut out = Vec::with_capacity(modules.len());
+        for module in modules {
             let Ok(path) = module.path() else {
                 continue;
             };
             let path = path.to_string();
             let dir = self.root().join(&path);
             let initialised = dir.join(".git").exists();
+            let url = url(&module);
+            let resolved_url = resolve_with(&url, || &base);
             out.push(Submodule {
                 name: module.name().to_string(),
                 update: update_mode(&module),
-                resolved_url: resolve_relative_url(&url(&module), &base),
-                url: url(&module),
+                resolved_url,
+                url,
                 recorded: recorded(&module),
                 checked_out: None,
                 state: if initialised {
@@ -201,17 +212,31 @@ impl RepoHandle {
         Ok(out)
     }
 
+    pub(crate) fn module_links(&self) -> Result<Vec<(String, String)>> {
+        let mut links: Vec<_> = self
+            .modules()?
+            .into_iter()
+            .filter_map(|module| {
+                let path = module.path().ok()?.to_string();
+                Some((path, recorded(&module)))
+            })
+            .collect();
+        links.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(links)
+    }
+
     pub fn submodules(&self) -> Result<Vec<Submodule>> {
-        let base = self.relative_url_base();
-        let mut out = Vec::new();
-        for module in self.modules()? {
+        let base = std::cell::LazyCell::new(|| self.relative_url_base());
+        let modules = self.modules()?;
+        let mut out = Vec::with_capacity(modules.len());
+        for module in modules {
             let Ok(path) = module.path() else {
                 continue;
             };
             let path = path.to_string();
             let recorded = recorded(&module);
-            let inside = self.submodule_state(&path);
-            let checked_out = inside.as_ref().and_then(|found| found.oid.clone());
+            let mut inside = self.submodule_state(&path);
+            let checked_out = inside.as_mut().and_then(|found| found.oid.take());
             // A file test, not a second repository open: this runs per row of the tree.
             let nested =
                 checked_out.is_some() && self.root().join(&path).join(".gitmodules").is_file();
@@ -220,21 +245,23 @@ impl RepoHandle {
                 (None, _) | (_, None) => (SubmoduleState::NotInitialised, 0, 0),
                 _ if recorded.is_empty() => (SubmoduleState::Unrecorded, 0, 0),
                 (Some(actual), _) if *actual == recorded => (SubmoduleState::InSync, 0, 0),
-                (Some(actual), Some(found)) => found.place(actual, &recorded),
+                (Some(actual), Some(found)) => found.handle.module_position(actual, &recorded),
             };
 
+            let url = url(&module);
+            let resolved_url = resolve_with(&url, || &base);
             out.push(Submodule {
                 name: module.name().to_string(),
                 path,
                 update: update_mode(&module),
-                resolved_url: resolve_relative_url(&url(&module), &base),
-                url: url(&module),
+                resolved_url,
+                url,
                 recorded,
                 checked_out,
                 state,
-                branch: inside.as_ref().and_then(|found| found.branch.clone()),
-                repo_state: inside.as_ref().and_then(|found| found.state.clone()),
-                branch_at: inside.as_ref().and_then(|found| found.branch_at.clone()),
+                branch: inside.as_mut().and_then(|found| found.branch.take()),
+                repo_state: inside.as_mut().and_then(|found| found.state.take()),
+                branch_at: inside.as_mut().and_then(|found| found.branch_at.take()),
                 subject: inside.and_then(|found| found.subject),
                 nested,
                 ahead,
@@ -282,10 +309,7 @@ impl RepoHandle {
             crate::Head::Detached { oid } => (Some(oid), None),
             crate::Head::Unborn { .. } => (None, None),
         };
-        let subject = oid
-            .as_deref()
-            .and_then(|oid| inner.commit_details(oid).ok())
-            .map(|details| details.summary);
+        let subject = oid.as_deref().and_then(|oid| inner.submodule_subject(oid));
         let branch_at = match (&branch, &oid) {
             (None, Some(oid)) => inner.branch_at(oid),
             _ => None,

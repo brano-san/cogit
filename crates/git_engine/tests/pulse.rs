@@ -288,3 +288,18 @@ fn a_detached_head_off_every_branch_names_its_commit() {
         Some(format!("{}: {}", &oid[..7], subject.trim()))
     );
 }
+
+#[test]
+fn branch_at_orders_local_ties_before_remote_tips() {
+    let f = test_fixtures::linear(2).unwrap();
+    let oid = f.oid("HEAD").unwrap();
+    f.git(&["branch", "a-local"]).unwrap();
+    f.git(&["update-ref", "refs/remotes/aaa/dev", &oid])
+        .unwrap();
+    let repo = git_engine::RepoHandle::open(f.path()).unwrap();
+    assert_eq!(repo.branch_at(&oid).as_deref(), Some("a-local"));
+    assert_eq!(repo.branch_at(&oid[..7]), None);
+    if oid.chars().any(|c| c.is_ascii_lowercase()) {
+        assert_eq!(repo.branch_at(&oid.to_ascii_uppercase()), None);
+    }
+}
