@@ -93,9 +93,15 @@ export function changeBlocks(tables: BlameTables, rev: string | null): Block[] {
 }
 
 export function nextChange(blocks: readonly Block[], index: number, direction: 1 | -1): number | null {
-  if (direction === 1) return blocks.find((block) => block.start > index)?.start ?? null;
-  const before = blocks.filter((block) => block.end <= index);
-  return before[before.length - 1]?.start ?? null;
+  let low = 0;
+  let high = blocks.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const block = blocks[mid]!;
+    if ((direction === 1 ? block.start : block.end) <= index) low = mid + 1;
+    else high = mid;
+  }
+  return blocks[direction === 1 ? low : low - 1]?.start ?? null;
 }
 
 export { languageOf } from "../highlight";

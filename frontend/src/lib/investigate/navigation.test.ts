@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { moveSelection } from "$lib/list-keys";
 import type { FileRevision } from "$lib/ipc/investigate";
-import { flatten, itemFor, makeSection, navigationTarget, neighbour } from "./navigation";
+import { flatten, logAuthors, itemFor, makeSection, navigationTarget, neighbour } from "./navigation";
 
 function rev(oid: string, path: string, parents: string[] = []): FileRevision {
   return {
@@ -76,4 +76,19 @@ it("keeps the selected line and consumes navigation at either end of the history
     expect(event.defaultPrevented).toBe(true);
   }
   expect(selectItem).not.toHaveBeenCalled();
+});
+
+
+it("limits the author window before flattening even across section boundaries", () => {
+  const first = Array.from({ length: 100 }, (_, i) => rev(String(i), "a"));
+  let reads = 0;
+  const more = new Proxy(Array.from({ length: 49900 }, (_, i) => rev(String(i), "b")), {
+    get(target, key, receiver) {
+      if (/^\d+$/.test(String(key))) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const authors = logAuthors([{ rows: first }, { rows: more }]);
+  expect(authors).toHaveLength(200);
+  expect(reads).toBe(100);
 });

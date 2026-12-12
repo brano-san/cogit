@@ -26,6 +26,17 @@ export function makeSection(
   return { path, start, rows, graph: layoutGraph(rows), workingTree };
 }
 
+export function logAuthors(sections: readonly Pick<Section, "rows">[]) {
+  const authors = [];
+  for (const section of sections) {
+    for (const row of section.rows) {
+      authors.push({ authorName: row.author, authorEmail: row.email });
+      if (authors.length === 200) return authors;
+    }
+  }
+  return authors;
+}
+
 export function flatten(sections: readonly Section[]): NavItem[] {
   const items: NavItem[] = [];
   sections.forEach((section, index) => {
@@ -49,10 +60,14 @@ export function itemFor(items: readonly NavItem[], path: string, rev: string | n
   if (rev === null) {
     return items.findIndex((item) => item.kind === "workingTree" && item.path === path);
   }
-  const exact = items.findIndex(
-    (item) => item.kind === "commit" && item.row.oid === rev && item.row.path === path,
-  );
-  return exact >= 0 ? exact : items.findIndex((item) => item.kind === "commit" && item.row.oid === rev);
+  let fallback = -1;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (item.kind !== "commit" || item.row.oid !== rev) continue;
+    if (item.row.path === path) return i;
+    if (fallback < 0) fallback = i;
+  }
+  return fallback;
 }
 
 /** The row of the same section one step newer (`-1`) or older (`1`), if there is one. */

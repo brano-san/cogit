@@ -18,10 +18,13 @@ const BASE = 1;
 
 /** Subsequence match; a higher score means a better one, `0` means no match. */
 export function fuzzyScore(title: string, query: string): number {
-  const haystack = title.toLowerCase();
-  const needle = query.trim().toLowerCase();
+  return scoreOf(title, query.trim().toLowerCase());
+}
+
+function scoreOf(title: string, needle: string): number {
   if (needle === "") return BASE;
 
+  const haystack = title.toLowerCase();
   let score = 0;
   let at = 0;
   let previous = -2;
@@ -43,20 +46,20 @@ export function rankCommands(
   query: string,
   recent: readonly string[],
 ): PaletteCommand[] {
-  const scored = commands
-    .map((command) => {
-      const best = Math.max(
-        fuzzyScore(command.title, query),
-        ...(command.synonyms ?? []).map((synonym) => fuzzyScore(synonym, query)),
-      );
-      return { command, score: best };
-    })
-    .filter((entry) => entry.score > 0);
+  const needle = query.trim().toLowerCase();
+  const scored: { command: PaletteCommand; score: number }[] = [];
+  for (const command of commands) {
+    let score = scoreOf(command.title, needle);
+    if (needle && command.synonyms) {
+      for (const synonym of command.synonyms) score = Math.max(score, scoreOf(synonym, needle));
+    }
+    if (score > 0) scored.push({ command, score });
+  }
 
   scored.sort((a, b) => {
     const blocked = Number(Boolean(a.command.unavailable)) - Number(Boolean(b.command.unavailable));
     if (blocked !== 0) return blocked;
-    if (query.trim() === "") {
+    if (needle === "") {
       const recency = recent.indexOf(a.command.id) - recent.indexOf(b.command.id);
       const seen = (id: string) => (recent.includes(id) ? 0 : 1);
       const bySeen = seen(a.command.id) - seen(b.command.id);

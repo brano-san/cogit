@@ -21,6 +21,7 @@
     investigateLog,
     originCandidates,
   } from "$lib/ipc/investigate";
+  import { logAuthors } from "$lib/investigate/navigation";
   import { commitOf } from "$lib/investigate/blame";
   import { commandOf, perspectiveOf, type InvestigateCommand } from "$lib/investigate/menu";
   import { investigateTitle, parseInvestigate } from "$lib/investigate/params";
@@ -74,8 +75,7 @@
   });
 
   $effect(() => {
-    const rows = session?.sections.flatMap((section) => section.rows) ?? [];
-    const authors = rows.slice(0, 200).map((row) => ({ authorName: row.author, authorEmail: row.email }));
+    const authors = logAuthors(session?.sections ?? []);
     untrack(() => void avatars.load(authors));
   });
 
