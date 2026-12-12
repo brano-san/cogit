@@ -1,4 +1,6 @@
-use crate::frame::{FromAgent, Json, PROTOCOL, ToAgent, invalid, read_frame, write_frame};
+use crate::frame::{
+    FromAgent, Json, PROTOCOL, ToAgent, invalid, read_frame, read_into, write_response,
+};
 use git_engine::NetworkStop;
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -166,7 +168,8 @@ fn read_calls<R: Read>(
     cancel: impl Fn(u64),
     answer: impl Fn(u64, Value),
 ) -> io::Result<()> {
-    while let Some(frame) = read_frame(input)? {
+    let mut scratch = Vec::new();
+    while let Some(frame) = read_into(input, &mut scratch)? {
         match frame {
             ToAgent::Call {
                 id,
@@ -182,5 +185,5 @@ fn read_calls<R: Read>(
 }
 
 fn send(output: &Mutex<dyn Write + Send>, frame: &FromAgent) -> io::Result<()> {
-    write_frame(&mut *output.lock(), frame)
+    write_response(&mut *output.lock(), frame)
 }

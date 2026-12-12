@@ -1,4 +1,4 @@
-use crate::frame::{FromAgent, Json, PROTOCOL, ToAgent, read_frame, write_frame};
+use crate::frame::{FromAgent, Json, PROTOCOL, ToAgent, read_frame, read_into, write_frame};
 use git_engine::NetworkStop;
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -174,7 +174,7 @@ impl Client {
 
     pub fn call_streaming(
         &self,
-        request: Value,
+        request: impl serde::Serialize,
         canceled: &dyn Fn() -> bool,
         on_chunk: &mut dyn FnMut(Json),
     ) -> Result<Outcome, AgentError> {
@@ -188,7 +188,7 @@ impl Client {
             waiting.calls.insert(id, reply);
         }
         let mut asked_to_stop = canceled();
-        self.send(&ToAgent::Call {
+        self.send(&crate::frame::RequestFrame::Call {
             id,
             request,
             stopped: asked_to_stop,
@@ -207,7 +207,7 @@ impl Client {
         }
     }
 
-    fn send(&self, frame: &ToAgent) -> Result<(), AgentError> {
+    fn send(&self, frame: &impl serde::Serialize) -> Result<(), AgentError> {
         write_frame(&mut *self.output.lock(), frame).map_err(|err| {
             let reason = err.to_string();
             fail_all(&self.waiting, &reason);
@@ -227,8 +227,9 @@ fn deliver_replies<R: Read>(
     on_event: &dyn Fn(Value),
     on_ask: &dyn Fn(u64, Value, Arc<AtomicBool>),
 ) {
+    let mut scratch = Vec::new();
     let reason = loop {
-        match read_frame(input) {
+        match read_into(input, &mut scratch) {
             Ok(Some(FromAgent::Reply { id, outcome })) => {
                 if let Some(reply) = waiting.lock().calls.remove(&id) {
                     reply.send(Message::Done(outcome)).ok();

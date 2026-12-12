@@ -1,6 +1,6 @@
 //! Where a repository's files live: the one place that classifies a root by backend (M15).
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::net::Ipv6Addr;
 use std::path::Path;
 
@@ -58,7 +58,10 @@ impl SshHost {
             if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
                 url.push(char::from(byte));
             } else {
-                let _ = write!(url, "%{byte:02X}");
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                url.push('%');
+                url.push(char::from(HEX[usize::from(byte >> 4)]));
+                url.push(char::from(HEX[usize::from(byte & 15)]));
             }
         }
         url
@@ -91,6 +94,9 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn decode_path(encoded: &str) -> Option<String> {
+    if !encoded.contains('%') {
+        return Some(encoded.to_owned());
+    }
     let mut bytes = encoded.bytes();
     let mut path = Vec::with_capacity(encoded.len());
     while let Some(byte) = bytes.next() {
@@ -141,6 +147,13 @@ impl RepoLocation {
         {
             return Err(INVALID);
         }
+        if !text
+            .as_bytes()
+            .get(..2)
+            .is_some_and(|p| p.iter().all(|b| matches!(b, b'/' | b'\\')))
+        {
+            return Ok(Self::Local);
+        }
         Ok(Self::wsl(&text.replace('\\', "/")).unwrap_or(Self::Local))
     }
 
@@ -155,7 +168,7 @@ impl RepoLocation {
     }
 
     fn ssh(text: &str, uri: bool) -> Option<Self> {
-        let (host, path) = if uri {
+        let (host, mut path) = if uri {
             let (authority, encoded) = text[6..].split_once('/')?;
             if encoded.contains(['?', '#']) {
                 return None;
@@ -193,16 +206,12 @@ impl RepoLocation {
         if path.chars().any(char::is_control) {
             return None;
         }
-        let trimmed = path.trim_end_matches('/');
-        let path = if trimmed.is_empty() {
-            if path.starts_with('/') { "/" } else { "." }
-        } else {
-            trimmed
-        };
-        Some(Self::Ssh {
-            host,
-            path: path.to_owned(),
-        })
+        let absolute = path.starts_with('/');
+        path.truncate(path.trim_end_matches('/').len());
+        if path.is_empty() {
+            path.push(if absolute { '/' } else { '.' });
+        }
+        Some(Self::Ssh { host, path })
     }
 
     fn wsl(text: &str) -> Option<Self> {

@@ -253,10 +253,13 @@ impl Host {
         match self {
             Self::Loopback(_) => PathBuf::from(path),
             Self::Ssh { host } => host.repository_url(path).into(),
-            Self::Wsl { distro } => PathBuf::from(format!(
-                r"\\wsl.localhost\{distro}{}",
-                path.replace('/', r"\")
-            )),
+            Self::Wsl { distro } => {
+                let mut local = String::with_capacity(16 + distro.len() + path.len());
+                local.push_str(r"\\wsl.localhost\");
+                local.push_str(distro);
+                local.extend(path.chars().map(|c| if c == '/' { '\\' } else { c }));
+                local.into()
+            }
         }
     }
 
@@ -333,7 +336,12 @@ impl LastWords {
         let mut text = self.exit.clone().unwrap_or_default();
         if !self.lines.is_empty() {
             text.push_str("\nIts last output:\n");
-            text.push_str(&Vec::from(self.lines.clone()).join("\n"));
+            for (index, line) in self.lines.iter().enumerate() {
+                if index > 0 {
+                    text.push('\n');
+                }
+                text.push_str(line);
+            }
         }
         text
     }
@@ -693,7 +701,7 @@ impl Agent {
         let Some(client) = &self.client else {
             return Err(GitError::Internal("the agent is stopping".to_owned()));
         };
-        let request = serde_json::to_value(request).map_err(|err| garbled(&err))?;
+        let request = serde_json::value::to_raw_value(request).map_err(|err| garbled(&err))?;
         match client
             .call_streaming(request, canceled, on_chunk)
             .map_err(|err| self.lost(&err))?
@@ -915,7 +923,9 @@ fn opened(
     answer(result.map(|summary| {
         Opened {
             lane: state
-                .get(summary.repo)
+                .repos
+                .read()
+                .get(&summary.repo)
                 .map(|open| git_engine::slash_path(&open.lane)),
             summary,
         }
