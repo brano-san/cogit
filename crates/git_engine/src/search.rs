@@ -278,7 +278,15 @@ impl RepoHandle {
         let Tips { ids: tips, skipped } = self.tips_for(query)?;
         if !tips.is_empty() {
             let head = self.first_of(&tips);
-            let reader = CommitReader::new(&self.repo);
+            let mut uncached;
+            let objects = if text {
+                &self.repo
+            } else {
+                uncached = self.repo.clone();
+                uncached.object_cache_size(None);
+                &uncached
+            };
+            let reader = CommitReader::new(objects);
             // A filtered list shows matches from every line, the merged ones too (#26).
             let first_parent = query.view.first_parent && !query.filters_rows();
             let shallow = self.shallow_commits();
@@ -287,12 +295,25 @@ impl RepoHandle {
                 && merging.is_none()
                 && shallow.is_empty()
                 && reader.has_sound_levels();
+            let batch = tips.len() >= 128
+                && !query.view.date_order
+                && !text
+                && !first_parent
+                && merging.is_none()
+                && shallow.is_empty()
+                && reuse.is_none()
+                && !reader.has_graph()
+                && !leveled;
+            let pool = batch
+                .then(crate::graph_walk::read_pool)
+                .flatten()
+                .filter(|pool| pool.current_num_threads() > 1);
             let rows = Rows {
                 record,
                 text,
                 passed,
             };
-            if query.view.smart_order && !query.view.date_order {
+            if pool.is_some() || query.view.smart_order && !query.view.date_order {
                 let read = |id| {
                     let found = reuse
                         .and_then(|reuse| reuse.read(&id))
@@ -312,8 +333,15 @@ impl RepoHandle {
                         (time, parents, if leveled { level } else { u32::MAX })
                     })
                 };
-                let ordered =
+                let mut ordered =
                     SmartOrder::new(tips, read, head, first_parent, shallow.clone(), merging);
+                if let Some(pool) = pool {
+                    ordered.expand_all(
+                        query.view.smart_order,
+                        cut,
+                        crate::graph_walk::decoder(objects, pool),
+                    );
+                }
                 self.stream_rows(query, chunk_size, ordered, rows, on_chunk)?;
                 return Ok(skipped);
             }

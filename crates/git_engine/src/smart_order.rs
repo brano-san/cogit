@@ -24,6 +24,7 @@ pub(crate) struct SmartOrder<R> {
     frontier: Queue<(u32, i64)>,
     ready: Queue<i64>,
     preferred: Vec<ObjectId>,
+    topological: bool,
 }
 
 impl<R: FnMut(ObjectId) -> Option<(i64, Parents, u32)>> SmartOrder<R> {
@@ -46,6 +47,7 @@ impl<R: FnMut(ObjectId) -> Option<(i64, Parents, u32)>> SmartOrder<R> {
             frontier: BinaryHeap::with_capacity(tips.len()),
             ready: BinaryHeap::with_capacity(tips.len()),
             preferred: Vec::new(),
+            topological: false,
         };
         for tip in tips {
             if let Some(node) = walk.discover(tip) {
@@ -64,6 +66,60 @@ impl<R: FnMut(ObjectId) -> Option<(i64, Parents, u32)>> SmartOrder<R> {
             }
         }
         walk
+    }
+
+    pub(crate) fn expand_all(
+        &mut self,
+        smart: bool,
+        cut: Option<&crate::CutParents>,
+        mut decode: impl FnMut(&[ObjectId], &mut Vec<Option<(i64, Parents)>>),
+    ) {
+        use gix::hashtable::hash_map::Entry;
+        self.topological = !smart;
+        let mut current: Vec<_> = self.frontier.drain().map(|(_, Reverse(id))| id).collect();
+        let mut next = Vec::new();
+        let mut decoded = Vec::new();
+        while !current.is_empty() {
+            for id in current.drain(..) {
+                let Some(node) = self.nodes.get_mut(&id) else {
+                    continue;
+                };
+                node.expanded = true;
+                let parents = node.parents.clone();
+                for parent in parents {
+                    match self.nodes.entry(parent) {
+                        Entry::Occupied(mut entry) => entry.get_mut().waiting += 1,
+                        Entry::Vacant(slot) if !self.unreadable.contains(&parent) => {
+                            slot.insert(Node {
+                                time: 0,
+                                parents: Parents::new(),
+                                level: u32::MAX,
+                                waiting: 1,
+                                expanded: false,
+                            });
+                            next.push(parent);
+                        }
+                        Entry::Vacant(_) => {}
+                    }
+                }
+            }
+            decode(&next, &mut decoded);
+            for (&id, value) in next.iter().zip(decoded.drain(..)) {
+                if let Some((time, parents)) = value {
+                    if let Some(node) = self.nodes.get_mut(&id) {
+                        node.time = time;
+                        node.parents = parents;
+                    }
+                } else {
+                    self.nodes.remove(&id);
+                    self.unreadable.insert(id);
+                    if let Some(cut) = cut {
+                        cut.insert(id);
+                    }
+                }
+            }
+            std::mem::swap(&mut current, &mut next);
+        }
     }
 
     fn discover(&mut self, id: ObjectId) -> Option<&mut Node> {
@@ -203,7 +259,11 @@ impl<R: FnMut(ObjectId) -> Option<(i64, Parents, u32)>> Iterator for SmartOrder<
             self.release(merge, true);
         }
         let count = node.parents.len().min(self.follow_count(id));
-        if let Some((first, side)) = node.parents[..count].split_first() {
+        if self.topological {
+            for parent in &node.parents[..count] {
+                self.release(*parent, true);
+            }
+        } else if let Some((first, side)) = node.parents[..count].split_first() {
             self.release(*first, on_side);
             for parent in side.iter().rev() {
                 self.release(*parent, true);

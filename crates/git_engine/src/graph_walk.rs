@@ -273,6 +273,10 @@ pub(crate) struct CommitReader<'a> {
 }
 
 impl<'a> CommitReader<'a> {
+    pub(crate) fn has_graph(&self) -> bool {
+        self.graph.is_some()
+    }
+
     pub(crate) fn new(repo: &'a gix::Repository) -> Self {
         let graph = repo
             .commit_graph_if_enabled()
@@ -325,21 +329,86 @@ impl<'a> CommitReader<'a> {
                 return Some((time, parents, commit.generation()));
             }
         }
-        let commit = self
-            .repo
-            .find_commit(id)
-            .inspect_err(|err| tracing::warn!(error = %err, "skipping an unreadable commit"))
-            .ok()?;
-        let time = commit
-            .time()
-            .inspect_err(|err| tracing::warn!(error = %err, "skipping a commit without a time"))
-            .ok()?;
-        Some((
-            time.seconds,
-            commit.parent_ids().map(gix::Id::detach).collect(),
-            u32::MAX,
-        ))
+        read_object(self.repo, id).map(|(time, parents)| (time, parents, u32::MAX))
     }
+}
+
+fn read_object(repo: &gix::Repository, id: ObjectId) -> Option<(i64, Parents)> {
+    let commit = repo
+        .find_commit(id)
+        .inspect_err(|err| tracing::warn!(error = %err, "skipping an unreadable commit"))
+        .ok()?;
+    walk_header(commit.iter())
+}
+
+type Decoded = Option<(i64, Parents)>;
+
+pub(crate) fn read_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let workers =
+            std::thread::available_parallelism().map_or(2, |cores| (cores.get() / 2).clamp(1, 8));
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .thread_name(|n| format!("graph-read-{n}"))
+            .build()
+            .inspect_err(|err| tracing::error!(?err, context = "graph read pool"))
+            .ok()
+    })
+    .as_ref()
+}
+
+pub(crate) fn decoder(
+    repo: &gix::Repository,
+    pool: &'static rayon::ThreadPool,
+) -> impl FnMut(&[ObjectId], &mut Vec<Decoded>) {
+    use rayon::prelude::*;
+    let shared = repo.clone().into_sync();
+    move |ids, out| {
+        if ids.len() < 64 {
+            out.extend(ids.iter().map(|id| read_object(repo, *id)));
+        } else {
+            pool.install(|| {
+                ids.par_iter()
+                    .with_min_len(32)
+                    .map_init(
+                        || {
+                            let mut repo = shared.to_thread_local();
+                            repo.object_cache_size(None);
+                            repo
+                        },
+                        |repo, id| read_object(repo, *id),
+                    )
+                    .collect_into_vec(out)
+            });
+        }
+    }
+}
+
+fn walk_header(iter: gix::objs::CommitRefIter<'_>) -> Option<(i64, Parents)> {
+    use gix::objs::commit::ref_iter::Token;
+    let mut parents = Parents::new();
+    for token in iter {
+        match token
+            .inspect_err(|err| tracing::warn!(error = %err, "skipping a commit without a time"))
+            .ok()?
+        {
+            Token::Parent { id } => parents.push(id),
+            Token::Committer { signature } => {
+                let time = signature
+                    .trim()
+                    .time()
+                    .inspect_err(
+                        |err| tracing::warn!(error = %err, "skipping a commit without a time"),
+                    )
+                    .ok()?;
+                return Some((time.seconds, parents));
+            }
+            _ => {}
+        }
+    }
+    tracing::warn!("skipping a commit without a time");
+    None
 }
 
 impl RepoHandle {
@@ -409,6 +478,55 @@ mod tests {
     #[test]
     fn first_parents_only_leave_the_merged_side_out() {
         assert_eq!(walk(MERGED, &[5], true, &[]), [5, 2, 1]);
+    }
+
+    #[test]
+    fn batches_request_each_reachable_object_once_even_when_a_parent_is_missing() {
+        let mut asked = Vec::new();
+        let cut = super::CutParents::default();
+        let mut walk = crate::smart_order::SmartOrder::new(
+            vec![id(2), id(4)],
+            |_| Some((10, [id(1), id(3)].into_iter().collect(), u32::MAX)),
+            None,
+            false,
+            vec![],
+            None,
+        );
+        walk.expand_all(false, Some(&cut), |ids, out| {
+            for oid in ids {
+                asked.push(*oid);
+                out.push(if *oid == id(1) {
+                    None
+                } else {
+                    Some((
+                        10,
+                        [id(1), id(3)].into_iter().filter(|p| p != oid).collect(),
+                    ))
+                });
+            }
+        });
+        asked.sort_unstable();
+        assert_eq!(asked, [id(1), id(3)]);
+        assert!(cut.hides(&id(3), &id(1)));
+        assert_eq!(
+            walk.map(|row| row.0).collect::<Vec<_>>(),
+            [id(2), id(4), id(3)]
+        );
+    }
+
+    #[test]
+    fn a_single_header_pass_keeps_parent_order_and_committer_seconds() {
+        let parent = id(3);
+        let other = id(5);
+        let data = format!(
+            "tree {parent}\nparent {other}\nparent {parent}\nparent {other}\nauthor A <a@b> 23 +0100\ncommitter B <b@c> 12 -0200\nencoding Latin1\n\nparent {parent}\n"
+        );
+        let iter = gix::objs::CommitRefIter::from_bytes(data.as_bytes(), parent.kind());
+        let (seconds, parents) = super::walk_header(iter).unwrap();
+        assert_eq!(seconds, 12);
+        assert_eq!(parents.as_slice(), [other, parent, other]);
+        let broken = gix::objs::CommitRefIter::from_bytes(b"tree broken\n", parent.kind());
+        assert!(super::walk_header(broken).is_none());
     }
 
     #[test]
@@ -543,6 +661,42 @@ mod streamed_graph_order {
             in_graph_order(walk, Some(history.head), first_parent)
                 .map(|(oid, ..)| oid)
                 .collect()
+        }
+    }
+
+    #[test]
+    fn wide_frontiers_match_both_full_orders_under_clock_skew() {
+        use crate::smart_order::SmartOrder;
+        for seed in 0..600 {
+            let history = history(seed, 3 + usize::try_from(seed % 70).unwrap());
+            let mut tips = history.tips.clone();
+            tips.sort_unstable();
+            tips.dedup();
+            let read = |id| {
+                history
+                    .commits
+                    .get(&id)
+                    .cloned()
+                    .map(|(time, parents)| (time, parents, u32::MAX))
+            };
+            let build =
+                || SmartOrder::new(tips.clone(), read, Some(history.head), false, vec![], None);
+            for smart in [false, true] {
+                let expected = if smart {
+                    build().map(|item| item.0).collect()
+                } else {
+                    order(&history, false, false)
+                };
+                let mut walk = build();
+                walk.expand_all(smart, None, |ids, out| {
+                    out.extend(ids.iter().map(|id| history.commits.get(id).cloned()));
+                });
+                assert_eq!(
+                    walk.map(|item| item.0).collect::<Vec<_>>(),
+                    expected,
+                    "seed {seed}, smart {smart}"
+                );
+            }
         }
     }
 
