@@ -385,8 +385,12 @@
     {context}
   />
 
+  {#if context === "compare" && sections[0]?.title}
+    <p class="summary">{sections[0].title}</p>
+  {/if}
+
   {#if query !== null && contents}
-    <p class="searching" class:error={contents.error !== null} role="status">
+    <p class="summary" class:error={contents.error !== null} role="status">
       {contentStatus(contents, shownCount)}
     </p>
   {/if}
@@ -600,7 +604,7 @@
     flex: 1 1 auto;
   }
 
-  .searching {
+  .summary {
     flex: 0 0 auto;
     margin: 0;
     padding: var(--sp-1) var(--sp-4);
@@ -609,7 +613,7 @@
     font-size: var(--fs-header);
   }
 
-  .searching.error {
+  .summary.error {
     color: var(--status-delete);
     user-select: text;
   }

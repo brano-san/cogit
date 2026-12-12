@@ -1202,6 +1202,12 @@
     if (runPageShortcut(event)) return;
     if (foreign(event, ON_MAC)) return;
 
+    if (event.key === "Escape" && !event.defaultPrevented && !typing(event) && compareView.showing(commit.oid)) {
+      event.preventDefault();
+      commit.showDetails();
+      return;
+    }
+
     // F6 walks the panels. Ctrl+Tab is left to the window: the menu agent owns the
     // accelerators, and browsers and hosts both claim that pair (issue 15). A diff with the
     // focus has already taken F6 for its next change, in the capture phase (11 §7).
@@ -4883,7 +4889,7 @@ ${event.error}`,
               onopencommit={openDiff}
               onopenstash={openStashDiff}
               onopencompare={openCompareDiff}
-              onopenwindow={(path) => openInWindow(path, diff.spec)}
+              onopenwindow={(path) => openInWindow(path, compareView.showing(commit.oid) ? compareView.spec : diff.spec)}
               onopenrow={openRow}
               onopenpast={(path) => follow(path, commitRoute(isModulePath(path, [commit.files]) ? "submodule" : "plain", commit.oid))}
               onmask={(mask) => (fileMask = mask)}
