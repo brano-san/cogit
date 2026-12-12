@@ -117,7 +117,7 @@ export class GraphOverlayStore {
       this.#stale = view.request ? this.#kept(walk, view) : new Map();
       this.#walk = walk;
       this.#blocks = new Map();
-      this.#asking.clear();
+      this.#asking = new Set();
       this.#asked.clear();
       this.#arrived += 1;
     }
@@ -163,7 +163,7 @@ export class GraphOverlayStore {
     const last = Math.ceil(end / BLOCK);
     const missing = (from: number, to: number) => {
       for (let index = Math.max(from, 0); index < to; index++)
-        if (!this.#blocks.has(index) && !this.#asking.has(index)) void this.#get(this.#key, view, index);
+        if (!this.#blocks.has(index) && !this.#asking.has(index)) void this.#get(view, index);
     };
     // The screen first, then what is around it (only if missing: the walk's refresh is for what is seen).
     for (let index = first; index < last; index++) {
@@ -174,7 +174,7 @@ export class GraphOverlayStore {
         wait = Math.min(wait, REFRESH_MS - since);
         continue;
       }
-      void this.#get(this.#key, view, index);
+      void this.#get(view, index);
     }
     const near = Math.ceil(OVERSCAN / BLOCK);
     missing(first - near, first);
@@ -183,9 +183,10 @@ export class GraphOverlayStore {
     this.#evict(view);
   }
 
-  async #get(key: string, view: OverlayView, index: number): Promise<void> {
+  async #get(view: OverlayView, index: number): Promise<void> {
     if (!view.request || view.repo === null || view.generation === null) return;
-    this.#asking.add(index);
+    const asking = this.#asking;
+    asking.add(index);
     this.#asked.set(index, this.#now());
     let overlay: GraphOverlay | null = null;
     try {
@@ -193,7 +194,7 @@ export class GraphOverlayStore {
     } catch {
       // Paint is decoration: the rows are drawn in the default colours without it.
     }
-    if (key !== this.#key) return;
+    if (asking !== this.#asking) return;
     this.#asking.delete(index);
     if (!overlay) {
       if (!this.#blocks.has(index)) this.#asked.delete(index);

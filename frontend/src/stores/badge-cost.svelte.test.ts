@@ -56,3 +56,11 @@ it("does not invalidate identical check results on a poll", async () => {
     vi.useRealTimers();
   }
 });
+
+it("ignores a signature batch from before the same repository reopened", async () => {
+  const pending = signatures.load(1, ["previous"]);
+  signatures.clear();
+  await signatures.load(1, ["current"]);
+  await pending;
+  expect([...signatures.statuses.keys()]).toEqual(["current"]);
+});

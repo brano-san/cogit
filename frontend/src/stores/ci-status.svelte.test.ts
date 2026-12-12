@@ -131,3 +131,28 @@ it("cancels the queued check when the last window closes", () => {
   ciStatus.dropWindow("graph");
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("checks a new repository even if the old request outlasts the debounce", async () => {
+  const old = Promise.withResolvers<unknown>();
+  commands.ciStatuses.mockReturnValueOnce(old.promise).mockResolvedValue(answer(null, "b"));
+  ciStatus.setWindow(repo, "graph", rows("a"));
+  await vi.advanceTimersByTimeAsync(300);
+  ciStatus.setWindow(other, "branches", rows("b"));
+  await vi.advanceTimersByTimeAsync(300);
+  old.resolve(answer(15000, "a"));
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ciStatus.look("a")).toBeUndefined();
+  expect(ciStatus.look("b")).toBeDefined();
+});
+
+it("retains polling when a second source requests the same pending commit", async () => {
+  const first = Promise.withResolvers<unknown>();
+  commands.ciStatuses.mockReturnValueOnce(first.promise).mockResolvedValue(answer(null, "a"));
+  ciStatus.setWindow(repo, "graph", rows("a"));
+  await vi.advanceTimersByTimeAsync(300);
+  ciStatus.setWindow(repo, "branches", rows("a"));
+  await vi.advanceTimersByTimeAsync(300);
+  first.resolve(answer(15000, "a"));
+  await vi.advanceTimersByTimeAsync(16000);
+  expect(commands.ciStatuses).toHaveBeenCalledTimes(2);
+});

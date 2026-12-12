@@ -35,8 +35,9 @@ class SignatureStore {
             this.statuses.delete(oid);
           }
         }
+        const batch = this.#asked;
         const found = await commitSignatures(asked, missing).catch(() => []);
-        if (asked !== this.#repo) continue;
+        if (batch !== this.#asked) continue;
         for (const status of found) this.statuses.set(status.oid, status);
       }
     } finally {

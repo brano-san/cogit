@@ -27,6 +27,7 @@ class CiStatusStore {
       this.clear();
       this.#repo = repo;
     }
+    if (!targets.length) return this.dropWindow(source);
     const held = this.#windows.get(source) ?? [];
     if (sameTargets(held, targets)) return;
     this.#windows.set(source, [...targets]);
@@ -52,6 +53,7 @@ class CiStatusStore {
       this.#again = true;
       return;
     }
+    const windows = this.#windows;
     const repo = this.#repo;
     const targets = mergeTargets(...this.#windows.values());
     if (repo === null || targets.length === 0) return;
@@ -63,7 +65,7 @@ class CiStatusStore {
     let retry: number | null = null;
     try {
       const batch = await ciStatuses(repo, targets);
-      if (repo !== this.#repo) return;
+      if (windows !== this.#windows) return;
       if (this.statuses.size > MAX_HELD) this.statuses.clear();
       for (const status of batch.statuses) {
         const held = this.statuses.get(status.sha);
@@ -73,13 +75,15 @@ class CiStatusStore {
     } catch {
       retry = null;
     } finally {
-      this.#running = false;
+      if (windows === this.#windows) this.#running = false;
     }
-    if (repo !== this.#repo) return;
+    if (windows !== this.#windows) return;
     if (this.#again) {
       this.#again = false;
-      void this.#ask(false);
-      return;
+      if (!sameTargets(targets, mergeTargets(...windows.values()))) {
+        void this.#ask(false);
+        return;
+      }
     }
     if (retry !== null) {
       if (!this.#windows.size) this.#asked = [];
@@ -110,6 +114,7 @@ class CiStatusStore {
     this.#poll = undefined;
     this.#repo = null;
     this.#windows = new Map();
+    this.#running = false;
     this.#asked = [];
     this.#again = false;
     if (this.statuses.size > 0) this.statuses.clear();

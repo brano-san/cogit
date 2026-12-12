@@ -57,3 +57,18 @@ it("evicts throttle entries with the overlay and avoids per-row fold searches", 
   expect(sum).toBe(2080);
   expect([timestamps.size, find.mock.calls.length]).toEqual([48, 0]);
 });
+
+it("does not let a previous instance of the same view replace fresh overlay data", async () => {
+  const first = Promise.withResolvers<GraphOverlay>();
+  const fresh = { ...block(0), folds: [{ row: 0, hidden: 7 }] };
+  const store = new GraphOverlayStore(vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(fresh));
+  const view = { repo: 1, generation: 1, start: 0, end: 1, total: 1,
+    complete: true, request: { tips: [] }, base: null, kept: 0 };
+  store.show(view);
+  store.clear();
+  store.show(view);
+  await Promise.resolve();
+  first.resolve(block(0));
+  await first.promise;
+  expect(store.foldAt(0)).toBe(7);
+});
