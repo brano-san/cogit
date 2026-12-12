@@ -24,6 +24,7 @@ class SettingsStore {
   get diffOptions(): DiffOptions {
     return {
       ...DEFAULT_DIFF_OPTIONS,
+      textLimit: Math.round(this.current.diffLimit * 1000),
       algorithm: this.current.algorithm,
       contextLines: this.current.contextLines,
       wordDiff: this.current.wordDiff,

@@ -93,11 +93,11 @@ export const commands = {
 	openInvestigateWindow: (url: string, title: string) => typedError<null, GitError>(__TAURI_INVOKE("open_investigate_window", { url, title })),
 	commitDetails: (repo: RepoId, rev: string) => typedError<CommitDetails, GitError>(__TAURI_INVOKE("commit_details", { repo, rev })),
 	commitFiles: (repo: RepoId, rev: string) => typedError<FileEntry_Serialize[], GitError>(__TAURI_INVOKE("commit_files", { repo, rev })),
-	diffFile: (repo: RepoId, spec: DiffSpec, path: string, options: DiffOptions) => typedError<FileDiff_Serialize, GitError>(__TAURI_INVOKE("diff_file", { repo, spec, path, options })),
+	diffFile: (repo: RepoId, spec: DiffSpec, path: string, options: DiffOptions_Deserialize) => typedError<FileDiff_Serialize, GitError>(__TAURI_INVOKE("diff_file", { repo, spec, path, options })),
 	/**  An unchanged or ignored file shown whole in the Diff panel; `limit` is Show anyway's. */
 	fileContent: (repo: RepoId, spec: DiffSpec, path: string, limit: number | null) => typedError<FileContent, GitError>(__TAURI_INVOKE("file_content", { repo, spec, path, limit })),
 	/**  The working file being edited, diffed as its save would write it (F-722). */
-	diffEdited: (repo: RepoId, spec: DiffSpec, path: string, text: string, shape: Shape, options: DiffOptions) => typedError<FileDiff_Serialize, GitError>(__TAURI_INVOKE("diff_edited", { repo, spec, path, text, shape, options })),
+	diffEdited: (repo: RepoId, spec: DiffSpec, path: string, text: string, shape: Shape, options: DiffOptions_Deserialize) => typedError<FileDiff_Serialize, GitError>(__TAURI_INVOKE("diff_edited", { repo, spec, path, text, shape, options })),
 	worktreeFiles: (repo: RepoId, view: WorktreeView) => typedError<WorktreeFiles_Serialize, GitError>(__TAURI_INVOKE("worktree_files", { repo, view })),
 	/**  The counters and the conflicted paths from one read, for the refresh after a mutation. */
 	workingState: (repo: RepoId) => typedError<WorkingState, GitError>(__TAURI_INVOKE("working_state", { repo })),
@@ -516,6 +516,7 @@ export const commands = {
 	lfsFileStates: (repo: RepoId, paths: string[]) => typedError<LfsFileState[], GitError>(__TAURI_INVOKE("lfs_file_states", { repo, paths })),
 	commitSignature: (repo: RepoId, rev: string) => typedError<SignatureCheck, GitError>(__TAURI_INVOKE("commit_signature", { repo, rev })),
 	commitSignatures: (repo: RepoId, oids: string[]) => typedError<SignatureStatus[], GitError>(__TAURI_INVOKE("commit_signatures", { repo, oids })),
+	checkoutChangesModules: (repo: RepoId, rev: string) => typedError<boolean, GitError>(__TAURI_INVOKE("checkout_changes_modules", { repo, rev })),
 	unportablePaths: (repo: RepoId, rev: string) => typedError<string[], GitError>(__TAURI_INVOKE("unportable_paths", { repo, rev })),
 	rerereStatus: (repo: RepoId) => typedError<RerereStatus, GitError>(__TAURI_INVOKE("rerere_status", { repo })),
 	rerereForget: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("rerere_forget", { repo, paths })),
@@ -930,7 +931,7 @@ export const commands = {
 	listPresets: (repo: RepoId) => typedError<PresetStatus[], GitError>(__TAURI_INVOKE("list_presets", { repo })),
 	installPreset: (repo: RepoId, id: string) => typedError<null, GitError>(__TAURI_INVOKE("install_preset", { repo, id })),
 	/**  Every file of a commit in one round trip, diffed in parallel (doc/08-diff-engine.md §9). */
-	diffFiles: (repo: RepoId, spec: DiffSpec, paths: string[], options: DiffOptions, request: number) => typedError<DiffBatch_Serialize, GitError>(__TAURI_INVOKE("diff_files", { repo, spec, paths, options, request })),
+	diffFiles: (repo: RepoId, spec: DiffSpec, paths: string[], options: DiffOptions_Deserialize, request: number) => typedError<DiffBatch_Serialize, GitError>(__TAURI_INVOKE("diff_files", { repo, spec, paths, options, request })),
 	/**
 	 *  The history of one fragment: every commit that changed it, newest first, with the diff
 	 *  of each edit and the path the file had at the time.
@@ -1547,12 +1548,24 @@ export type DiffBatch_Serialize = { kind: "ready"; files: FileDiffEntry_Serializ
 /**  A newer request for the same repository started while this one was running. */
 ({ kind: "superseded" }) & { files?: never };
 
-export type DiffOptions = {
+export type DiffOptions = DiffOptions_Serialize | DiffOptions_Deserialize;
+
+export type DiffOptions_Deserialize = {
 	algorithm: Algorithm,
 	contextLines: number,
 	ignoreWhitespace: Whitespace,
 	wordDiff: boolean,
 	detectMoves: boolean,
+	textLimit?: number | null,
+};
+
+export type DiffOptions_Serialize = {
+	algorithm: Algorithm,
+	contextLines: number,
+	ignoreWhitespace: Whitespace,
+	wordDiff: boolean,
+	detectMoves: boolean,
+	textLimit?: number | null,
 };
 
 export type DiffRow = DiffRow_Serialize | DiffRow_Deserialize;

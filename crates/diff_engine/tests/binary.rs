@@ -128,3 +128,15 @@ fn a_side_of_a_million_bytes_is_too_large_and_one_byte_less_is_not() {
     let fits = diff_bytes(b"a\n", &big[1..], &DiffOptions::default());
     assert!(matches!(fits, FileDiff::Text { .. }), "{fits:?}");
 }
+
+#[test]
+fn configured_text_limit_includes_the_boundary() {
+    let options = DiffOptions {
+        text_limit: Some(4),
+        ..Default::default()
+    };
+    assert!(matches!(
+        diff_bytes(b"a", b"four", &options),
+        FileDiff::TooLarge { limit: 4, .. }
+    ));
+}

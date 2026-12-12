@@ -159,6 +159,20 @@ pub async fn commit_signatures(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn checkout_changes_modules(
+    state: tauri::State<'_, crate::AppContext>,
+    repo: RepoId,
+    rev: String,
+) -> Result<bool, GitError> {
+    let app_state = state.state.clone();
+    blocking("checkout_changes_modules", move || {
+        app_state.checkout_changes_modules(repo, &rev)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn unportable_paths(
     state: tauri::State<'_, crate::AppContext>,
     repo: RepoId,

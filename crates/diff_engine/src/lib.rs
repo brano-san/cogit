@@ -56,6 +56,18 @@ pub struct DiffOptions {
     pub ignore_whitespace: Whitespace,
     pub word_diff: bool,
     pub detect_moves: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_limit: Option<u32>,
+}
+
+impl DiffOptions {
+    #[must_use]
+    pub fn text_limit(&self) -> u64 {
+        self.text_limit
+            .map(u64::from)
+            .unwrap_or(MAX_TEXT_BYTES)
+            .clamp(1, MAX_IMAGE_BYTES)
+    }
 }
 
 impl Default for DiffOptions {
@@ -66,6 +78,7 @@ impl Default for DiffOptions {
             ignore_whitespace: Whitespace::default(),
             word_diff: true,
             detect_moves: true,
+            text_limit: None,
         }
     }
 }

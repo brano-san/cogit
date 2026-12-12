@@ -202,3 +202,9 @@ describe("autostashQuestion", () => {
     expect(autostashQuestion("topic", [])).toBe("Local changes are in the way. Stash them, check out topic, then put them back?");
   });
 });
+
+it("stops a recursive checkout before changing submodule configuration", async () => {
+  const { all } = steps({ allowModules: async () => false });
+  expect(await runCheckout(request(), all)).toBe("declined");
+  expect(all.checkout).not.toHaveBeenCalled();
+});

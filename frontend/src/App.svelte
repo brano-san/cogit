@@ -205,6 +205,7 @@
     runMaintenance,
     addToExclude,
     ignoreRules,
+    checkoutChangesModules,
     unportablePaths,
     abortOperation,
     continueOperation,
@@ -1732,6 +1733,9 @@ ${event.error}`,
     await runCheckout(request, {
       elsewhere: (branch) => heldElsewhere(id, branch),
       checkout: (target) => checkout(id, target),
+      allowModules: async (target) => !settings.current.warnModules ||
+        !(await checkoutChangesModules(id, treeRev(target))) ||
+        confirmation.ask({ title: "Submodule Configuration Changes", message: "This checkout changes .gitmodules and submodule.recurse is enabled. Continue?", confirm: "Check Out", warning: true }),
       unportable: (target) => unportablePaths(id, treeRev(target)),
       confirm: (message) => confirmation.ask({ title: "Unsupported File Names", message, confirm: "Check Out", warning: true }),
       ask: (question) => autostashDialog.ask(question),

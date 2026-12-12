@@ -472,12 +472,15 @@ fn a_file_too_large_to_show_is_summarised_without_being_read() {
             repo,
             &DiffSpec::WorkTreeVsIndex,
             "dump.bin",
-            &DiffOptions::default(),
+            &DiffOptions {
+                text_limit: Some(2_000_000),
+                ..DiffOptions::default()
+            },
         )
         .unwrap();
 
     assert!(
-        matches!(&diff, FileDiff::TooLarge { old: None, new: Some(side), .. } if side.size == 32 * 1024 * 1024),
+        matches!(&diff, FileDiff::TooLarge { old: None, new: Some(side), limit: 2_000_000 } if side.size == 32 * 1024 * 1024),
         "{diff:?}"
     );
 }

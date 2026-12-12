@@ -778,6 +778,13 @@ export const CATEGORIES: Category[] = [
       },
     ],
   },
+  {
+    id: "advancedFiles", parent: "advanced", title: "Working Tree",
+    groups: [{ title: "Checkout and Diff", fields: [
+      { key: "warnModules", label: "Warn about .gitmodules changes", hint: "Ask before recursive checkout changes submodule configuration." },
+      { key: "diffLimit", label: "Maximum text diff size (KB)", hint: "Use 1 to 20,000 KB. Larger files show a size summary." },
+    ] }],
+  },
 ];
 
 /** Editors that scroll their own list. A page holding one fills the content pane and does

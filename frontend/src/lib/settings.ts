@@ -91,6 +91,8 @@ export interface Settings {
   emptyIndex: "all" | "tracked" | "ask";
   autoStash: boolean;
   rebaseAutoStash: boolean;
+  warnModules: boolean;
+  diffLimit: number;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -221,6 +223,8 @@ export const DEFAULT_SETTINGS: Settings = {
   emptyIndex: "all",
   autoStash: false,
   rebaseAutoStash: true,
+  warnModules: false,
+  diffLimit: 1000,
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,
@@ -301,6 +305,7 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
 
 const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
   uiFontSize: [0, 20],
+  diffLimit: [1, 20000],
   diffFontSize: [10, 14],
   uiZoom: [0.5, 2],
   contextLines: [0, 50],

@@ -7,6 +7,7 @@
   import { contentNotice, SHOW_ANYWAY_LIMIT } from "$lib/file-content";
   import { fileContent, type DiffSpec, type FileContent, type RepoId } from "$lib/ipc";
   import { languageExtension, styleNonce, themeSpec } from "$lib/solver-editor";
+  import { settings } from "$stores/settings.svelte";
   import { errors } from "$stores/errors.svelte";
 
   /** An unchanged or ignored file shown whole, read-only, highlighted as the diff is. */
@@ -23,7 +24,7 @@
   let host: HTMLDivElement | undefined = $state();
 
   $effect(() => {
-    const asked = { repo, spec, path, limit };
+    const asked = { repo, spec, path, limit: limit ?? Math.round(settings.current.diffLimit * 1000) };
     let current = true;
     fileContent(asked.repo, asked.spec, asked.path, asked.limit).then(
       (read) => {

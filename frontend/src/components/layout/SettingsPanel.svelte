@@ -507,7 +507,7 @@
                   onchange={(e) => set("protectedBranches", protectedNames(e.currentTarget.value))}
                 />
               </div>
-            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "spellEnUs" || field.key === "spellRuRu"}
+            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "spellEnUs" || field.key === "spellRuRu"}
               {@const key = field.key}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />
@@ -829,6 +829,16 @@
                   <span class="verdict" role="status">{cliResult}</span>
                 </div>
               {/if}
+            {:else if field.key === "diffLimit"}
+              <div class="row">
+                {@render caption(field)}
+                <input class="text" inputmode="numeric" aria-label={field.label} value={draft.diffLimit}
+                  onchange={(event) => {
+                    const value = Number(event.currentTarget.value);
+                    if (Number.isInteger(value) && value >= 1 && value <= 20000) set("diffLimit", value);
+                    else event.currentTarget.value = String(draft.diffLimit);
+                  }} />
+              </div>
             {:else if field.key === "logLevel"}
               <div class="row">
                 {@render caption(field)}

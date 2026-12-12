@@ -123,7 +123,7 @@ pub(crate) fn diff_in(
     edited: Option<Vec<u8>>,
 ) -> Result<diff_engine::FileDiff, git_engine::GitError> {
     let old_path = snapshot.rename_source(path)?.unwrap_or(path);
-    if let Some(diff) = too_large(snapshot.sizes(old_path, path)?) {
+    if let Some(diff) = too_large(snapshot.sizes(old_path, path)?, options.text_limit()) {
         return Ok(named(diff, snapshot, (old_path, path)));
     }
     let (old, new) = snapshot.sides(old_path, path)?;
@@ -238,7 +238,7 @@ impl AppState {
 
             let source = snapshot.rename_source(path)?;
             let old_path = source.unwrap_or(path);
-            if let Some(diff) = too_large(snapshot.sizes(old_path, path)?) {
+            if let Some(diff) = too_large(snapshot.sizes(old_path, path)?, options.text_limit()) {
                 slots.push(Some(diff_engine::FileDiffEntry {
                     path: path.clone(),
                     diff: named(diff, &snapshot, (old_path, path)),
@@ -591,7 +591,7 @@ fn named(
 /// Past anything the diff shows — an image's cap: then neither side is read, or a
 /// multi-gigabyte file goes into memory only to be summarised. Text past its own limit is
 /// told apart once read.
-fn too_large((old, new): (Option<u64>, Option<u64>)) -> Option<diff_engine::FileDiff> {
+fn too_large((old, new): (Option<u64>, Option<u64>), limit: u64) -> Option<diff_engine::FileDiff> {
     if old.unwrap_or(0).max(new.unwrap_or(0)) <= diff_engine::MAX_IMAGE_BYTES {
         return None;
     }
@@ -600,7 +600,7 @@ fn too_large((old, new): (Option<u64>, Option<u64>)) -> Option<diff_engine::File
         old: side(old),
         new: side(new),
         // Unread, it is not known to be an image, and past this it is past the text limit.
-        limit: diff_engine::MAX_TEXT_BYTES,
+        limit,
     })
 }
 

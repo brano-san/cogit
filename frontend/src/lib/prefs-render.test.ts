@@ -9,6 +9,7 @@ afterEach(() => {
 
 it.each([
   ["gitConfig", "Global Git defaults"],
+  ["advancedFiles", "Maximum text diff size"],
   ["commit", "Automatically stash before Rebase"],
 ])("renders the %s preference controls", (start, label) => {
   vi.stubGlobal("document", { activeElement: null });

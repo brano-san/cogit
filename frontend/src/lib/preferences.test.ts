@@ -365,6 +365,7 @@ it.each([
   ["push.recurseSubmodules", "gitConfig"],
   ["gpg.program", "gitConfig"],
   ["nothing is staged", "commit"],
+  [".gitmodules", "advancedFiles"],
 ])("finds %s in Preferences", (query, page) => {
   expect(firstMatch(query)).toBe(page);
 });

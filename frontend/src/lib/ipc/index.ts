@@ -1589,6 +1589,10 @@ export async function commitSignatures(repo: RepoId, oids: string[]) {
   return unwrap(await commands.commitSignatures(repo, oids));
 }
 
+export async function checkoutChangesModules(repo: RepoId, rev: string) {
+  return unwrap(await commands.checkoutChangesModules(repo, rev));
+}
+
 export async function unportablePaths(repo: RepoId, rev: string) {
   return unwrap(await commands.unportablePaths(repo, rev));
 }

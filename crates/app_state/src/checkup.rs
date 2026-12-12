@@ -129,6 +129,14 @@ impl AppState {
         self.handle(repo)?.commit_signatures(oids)
     }
 
+    pub(crate) fn local_checkout_changes_modules(
+        &self,
+        repo: RepoId,
+        rev: &str,
+    ) -> Result<bool, GitError> {
+        self.handle(repo)?.checkout_changes_modules(rev)
+    }
+
     pub(crate) fn local_unportable_paths(
         &self,
         repo: RepoId,

@@ -321,3 +321,16 @@ fn single_tag_patterns_win_over_group_captures() {
             .is_err()
     );
 }
+
+#[test]
+fn warn_only_for_recursive_checkout_across_a_gitmodules_change() {
+    let f = test_fixtures::linear(1).unwrap();
+    std::fs::write(f.path().join(".gitmodules"), "").unwrap();
+    f.git(&["add", ".gitmodules"]).unwrap();
+    f.git(&["commit", "-m", "add modules"]).unwrap();
+    f.git(&["config", "submodule.recurse", "false"]).unwrap();
+    assert!(!open(&f).checkout_changes_modules("HEAD~1").unwrap());
+    f.git(&["config", "submodule.recurse", "true"]).unwrap();
+    assert!(open(&f).checkout_changes_modules("HEAD~1").unwrap());
+    assert!(!open(&f).checkout_changes_modules("HEAD").unwrap());
+}

@@ -40,12 +40,12 @@ pub fn diff_bytes_as(old: &[u8], new: &[u8], options: &DiffOptions, content: &Co
 }
 
 /// What a file is shown as when it is not shown as lines.
-fn summary(old: &[u8], new: &[u8], content: &Content) -> Option<FileDiff> {
+fn summary(old: &[u8], new: &[u8], content: &Content, limit: u64) -> Option<FileDiff> {
     let size = old.len().max(new.len()) as u64;
     let image = crate::image_mime(old).or_else(|| crate::image_mime(new));
     let too_large = match image {
         Some(_) => size > MAX_IMAGE_BYTES,
-        None => size >= MAX_TEXT_BYTES,
+        None => size >= limit,
     };
     if too_large {
         let (old, new) = sides(old, new);
@@ -55,7 +55,7 @@ fn summary(old: &[u8], new: &[u8], content: &Content) -> Option<FileDiff> {
             limit: if image.is_some() {
                 MAX_IMAGE_BYTES
             } else {
-                MAX_TEXT_BYTES
+                limit
             },
         });
     }
@@ -93,7 +93,8 @@ pub(crate) fn diff_bytes_sides<'a>(
     options: &DiffOptions,
     content: &Content,
 ) -> (FileDiff, Option<TextSides<'a>>) {
-    if let Some(summary) = summary(old, new, content) {
+    let limit = options.text_limit();
+    if let Some(summary) = summary(old, new, content, limit) {
         return (summary, None);
     }
     let old_text = decode(old);

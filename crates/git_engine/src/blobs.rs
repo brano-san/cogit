@@ -335,6 +335,18 @@ impl RepoHandle {
             .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))
     }
 
+    pub fn checkout_changes_modules(&self, rev: &str) -> Result<bool> {
+        if self.repo.config_snapshot().boolean("submodule.recurse") != Some(true) {
+            return Ok(false);
+        }
+        let current = if matches!(self.head()?, crate::Head::Unborn { .. }) {
+            None
+        } else {
+            Self::blob_id_in(&self.tree_at("HEAD")?, ".gitmodules")?
+        };
+        Ok(current != Self::blob_id_in(&self.tree_at(rev)?, ".gitmodules")?)
+    }
+
     fn tree_at(&self, rev: &str) -> Result<gix::Tree<'_>> {
         tree_of(self.commit_at(rev)?.tree(), rev)
     }

@@ -3,6 +3,7 @@ import { CogitError, type AutostashOutcome, type CheckoutTarget } from "./ipc";
 import type { CheckoutRequest } from "./ref-checkout";
 
 export interface CheckoutSteps {
+  allowModules?: (target: CheckoutTarget) => Promise<boolean>;
   /** Another worktree has the branch checked out: true when the user was asked about it
       there, and nothing is to be checked out here. */
   elsewhere: (branch: string) => Promise<boolean>;
@@ -66,6 +67,14 @@ export function unportableQuestion(what: string, paths: readonly string[]): stri
 
 export async function runCheckout(request: CheckoutRequest, steps: CheckoutSteps): Promise<CheckoutOutcome> {
   if (request.branch !== null && (await steps.elsewhere(request.branch))) return "elsewhere";
+  if (steps.allowModules) {
+    try {
+      if (!(await steps.allowModules(request.target))) return "declined";
+    } catch (err) {
+      steps.report(err, FAILED);
+      return "failed";
+    }
+  }
   if (steps.unportable && steps.confirm) {
     const paths = await steps.unportable(request.target).catch(() => []);
     if (paths.length > 0 && !(await steps.confirm(unportableQuestion(request.what, paths)))) return "declined";

@@ -279,6 +279,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn lfs_file_states(paths: &[String]) -> Result<Vec<git_engine::LfsFileState>, GitError> = local_lfs_file_states;
     fn commit_signature(rev: &str) -> Result<git_engine::SignatureCheck, GitError> = local_commit_signature;
     fn commit_signatures(oids: &[String]) -> Result<Vec<git_engine::SignatureStatus>, GitError> = local_commit_signatures;
+    fn checkout_changes_modules(rev: &str) -> Result<bool, GitError> = local_checkout_changes_modules;
     fn unportable_paths(rev: &str) -> Result<Vec<String>, GitError> = local_unportable_paths;
     fn rerere_status() -> Result<git_engine::RerereStatus, GitError> = local_rerere_status;
     fn rerere_forget(paths: &[String]) -> Result<(), GitError> = local_rerere_forget;
