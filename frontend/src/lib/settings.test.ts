@@ -317,3 +317,9 @@ describe("a retired setting", () => {
     expect("uiWebMenus" in merge({ uiWebMenus: "on" } as never)).toBe(false);
   });
 });
+
+it("does not echo invalid saved proxy credentials or silently bypass a custom proxy", () => {
+  const loaded = merge({ appProxy: "custom", proxyUrl: "https://name:password@proxy" });
+  expect(loaded.proxyUrl).toBe("");
+  expect(loaded.appProxy).toBe("custom");
+});

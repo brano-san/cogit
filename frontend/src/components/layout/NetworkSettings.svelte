@@ -1,7 +1,7 @@
 <script lang="ts">
   import Checkbox from "$components/common/Checkbox.svelte";
   import { globalNetworkSettings, setGlobalNetworkSetting } from "$lib/ipc";
-  import { NETWORK_FIELDS, changes, ticked, toWrite, type GlobalValues } from "$lib/network-settings";
+  import { NETWORK_FIELDS, globalConfigTask, changes, ticked, toWrite, type GlobalValues } from "$lib/network-settings";
   import Radio from "$components/common/Radio.svelte";
   import { GIT_FIELDS, type SettingField } from "$lib/repo-settings";
   import { errors } from "$stores/errors.svelte";
@@ -11,9 +11,14 @@
   let { gitConfig = false }: { gitConfig?: boolean } = $props();
   let values = $state.raw<GlobalValues | null>(null);
 
+  const saved = new Map<string, string | null>();
+
   $effect(() => {
-    void globalNetworkSettings()
-      .then((read) => (values = new Map(read.map((entry) => [entry.key, entry.value]))))
+    void globalConfigTask(globalNetworkSettings)
+      .then(read => {
+        for (const entry of read) saved.set(entry.key, entry.value);
+        values = new Map(saved);
+      })
       .catch((err: unknown) => errors.report(err, "Could not read the global Git config"));
   });
 
@@ -25,10 +30,14 @@
     if (!values) return;
     const next = toWrite(field, input);
     if (!changes(values, field.key, next)) return;
+    values = new Map(values).set(field.key, next);
     try {
-      await setGlobalNetworkSetting(field.key, next);
-      values = new Map(values).set(field.key, next);
+      await globalConfigTask(async () => {
+        await setGlobalNetworkSetting(field.key, next);
+        saved.set(field.key, next);
+      });
     } catch (err) {
+      if (values.get(field.key) === next) values = new Map(values).set(field.key, saved.get(field.key) ?? null);
       errors.report(err, `Could not save ${field.key}`);
     }
   }

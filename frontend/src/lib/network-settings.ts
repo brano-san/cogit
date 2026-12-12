@@ -33,10 +33,18 @@ export function changes(values: GlobalValues, key: string, next: string | null):
 
 export function validProxy(text: string): boolean {
   try {
+    if (!/^https?:\/\/[^\s\\/?#@%]+\/?$/i.test(text) || /:\/?$/.test(text)) return false;
     const url = new URL(text);
-    return /^https?:\/\//i.test(text) && !!url.hostname && !url.username && !url.password &&
-      !url.search && !url.hash && url.pathname === "/" && !text.includes("@");
+    return !!url.hostname && url.port !== "0" && !url.username && !url.password;
   } catch {
     return false;
   }
+}
+
+let configReady = Promise.resolve();
+
+export function globalConfigTask<T>(task: () => Promise<T>): Promise<T> {
+  const running = configReady.then(task);
+  configReady = running.then(() => {}, () => {});
+  return running;
 }

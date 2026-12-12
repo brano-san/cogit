@@ -1,3 +1,4 @@
+import { validProxy } from "./network-settings";
 import { savedColors } from "./theme";
 import { knownRules, type FileTool } from "./file-tools";
 import { SUBJECT_HARD, SUBJECT_SOFT, validGuideColumn } from "$lib/commit-message";
@@ -349,6 +350,7 @@ export const LONG_LINK_ROWS_MAX = 1000;
 /** Unlike `RANGES`, a value outside these is not clamped: it falls back to the default. */
 const CHECKS: Partial<Record<keyof Settings, (value: unknown) => boolean>> = {
   datePattern: validDatePattern,
+  proxyUrl: value => typeof value === "string" && validProxy(value),
   messageSubjectColumn: validGuideColumn,
   messageBodyColumn: validGuideColumn,
   graphLongLinkRows: (value) =>

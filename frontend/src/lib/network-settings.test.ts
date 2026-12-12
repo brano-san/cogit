@@ -55,3 +55,31 @@ it("rejects bare addresses and inline passwords in Cogit settings", async () => 
   expect(validProxy("proxy.example")).toBe(false);
   expect(validProxy("http://user:pw@proxy")).toBe(false);
 });
+
+it("rejects proxy URLs before URL normalization can hide invalid components", async () => {
+  const { validProxy } = await import("./network-settings");
+  for (const text of ["http://proxy/path/..", "http://proxy?", "http://proxy#", "http:///proxy", "http://pro\nxy", "http://proxy:0", "http://proxy:"]) {
+    expect(validProxy(text), text).toBe(false);
+  }
+  expect(validProxy("https://[::1]:8080/")).toBe(true);
+});
+
+it("serializes global Git writes and the next page read, recovering after failure", async () => {
+  const { globalConfigTask } = await import("./network-settings");
+  const events: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => release = resolve);
+  const first = globalConfigTask(async () => {
+    await gate;
+    events.push("save");
+  });
+  const second = globalConfigTask(async () => {
+    events.push("undo");
+    throw new Error("locked");
+  });
+  const read = globalConfigTask(async () => events.push("read"));
+  release();
+  await expect(second).rejects.toThrow("locked");
+  await Promise.all([first, read]);
+  expect(events).toEqual(["save", "undo", "read"]);
+});
