@@ -1022,13 +1022,30 @@ impl AppState {
         start: u32,
         count: u32,
     ) -> String {
-        let bytes = if self.remote(repo).is_none() {
-            self.local_graph_window_wire(repo, generation, start, count)
-        } else {
-            self.graph_window(repo, generation, start, count)
-                .map(|w| crate::graph_wire::encode(&w))
-        };
-        diff_engine::base64(&bytes.unwrap_or_default())
+        match self.remote(repo) {
+            Some(remote) if remote.graph_wire == Some(crate::graph_wire::WIRE_VERSION) => remote
+                .ask(
+                    &crate::backend::Request::GraphWindowWire {
+                        repo: remote.id(),
+                        generation,
+                        start,
+                        count,
+                    },
+                    None,
+                )
+                .unwrap_or_else(|err| {
+                    tracing::error!(error = ?err, context = "graph window");
+                    String::new()
+                }),
+            Some(_) => self
+                .graph_window(repo, generation, start, count)
+                .map(|window| diff_engine::base64(&crate::graph_wire::encode(&window)))
+                .unwrap_or_default(),
+            None => self
+                .local_graph_window_wire(repo, generation, start, count)
+                .map(|bytes| diff_engine::base64(&bytes))
+                .unwrap_or_default(),
+        }
     }
 
     /// [`Self::local_graph_window`] encoded as it is read: no `CommitRow`, no hex string per

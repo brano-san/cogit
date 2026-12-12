@@ -779,6 +779,7 @@ fn garbled(err: &serde_json::Error) -> GitError {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Remote {
+    pub(crate) graph_wire: Option<u32>,
     agent: Arc<Agent>,
     id: RepoId,
 }
@@ -839,6 +840,12 @@ pub(crate) enum Request {
     OpenWorktree {
         owner: RepoId,
         path: String,
+    },
+    GraphWindowWire {
+        repo: RepoId,
+        generation: u32,
+        start: u32,
+        count: u32,
     },
     Reread {
         repo: RepoId,
@@ -912,6 +919,8 @@ pub(crate) enum Request {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Opened {
+    #[serde(default)]
+    graph_wire: Option<u32>,
     summary: RepoSummary,
     lane: Option<String>,
 }
@@ -922,6 +931,7 @@ fn opened(
 ) -> Result<agent::Json, agent::Json> {
     answer(result.map(|summary| {
         Opened {
+            graph_wire: Some(crate::graph_wire::WIRE_VERSION),
             lane: state
                 .repos
                 .read()
@@ -946,6 +956,12 @@ pub fn serve_agent(
         Request::Open { path } => opened(state, state.open_repository(Path::new(&path))),
         Request::OpenSubmodule { owner, key } => opened(state, state.open_submodule(owner, &key)),
         Request::OpenWorktree { owner, path } => opened(state, state.open_worktree(owner, &path)),
+        Request::GraphWindowWire {
+            repo,
+            generation,
+            start,
+            count,
+        } => answer(Ok(state.graph_window_wire(repo, generation, start, count))),
         Request::Reread { repo } => answer(state.reread_repository(repo)),
         Request::ConfigFile { repo, scope } => answer(state.config_file(Some(repo), scope)),
         Request::SaveConfigFile {
@@ -1101,13 +1117,18 @@ impl AppState {
                 StartReason::Open
             },
         )?;
-        let Opened { summary, .. } = agent.ask(
+        let Opened {
+            summary,
+            graph_wire,
+            ..
+        } = agent.ask(
             &Request::Open {
                 path: agent.host.agent_path(&root),
             },
             None,
         )?;
         let fresh = Remote {
+            graph_wire,
             agent,
             id: summary.repo,
         };
@@ -1139,7 +1160,11 @@ impl AppState {
         owner: Option<RepoId>,
         began: u64,
     ) -> Result<RepoSummary, GitError> {
-        let Opened { summary, lane } = agent.ask(request, None)?;
+        let Opened {
+            summary,
+            lane,
+            graph_wire,
+        } = agent.ask(request, None)?;
         let root = agent.host.local_path(&summary.root);
         let lane = lane.map_or_else(|| root.clone(), |lane| agent.host.local_path(&lane));
         let Some(id) = self.register_remote(root.clone(), summary.name.clone(), owner, lane, began)
@@ -1155,6 +1180,7 @@ impl AppState {
         self.remotes.write().insert(
             id,
             Remote {
+                graph_wire,
                 agent: agent.clone(),
                 id: summary.repo,
             },

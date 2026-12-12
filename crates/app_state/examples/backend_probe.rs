@@ -69,6 +69,21 @@ fn main() {
             }
         };
         time("open_repository", || open(path).map_err(|e| e.to_string()));
+        time("screen wire", || -> Result<usize, git_engine::GitError> {
+            let id = open(path)?.repo;
+            state.working_state(id)?;
+            state.health(id)?;
+            state.flow_status(id)?;
+            let g = state.begin_graph();
+            state.build_graph(
+                id,
+                &git_engine::CommitQuery::default(),
+                g,
+                DEFAULT_CHUNK_SIZE,
+                |_| true,
+            )?;
+            Ok(state.graph_window_wire(id, g, 0, 200).len())
+        });
         time("repo_status", || {
             state.repo_status(repo).map_err(|e| e.to_string())
         });
@@ -90,6 +105,9 @@ fn main() {
                 )
                 .map(|skipped| skipped.len())
                 .map_err(|e| e.to_string())
+        });
+        time("graph_wire 200", || {
+            state.graph_window_wire(repo, generation, 0, 200)
         });
         time("graph_window 200", || {
             state.graph_window(repo, generation, 0, 200)

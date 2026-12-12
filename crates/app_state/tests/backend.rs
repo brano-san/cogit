@@ -275,6 +275,14 @@ fn graph_of(state: &AppState, repo: app_state::RepoId) -> (Value, Vec<Value>) {
         .unwrap();
     let window = state.graph_window(repo, generation, 0, 100).unwrap();
     assert!(window.complete);
+    assert_eq!(
+        state.graph_window_wire(repo, generation, 0, 100),
+        diff_engine::base64(&app_state::graph_wire::encode(&window))
+    );
+    assert_eq!(
+        state.graph_window_wire(repo, generation.wrapping_add(1), 0, 100),
+        ""
+    );
     (json(&(skipped, window)), steps)
 }
 
