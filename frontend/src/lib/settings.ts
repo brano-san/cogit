@@ -335,7 +335,6 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
 
 const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
   uiFontSize: [0, 20],
-  diffLimit: [1, 20000],
   diffFontSize: [10, 14],
   uiZoom: [0.5, 2],
   contextLines: [0, 50],
@@ -347,10 +346,15 @@ const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
 
 export const LONG_LINK_ROWS_MAX = 1000;
 
+export function validDiffLimit(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 20000;
+}
+
 /** Unlike `RANGES`, a value outside these is not clamped: it falls back to the default. */
 const CHECKS: Partial<Record<keyof Settings, (value: unknown) => boolean>> = {
   datePattern: validDatePattern,
   proxyUrl: value => typeof value === "string" && validProxy(value),
+  diffLimit: validDiffLimit,
   messageSubjectColumn: validGuideColumn,
   messageBodyColumn: validGuideColumn,
   graphLongLinkRows: (value) =>

@@ -31,7 +31,7 @@
   import { patternProblem } from "$lib/commit-prefix";
   import { formatDatePattern, MAX_DATE_PATTERN_LENGTH } from "$lib/format";
   import { MAX_GUIDE_COLUMN, validGuideColumn } from "$lib/commit-message";
-  import { needsRestart, THEMES, type FixedTheme, type Settings } from "$lib/settings";
+  import { validDiffLimit, needsRestart, THEMES, type FixedTheme, type Settings } from "$lib/settings";
   import { themeStore } from "$stores/theme.svelte";
   import { diffFontChoices, fontChoices, uiFontChoices, zoomChoices } from "$lib/ui-metrics";
   import { uiMetricsStore } from "$stores/ui-metrics.svelte";
@@ -993,7 +993,7 @@
                 <input class="text" inputmode="numeric" aria-label={field.label} value={draft.diffLimit}
                   onchange={(event) => {
                     const value = Number(event.currentTarget.value);
-                    if (Number.isInteger(value) && value >= 1 && value <= 20000) set("diffLimit", value);
+                    if (validDiffLimit(value)) set("diffLimit", value);
                     else event.currentTarget.value = String(draft.diffLimit);
                   }} />
               </div>

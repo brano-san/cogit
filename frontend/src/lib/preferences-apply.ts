@@ -5,7 +5,7 @@ import { sameKeymap } from "./preferences";
 import type { Settings } from "./settings";
 
 /** Settings the open diff was computed with: changing one has to re-run it. */
-const REDIFF: readonly (keyof Settings)[] = ["algorithm", "contextLines", "wordDiff", "detectMoves"];
+const REDIFF: readonly (keyof Settings)[] = ["algorithm", "contextLines", "wordDiff", "detectMoves", "diffLimit"];
 
 export interface ApplyHost {
   current: () => Settings;

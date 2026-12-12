@@ -120,6 +120,13 @@ describe("applying Preferences", () => {
   });
 });
 
+it("refreshes the open diff on size limit edits and Cancel", async () => {
+  const { fake, diff } = host(true);
+  await applyPreferences({ ...DEFAULT_SETTINGS, diffLimit: 80 }, {}, fake);
+  await applyPreferences(DEFAULT_SETTINGS, {}, fake);
+  expect(diff.load).toHaveBeenCalledTimes(2);
+});
+
 it("coalesces a cold open and respects a modal even when Preferences is cached", async () => {
   const { preferencesOpener } = await import("./preferences-apply");
   const pending = Promise.withResolvers<string>();

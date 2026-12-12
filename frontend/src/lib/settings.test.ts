@@ -318,6 +318,13 @@ describe("a retired setting", () => {
   });
 });
 
+it("rejects fractional and invalid text diff limits", () => {
+  for (const diffLimit of [1.5, NaN, Infinity, 0, 20001]) {
+    expect(merge({ diffLimit }).diffLimit).toBe(DEFAULT_SETTINGS.diffLimit);
+  }
+  expect(merge({ diffLimit: 20000 }).diffLimit).toBe(20000);
+});
+
 it("does not echo invalid saved proxy credentials or silently bypass a custom proxy", () => {
   const loaded = merge({ appProxy: "custom", proxyUrl: "https://name:password@proxy" });
   expect(loaded.proxyUrl).toBe("");
