@@ -344,7 +344,12 @@ impl RepoHandle {
         let local = platform
             .local_branches()
             .map_err(|err| GitError::Internal(format!("cannot list local branches: {err}")))?;
-        collect(local, BranchKind::Local, head_name.as_ref(), &mut branches);
+        collect(
+            self.loose_or("refs/heads", local),
+            BranchKind::Local,
+            head_name.as_ref(),
+            &mut branches,
+        );
 
         let local_count = branches.len();
         let remote = platform
@@ -611,7 +616,7 @@ impl RepoHandle {
         let single = patterns("cogit.tagSinglePatterns");
         let groups = patterns("cogit.tagGroupPatterns");
         let mut tags = Vec::new();
-        for reference in refs.flatten() {
+        for reference in self.loose_or("refs/tags", refs).flatten() {
             let full_name = reference.name().as_bstr().to_string();
             let name = reference.name().shorten().to_string();
             let direct = reference.try_id().map(|id| id.detach());

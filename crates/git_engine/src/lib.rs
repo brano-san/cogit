@@ -40,6 +40,7 @@ mod lfs;
 mod line_history;
 mod line_match;
 mod listing;
+mod loose_refs;
 mod mailmap;
 mod maintenance;
 mod merged_by_patch;

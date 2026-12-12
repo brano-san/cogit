@@ -103,7 +103,7 @@ impl RepoHandle {
         let local = platform
             .local_branches()
             .map_err(|err| GitError::Internal(format!("cannot list local branches: {err}")))?;
-        collect_tips(local, &mut tips);
+        collect_tips(self.loose_or("refs/heads", local), &mut tips);
 
         let remote = platform
             .remote_branches()

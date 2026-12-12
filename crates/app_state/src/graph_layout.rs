@@ -186,15 +186,6 @@ fn mainline_of(
             .as_ref()
             .is_none_or(|refs| refs.iter().any(|rev| rev == name))
     };
-    let branches = handle.branches_without_divergence().ok()?;
-    let locals: Vec<(&str, &str)> = branches
-        .iter()
-        .filter(|branch| {
-            branch.kind == git_engine::BranchKind::Local
-                && ticked(&format!("refs/heads/{}", branch.name))
-        })
-        .map(|branch| (branch.name.as_str(), branch.oid.as_str()))
-        .collect();
     // `head()`, not the branch marked as HEAD: a detached HEAD is a line worth keeping
     // straight too, and it belongs to no branch.
     let head = match handle.head().ok()? {
@@ -202,7 +193,18 @@ fn mainline_of(
         git_engine::Head::Unborn { .. } => None,
     }
     .filter(|_| ticked("HEAD"));
-    let tip = graph_engine::mainline_tip(&locals, head.as_deref())?;
+    let tip = head.or_else(|| {
+        let branches = handle.branches_without_divergence().ok()?;
+        let locals: Vec<(&str, &str)> = branches
+            .iter()
+            .filter(|branch| {
+                branch.kind == git_engine::BranchKind::Local
+                    && ticked(&format!("refs/heads/{}", branch.name))
+            })
+            .map(|branch| (branch.name.as_str(), branch.oid.as_str()))
+            .collect();
+        graph_engine::mainline_tip(&locals, None)
+    })?;
     // Lines through left-out commits keep the main line on HEAD's first parents all the way.
     let shown = !query.filters_rows() || query.view.filtered_graph || handle.shown_by(query, &tip);
     shown
