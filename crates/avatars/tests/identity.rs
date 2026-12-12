@@ -103,3 +103,12 @@ fn two_authors_are_unlikely_to_share_a_colour() {
     let b = fallback("Grace Hopper", "grace@example.com").color;
     assert_ne!(a, b);
 }
+
+#[test]
+fn unicode_addresses_and_mixed_case_domains() {
+    assert_eq!(email_hash("  É@HOST "), email_hash("é@host"));
+    assert!(is_noreply("a@users.NoReply.github.com"));
+    assert!(is_noreply("a@é.NOREPLY.net"));
+    assert!(!is_noreply("noreply@github.com"));
+    assert_eq!(fallback("ß test", "").initials, "SST");
+}

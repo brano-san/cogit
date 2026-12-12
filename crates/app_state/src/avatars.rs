@@ -54,12 +54,7 @@ impl Avatars {
     /// so scrolling past a thousand rows does not cost a thousand requests. Cheap by
     /// design: the caller sends it on every scroll, and it touches no file.
     pub fn window(&self, emails: &[String]) {
-        let wanted: Vec<String> = emails
-            .iter()
-            .filter(|e| !e.trim().is_empty())
-            .cloned()
-            .collect();
-        self.queue.request(&wanted);
+        self.queue.request(emails);
     }
 
     /// Reads the pictures for these authors. Each one costs a file read and a base64

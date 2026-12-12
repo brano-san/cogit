@@ -3,16 +3,24 @@
 
 use md5::{Digest, Md5};
 
+pub(crate) fn digest(email: &str) -> [u8; 16] {
+    let email = email.trim();
+    let normalised = if email.is_ascii() && !email.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Borrowed(email)
+    } else {
+        std::borrow::Cow::Owned(email.to_lowercase())
+    };
+    Md5::digest(normalised.as_bytes()).into()
+}
+
 pub fn email_hash(email: &str) -> String {
-    let normalised = email.trim().to_lowercase();
-    let digest = Md5::digest(normalised.as_bytes());
-    digest
-        .iter()
-        .fold(String::with_capacity(32), |mut out, byte| {
-            use std::fmt::Write as _;
-            let _ = write!(out, "{byte:02x}");
-            out
-        })
+    let digits = b"0123456789abcdef";
+    let mut out = String::with_capacity(32);
+    for b in digest(email) {
+        out.push(char::from(digits[usize::from(b >> 4)]));
+        out.push(char::from(digits[usize::from(b & 15)]));
+    }
+    out
 }
 
 pub fn gravatar_url(email: &str, size: u32) -> String {
@@ -23,7 +31,14 @@ pub fn gravatar_url(email: &str, size: u32) -> String {
 }
 
 pub fn is_noreply(email: &str) -> bool {
-    email
-        .rsplit_once('@')
-        .is_some_and(|(_, domain)| domain.to_lowercase().contains("noreply"))
+    email.rsplit_once('@').is_some_and(|(_, domain)| {
+        if domain.is_ascii() {
+            domain
+                .as_bytes()
+                .windows(7)
+                .any(|s| s.eq_ignore_ascii_case(b"noreply"))
+        } else {
+            domain.to_lowercase().contains("noreply")
+        }
+    })
 }

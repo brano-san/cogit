@@ -25,7 +25,6 @@ pub trait Source: Send + Sync + 'static {
 #[derive(Default)]
 struct State {
     pending: VecDeque<String>,
-    queued: HashSet<String>,
     running: HashSet<String>,
     stopped: bool,
 }
@@ -82,15 +81,15 @@ impl Queue {
         let idle = {
             let mut state = self.inner.state.lock();
             state.pending.clear();
-            state.queued.clear();
+            let mut queued = HashSet::new();
 
             for email in window {
                 let trimmed = email.trim();
-                if trimmed.is_empty() || state.queued.contains(trimmed) {
+                if trimmed.is_empty() || queued.contains(trimmed) {
                     continue;
                 }
                 if state.running.contains(trimmed) {
-                    state.queued.insert(trimmed.to_string());
+                    queued.insert(trimmed);
                     continue;
                 }
                 // Known first: a noreply address is written down as missing once, not on
@@ -102,7 +101,7 @@ impl Queue {
                     let _ = self.inner.cache.store_missing(trimmed);
                     continue;
                 }
-                state.queued.insert(trimmed.to_string());
+                queued.insert(trimmed);
                 state.pending.push_back(trimmed.to_string());
             }
             state.pending.is_empty() && state.running.is_empty()
@@ -157,7 +156,6 @@ fn work(inner: &Inner) {
                     return;
                 }
                 if let Some(email) = state.pending.pop_front() {
-                    state.queued.remove(&email);
                     state.running.insert(email.clone());
                     break email;
                 }

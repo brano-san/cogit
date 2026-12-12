@@ -1,7 +1,7 @@
 //! Drawn when there is no picture, and while there is not one yet: local by contract,
 //! because a row must never wait on the network to look finished (M14 T14.4).
 
-use crate::identity::email_hash;
+use crate::identity::digest;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -18,14 +18,14 @@ pub fn fallback(name: &str, email: &str) -> Fallback {
 }
 
 fn initials(name: &str, email: &str) -> String {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let letters: Vec<char> = match words.as_slice() {
-        [] => email.trim().chars().take(1).collect(),
-        [only] => only.chars().take(1).collect(),
-        [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect(),
-    };
-
-    let text: String = letters.iter().flat_map(|c| c.to_uppercase()).collect();
+    let mut words = name.split_whitespace();
+    let first = words.next().unwrap_or_else(|| email.trim());
+    let mut text = String::new();
+    for word in [Some(first), words.next_back()].into_iter().flatten() {
+        if let Some(c) = word.chars().next() {
+            text.extend(c.to_uppercase());
+        }
+    }
     if text.is_empty() {
         "?".to_string()
     } else {
@@ -36,9 +36,8 @@ fn initials(name: &str, email: &str) -> String {
 /// Hue from the hash, saturation and lightness fixed: a random triple is as likely to be
 /// unreadable grey as anything else, and these sit under white initials.
 fn color(email: &str) -> String {
-    let hash = email_hash(email);
-    let seed = u32::from_str_radix(&hash[..2], 16).unwrap_or(0);
-    let (r, g, b) = hsl_to_rgb(f32::from(seed as u8) * 360.0 / 256.0, 0.45, 0.45);
+    let seed = digest(email)[0];
+    let (r, g, b) = hsl_to_rgb(f32::from(seed) * 360.0 / 256.0, 0.45, 0.45);
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
