@@ -1,3 +1,4 @@
+import { keptIfSame, sameData } from "$lib/same-data";
 import { headLabel, splitBranches } from "$lib/format";
 import {
   closeRepository,
@@ -110,12 +111,15 @@ class RepositoryStore {
       that reports it. */
   readonly error = $derived(this.phase.kind === "failed" ? this.phase.error : null);
 
+  #branches = $derived(this.current?.branches);
+  #groups = $derived(splitBranches(this.#branches ?? []));
+
   get localBranches() {
-    return splitBranches(this.current?.branches ?? []).local;
+    return this.#groups.local;
   }
 
   get remoteBranches() {
-    return splitBranches(this.current?.branches ?? []).remote;
+    return this.#groups.remote;
   }
 
   get headLabel(): string {
@@ -228,7 +232,7 @@ class RepositoryStore {
       if (!open || open.repo !== repo) return null;
       this.#rereadAgain();
       this.statusKnown = true;
-      this.#replace({ ...open, status, indexLock });
+      this.#status(open, status, indexLock);
       return conflicted;
     } catch {
       // Nothing actionable; the next full refresh reports it with its own error.
@@ -246,7 +250,7 @@ class RepositoryStore {
     this.#statusRead += 1;
     this.#rereadAgain();
     this.statusKnown = true;
-    this.#replace({ ...open, status: state.status, indexLock: state.indexLock });
+    this.#status(open, state.status, state.indexLock);
     return state.conflicted;
   }
 
@@ -302,6 +306,10 @@ class RepositoryStore {
   }
 
   /** The repository is the same one; only its contents were re-read. */
+  #status(open: RepoSummary, status: WorkingState["status"], indexLock: string | null): void {
+    if (open.indexLock !== indexLock || !sameData(open.status, status)) this.#replace({ ...open, status, indexLock });
+  }
+
   #replace(repo: RepoSummary): void {
     if (this.phase.kind === "closed") return;
     this.phase = this.phase.kind === "open" ? { kind: "open", repo } : { ...this.phase, repo };
@@ -345,7 +353,15 @@ class RepositoryStore {
       // An open begun since brings newer contents; a later re-read of the refs, newer refs.
       if (this.#ticket !== ticket || asked !== this.#refsRead) return;
       const open = this.current;
-      if (open && open.repo === repo) this.#replace({ ...open, ...refs });
+      if (open && open.repo === repo) {
+        const branches = keptIfSame(open.branches, refs.branches);
+        const tags = keptIfSame(open.tags, refs.tags);
+        const head = keptIfSame(open.head, refs.head);
+        const state = keptIfSame(open.state, refs.state);
+        if (branches !== open.branches || tags !== open.tags || head !== open.head || state !== open.state || refs.indexLock !== open.indexLock) {
+          this.#replace({ ...open, branches, tags, head, state, indexLock: refs.indexLock });
+        }
+      }
     } catch (err) {
       trace("refs", `re-reading the refs failed, reopening: ${String(err)}`);
       if (this.#ticket === ticket) await this.refresh();
@@ -363,7 +379,7 @@ class RepositoryStore {
 
   #takeList(asked: number, list: RepoOverview[]): void {
     if (asked !== this.#listed) return;
-    this.openRepos = list;
+    this.openRepos = keptIfSame(this.openRepos, list);
     for (const entry of list) repoList.opened(entry.root);
     session.remember(list.map((entry) => entry.root), repoList.list.closed);
   }

@@ -10,7 +10,7 @@ import {
 
 class CommitStore {
   oid = $state<string | null>(null);
-  details = $state<CommitDetails | null>(null);
+  details = $state.raw<CommitDetails | null>(null);
   /** `$state.raw`: a commit can touch thousands of files and none of them mutate. */
   files = $state.raw<FileEntry[]>([]);
   loading = $state(false);
