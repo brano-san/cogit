@@ -236,3 +236,41 @@ fn writing_the_commit_graph_under_a_lock_names_the_lock() {
         );
     }
 }
+
+#[test]
+fn review_legacy_subject_and_body_match_details_in_history() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["config", "i18n.commitEncoding", "ISO-8859-1"])
+        .unwrap();
+    let message = f.git_dir().join("message");
+    std::fs::write(&message, b"caf\xe9\n\ncr\xe8me\n").unwrap();
+    f.git(&["commit", "--allow-empty", "-F", message.to_str().unwrap()])
+        .unwrap();
+    f.git(&["config", "i18n.commitEncoding", "UTF-8"]).unwrap();
+    let repo = open(&f);
+    let id = f.oid("HEAD").unwrap();
+    assert_eq!(
+        repo.commit_text(&id, &repo.mailmap()).unwrap().summary,
+        "café"
+    );
+    for query in [
+        git_engine::CommitQuery {
+            message: Some("café".into()),
+            ..Default::default()
+        },
+        git_engine::CommitQuery {
+            text: Some("crème".into()),
+            ..Default::default()
+        },
+    ] {
+        assert!(repo.shown_by(&query, &id));
+        let mut found = Vec::new();
+        repo.search_commits(&query, 10, |part| {
+            found.extend(part);
+            true
+        })
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].summary, "café");
+    }
+}

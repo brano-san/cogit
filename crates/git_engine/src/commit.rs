@@ -443,12 +443,7 @@ impl RepoHandle {
         if let Some(header) = header {
             return decode_message(raw, Some(&crate::search::lossy(header)), None);
         }
-        let snapshot = self.repo.config_snapshot();
-        let configured = snapshot.string("i18n.commitEncoding");
-        let label = configured
-            .as_deref()
-            .map(|label| String::from_utf8_lossy(label));
-        decode_message(raw, None, label.as_deref())
+        decode_message(raw, None, self.commit_encoding())
     }
 
     /// `similarity` is the rename threshold in percent, as `git diff -M<n>%`.

@@ -246,7 +246,8 @@ impl RepoHandle {
             .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
 
         let (author, committer) = header_signatures(&commit)?;
-        let message = gix::objs::commit::MessageRef::from_bytes(commit.message_raw_sloppy());
+        let message = history_message(self.commit_encoding(), &commit);
+        let message = gix::objs::commit::MessageRef::from_bytes(&message);
         let time = committer
             .time()
             .map_err(|err| GitError::Internal(format!("cannot read commit time: {err}")))?;
@@ -282,6 +283,30 @@ impl RepoHandle {
         };
         Ok((text, time.seconds))
     }
+}
+
+pub(crate) fn history_message<'a>(
+    configured: Option<&str>,
+    commit: &'a gix::Commit<'_>,
+) -> std::borrow::Cow<'a, [u8]> {
+    use gix::bstr::ByteSlice as _;
+    use std::borrow::Cow;
+    let raw = commit.message_raw_sloppy();
+    let header = &commit.data[..commit.data.len().saturating_sub(raw.len())];
+    let encoding = if header.find(b"\nencoding ").is_some() {
+        commit.decode().ok().and_then(|c| c.encoding)
+    } else {
+        None
+    };
+    if encoding.is_none() && configured.is_none() && std::str::from_utf8(raw).is_ok() {
+        return Cow::Borrowed(raw);
+    }
+    let header = encoding.map(crate::search::lossy);
+    Cow::Owned(
+        crate::commit::decode_message(raw, header.as_deref(), configured)
+            .0
+            .into_bytes(),
+    )
 }
 
 const REFS_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);

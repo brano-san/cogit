@@ -604,8 +604,8 @@ impl ShownBy<'_> {
         let Ok(time) = committer.time() else {
             return false;
         };
-        let summary =
-            gix::objs::commit::MessageRef::from_bytes(commit.message_raw_sloppy()).summary();
+        let message = crate::history::history_message(handle.commit_encoding(), &commit);
+        let summary = gix::objs::commit::MessageRef::from_bytes(&message).summary();
         let summary = lossy(&summary);
         let (name, email) = (lossy(author.name), lossy(author.email));
         let (author_name, author_email) = self.mailmap.canonical(&name, &email);

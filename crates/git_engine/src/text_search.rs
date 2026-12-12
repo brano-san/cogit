@@ -181,6 +181,7 @@ const BINARY_PROBE: usize = 8000;
 /// A filter's text, read once per walk with the ref names it may match.
 #[derive(Debug)]
 pub(crate) struct TextMatch {
+    encoding: Option<String>,
     needle: String,
     fields: TextFields,
     refs: HashMap<gix::ObjectId, Vec<String>>,
@@ -229,6 +230,7 @@ impl RepoHandle {
             HashMap::new()
         };
         Some(TextMatch {
+            encoding: self.commit_encoding().map(str::to_owned),
             needle,
             fields: query.text_in,
             refs,
@@ -302,7 +304,12 @@ impl TextMatch {
         if (fields.committer || fields.message)
             && let Ok(commit) = repo.find_commit(id)
         {
-            if fields.message && has(&commit.message_raw_sloppy().to_str_lossy()) {
+            if fields.message
+                && has(
+                    &crate::history::history_message(self.encoding.as_deref(), &commit)
+                        .to_str_lossy(),
+                )
+            {
                 return true;
             }
             if fields.committer
@@ -582,6 +589,7 @@ mod tests {
             for needle in needles {
                 for (name, content) in [(true, false), (false, true), (true, true)] {
                     let text = TextMatch {
+                        encoding: None,
                         needle: needle.to_owned(),
                         fields: TextFields {
                             name,

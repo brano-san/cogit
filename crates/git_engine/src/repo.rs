@@ -159,6 +159,7 @@ pub(crate) type DivergenceGraph<'repo, 'cache> = gix::revwalk::Graph<
 pub struct RepoHandle {
     pub(crate) repo: gix::Repository,
     root: PathBuf,
+    commit_encoding: std::cell::OnceCell<Option<String>>,
     journal: Option<crate::CommandSink>,
     pub(crate) stop: Option<crate::NetworkStop>,
     pub(crate) signed: Vec<(String, crate::Credential)>,
@@ -212,10 +213,23 @@ impl RepoHandle {
         Self {
             repo,
             root,
+            commit_encoding: std::cell::OnceCell::new(),
             journal: None,
             stop: None,
             signed: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn commit_encoding(&self) -> Option<&str> {
+        self.commit_encoding
+            .get_or_init(|| {
+                self.repo
+                    .config_snapshot()
+                    .string("i18n.commitEncoding")
+                    .map(|label| String::from_utf8_lossy(&label).into_owned())
+            })
+            .as_deref()
     }
 
     #[must_use]

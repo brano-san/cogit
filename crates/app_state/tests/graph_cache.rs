@@ -483,3 +483,28 @@ fn a_settled_loose_ref_moved_outside_is_noticed() {
     std::thread::sleep(settle);
     assert_ne!(totals(&build(&state, ra).1), [5], "moved: walked again");
 }
+
+#[test]
+fn review_graph_refreshes_headerless_messages_after_encoding_changes() {
+    let f = test_fixtures::linear(1).unwrap();
+    let tree = f.oid("HEAD^{tree}").unwrap();
+    let mut raw = format!("tree {tree}\nauthor A <a@example.org> 1000000000 +0000\ncommitter A <a@example.org> 1000000000 +0000\n\n").into_bytes();
+    raw.extend_from_slice(b"price \x80\n");
+    let file = f.git_dir().join("legacy-commit");
+    std::fs::write(&file, raw).unwrap();
+    let id = f
+        .git(&["hash-object", "-t", "commit", "-w", file.to_str().unwrap()])
+        .unwrap();
+    f.git(&["update-ref", "HEAD", id.trim()]).unwrap();
+    f.git(&["config", "i18n.commitEncoding", "Windows-1252"])
+        .unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let (first, _) = build(&state, repo);
+    assert_eq!(summaries(&state, repo, first), ["price €"]);
+    f.git(&["config", "i18n.commitEncoding", "ISO-8859-1"])
+        .unwrap();
+    let (next, progress) = build(&state, repo);
+    assert_eq!(progress[0].kept, 0);
+    assert_eq!(summaries(&state, repo, next), ["price \u{80}"]);
+}

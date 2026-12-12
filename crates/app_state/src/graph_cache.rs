@@ -281,6 +281,7 @@ struct Shown {
 #[derive(Debug)]
 struct Graph {
     shown: Shown,
+    encoding: Option<String>,
     query: CommitQuery,
     /// `None` when the refs could not be read; such a graph is never reused.
     refs: Option<u64>,
@@ -683,6 +684,7 @@ impl AppState {
             .inspect_err(|err| tracing::error!(error = ?err, context = "graph cache: refs"))
             .ok();
         let mailmap = handle.mailmap();
+        let encoding = handle.commit_encoding().map(str::to_owned);
         // A filtered list needs the text to match; a graph reads it by window (R-302).
         let lazy = !query.filters_rows();
         let (source, replaced) = {
@@ -694,11 +696,19 @@ impl AppState {
             let mut base_bytes = 0;
             let mut source = None;
             let mut list = None;
-            if let Some(graph) = cache.graphs.get_mut(&repo) {
-                // A walk that started late must not wipe the graph of the request after it.
-                if generation < graph.shown.generation {
-                    return Ok(Vec::new());
-                }
+            // A walk that started late must not wipe the graph of the request after it.
+            if cache
+                .graphs
+                .get(&repo)
+                .is_some_and(|graph| generation < graph.shown.generation)
+            {
+                return Ok(Vec::new());
+            }
+            if let Some(graph) = cache
+                .graphs
+                .get_mut(&repo)
+                .filter(|graph| graph.encoding == encoding)
+            {
                 // Back from a filtered list to the graph shown before it.
                 if lazy
                     && graph
@@ -757,6 +767,7 @@ impl AppState {
                     texts,
                 },
                 query: query.clone(),
+                encoding,
                 refs,
                 mailmap,
                 skipped: Vec::new(),
@@ -776,7 +787,12 @@ impl AppState {
                 return Ok(Vec::new());
             }
             let mut replaced = cache.graphs.remove(&repo);
-            if !lazy && let Some(old) = replaced.take() {
+            if !lazy
+                && replaced
+                    .as_ref()
+                    .is_some_and(|old| old.encoding == graph.encoding)
+                && let Some(old) = replaced.take()
+            {
                 (graph.unfiltered, replaced) = old.unfiltered();
             }
             cache.graphs.insert(repo, graph);
