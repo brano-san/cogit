@@ -29,4 +29,16 @@ describe("pointerDrag", () => {
     press(node, "pointerdown", 2);
     expect(selects()).toBe(true);
   });
+  it("releases selection listeners if the list closes during a press", () => {
+    const target = new EventTarget();
+    vi.stubGlobal("window", target);
+    const add = vi.spyOn(target, "addEventListener");
+    const node = Object.assign(new EventTarget(), { closest: () => null }) as unknown as HTMLElement;
+    const action = pointerDrag(node, null);
+    press(node, "pointerdown");
+    action.destroy?.();
+    const active = add.mock.calls.filter(([, , options]) => typeof options === "object" && !options.signal?.aborted);
+    expect(active.length).toBe(0);
+    expect(selects()).toBe(true);
+  });
 });
