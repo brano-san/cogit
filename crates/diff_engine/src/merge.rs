@@ -196,6 +196,14 @@ pub fn merge3_with_syntax(
     })
 }
 
+fn applied<'a>(base: &'a [&'a str], edits: &[Edit<'a>], span: Range<usize>) -> Cow<'a, [&'a str]> {
+    if edits.is_empty() {
+        Cow::Borrowed(&base[span])
+    } else {
+        Cow::Owned(apply(base, edits, span))
+    }
+}
+
 fn merge_all<T>(
     base: &str,
     ours: &str,
@@ -209,10 +217,14 @@ fn merge_all<T>(
     let theirs = normalize_line_endings(theirs);
 
     let base_lines = split(&base);
-    let ours_lines = split(&ours);
-    let theirs_lines = split(&theirs);
-    let mine = edits(&base, &ours, &ours_lines);
-    let yours = edits(&base, &theirs, &theirs_lines);
+    let ours_lines = (base != ours).then(|| split(&ours));
+    let theirs_lines = (base != theirs).then(|| split(&theirs));
+    let mine = ours_lines
+        .as_deref()
+        .map_or_else(Vec::new, |lines| edits(&base, &ours, lines));
+    let yours = theirs_lines
+        .as_deref()
+        .map_or_else(Vec::new, |lines| edits(&base, &theirs, lines));
     let nodes = language.and_then(|name| crate::syntax::top_level_nodes(&base, name));
 
     let mut regions: Vec<T> = Vec::new();
@@ -254,9 +266,9 @@ fn merge_all<T>(
         }
 
         let span = next..end;
-        let ours = apply(&base_lines, &mine[from_i..i], span.clone());
-        let theirs = apply(&base_lines, &yours[from_j..j], span.clone());
         let base = &base_lines[span.clone()];
+        let ours = applied(&base_lines, &mine[from_i..i], span.clone());
+        let theirs = applied(&base_lines, &yours[from_j..j], span.clone());
 
         let merged = resolve(base, &ours, &theirs, i > from_i, j > from_j).or_else(|| {
             crate::syntax::settle(
@@ -270,8 +282,8 @@ fn merge_all<T>(
         });
         regions.push(emit(Stretch {
             base,
-            ours: Cow::Owned(ours),
-            theirs: Cow::Owned(theirs),
+            ours,
+            theirs,
             merged,
         }));
         at = end;

@@ -235,7 +235,7 @@ pub fn build_patch(
         };
         offset += i64::from(hunk.new_lines) - i64::from(hunk.old_lines);
 
-        let mut lines: Vec<(char, &str, &str)> = Vec::new();
+        let mut lines: Vec<(char, &str, &str)> = Vec::with_capacity(hunk.rows.len());
         let (mut pre, mut post) = (0_u32, 0_u32);
         let mut changed = false;
         for row in &hunk.rows {
@@ -291,7 +291,8 @@ pub fn build_patch(
         // A side with no lines names the line it comes after, as git writes it.
         let pre_start = pre_from + i64::from(pre > 0);
         let post_start = post_from + i64::from(post > 0);
-        body.push_str(&format!("@@ -{pre_start},{pre} +{post_start},{post} @@\n"));
+        use std::fmt::Write;
+        let _ = writeln!(body, "@@ -{pre_start},{pre} +{post_start},{post} @@");
         for (marker, text, ending) in lines {
             body.push(marker);
             body.push_str(text);
@@ -335,11 +336,15 @@ pub fn build_patch(
 /// has the newline. The patch needs it as git sees it. With the open line as context, that
 /// line is deleted and inserted again with the other ending, selected with the empty row.
 /// With the open line changed anyway, its own row carries its ending and the empty row goes.
-fn unfold_open_end(request: &PatchRequest, old: &[Line<'_>], new: &[Line<'_>]) -> PatchRequest {
-    let mut request = request.clone();
+fn unfold_open_end<'a>(
+    request: &'a PatchRequest,
+    old: &[Line<'_>],
+    new: &[Line<'_>],
+) -> std::borrow::Cow<'a, PatchRequest> {
+    let request = std::borrow::Cow::Borrowed(request);
     let open = |side: &[Line<'_>]| side.last().is_some_and(|line| line.ending.is_empty());
     let (old_len, new_len) = (old.len() as u32, new.len() as u32);
-    let Some(hunk) = request.hunks.last_mut() else {
+    let Some(hunk) = request.hunks.last() else {
         return request;
     };
     // Not always the last row: the insertions of the same change come after it.
@@ -351,6 +356,10 @@ fn unfold_open_end(request: &PatchRequest, old: &[Line<'_>], new: &[Line<'_>]) -
     let Some(index) = phantom else {
         return request;
     };
+    let mut owned = request.into_owned();
+    let Some(hunk) = owned.hunks.last_mut() else {
+        return std::borrow::Cow::Owned(owned);
+    };
     let (on_old, number) = match hunk.rows.remove(index) {
         DiffRow::Delete { old, .. } => (true, old),
         DiffRow::Insert { new, .. } => (false, new),
@@ -358,15 +367,15 @@ fn unfold_open_end(request: &PatchRequest, old: &[Line<'_>], new: &[Line<'_>]) -
     };
     let selected = if on_old {
         hunk.old_lines = hunk.old_lines.saturating_sub(1);
-        request.selected_deletes.contains(&number)
+        owned.selected_deletes.contains(&number)
     } else {
         hunk.new_lines = hunk.new_lines.saturating_sub(1);
-        request.selected_inserts.contains(&number)
+        owned.selected_inserts.contains(&number)
     };
     if on_old {
-        request.selected_deletes.retain(|&n| n != number);
+        owned.selected_deletes.retain(|&n| n != number);
     } else {
-        request.selected_inserts.retain(|&n| n != number);
+        owned.selected_inserts.retain(|&n| n != number);
     }
     let at = hunk.rows.iter().position(|row| match row {
         DiffRow::Context { old, new, .. } => {
@@ -379,7 +388,7 @@ fn unfold_open_end(request: &PatchRequest, old: &[Line<'_>], new: &[Line<'_>]) -
         _ => false,
     });
     let Some(at) = at else {
-        return request;
+        return std::borrow::Cow::Owned(owned);
     };
     let DiffRow::Context { old, new, text, .. } = hunk.rows.remove(at) else {
         unreachable!()
@@ -409,10 +418,10 @@ fn unfold_open_end(request: &PatchRequest, old: &[Line<'_>], new: &[Line<'_>]) -
         },
     );
     if selected {
-        request.selected_deletes.push(old);
-        request.selected_inserts.push(new);
+        owned.selected_deletes.push(old);
+        owned.selected_inserts.push(new);
     }
-    request
+    std::borrow::Cow::Owned(owned)
 }
 
 /// A line without a final newline can only be the last one of its side. Cutting a selection
@@ -421,6 +430,9 @@ fn unfold_open_end(request: &PatchRequest, old: &[Line<'_>], new: &[Line<'_>]) -
 /// gains its newline, as git-gui writes it: a context line splits into `-` and `+`. The
 /// ending is the one of the line before it.
 fn close_open_ends<'a>(lines: Vec<(char, &'a str, &'a str)>) -> Vec<(char, &'a str, &'a str)> {
+    if lines.iter().all(|(_, _, ending)| !ending.is_empty()) {
+        return lines;
+    }
     let mut out: Vec<(char, &str, &str)> = Vec::with_capacity(lines.len() + 1);
     for (at, &(marker, text, ending)) in lines.iter().enumerate() {
         if !ending.is_empty() {

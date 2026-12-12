@@ -36,12 +36,18 @@ fn within_file(hunks: &[Hunk]) -> Vec<(usize, usize, u32, bool)> {
         }
     }
 
+    if deleted.len() < MIN_MOVED_LINES || inserted.len() < MIN_MOVED_LINES {
+        return Vec::new();
+    }
+
     let added_at: HashMap<&str, Vec<usize>> =
         inserted
             .iter()
             .enumerate()
             .fold(HashMap::new(), |mut map, (index, &(_, _, text))| {
-                map.entry(text).or_default().push(index);
+                if !text.is_empty() {
+                    map.entry(text).or_default().push(index);
+                }
                 map
             });
 
@@ -62,12 +68,14 @@ fn within_file(hunks: &[Hunk]) -> Vec<(usize, usize, u32, bool)> {
         let best = candidates
             .iter()
             .map(|&begin| {
-                let run = run_length(&deleted[start..], &inserted[begin..]);
-                let free = moved_inserts[begin..begin + run]
-                    .iter()
-                    .take_while(|taken| taken.is_none())
-                    .count();
-                (begin, free)
+                (
+                    begin,
+                    run_length(
+                        &deleted[start..],
+                        &inserted[begin..],
+                        &moved_inserts[begin..],
+                    ),
+                )
             })
             .max_by_key(|&(_, length)| length);
 
@@ -88,14 +96,16 @@ fn within_file(hunks: &[Hunk]) -> Vec<(usize, usize, u32, bool)> {
         }
     }
 
-    let marks = |rows: &[(usize, usize, &str)], ids: &[Option<u32>], deletes: bool| {
-        rows.iter()
-            .zip(ids)
-            .filter_map(move |(&(hunk, row, _), id)| id.map(|id| (hunk, row, id, deletes)))
-            .collect::<Vec<_>>()
+    let mut moved = Vec::new();
+    let mut marks = |rows: &[(usize, usize, &str)], ids: &[Option<u32>], deletes: bool| {
+        moved.extend(
+            rows.iter()
+                .zip(ids)
+                .filter_map(move |(&(hunk, row, _), id)| id.map(|id| (hunk, row, id, deletes))),
+        );
     };
-    let mut moved = marks(&deleted, &moved_deletes, true);
-    moved.extend(marks(&inserted, &moved_inserts, false));
+    marks(&deleted, &moved_deletes, true);
+    marks(&inserted, &moved_inserts, false);
     moved
 }
 
@@ -107,6 +117,9 @@ fn within_file(hunks: &[Hunk]) -> Vec<(usize, usize, u32, bool)> {
 /// the UI would draw them as one pair.
 pub fn link_moves_across_files(entries: &mut [FileDiffEntry]) {
     let next_id = renumber(entries);
+    if entries.len() < 2 {
+        return;
+    }
     for (delete, insert, id) in across_files(entries, next_id) {
         mark(entries, delete, id, true);
         mark(entries, insert, id, false);
@@ -122,12 +135,18 @@ fn across_files(entries: &[FileDiffEntry], mut next_id: u32) -> Vec<(Address, Ad
         collect_unmatched(&entry.diff, file, &mut deleted, &mut inserted);
     }
 
+    if deleted.len() < MIN_MOVED_LINES || inserted.len() < MIN_MOVED_LINES {
+        return Vec::new();
+    }
+
     let added_at: HashMap<&str, Vec<usize>> =
         inserted
             .iter()
             .enumerate()
             .fold(HashMap::new(), |mut map, (index, site)| {
-                map.entry(site.text).or_default().push(index);
+                if !site.text.is_empty() {
+                    map.entry(site.text).or_default().push(index);
+                }
                 map
             });
 
@@ -261,10 +280,14 @@ fn mark(entries: &mut [FileDiffEntry], (file, hunk, row): Address, id: u32, dele
 /// Equal rows in step on both sides. A run never spans a line that stayed: the rows of each
 /// side must follow one another in one hunk, or three braces far apart pair up with three
 /// together.
-fn run_length(deleted: &[(usize, usize, &str)], inserted: &[(usize, usize, &str)]) -> usize {
+fn run_length(
+    deleted: &[(usize, usize, &str)],
+    inserted: &[(usize, usize, &str)],
+    taken: &[Option<u32>],
+) -> usize {
     let mut length = 0;
     while let (Some(delete), Some(insert)) = (deleted.get(length), inserted.get(length)) {
-        if delete.2 != insert.2 || delete.2.is_empty() {
+        if taken[length].is_some() || delete.2 != insert.2 || delete.2.is_empty() {
             break;
         }
         if length > 0 {
