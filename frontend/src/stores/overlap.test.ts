@@ -23,3 +23,18 @@ describe("the Overlap column", () => {
     overlap.toggle();
   });
 });
+
+it("bounds the selected base cache across long scrolls", async () => {
+  overlap.clear();
+  if (!overlap.enabled) overlap.toggle();
+  try {
+    for (let i = 0; i < 50; i++) {
+      await overlap.load(REPO, "a", Array.from({ length: 200 }, (_, j) => String(i * 200 + j)));
+    }
+    expect(overlap.rowOf("9999", "a")).toBeDefined();
+    expect(overlap.rows.size).toBe(6144);
+  } finally {
+    overlap.clear();
+    overlap.toggle();
+  }
+});

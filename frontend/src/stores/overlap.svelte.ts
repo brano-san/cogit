@@ -30,6 +30,13 @@ class OverlapStore {
       if (generation !== this.#generation) return;
       if (fresh) this.rows.clear();
       for (const row of computed) this.rows.set(row.oid, row);
+      if (this.rows.size > 6144) {
+        const visible = new Set(window);
+        for (const oid of this.rows.keys()) {
+          if (this.rows.size <= 6144) break;
+          if (!visible.has(oid)) this.rows.delete(oid);
+        }
+      }
       this.base = base;
     } catch {
       // A failed column is a blank column, not a dialog: it is an optional extra.
