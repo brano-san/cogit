@@ -6,6 +6,13 @@ export function discardsWholeNewFile(
   keys: ReadonlySet<string>,
 ): boolean {
   if (diff.oldTotal !== 0 || diff.newTotal === 0) return false;
-  const inserts = diff.hunks.flatMap((hunk) => hunk.rows.flatMap((row) => (row.kind === "insert" ? [`i:${row.new}`] : [])));
-  return inserts.length > 0 && inserts.every((key) => keys.has(key));
+  let any = false;
+  for (const hunk of diff.hunks) {
+    for (const row of hunk.rows) {
+      if (row.kind !== "insert") continue;
+      if (!keys.has("i:" + row.new)) return false;
+      any = true;
+    }
+  }
+  return any;
 }

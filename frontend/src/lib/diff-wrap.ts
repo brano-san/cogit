@@ -39,15 +39,17 @@ export function uniformRows(count: number, rowHeight: number): RowGeometry {
 
 /** Rows of `counts[i]` visual rows each (zero allowed: a filler opposite nothing). */
 export function wrappedRows(counts: ArrayLike<number>, rowHeight: number): RowGeometry {
-  const pixels = new Float64Array(counts.length);
-  for (let i = 0; i < counts.length; i++) pixels[i] = counts[i]! * rowHeight;
-  return pixelRows(pixels, rowHeight);
+  return rowOffsets(counts, rowHeight, rowHeight);
 }
 
 export function pixelRows(heights: ArrayLike<number>, rowHeight: number): RowGeometry {
+  return rowOffsets(heights, rowHeight, 1);
+}
+
+function rowOffsets(heights: ArrayLike<number>, rowHeight: number, scale: number): RowGeometry {
   const count = heights.length;
   const tops = new Float64Array(count + 1);
-  for (let i = 0; i < count; i++) tops[i + 1] = tops[i]! + heights[i]!;
+  for (let i = 0; i < count; i++) tops[i + 1] = tops[i]! + heights[i]! * scale;
   const total = tops[count]!;
   return {
     count,
@@ -203,6 +205,7 @@ export function fontEstimate(font: string, charWidth: number): WrapEstimate {
   } else {
     made = new WrapEstimate(() => charWidth);
   }
+  if (FONTS.size >= 4) FONTS.delete(FONTS.keys().next().value!);
   FONTS.set(font, made);
   return made;
 }

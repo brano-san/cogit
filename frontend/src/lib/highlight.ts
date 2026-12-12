@@ -77,16 +77,19 @@ export async function loadLanguage(language: string | null): Promise<boolean> {
   return support !== null;
 }
 
+const EMPTY_TOKENS: Token[] = [];
+Object.freeze(EMPTY_TOKENS);
+
 /** Parsed as one document so a comment spanning lines survives onto the next one. */
 export function highlightLines(
   lines: readonly string[],
   language: string | null,
 ): Token[][] {
-  const empty = lines.map(() => [] as Token[]);
   const parser = language ? parsers.get(language) : undefined;
   if (!parser || lines.length === 0 || lines.length > MAX_HIGHLIGHT_LINES)
-    return empty;
+    return new Array<Token[]>(lines.length).fill(EMPTY_TOKENS);
 
+  const empty = lines.map(() => [] as Token[]);
   const starts: number[] = [];
   let at = 0;
   for (const line of lines) {
@@ -158,6 +161,9 @@ export function mergePieces(
 ): Piece[] {
   const length = text.length;
   const spans = length > MAX_HIGHLIGHT_CHARS ? [] : byStart(tokens);
+  if (!spans.length && !inline.length && !hits.length) {
+    return length ? [{ text, cls: "", changed: false, hit: false, start: 0 }] : [];
+  }
   const bounds = (inline.length === 0 && hits.length === 0 && tokenBounds(spans, length)) || sortedCuts(spans, inline, hits, length);
   const changed = coverage(bounds, inline, length);
   const hit = coverage(bounds, hits, length);

@@ -176,50 +176,52 @@ export function foldDiff(input: FoldInput): FoldEntry[] {
 
       let end = at;
       while (end < rows.length && rows[end]!.kind === "context") end += 1;
-      const run = rows.slice(at, end) as Extract<DiffRow, { kind: "context" }>[];
+      const run = rows as Extract<DiffRow, { kind: "context" }>[];
+      const length = end - at;
       const before = firstChange !== -1 && firstChange < at;
       const after = lastChange >= end;
-      const keep = run.map(
-        (cell, offset) =>
-          (before && offset < context) ||
-          (after && offset >= run.length - context) ||
-          inside(cell.old),
-      );
+      const keep = (offset: number) =>
+        (before && offset < context) || (after && offset >= length - context) || inside(run[at + offset]!.old);
       // Git starts a new hunk past twice the context; a gap in the run is the strip already.
-      const wanted = strips && after && (before ? run.length > 2 * context : !stripped);
-      const stripAt = Math.max(0, run.length - context);
+      const wanted = strips && after && (before ? length > 2 * context : !stripped);
+      const stripAt = Math.max(0, length - context);
 
       let offset = 0;
-      while (offset < run.length) {
-        if (wanted && !stripped && offset === stripAt) strip(run[offset]!.old, run[offset]!.new);
-        if (keep[offset]) {
-          const cell = run[offset]!;
+      while (offset < length) {
+        if (wanted && !stripped && offset === stripAt) strip(run[at + offset]!.old, run[at + offset]!.new);
+        if (keep(offset)) {
+          const cell = run[at + offset]!;
           if (declares(cell.text)) declared = trimmed(cell.text);
           out.push({ kind: "row", row: cell, block });
           offset += 1;
           continue;
         }
-        let stop = offset;
-        while (stop < run.length && !keep[stop]) stop += 1;
-        const hidden = run.slice(offset, stop);
-        for (const cell of hidden) if (declares(cell.text)) declared = trimmed(cell.text);
-        if (hidden.length <= SHOWN_GAP) {
-          for (const cell of hidden) out.push({ kind: "row", row: cell, block });
+        let stop = offset + 1;
+        while (stop < length && !keep(stop)) stop += 1;
+        for (let i = stop - 1; i >= offset; i--) {
+          const text = run[at + i]!.text;
+          if (declares(text)) {
+            declared = trimmed(text);
+            break;
+          }
+        }
+        if (stop - offset <= SHOWN_GAP) {
+          for (let i = offset; i < stop; i++) out.push({ kind: "row", row: run[at + i]!, block });
         } else {
-          const first = hidden[0]!;
+          const first = run[at + offset]!;
           gap({
             oldFrom: first.old,
-            oldTo: hidden[hidden.length - 1]!.old,
+            oldTo: run[at + stop - 1]!.old,
             newFrom: first.new,
             loaded: true,
-            up: stop < run.length || after,
+            up: stop < length || after,
             down: offset > 0 || before,
             context: declared,
           });
         }
         offset = stop;
       }
-      if (wanted && !stripped) strip(run[run.length - 1]!.old + 1, run[run.length - 1]!.new + 1);
+      if (wanted && !stripped) strip(run[end - 1]!.old + 1, run[end - 1]!.new + 1);
       at = end;
     }
   });
@@ -320,10 +322,14 @@ export function stepsAround(index: number): ChangeSteps {
  * between two changes: Previous goes back to the one it scrolled past.
  */
 export function changeSteps(starts: readonly number[], top: number, bottom: number, lead: number): ChangeSteps {
-  let at = -1;
-  starts.forEach((start, index) => {
-    if (start <= top + lead) at = index;
-  });
+  let low = 0;
+  let high = starts.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (starts[mid]! <= top + lead) low = mid + 1;
+    else high = mid;
+  }
+  const at = low - 1;
   if (at === -1) return top === 0 && (starts[0] ?? Infinity) <= bottom ? stepsAround(0) : { prev: -1, next: 0 };
   return (starts[at] ?? 0) >= top ? stepsAround(at) : { prev: at, next: at + 1 };
 }

@@ -27,9 +27,13 @@ function flashed(row: { block: number; blockKind: BlockKind }, look: RowLook): b
   return flash !== null && row.blockKind !== "equal" && row.block >= flash.from && row.block <= flash.to;
 }
 
-function marksOf(inline: readonly [number, number][], index: number, look: RowLook): Mark[] {
+const NO_MARKS: readonly Mark[] = [];
+
+function marksOf(inline: readonly [number, number][], index: number, look: RowLook): readonly Mark[] {
+  const hits = look.hits(index);
+  if (!inline.length && !hits.length) return NO_MARKS;
   const marks: Mark[] = inline.map(([from, to]) => ({ from, to, cls: "word" }));
-  for (const [from, to] of look.hits(index)) {
+  for (const [from, to] of hits) {
     marks.push({ from, to, cls: look.current(index, from) ? "hit current" : "hit" });
   }
   return marks;

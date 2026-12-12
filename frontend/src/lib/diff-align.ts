@@ -67,26 +67,32 @@ export function alignLines(left: readonly string[], right: readonly string[]): P
   const a = left.map(bag);
   const b = right.map(bag);
   const w = m + 1;
-  const sim = new Float64Array(n * m);
-  const best = new Float64Array((n + 1) * w);
+  let prev = new Float64Array(w);
+  let current = new Float64Array(w);
+  const steps = new Uint8Array(n * m);
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
       const s = ratio(a[i - 1]!, b[j - 1]!);
-      sim[(i - 1) * m + (j - 1)] = s;
-      let v = Math.max(best[(i - 1) * w + j]!, best[i * w + j - 1]!);
-      if (s >= SIMILARITY_THRESHOLD) v = Math.max(v, best[(i - 1) * w + j - 1]! + s);
-      best[i * w + j] = v;
+      const above = prev[j]!;
+      const beside = current[j - 1]!;
+      const skip = Math.max(above, beside);
+      const pair = prev[j - 1]! + s;
+      const match = s >= SIMILARITY_THRESHOLD && pair >= skip;
+      current[j] = match ? pair : skip;
+      steps[(i - 1) * m + j - 1] = match ? 0 : above >= beside ? 1 : 2;
     }
+    const swap = prev;
+    prev = current;
+    current = swap;
   }
-
   const matches: [number, number][] = [];
   for (let i = n, j = m; i > 0 && j > 0; ) {
-    const s = sim[(i - 1) * m + (j - 1)]!;
-    if (s >= SIMILARITY_THRESHOLD && best[i * w + j] === best[(i - 1) * w + j - 1]! + s) {
+    const step = steps[(i - 1) * m + j - 1];
+    if (step === 0) {
       matches.push([i - 1, j - 1]);
       i--;
       j--;
-    } else if (best[i * w + j] === best[(i - 1) * w + j]!) i--;
+    } else if (step === 1) i--;
     else j--;
   }
   if (matches.length === 0) return positional(n, m);

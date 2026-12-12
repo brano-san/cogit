@@ -109,6 +109,9 @@ interface Segment {
   inss: Ins[];
 }
 
+const NO_WORDS: Range[] = [];
+Object.freeze(NO_WORDS);
+
 export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions = {}): BlockModel {
   const blocks: Block[] = [];
   const left: PaneRow[] = [];
@@ -172,7 +175,7 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
         moveId: row.moveId ?? null,
         noNewline: row.noNewline ?? false,
         // Moved lines keep the engine's own ranges; the block-level pass is for `changed`.
-        inline: moved ? ([...(row.inline ?? [])] as Range[]) : [],
+        inline: moved ? ([...(row.inline ?? [])] as Range[]) : NO_WORDS,
       });
       for (const row of seg.dels) {
         const key = `d:${row.old}`;
@@ -193,23 +196,23 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
       close(b);
 
       if (kind === "changed") {
-        const l = left.slice(b.leftRow, b.leftRow + b.leftRows) as PaneLine[];
-        const r = right.slice(b.rightRow, b.rightRow + b.rightRows) as PaneLine[];
         const out = blockInline(
-          l.map((x) => x.text),
-          r.map((x) => x.text),
+          seg.dels.map(row => row.text),
+          seg.inss.map(row => row.text),
           opts,
         );
         if (out) {
           // Unified lists the block's deletes, then its inserts: the same ranges.
-          l.forEach((x, i) => {
-            x.inline = out.left[i]!;
-            (unified[b.unifiedRow + i] as UnifiedLine).inline = x.inline;
-          });
-          r.forEach((x, i) => {
-            x.inline = out.right[i]!;
-            (unified[b.unifiedRow + l.length + i] as UnifiedLine).inline = x.inline;
-          });
+          for (let i = 0; i < b.leftRows; i++) {
+            const ranges = out.left[i]!;
+            (left[b.leftRow + i] as PaneLine).inline = ranges;
+            (unified[b.unifiedRow + i] as UnifiedLine).inline = ranges;
+          }
+          for (let i = 0; i < b.rightRows; i++) {
+            const ranges = out.right[i]!;
+            (right[b.rightRow + i] as PaneLine).inline = ranges;
+            (unified[b.unifiedRow + b.leftRows + i] as UnifiedLine).inline = ranges;
+          }
         }
       }
       if (moved && moveId !== null) {
@@ -259,7 +262,7 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
         moveId: null,
         noNewline: row.noNewline ?? false,
         key: null,
-        inline: [] as Range[],
+        inline: NO_WORDS,
       };
       left.push({ kind: "line", line: row.old, text: row.text, ...common });
       right.push({ kind: "line", line: row.new, text: row.text, ...common });

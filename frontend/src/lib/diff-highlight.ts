@@ -21,6 +21,11 @@ export interface DiffTokens {
   new: Side;
 }
 
+const PLAIN_SIDE: Side = { lines: [], tokens: [], at: null };
+const PLAIN: DiffTokens = { old: PLAIN_SIDE, new: PLAIN_SIDE };
+const EMPTY: Token[] = [];
+Object.freeze(EMPTY);
+
 function fragment(rows: readonly DiffRow[], language: string | null, old: boolean): Side {
   const lines: string[] = [];
   const at = new Map<number, number>();
@@ -55,6 +60,7 @@ function whole(text: string, language: string | null, which: "old" | "new"): Sid
  * loaded rows, and past the limit from the rows on show (R-472).
  */
 export function diffTokens(diff: DiffText, shown: () => readonly FoldEntry[]): DiffTokens {
+  if (!diff.language) return PLAIN;
   let rows: readonly DiffRow[] | null = null;
   const loaded = () => (rows ??= highlightedRows(diff.hunks, shown, MAX_HIGHLIGHT_LINES));
   let old: Side | undefined;
@@ -71,6 +77,7 @@ export function diffTokens(diff: DiffText, shown: () => readonly FoldEntry[]): D
 
 /** `null` when the side has no such line, or quotes it otherwise than `text`. */
 function sideLine(side: Side, line: number, text: string): Token[] | null {
+  if (side === PLAIN_SIDE) return EMPTY;
   const index = side.at ? side.at.get(line) : line - 1;
   if (index === undefined || side.lines[index] !== text) return null;
   return side.tokens[index] ?? [];

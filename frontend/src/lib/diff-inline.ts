@@ -42,12 +42,18 @@ export function tokenize(line: string, index = 0): Token[] {
   return Array.from(line.matchAll(TOKEN), (m) => ({ text: m[0], start: m.index, line: index }));
 }
 
-function tokens(lines: readonly string[]): Token[] {
+function tokens(lines: readonly string[], budget: number): Token[] | null {
   const out: Token[] = [];
-  lines.forEach((line, i) => {
-    if (i > 0) out.push({ text: "\n", start: -1, line: i });
-    for (const t of tokenize(line, i)) out.push(t);
-  });
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) {
+      if (out.length >= budget) return null;
+      out.push({ text: "\n", start: -1, line: i });
+    }
+    for (const match of lines[i]!.matchAll(TOKEN)) {
+      if (out.length >= budget) return null;
+      out.push({ text: match[0], start: match.index, line: i });
+    }
+  }
   return out;
 }
 
@@ -70,7 +76,7 @@ function myers(a: Int32Array, b: Int32Array): { da: Uint8Array; db: Uint8Array; 
   const trace: Int32Array[] = [];
   let found = -1;
   for (let d = 0; d <= max && found < 0; d++) {
-    trace.push(v.slice());
+    if (d > 0) trace[d] = v.slice(off - d + 1, off + d);
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1]! < v[off + k + 1]!) ? v[off + k + 1]! : v[off + k - 1]! + 1;
       let y = x - k;
@@ -93,9 +99,9 @@ function myers(a: Int32Array, b: Int32Array): { da: Uint8Array; db: Uint8Array; 
   for (let d = found; d > 0; d--) {
     const prev = trace[d]!;
     const k = x - y;
-    const down = k === -d || (k !== d && prev[off + k - 1]! < prev[off + k + 1]!);
+    const down = k === -d || (k !== d && prev[d + k - 2]! < prev[d + k]!);
     const pk = down ? k + 1 : k - 1;
-    const px = prev[off + pk]!;
+    const px = prev[d - 1 + pk]!;
     const py = px - pk;
     while (x > (down ? px : px + 1) && y > (down ? py + 1 : py)) {
       x--;
@@ -175,9 +181,10 @@ export function blockInline(
   right: readonly string[],
   opts: InlineOptions = {},
 ): InlineResult | null {
-  const lt = tokens(left);
-  const rt = tokens(right);
-  if (lt.length + rt.length > INLINE_MAX_TOKENS) return null;
+  const lt = tokens(left, INLINE_MAX_TOKENS);
+  if (!lt) return null;
+  const rt = tokens(right, INLINE_MAX_TOKENS - lt.length);
+  if (!rt) return null;
   const ids = new Map<string, number>();
   const id = (t: Token) => ids.get(t.text) ?? (ids.set(t.text, ids.size), ids.size - 1);
   const a = Int32Array.from(lt, id);
@@ -200,6 +207,10 @@ export function blockInline(
   const indent = opts.indent ?? false;
   const lm = lineRanges(lt, da, left.length, indent);
   const rm = lineRanges(rt, db, right.length, indent);
+
+  if (!lm.some(m => m.over) && !rm.some(m => m.over)) {
+    return { left: lm.map(m => m.ranges), right: rm.map(m => m.ranges) };
+  }
 
   // A line over the threshold keeps its words beside the line it was rewritten from: one
   // under it with at least half of its words unchanged in this one. `mktime` →

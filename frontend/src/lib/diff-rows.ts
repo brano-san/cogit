@@ -24,15 +24,17 @@ export function searchRows(rows: readonly SearchRow[], query: string): SearchHit
   const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
 
   const hits: SearchHit[] = [];
-  rows.forEach((row, index) => {
-    (["left", "right"] as const).forEach((side, column) => {
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    for (let column = 0; column < 2; column++) {
       const text = row[column];
-      if (text === null || text === undefined) return;
-      for (const match of text.matchAll(pattern)) {
-        hits.push({ index, side, from: match.index, to: match.index + match[0].length });
+      if (!text) continue;
+      let match;
+      while ((match = pattern.exec(text)) !== null) {
+        hits.push({ index, side: column === 0 ? "left" : "right", from: match.index, to: pattern.lastIndex });
       }
-    });
-  });
+    }
+  }
   return hits;
 }
 

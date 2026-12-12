@@ -1,4 +1,4 @@
-import { alignLines } from "./diff-align";
+import { alignLines, MAX_CELLS } from "./diff-align";
 import type { BlockModel, PaneFiller, PaneLine, PaneRow } from "./diff-blocks";
 
 /**
@@ -20,13 +20,14 @@ export function alignModel(model: BlockModel): BlockModel {
 
   const blocks = model.blocks.map((b) => {
     const row = left.length;
-    const filler = (): PaneFiller => ({ kind: "filler", block: b.id, blockKind: b.kind });
+    let empty: PaneFiller | undefined;
+    const filler = (): PaneFiller => empty ??= { kind: "filler", block: b.id, blockKind: b.kind };
     const push = (x: PaneRow | undefined, y: PaneRow | undefined) => {
       left.push(x ?? filler());
       right.push(y ?? filler());
     };
 
-    if (b.kind === "changed") {
+    if (b.kind === "changed" && b.leftRows * b.rightRows > 1 && b.leftRows * b.rightRows <= MAX_CELLS) {
       const l = model.left.slice(b.leftRow, b.leftRow + b.leftRows);
       const r = model.right.slice(b.rightRow, b.rightRow + b.rightRows);
       const text = (x: PaneRow) => (x as PaneLine).text;
