@@ -315,7 +315,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let handle = git_engine::RepoHandle::open(fixture.path()).unwrap();
         let file = FileKey::new(dir.path(), &handle.common_dir().canonicalize().unwrap());
-        let render = |enabled, smart, date| {
+        let window = |enabled, view, head_only: bool| {
             let state = crate::AppState::new();
             if enabled {
                 assert!(
@@ -330,20 +330,18 @@ mod tests {
             }
             let id = state.open_repository(fixture.path()).unwrap().repo;
             let query = git_engine::CommitQuery {
-                visible_refs: Some(
+                visible_refs: Some(if head_only {
+                    vec!["HEAD".to_owned()]
+                } else {
                     handle
                         .branches_without_divergence()
                         .unwrap()
                         .into_iter()
                         .map(|branch| branch.full_name)
                         .chain(std::iter::once("HEAD".to_owned()))
-                        .collect(),
-                ),
-                view: git_engine::GraphView {
-                    smart_order: smart,
-                    date_order: date,
-                    ..Default::default()
-                },
+                        .collect()
+                }),
+                view,
                 long_link_rows: Some(40),
                 ..Default::default()
             };
@@ -354,6 +352,37 @@ mod tests {
             let wire = state.graph_window_wire(id, generation, 0, 128);
             assert!(!wire.is_empty());
             wire
+        };
+        let render = |enabled, smart_order, date_order| {
+            window(
+                enabled,
+                git_engine::GraphView {
+                    smart_order,
+                    date_order,
+                    ..Default::default()
+                },
+                false,
+            )
+        };
+        let modes = |enabled| {
+            let mut windows = Vec::new();
+            for (smart_order, date_order) in [(false, false), (true, false), (false, true)] {
+                for first_parent in [false, true] {
+                    for head_only in [false, true] {
+                        windows.push(window(
+                            enabled,
+                            git_engine::GraphView {
+                                smart_order,
+                                date_order,
+                                first_parent,
+                                ..Default::default()
+                            },
+                            head_only,
+                        ));
+                    }
+                }
+            }
+            windows
         };
         let wait = |count| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -397,13 +426,15 @@ mod tests {
             if first != side && !next().is_multiple_of(3) {
                 args.extend(["-p", side]);
             }
-            let id = fixture.git_at(i64::from(next() % 8), &args).unwrap();
+            let id = fixture.git_at(i64::from(next() % 3), &args).unwrap();
             ids.push(id.trim().to_owned());
             if n % 12 == 11 {
                 fixture
                     .git(&["branch", &format!("line-{n}"), ids.last().unwrap()])
                     .unwrap();
+                let stale = fs::read(&file.path).unwrap();
                 for smart in [false, true] {
+                    fs::write(&file.path, &stale).unwrap();
                     assert_eq!(render(false, smart, false), render(true, smart, false));
                     wait(count());
                 }
@@ -415,11 +446,24 @@ mod tests {
         fs::write(&file.path, b"broken").unwrap();
         assert_eq!(render(false, true, false), render(true, true, false));
         wait(count());
+        let serial = modes(false);
+        assert_eq!(serial, modes(true));
+        let merge = fixture.git_dir().join("MERGE_HEAD");
+        let side = fixture
+            .git_at(1, &["commit-tree", &tree, "-p", "orphan", "-m", "incoming"])
+            .unwrap();
+        fs::write(&merge, &side).unwrap();
+        let merging = modes(false);
+        assert_ne!(serial, merging);
+        assert_eq!(merging, modes(true));
+        fs::remove_file(&merge).unwrap();
         fixture
             .git(&["commit-graph", "write", "--reachable"])
             .unwrap();
         fs::write(&file.path, b"ignored").unwrap();
-        assert_eq!(render(false, true, false), render(true, true, false));
+        assert_eq!(serial, modes(true));
+        fs::write(&merge, &side).unwrap();
+        assert_eq!(merging, modes(true));
         assert_eq!(fs::read(&file.path).unwrap(), b"ignored");
     }
 

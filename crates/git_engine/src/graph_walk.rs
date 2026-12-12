@@ -660,7 +660,13 @@ mod streamed_graph_order {
             } else {
                 0
             };
-            let time = i64::try_from(n * 3 / 2 + rng.below(2)).unwrap() + skew;
+            let tick = n * 3 / 2 + rng.below(2);
+            let time = match seed % 4 {
+                0 => 10,
+                1 => i64::try_from(tick % 3).unwrap(),
+                2 => i64::try_from(n / 8).unwrap() + skew,
+                _ => i64::try_from(tick).unwrap() + skew,
+            };
             let level = 1 + parents
                 .iter()
                 .map(|parent| every_level[parent])
@@ -719,34 +725,94 @@ mod streamed_graph_order {
     }
 
     #[test]
-    fn wide_frontiers_match_both_full_orders_under_clock_skew() {
-        use crate::smart_order::SmartOrder;
-        for seed in 0..600 {
-            let history = history(seed, 3 + usize::try_from(seed % 70).unwrap());
-            let mut tips = history.tips.clone();
-            tips.sort_unstable();
-            tips.dedup();
-            let read = |id| {
+    fn tied_merge_follows_the_side_then_resumes_the_selected_order() {
+        let rows: &[(i64, u32, &[usize])] = &[
+            (1, 1, &[]),
+            (2, 2, &[0]),
+            (3, 3, &[1]),
+            (10, 4, &[2]),
+            (10, 5, &[3]),
+            (10, 2, &[0]),
+            (10, 6, &[4, 5]),
+            (11, 3, &[1]),
+        ];
+        let mut history = History {
+            commits: rows
+                .iter()
+                .enumerate()
+                .map(|(n, (time, _, parents))| {
+                    (id(n), (*time, parents.iter().copied().map(id).collect()))
+                })
+                .collect(),
+            levels: HashMap::new(),
+            tips: [7, 6, 5, 2].map(id).to_vec(),
+            head: id(6),
+        };
+        let smart = [6, 5, 7, 4, 3, 2, 1, 0].map(id);
+        let topo = [6, 5, 4, 3, 2, 7, 1, 0].map(id);
+        for indexed in [0, 3, rows.len()] {
+            history
+                .levels
+                .extend((0..indexed).map(|n| (id(n), rows[n].1)));
+            assert_eq!(order(&history, false, indexed > 0), topo);
+            assert_eq!(smart_order(&history, false, true), smart);
+        }
+        assert_eq!(batched(&history, true), smart);
+        assert_eq!(batched(&history, false), topo);
+    }
+
+    fn smart_order(history: &History, first_parent: bool, indexed: bool) -> Vec<ObjectId> {
+        crate::smart_order::SmartOrder::new(
+            history.tips.clone(),
+            |id| {
+                let (time, parents) = history.commits.get(&id)?.clone();
+                let level = indexed.then(|| history.levels.get(&id).copied()).flatten();
+                Some((time, parents, level.unwrap_or(u32::MAX)))
+            },
+            Some(history.head),
+            first_parent,
+            vec![],
+            None,
+        )
+        .map(|item| item.0)
+        .collect()
+    }
+
+    fn batched(history: &History, smart: bool) -> Vec<ObjectId> {
+        let mut walk = crate::smart_order::SmartOrder::new(
+            history.tips.clone(),
+            |id| {
                 history
                     .commits
                     .get(&id)
                     .cloned()
                     .map(|(time, parents)| (time, parents, u32::MAX))
-            };
-            let build =
-                || SmartOrder::new(tips.clone(), read, Some(history.head), false, vec![], None);
+            },
+            Some(history.head),
+            false,
+            vec![],
+            None,
+        );
+        walk.expand_all(smart, None, |ids, out| {
+            out.extend(ids.iter().map(|id| history.commits.get(id).cloned()));
+        });
+        walk.map(|item| item.0).collect()
+    }
+
+    #[test]
+    fn wide_frontiers_match_both_full_orders_under_clock_skew() {
+        for seed in 0..600 {
+            let mut history = history(seed, 3 + usize::try_from(seed % 70).unwrap());
+            history.tips.sort_unstable();
+            history.tips.dedup();
             for smart in [false, true] {
                 let expected = if smart {
-                    build().map(|item| item.0).collect()
+                    smart_order(&history, false, false)
                 } else {
                     order(&history, false, false)
                 };
-                let mut walk = build();
-                walk.expand_all(smart, None, |ids, out| {
-                    out.extend(ids.iter().map(|id| history.commits.get(id).cloned()));
-                });
                 assert_eq!(
-                    walk.map(|item| item.0).collect::<Vec<_>>(),
+                    batched(&history, smart),
                     expected,
                     "seed {seed}, smart {smart}"
                 );
@@ -757,13 +823,20 @@ mod streamed_graph_order {
     #[test]
     fn the_streamed_order_is_the_order_of_the_whole_walk() {
         for seed in 0..600 {
-            let history = history(seed, 3 + usize::try_from(seed % 70).unwrap());
-            for first_parent in [false, true] {
-                assert_eq!(
-                    order(&history, first_parent, true),
-                    order(&history, first_parent, false),
-                    "seed {seed}, first parent {first_parent}"
-                );
+            let mut history = history(seed, 3 + usize::try_from(seed % 70).unwrap());
+            for head_only in [false, true] {
+                if head_only {
+                    history.tips = vec![history.head];
+                }
+                for first_parent in [false, true] {
+                    for walk in [order, smart_order] {
+                        assert_eq!(
+                            walk(&history, first_parent, true),
+                            walk(&history, first_parent, false),
+                            "seed {seed}, first parent {first_parent}, head only {head_only}"
+                        );
+                    }
+                }
             }
         }
     }
