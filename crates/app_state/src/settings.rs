@@ -113,6 +113,19 @@ fn stored(config_dir: &Path) -> std::io::Result<Stored> {
 
 /// Replaces one top-level key and leaves the rest of the document as it was.
 pub fn write_key(config_dir: &Path, key: &str, value: Value) -> std::io::Result<()> {
+    if key == "settings" {
+        let custom = value.get("appProxy").and_then(Value::as_str) == Some("custom");
+        let url = value
+            .get("proxyUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if (custom || !url.is_empty()) && !hosting::valid_custom_proxy(url) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Enter an HTTP or HTTPS proxy URL without credentials, a path, or a query.",
+            ));
+        }
+    }
     let _writing = WRITING.lock();
 
     std::fs::create_dir_all(config_dir)?;
@@ -133,14 +146,18 @@ pub fn write_key(config_dir: &Path, key: &str, value: Value) -> std::io::Result<
     };
     document.insert(key.to_owned(), value);
 
-    let text = serde_json::to_string_pretty(&Value::Object(document))
+    let text = serde_json::to_string_pretty(&document)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
 
     // Through a neighbour and a rename: a crash mid-write leaves the old file whole
     // rather than a half-written one the next start cannot parse.
     let temporary = config_dir.join(format!("{FILE}.writing"));
     std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, file_in(config_dir))
+    std::fs::rename(&temporary, file_in(config_dir))?;
+    if key == "settings" {
+        set_network_preferences(&document[key]);
+    }
+    Ok(())
 }
 
 static PROXY: parking_lot::RwLock<Value> = parking_lot::RwLock::new(Value::Null);
@@ -162,12 +179,12 @@ fn proxy_value(settings: &Value, hosting: bool) -> Option<String> {
             settings
                 .get("proxyUrl")
                 .and_then(Value::as_str)
-                .filter(|url| !url.is_empty() && !url.contains('@'))
+                .filter(|url| hosting::valid_custom_proxy(url))
                 .unwrap_or("invalid://")
                 .to_owned(),
         ),
-        Some("git") => crate::hosting_accounts::git_proxy(),
-        _ if hosting => crate::hosting_accounts::git_proxy(),
+        Some("git") => crate::hosting_accounts::git_proxy(true),
+        _ if hosting => crate::hosting_accounts::git_proxy(false),
         _ => None,
     }
 }
@@ -253,4 +270,22 @@ pub fn export_colors(path: &Path, text: &str) -> std::io::Result<()> {
         tracing::warn!(error = ?err, "could not remove incomplete theme");
     }
     result
+}
+
+#[test]
+fn review_proxy_follows_the_last_persisted_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = serde_json::json!({"appProxy":"none"});
+    write_key(dir.path(), "settings", settings).unwrap();
+    assert_eq!(network_proxy(false).as_deref(), Some(""));
+    for url in [
+        "file:///tmp",
+        "https://host/path",
+        "http://host?key=value",
+        "http://user:pass@host",
+    ] {
+        let unsafe_settings = serde_json::json!({"appProxy":"custom","proxyUrl":url});
+        assert!(write_key(dir.path(), "settings", unsafe_settings).is_err());
+        assert_eq!(network_proxy(false).as_deref(), Some(""));
+    }
 }

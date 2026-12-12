@@ -100,15 +100,15 @@ fn proxy() -> Option<String> {
     crate::settings::network_proxy(true)
 }
 
-pub(crate) fn git_proxy() -> Option<String> {
+pub(crate) fn git_proxy(explicit: bool) -> Option<String> {
     match git_engine::global_network_settings() {
         Ok(settings) => settings
             .into_iter()
             .find(|setting| setting.key == "http.proxy")
             .and_then(|setting| setting.value),
         Err(err) => {
-            tracing::error!(error = ?err, context = "reading http.proxy for a hosting API call");
-            None
+            tracing::error!(error = ?err, context = "reading http.proxy for application requests");
+            explicit.then(|| "invalid://".to_owned())
         }
     }
 }

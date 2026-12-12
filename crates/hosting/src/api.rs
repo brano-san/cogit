@@ -117,6 +117,19 @@ fn agent_for(url: &str, proxy: Option<&str>) -> Result<ureq::Agent, ApiError> {
     Ok(http_config(url, proxy, Some(TIMEOUT), None)?.into())
 }
 
+pub fn valid_custom_proxy(url: &str) -> bool {
+    !url.contains(['@', '?', '#', '\\'])
+        && url.parse::<ureq::http::Uri>().is_ok_and(|uri| {
+            matches!(uri.scheme_str(), Some("http" | "https"))
+                && uri.host().is_some_and(|host| !host.is_empty())
+                && uri.path() == "/"
+                && uri
+                    .authority()
+                    .is_some_and(|a| a.as_str() == a.host() || a.port_u16().is_some())
+        })
+        && ureq::Proxy::new(url).is_ok()
+}
+
 pub fn http_config(
     url: &str,
     proxy: Option<&str>,
