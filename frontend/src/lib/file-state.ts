@@ -92,7 +92,20 @@ function describe(file: StateInput, side: StateSide): Omit<FileState, "tooltip">
   }
 }
 
+const labels: Record<StateSide, Map<FileStatus, FileState>> = {
+  index: new Map(), worktree: new Map(), commit: new Map(),
+};
+
 export function fileState(file: StateInput, side: StateSide): FileState {
+  if (!file.submodule && !file.modeChange && !file.conflict) {
+    const cache = labels[side];
+    const held = cache.get(file.status);
+    if (held) return held;
+    const state = describe(file, side);
+    const label = Object.freeze({ ...state, tooltip: state.text });
+    cache.set(file.status, label);
+    return label;
+  }
   const state = describe(file, side);
   const tooltip = file.submodule && side === "worktree" ? `${state.text}\n${SUBMODULE_TOOLTIP}` : state.text;
   return { ...state, tooltip };

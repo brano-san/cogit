@@ -81,20 +81,29 @@ export function visibleFiles<F extends FileEntry>(files: readonly F[], view: Fil
   return shown;
 }
 
+export function untrackedCount(lists: readonly (readonly FileEntry[])[]): number {
+  const paths = new Set<string>();
+  for (const list of lists) {
+    for (const file of list) if (file.status === "untracked") paths.add(file.path);
+  }
+  return paths.size;
+}
+
 /** "N files hidden" (R-871): the files of the revision less the ones the list shows.
     `total` is a commit's tree, or the working tree's index, to which its untracked files
     are added. A shown row of a file outside them (ignored; deleted by a commit) does not
     count, so the answer is never below zero. */
 export function hiddenFiles(
   total: number,
-  came: readonly FileEntry[],
-  shown: Iterable<FileEntry>,
+  untracked: number,
+  groups: readonly { files: readonly FileEntry[] }[],
   worktree: boolean,
 ): number {
-  const untracked = worktree ? new Set(came.filter((f) => f.status === "untracked").map((f) => f.path)).size : 0;
   const inside = new Set<string>();
-  for (const file of shown) {
-    if (file.status !== "ignored" && (worktree || file.status !== "deleted")) inside.add(file.path);
+  for (const group of groups) {
+    for (const file of group.files) {
+      if (file.status !== "ignored" && (worktree || file.status !== "deleted")) inside.add(file.path);
+    }
   }
   return Math.max(0, total + untracked - inside.size);
 }
@@ -110,7 +119,10 @@ const NONE: ReadonlySet<string> = new Set();
 
 /** Unchanged files a filter found go under the changes, which stay on top as they were sorted. */
 export function changesFirst<T extends Pick<FileEntry, "status">>(files: readonly T[]): T[] {
-  return [...files.filter((file) => file.status !== "unchanged"), ...files.filter((file) => file.status === "unchanged")];
+  const changes: T[] = [];
+  const unchanged: T[] = [];
+  for (const file of files) (file.status === "unchanged" ? unchanged : changes).push(file);
+  return changes.concat(unchanged);
 }
 
 /** The repository root is `""`, not `"/"`: a leading slash reads like an absolute path. A
@@ -147,7 +159,9 @@ export function groupByDirectory(
 
 /** The folders the tree draws, in its order: what Collapse All folds. */
 export function foldersOf(rows: readonly ViewRow[]): string[] {
-  return rows.flatMap((row) => (row.kind === "dir" ? [row.path] : []));
+  const paths: string[] = [];
+  for (const row of rows) if (row.kind === "dir") paths.push(row.path);
+  return paths;
 }
 
 export function mergeView(stored: unknown): FileView {

@@ -6,6 +6,7 @@ import {
   foldersOf,
   groupByDirectory,
   hiddenFiles,
+  untrackedCount,
   mergeView,
   paneLayout,
   readsAgain,
@@ -133,24 +134,24 @@ describe("visibleFiles", () => {
 // R-871: all the files of the revision less the ones shown, whatever hid them.
 describe("hiddenFiles", () => {
   it("is every file of a commit while the list shows none", () => {
-    expect(hiddenFiles(120, [], [], false)).toBe(120);
+    expect(hiddenFiles(120, 0, [], false)).toBe(120);
   });
 
   it("is the tree less the files a commit's list shows, not counting its deletions", () => {
     const shown = [file("a.rs", "modified"), file("b.rs", "added"), file("gone.rs", "deleted")];
-    expect(hiddenFiles(120, shown, shown, false)).toBe(118);
+    expect(hiddenFiles(120, 0, [{ files: shown }], false)).toBe(118);
   });
 
   it("adds the untracked files to the index of the working tree and leaves out ignored rows", () => {
     const came = [file("a.rs", "modified"), file("new.rs", "untracked"), file("out/app.js", "ignored")];
-    expect(hiddenFiles(10, came, came.slice(0, 1), true)).toBe(10);
-    expect(hiddenFiles(10, came, came, true)).toBe(9);
+    expect(hiddenFiles(10, untrackedCount([came]), [{ files: came.slice(0, 1) }], true)).toBe(10);
+    expect(hiddenFiles(10, untrackedCount([came]), [{ files: came }], true)).toBe(9);
   });
 
   it("counts a path shown in two sections once and never goes below zero", () => {
     const twice = [file("a.rs", "modified"), file("a.rs", "modified")];
-    expect(hiddenFiles(1, twice, twice, true)).toBe(0);
-    expect(hiddenFiles(0, twice, twice, false)).toBe(0);
+    expect(hiddenFiles(1, untrackedCount([twice]), [{ files: twice }], true)).toBe(0);
+    expect(hiddenFiles(0, 0, [{ files: twice }], false)).toBe(0);
   });
 });
 

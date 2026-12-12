@@ -40,7 +40,8 @@ export function filesPanelList(input: FilesPanelInput): { kind: FilesPanelList; 
     again on disk after staging keeps what the index says of it (added, renamed), unless it is
     gone from disk or in conflict, which is the news. */
 export function mergeIndex(unstaged: readonly FileEntry[], staged: readonly FileEntry[]): ListFile[] {
-  const inIndex = new Map(staged.map((file) => [file.path, file]));
+  const inIndex = new Map<string, FileEntry>();
+  for (const file of staged) inIndex.set(file.path, file);
   const rows: ListFile[] = [];
   for (const file of unstaged) {
     const indexed = inIndex.get(file.path);
@@ -76,9 +77,10 @@ export function stagedShown(
 /** Ctrl+A ticks the rows of one pane only: the one last touched, else the one holding a
     tick, else the first. `groupKeys` are the row keys of each shown pane. */
 export function selectAllKeys(groupKeys: readonly (readonly string[])[], touched: number | null, marked: ReadonlySet<string>): string[] {
-  const held = groupKeys.findIndex((keys) => keys.some((key) => marked.has(key)));
-  const filled = (at: number | null) => at !== null && (groupKeys[at]?.length ?? 0) > 0;
-  const at = [touched, held].find(filled) ?? groupKeys.findIndex((keys) => keys.length > 0);
+  const active = touched === null ? undefined : groupKeys[touched];
+  if (active?.length) return [...active];
+  const held = groupKeys.findIndex(keys => keys.some(key => marked.has(key)));
+  const at = held >= 0 ? held : groupKeys.findIndex(keys => keys.length > 0);
   return [...(groupKeys[at] ?? [])];
 }
 
@@ -128,4 +130,10 @@ export function pairMemo<A extends object, B, T>(make: (a: A, b: B) => T): (a: A
     memo.set(a, { b, value });
     return value;
   };
+}
+
+export function groupKeys(groups: readonly { keys: readonly string[] }[]): Set<string> {
+  const keys = new Set<string>();
+  for (const group of groups) for (const key of group.keys) keys.add(key);
+  return keys;
 }

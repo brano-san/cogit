@@ -72,6 +72,10 @@ export function sortRows<F extends FileEntry>(
   directories: boolean,
   lfs: (path: string) => LfsState | undefined = () => undefined,
 ): F[] {
+  if (sort.key === "path" && !directories) {
+    const compare = collator.compare;
+    return [...files].sort((a, b) => sort.descending ? compare(b.path, a.path) : compare(a.path, b.path));
+  }
   const keyed = files.map((file) => {
     const name = sort.key === "path" ? "" : fileName(file.path);
     let rank = 0;
@@ -215,4 +219,22 @@ export function onceForList<T>(list: object, key: string | null, make: () => T):
   if (byKey.size >= KEYS_PER_LIST) byKey.delete(byKey.keys().next().value as string);
   byKey.set(key, value);
   return value;
+}
+
+export function trackColumnResize(startX: number, width: number, change: (width: number) => void, save: () => void) {
+  function move(event: PointerEvent) {
+    change(width + (event.clientX - startX));
+  }
+
+  function finish() {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", finish);
+    window.removeEventListener("pointercancel", finish);
+    save();
+  }
+
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", finish);
+  return finish;
 }

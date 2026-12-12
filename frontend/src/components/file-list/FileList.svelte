@@ -3,7 +3,7 @@
   import { keyLetter } from "$lib/key-letter";
   import { modals } from "$lib/modal-stack";
   import { foreign, ON_MAC, primary } from "$lib/platform";
-  import { sameLists, sameShapes, selectAllKeys, type SectionShape } from "$lib/files-panel";
+  import { groupKeys, sameLists, sameShapes, selectAllKeys, type SectionShape } from "$lib/files-panel";
   import { registerSelectAll } from "$lib/select-all";
   import { untrack } from "svelte";
   import FilesToolbar from "./FilesToolbar.svelte";
@@ -11,7 +11,7 @@
   import { compile } from "$lib/file-search";
   import type { ListContext } from "$lib/file-switches";
   import Caret from "$components/common/Caret.svelte";
-  import { COLUMN_LABELS, DEFAULT_COLUMN_WIDTHS, gridColumns, nextSort, tableWidth, shownColumns, onceForList, sortRows, type ColumnKey } from "$lib/file-columns";
+  import { COLUMN_LABELS, DEFAULT_COLUMN_WIDTHS, gridColumns, nextSort, tableWidth, shownColumns, onceForList, sortRows, trackColumnResize, type ColumnKey } from "$lib/file-columns";
   import { settings } from "$stores/settings.svelte";
   import { filesView } from "$stores/files-view.svelte";
   import { remoteOps } from "$stores/remote-ops.svelte";
@@ -22,6 +22,7 @@
     foldersOf,
     groupByDirectory,
     hiddenFiles,
+    untrackedCount,
     paneLayout,
     shownSections,
     visibleFiles,
@@ -264,15 +265,15 @@
         files,
         paths,
         keys: paths.map((path) => rowKey(index, path)),
-        rows: groupByDirectory(files, active.directories, filesView.collapsed),
       };
     }),
   );
+  const panels = $derived(groups.map(group => groupByDirectory(group.files, active.directories, filesView.collapsed)));
   type Group = (typeof groups)[number];
 
   // What Collapse All in the toolbar folds: every folder these lists draw, once.
   $effect(() => {
-    const folders = active.directories ? [...new Set(groups.flatMap((group) => foldersOf(group.rows)))] : [];
+    const folders = active.directories ? [...new Set(panels.flatMap(foldersOf))] : [];
     if (visible) untrack(() => filesView.setFolders(folders));
   });
 
@@ -302,42 +303,32 @@
   const apart = $derived(layout.apart);
   const total = $derived(files.reduce((n, list) => n + list.length, 0));
   const shownCount = $derived(groups.reduce((n, group) => n + group.files.length, 0));
-  const order = $derived(groups.flatMap((group) => group.keys));
-  const orderSet = $derived(new Set(order));
-  const came = $derived(files.flat());
+  const orderSet = $derived(groupKeys(groups));
+  const untracked = $derived(context === "worktree" ? untrackedCount(files) : 0);
   /** The rows the filter kept, so counting the hidden ones does not filter a second time. */
-  const kept = $derived.by(() => {
-    const rows = new Set<FileEntry>();
-    for (const group of groups) for (const file of group.files) rows.add(file);
-    return rows;
-  });
-  const hidden = $derived(disabled || revisionFiles === null ? null : hiddenFiles(revisionFiles, came, kept, context === "worktree"));
+  const hidden = $derived(
+    disabled || revisionFiles === null ? null : hiddenFiles(revisionFiles, untracked, groups, context === "worktree"),
+  );
   /** `orderSet` is built only once something is ticked. */
   const visibleMarks = $derived(marked.paths.size === 0 ? marked : shownMarks(marked, orderSet));
   const marks = $derived(markedRows(visibleMarks.paths));
 
+  let endResize: (() => void) | undefined;
+  $effect(() => () => endResize?.());
 
   function startResize(key: ColumnKey, event: PointerEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    const startX = event.clientX;
-    const startWidth = filesView.widths[key] ?? DEFAULT_COLUMN_WIDTHS[key];
-
-    function onPointerMove(e: PointerEvent) {
-      const delta = e.clientX - startX;
-      filesView.setWidth(key, startWidth + delta);
-    }
-
-    function onPointerUp() {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
-      filesView.keepWidths();
-    }
-
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
+    endResize?.();
+    endResize = trackColumnResize(
+      event.clientX,
+      filesView.widths[key] ?? DEFAULT_COLUMN_WIDTHS[key],
+      (width) => filesView.setWidth(key, width),
+      () => {
+        endResize = undefined;
+        filesView.keepWidths();
+      },
+    );
   }
 
   function clicked(group: Group, path: string, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) {
@@ -461,7 +452,7 @@
               onfocusin={() => (touched = group.index)}
             >
               <FilePane
-                rows={group.rows}
+                rows={panels[index] ?? []}
                 title={group.title}
                 {columns}
                 nested={active.directories}
@@ -482,7 +473,7 @@
             {#if group.files.length > 0}
               <div class="slot grow" onfocusin={() => (touched = group.index)}>
                 <FilePane
-                  rows={group.rows}
+                  rows={panels[index] ?? []}
                   title={layout.titled ? group.title : undefined}
                   {columns}
                   nested={active.directories}
