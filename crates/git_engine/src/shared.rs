@@ -185,11 +185,14 @@ fn ends_with(path: &Path, trailer: &[u8]) -> bool {
 /// Every file the config came from, plus the repository's own two in case they appear.
 fn config_sources(repo: &gix::Repository) -> Vec<PathBuf> {
     let snapshot = repo.config_snapshot();
-    let mut paths: Vec<PathBuf> = snapshot
+    let mut sources: Vec<_> = snapshot
         .plumbing()
         .sections()
-        .filter_map(|section| section.meta().path.clone())
+        .filter_map(|section| section.meta().path.as_ref())
         .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    let mut paths: Vec<_> = sources.into_iter().cloned().collect();
     paths.push(repo.common_dir().join("config"));
     paths.push(repo.git_dir().join("config.worktree"));
     // `includeIf "onbranch:…"` is decided by HEAD at open.

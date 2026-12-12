@@ -483,8 +483,8 @@ impl AppState {
         repo: RepoId,
     ) -> Result<git_engine::RepoHandle, git_engine::GitError> {
         let since = self.handles.begin();
-        let open = self.get(repo).ok_or_else(|| not_open(repo))?;
-        self.handles.handle(repo, &open.root, since)
+        let root = self.root_of(repo)?;
+        self.handles.handle(repo, &root, since)
     }
 
     /// How many times a command had to open its repository from disk.

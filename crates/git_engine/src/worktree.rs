@@ -140,25 +140,29 @@ impl RepoHandle {
 
         // The dirwalk can also report the file a conflict left in the tree as untracked
         // (seen on Linux when one side deleted it); git lists only the conflict.
-        let conflicted: BTreeSet<String> = files
-            .unstaged
-            .iter()
-            .filter(|file| file.status == FileStatus::Conflicted)
-            .map(|file| file.path.clone())
-            .collect();
-        files.unstaged.retain(|file| {
-            file.status != FileStatus::Untracked || !conflicted.contains(&file.path)
-        });
-
-        if files
-            .unstaged
-            .iter()
-            .any(|file| file.status == FileStatus::Deleted)
-            && files
+        let mut conflicted = BTreeSet::new();
+        let mut deleted = false;
+        let mut untracked = false;
+        for file in &files.unstaged {
+            match file.status {
+                FileStatus::Conflicted => {
+                    conflicted.insert(file.path.clone());
+                }
+                FileStatus::Deleted => deleted = true,
+                FileStatus::Untracked => untracked = true,
+                _ => {}
+            }
+        }
+        if untracked && !conflicted.is_empty() {
+            files.unstaged.retain(|file| {
+                file.status != FileStatus::Untracked || !conflicted.contains(&file.path)
+            });
+            untracked = files
                 .unstaged
                 .iter()
-                .any(|file| file.status == FileStatus::Untracked)
-        {
+                .any(|file| file.status == FileStatus::Untracked);
+        }
+        if deleted && untracked {
             join_renames(&mut files.unstaged, self.worktree_renames());
         }
         files.state = self.state_of(&files);
@@ -239,7 +243,11 @@ impl RepoHandle {
             quiet.push(entry(path.into_owned(), status));
         }
         drop(mentioned);
-        files.unstaged.append(&mut quiet);
+        if files.unstaged.is_empty() {
+            files.unstaged = quiet;
+        } else {
+            files.unstaged.append(&mut quiet);
+        }
         Ok(())
     }
 

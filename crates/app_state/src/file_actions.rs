@@ -7,8 +7,10 @@ type Result<T> = std::result::Result<T, GitError>;
 impl AppState {
     /// Where the repository lives on disk, for the desktop actions that are not Git's.
     pub fn root_of(&self, repo: RepoId) -> Result<PathBuf> {
-        self.get(repo)
-            .map(|open| open.root)
+        self.repos
+            .read()
+            .get(&repo)
+            .map(|open| open.root.clone())
             .ok_or_else(|| crate::not_open(repo))
     }
 
