@@ -5,7 +5,24 @@ use crate::{CommandSink, GitError, GitOutput, Result};
 use std::process::Output;
 
 /// What Preferences ▸ Network offers, in order.
-pub const NETWORK_CONFIG_KEYS: &[&str] = &["http.proxy", "http.sslVerify", "http.sslCAInfo"];
+pub const NETWORK_CONFIG_KEYS: &[&str] = &[
+    "http.proxy",
+    "http.sslVerify",
+    "http.sslCAInfo",
+    "user.name",
+    "user.email",
+    "pull.rebase",
+    "fetch.prune",
+    "fetch.recurseSubmodules",
+    "submodule.recurse",
+    "cogit.initNewSubmodules",
+    "commit.gpgSign",
+    "tag.gpgSign",
+    "user.signingKey",
+    "gpg.format",
+    "gpg.program",
+    "push.recurseSubmodules",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -86,7 +103,7 @@ pub fn set_global_setting(
 ) -> Result<()> {
     let Some(key) = offered(key) else {
         return Err(GitError::InvalidState(format!(
-            "{key} is not a network setting"
+            "{key} is not an editable global Git setting"
         )));
     };
     let value = value.map(str::trim).filter(|value| !value.is_empty());

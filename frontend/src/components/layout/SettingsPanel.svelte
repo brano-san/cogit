@@ -836,6 +836,8 @@
               </div>
             {:else if field.key.startsWith("graph")}
               <GraphField {field} value={draft} onset={set} {sliderReset} />
+            {:else if field.key === "gitConfig"}
+              <NetworkSettings gitConfig />
             {:else if field.key === "network"}
               <NetworkSettings />
             {:else if field.key === "userCommands"}

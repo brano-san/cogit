@@ -40,3 +40,11 @@ describe("network settings", () => {
     expect(changes(read, "http.sslCAInfo", null)).toBe(false);
   });
 });
+
+it("shares global Git fields and keeps explicit non-default switches", async () => {
+  const { GIT_FIELDS } = await import("./repo-settings");
+  expect(GIT_FIELDS.map(f => f.key).sort()).toEqual(["user.name","user.email","pull.rebase","fetch.prune","fetch.recurseSubmodules","submodule.recurse","cogit.initNewSubmodules","commit.gpgSign","tag.gpgSign","user.signingKey","gpg.format","gpg.program","push.recurseSubmodules"].sort());
+  const prune = GIT_FIELDS.find(f => f.key === "fetch.prune")!;
+  expect(toWrite(prune, true)).toBe("true");
+  expect(toWrite(prune, false)).toBeNull();
+});

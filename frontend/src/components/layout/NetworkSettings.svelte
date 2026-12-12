@@ -2,11 +2,13 @@
   import Checkbox from "$components/common/Checkbox.svelte";
   import { globalNetworkSettings, setGlobalNetworkSetting } from "$lib/ipc";
   import { NETWORK_FIELDS, changes, ticked, toWrite, type GlobalValues } from "$lib/network-settings";
-  import type { SettingField } from "$lib/repo-settings";
+  import Radio from "$components/common/Radio.svelte";
+  import { GIT_FIELDS, type SettingField } from "$lib/repo-settings";
   import { errors } from "$stores/errors.svelte";
 
   /** Preferences ▸ Network (F-942): written to the user's global Git config the moment a
       field is left or ticked, so Cancel does not take it back. */
+  let { gitConfig = false }: { gitConfig?: boolean } = $props();
   let values = $state.raw<GlobalValues | null>(null);
 
   $effect(() => {
@@ -40,17 +42,27 @@
 
 <p class="lead">
   Written to your global Git config (git config --global) as soon as a field is left; Cancel does not undo it. A
-  repository can override each one in Repository ▸ Settings ▸ Network.
+  repository can override each one in Repository ▸ Settings.
 </p>
 
 {#if values === null}
   <p class="hint">Reading the global Git config…</p>
 {:else}
-  {#each NETWORK_FIELDS as field (field.key)}
+  {#each (gitConfig ? GIT_FIELDS : NETWORK_FIELDS) as field (field.key)}
     {@const control = field.control}
     {#if control.kind === "bool"}
       <div class="row check">
         <Checkbox checked={ticked(field, valueOf(field))} label={field.label} onchange={(checked) => void write(field, checked)} />
+      </div>
+    {:else if control.kind === "choice"}
+      <div class="row">
+        <span>{field.label}</span>
+        {#each control.options as [value, title] (value)}
+          <Radio name={field.key} checked={(valueOf(field) ?? field.fallback) === value} onchange={() => void write(field, value)} label={title} />
+        {/each}
+        {#if valueOf(field) !== null}
+          <button type="button" class="btn" onclick={() => void write(field, "")}>Unset {field.key}</button>
+        {/if}
       </div>
     {:else if control.kind === "text" || control.kind === "path"}
       <div class="row">

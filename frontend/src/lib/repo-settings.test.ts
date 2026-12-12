@@ -37,6 +37,8 @@ const BACKEND_KEYS = [
   "tag.gpgSign",
   "user.signingKey",
   "gpg.format",
+  "gpg.program",
+  "push.recurseSubmodules",
   "i18n.commitEncoding",
   "i18n.logOutputEncoding",
   "rerere.enabled",

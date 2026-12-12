@@ -1,14 +1,15 @@
+import { GIT_FIELDS } from "./repo-settings";
 import { prettyKeys } from "$lib/keymap";
 import { DEFAULT_SETTINGS, needsRestart, type GraphColumn, type Settings } from "./settings";
 import { ON_MAC } from "./platform";
 
-export type FieldKey = keyof Settings | "keymap" | "suppressions" | "toolbar" | "network";
+export type FieldKey = keyof Settings | "keymap" | "suppressions" | "toolbar" | "network" | "gitConfig";
 
 /** Rows that show something other than a setting: the keymap, the hidden-dialogs list,
     the toolbar layout (kept with the toolbar's own choices), the global Git config's
     network keys (F-942). */
 export function isSetting(key: FieldKey): key is keyof Settings {
-  return key !== "keymap" && key !== "suppressions" && key !== "toolbar" && key !== "network";
+  return key !== "keymap" && key !== "suppressions" && key !== "toolbar" && key !== "network" && key !== "gitConfig";
 }
 
 export interface Field {
@@ -153,6 +154,16 @@ export const CATEGORIES: Category[] = [
       title: "Commit Message Generation",
       fields: [{ key: "ai", label: "AI Provider", keywords: ["Anthropic", "OpenAI", "Ollama", "LM Studio", "API key"] }],
     }],
+  },
+  {
+    id: "gitConfig",
+    title: "Git Config",
+    parent: "commands",
+    groups: [{ title: "Global Git defaults", fields: [{
+      key: "gitConfig",
+      label: "Identity, pull, submodules and signing",
+      keywords: GIT_FIELDS.flatMap(field => [field.key, field.label]),
+    }] }],
   },
   {
     id: "network",

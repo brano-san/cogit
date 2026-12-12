@@ -360,3 +360,10 @@ describe("network page (F-942)", () => {
     expect(restoreCategory(DEFAULT_SETTINGS, "network")).toEqual(DEFAULT_SETTINGS);
   });
 });
+
+it.each([
+  ["push.recurseSubmodules", "gitConfig"],
+  ["gpg.program", "gitConfig"],
+])("finds %s in Preferences", (query, page) => {
+  expect(firstMatch(query)).toBe(page);
+});

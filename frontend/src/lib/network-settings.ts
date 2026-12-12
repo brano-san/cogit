@@ -13,7 +13,8 @@ export type GlobalValues = ReadonlyMap<string, string | null>;
 export function toWrite(field: SettingField, input: string | boolean): string | null {
   if (field.control.kind === "bool") {
     const on = input === true || (typeof input === "string" && isOn(input, field.control));
-    return on ? null : field.control.off;
+    const value = on ? field.control.on : field.control.off;
+    return value === field.fallback ? null : value;
   }
   const text = String(input).trim();
   return text === "" ? null : text;

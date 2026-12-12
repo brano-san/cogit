@@ -34,7 +34,7 @@ fn journal() -> (CommandSink, Arc<Mutex<Vec<GitOutput>>>) {
 }
 
 #[test]
-fn nothing_set_reads_as_three_unset_keys_even_without_a_file() {
+fn nothing_set_reads_as_unset_keys_even_without_a_file() {
     let dir = tempfile::TempDir::new().unwrap();
     let global = own_global(dir.path());
     assert!(!global.exists());
@@ -46,8 +46,8 @@ fn nothing_set_reads_as_three_unset_keys_even_without_a_file() {
         .collect();
 
     assert_eq!(
-        keys,
-        [
+        &keys[..3],
+        &[
             ("http.proxy".to_owned(), None),
             ("http.sslVerify".to_owned(), None),
             ("http.sslCAInfo".to_owned(), None),
@@ -127,4 +127,18 @@ fn the_journal_shows_the_proxy_with_its_password_hidden() {
         "{}",
         seen[0].command
     );
+}
+
+#[test]
+fn global_git_defaults_round_trip() {
+    let dir = tempfile::TempDir::new().unwrap();
+    own_global(dir.path());
+    for (key, input) in [
+        ("user.email", "dev@example.org"),
+        ("gpg.program", "gpg2"),
+        ("push.recurseSubmodules", "check"),
+    ] {
+        set_global_setting(key, Some(input), None).unwrap();
+        assert_eq!(value(key).as_deref(), Some(input));
+    }
 }

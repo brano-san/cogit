@@ -1,0 +1,34 @@
+import { render } from "svelte/server";
+import { afterEach, expect, it, vi } from "vitest";
+import { DEFAULT_SETTINGS } from "./settings";
+import Panel from "../components/layout/SettingsPanel.svelte";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it.each([
+  ["gitConfig", "Global Git defaults"],
+])("renders the %s preference controls", (start, label) => {
+  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("HTMLElement", class {});
+  const noop = () => {};
+  const page = render(Panel, {
+    props: {
+      value: DEFAULT_SETTINGS,
+      terminals: [],
+      keymap: {},
+      bindings: [],
+      onapply: noop,
+      onrevert: noop,
+      onusegit: noop,
+      onclose: noop,
+      ignored: {},
+      onunignore: noop,
+      start,
+      toolbarLayout: [],
+      ontoolbar: noop,
+    },
+  });
+  expect(page.body).toContain(label);
+});

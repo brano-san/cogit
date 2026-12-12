@@ -121,6 +121,13 @@ export const FIELDS: readonly SettingField[] = [
     hint: "After a Pull, Cogit checks out submodules the pull brought in.",
   },
   {
+    key: "push.recurseSubmodules",
+    tab: "push",
+    label: "Submodules on push",
+    control: { kind: "choice", options: [["no", "Ignore"], ["check", "Abort if commits are missing"], ["on-demand", "Push submodules first"]] },
+    fallback: "no",
+  },
+  {
     key: "push.default",
     tab: "push",
     label: "Push without a refspec pushes",
@@ -170,6 +177,13 @@ export const FIELDS: readonly SettingField[] = [
   },
   { key: "commit.gpgSign", tab: "signing", label: "Sign commits", control: BOOL, fallback: "false" },
   { key: "tag.gpgSign", tab: "signing", label: "Sign annotated tags", control: BOOL, fallback: "false" },
+  {
+    key: "gpg.program",
+    tab: "signing",
+    label: "GPG program",
+    control: { kind: "path", title: "Select GPG Program", placeholder: "gpg" },
+    fallback: "gpg",
+  },
   {
     key: "gpg.format",
     tab: "signing",
@@ -351,3 +365,7 @@ export function separatorProblem(value: string | null): string | null {
   if (/[~^:?*[\\]/.test(value)) return "Git does not allow this character in tag names";
   return null;
 }
+
+export const GIT_FIELDS = FIELDS.filter(({ tab, key }) =>
+  tab === "user" || tab === "fetch" || tab === "signing" || key === "push.recurseSubmodules",
+);
