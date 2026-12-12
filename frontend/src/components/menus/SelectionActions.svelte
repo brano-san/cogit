@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { userTools } from "$stores/user-tools.svelte";
+  import { commit } from "$stores/commit.svelte";
+  import { withTools, otherCommit } from "$lib/user-commands";
   import PushBranchesDialog from "./PushBranchesDialog.svelte";
   import {
     cherryPick,
@@ -74,7 +77,11 @@
   /** `oids` in any order: what the menu needs is only that there are several. */
   export async function commitsContext(oids: readonly string[], x: number, y: number) {
     target = { kind: "commits", oids };
-    await popupContextMenu(commitSelectionMenu(octopusBlocked(commitSources(oids))), x, y).catch(() => {});
+    const primary = commit.oid && oids.includes(commit.oid) ? commit.oid : oids[0] ?? null;
+    const tools = oids.length === 2 ? await userTools.menus("commit", repository.current?.repo ?? null, {
+      file: null, commit: primary, commit2: otherCommit(primary, new Set(oids)), branch: headBranch(),
+    }) : [];
+    await popupContextMenu(withTools(commitSelectionMenu(octopusBlocked(commitSources(oids))), ...tools), x, y).catch(() => {});
   }
 
   /** The branch HEAD is on, or null when it is detached. */

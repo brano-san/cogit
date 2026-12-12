@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { merge } from "./settings";
 import {
   commandProblem,
+  otherCommit,
   commandMatchesFiles,
   mergeToolCommands,
   toolShortcutProblem,
@@ -247,4 +248,16 @@ describe("settings", () => {
     expect(new Set([first.id, second.id, "tool-2"]).size).toBe(3);
     expect(first.places).toEqual(["repository", "file", "commit"]);
   });
+});
+
+it("validates the second commit and selection separately from dialog placeholders", () => {
+  const cmd = command({ args: "${commit2} ${remoteUrl} ${selectionFile} ${fileOpen} ${fileSave} ${dirSelect} ${git}" });
+  expect(commandProblem(cmd)).toBeNull();
+  expect(missingFor(cmd, NOTHING)).toEqual(["commit2", "selectionFile"]);
+});
+
+it("pairs the current commit with exactly one other selected commit", () => {
+  expect(otherCommit("b", new Set(["a", "b"]))).toBe("a");
+  expect(otherCommit("c", new Set(["a", "b"]))).toBeNull();
+  expect(otherCommit("b", new Set(["a", "b", "c"]))).toBeNull();
 });

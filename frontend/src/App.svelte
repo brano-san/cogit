@@ -180,6 +180,7 @@
   import { readsAgain } from "$lib/file-view";
   import { abortAction, bannerQuestion, stateBanner, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
+  import { toolBlocked, commandProblem } from "$lib/user-commands";
   import { chooseTool, comparison } from "$lib/file-tools";
   import { autostashDialog } from "$stores/autostash-dialog.svelte";
   import { networkDialog } from "$stores/network-dialog.svelte";
@@ -907,6 +908,7 @@
     repo ? {
       file: diff.path ?? pickedFiles[0] ?? null,
       commit: commit.oid,
+      commit2: commit.otherOid,
       branch: toolBranch,
       files: pickedFiles,
       line: focused === "diff" && toolLine?.repo === repo.repo && toolLine.file === diff.path && toolLine.spec === diff.shownSpec ? toolLine.line : null,
@@ -2935,7 +2937,14 @@ ${event.error}`,
 
   /** Where each file menu command lands; most are the panel's own actions. */
   const fileActions: FileActions = {
-    openFile: (path) => void onDesktop((root) => fileMenus.openOnDesktop(`${root}/${path}`), "Could not open the file"),
+    openFile: (path) => {
+      const current = repository.current;
+      const context = { file: path, files: [path], commit: null, branch: toolBranch };
+      const tool = settings.current.userCommands.find(cmd => cmd.openFiles && cmd.patterns.trim() &&
+        cmd.places.includes("file") && !commandProblem(cmd) && !toolBlocked(cmd, context));
+      if (current && tool) return void userTools.run(tool, current.repo, context);
+      void onDesktop((root) => fileMenus.openOnDesktop(`${root}/${path}`), "Could not open the file");
+    },
     openVersion: (path, rev) => void withRepo((id) => fileMenus.openReadOnly(id, rev, path), "Could not open the file"),
     reveal: (path) => void onDesktop((root) => fileMenus.revealOnDesktop(`${root}/${path}`), "Could not reveal the file"),
     showChanges: (path) => openInWindow(path, fileSpec(path)),

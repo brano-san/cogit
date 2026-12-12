@@ -537,3 +537,16 @@ fn stop_ends_the_whole_process_tree() {
         "a process the command started outlived Stop"
     );
 }
+
+#[test]
+fn second_commit_and_chosen_paths_are_single_arguments() {
+    let context = ToolContext {
+        commit2: Some("abc".into()),
+        file_open: Some("one two".into()),
+        ..ToolContext::default()
+    };
+    assert_eq!(
+        expand_args("${commit2} ${fileOpen}", &values(&context)).unwrap(),
+        ["abc", "one two"]
+    );
+}

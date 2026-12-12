@@ -65,6 +65,7 @@
   import { bisectLooks, dotToken, rowToken } from "$lib/bisect-looks";
   import { reportTiming, type CommitDetails, type RebaseProgress, type RepoId } from "$lib/ipc";
   import { avatars } from "$stores/avatars.svelte";
+  import { otherCommit } from "$lib/user-commands";
   import { commit as selection } from "$stores/commit.svelte";
   import { compareView } from "$stores/compare-view.svelte";
   import { graph } from "$stores/graph.svelte";
@@ -210,6 +211,11 @@
   /** The commits picked with Ctrl and Shift. `selection.oid` is the one Files and Diff
       show: the one clicked last, or the one an arrow key reached. */
   let picks = $state.raw<ItemSelection>(NO_ITEMS);
+
+  $effect(() => {
+    selection.otherOid = otherCommit(selection.oid, picks.ids);
+    return () => { selection.otherOid = null; };
+  });
 
   // Anything that moves the shown commit by other means (a jump, a search, Reveal in Graph)
   // starts a selection of its own.

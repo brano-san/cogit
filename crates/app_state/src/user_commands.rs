@@ -13,6 +13,18 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolContext {
+    #[serde(default)]
+    #[specta(optional)]
+    pub commit2: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub file_open: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub file_save: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub dir_select: Option<String>,
     /// Relative to the root, `/`-separated.
     pub file: Option<String>,
     pub commit: Option<String>,
@@ -67,6 +79,8 @@ pub struct ToolPreview {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ToolDefinition {
+    #[specta(optional)]
+    pub open_files: bool,
     pub id: String,
     pub name: String,
     pub program: String,
@@ -230,6 +244,12 @@ const SHORT_COMMIT: usize = 7;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
+    pub commit2: Option<String>,
+    pub file_open: Option<String>,
+    pub file_save: Option<String>,
+    pub dir_select: Option<String>,
+    pub remote_url: Option<String>,
+    pub selection_file: Option<String>,
     pub repo: String,
     pub file: Option<String>,
     pub relfile: Option<String>,
@@ -262,6 +282,10 @@ impl Values {
             .map(|file| file.trim_start_matches('/'))
             .filter(|file| !file.is_empty());
         Self {
+            commit2: context.commit2.clone(),
+            file_open: context.file_open.clone(),
+            file_save: context.file_save.clone(),
+            dir_select: context.dir_select.clone(),
             repo: native_path(platform, &root),
             file: relfile.map(absolute),
             relfile: relfile.map(str::to_owned),
@@ -285,6 +309,13 @@ impl Values {
     fn get(&self, name: &str) -> Result<Option<String>, ToolArgsError> {
         Ok(match name {
             "repo" | "root" => Some(self.repo.clone()),
+            "git" => Some(git_engine::git_program().to_string_lossy().into_owned()),
+            "commit2" => self.commit2.clone(),
+            "fileOpen" => self.file_open.clone(),
+            "fileSave" => self.file_save.clone(),
+            "dirSelect" => self.dir_select.clone(),
+            "remoteUrl" => self.remote_url.clone(),
+            "selectionFile" => self.selection_file.clone(),
             "file" => self.file.clone(),
             "relfile" => self.relfile.clone(),
             "commit" => self.commit.clone(),
@@ -473,9 +504,15 @@ impl AppState {
         let fields = [&request.program, &request.args, &request.cwd];
         let has = |word: &str| fields.iter().any(|field| field.contains(word));
         let mut values = Values::of(Platform::current(), &root, &request.context);
-        if ["${branch}", "${upstream}", "${remote}", "${issue}"]
-            .iter()
-            .any(|word| has(word))
+        if [
+            "${branch}",
+            "${upstream}",
+            "${remote}",
+            "${remoteUrl}",
+            "${issue}",
+        ]
+        .iter()
+        .any(|word| has(word))
         {
             let global = if has("${issue}") {
                 crate::settings::try_read_document(config_dir).map_err(io_error)?["settings"]["commitPrefixPattern"]
@@ -487,11 +524,50 @@ impl AppState {
             values.branch = metadata.branch;
             values.upstream = metadata.upstream;
             values.remote = metadata.remote;
+            if has("${remoteUrl}") {
+                let name = if values.remote.is_empty() {
+                    "origin"
+                } else {
+                    &values.remote
+                };
+                values.remote_url = self
+                    .remote_url(repo, name)?
+                    .map(|url| git_engine::redact_arg(&url));
+            }
             values.issue = metadata.issue;
         }
+        let selection = if has("${selectionFile}") {
+            if request.detached
+                || values.files.is_empty()
+                || values.files.iter().any(|path| path.contains(['\n', '\r']))
+            {
+                return Err(invalid(
+                    "Selection files require selected paths without line breaks and a command that waits for completion.",
+                ));
+            }
+            let contents = values.files.join("\n") + "\n";
+            let path = config_dir.join(format!(
+                "selection-{}-{}.txt",
+                std::process::id(),
+                digest(contents.as_bytes())
+            ));
+            values.selection_file = Some(path.to_string_lossy().into_owned());
+            Some((path, contents))
+        } else {
+            None
+        };
         let (program, args, cwd) = prepare(&request, &values)
             .map_err(|err| invalid(format!("{}: {err}", request.name)))?;
-        Ok((root, request, ExpandedTool { program, args, cwd }))
+        Ok((
+            root,
+            request,
+            ExpandedTool {
+                program,
+                args,
+                cwd,
+                selection,
+            },
+        ))
     }
 
     pub fn preview_user_command(
@@ -524,6 +600,15 @@ impl AppState {
                 "Confirm the expanded command before running it. Its arguments or working directory may have changed.",
             ));
         }
+        let _selection = if let Some((path, contents)) = &expanded.selection {
+            std::fs::create_dir_all(config_dir).map_err(io_error)?;
+            let mut file = std::fs::File::create_new(path).map_err(io_error)?;
+            let cleanup = SelectionFile(path);
+            file.write_all(contents.as_bytes()).map_err(io_error)?;
+            Some(cleanup)
+        } else {
+            None
+        };
         let command = expanded.command(&request.name);
         let mut record = if request.detached {
             command.start()?;
@@ -580,6 +665,7 @@ fn output_tail(stdout: &str, stderr: &str) -> String {
 
 #[derive(Serialize)]
 struct ExpandedTool {
+    selection: Option<(PathBuf, String)>,
     program: String,
     args: Vec<String>,
     cwd: PathBuf,
@@ -600,5 +686,15 @@ impl ExpandedTool {
             serde_json::to_vec(&(root, &request.name, request.detached, &request.source, self))
                 .map_err(|err| invalid(err.to_string()))?;
         Ok(digest(&data))
+    }
+}
+
+struct SelectionFile<'a>(&'a Path);
+
+impl Drop for SelectionFile<'_> {
+    fn drop(&mut self) {
+        if let Err(err) = std::fs::remove_file(self.0) {
+            tracing::warn!(error = ?err, "could not remove selection file");
+        }
     }
 }

@@ -3615,6 +3615,10 @@ export type TodoEntry = {
 };
 
 export type ToolContext = {
+	commit2?: string | null,
+	fileOpen?: string | null,
+	fileSave?: string | null,
+	dirSelect?: string | null,
 	/**  Relative to the root, `/`-separated. */
 	file: string | null,
 	commit: string | null,
@@ -3624,6 +3628,7 @@ export type ToolContext = {
 };
 
 export type ToolDefinition = {
+	openFiles?: boolean,
 	id?: string,
 	name?: string,
 	program?: string,

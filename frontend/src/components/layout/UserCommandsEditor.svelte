@@ -77,6 +77,13 @@
     onchange([...commands, fresh]);
   }
 
+  function copyCommand() {
+    if (!current) return;
+    const merged = mergeToolCommands(commands, [{ ...current, shortcut: "", openFiles: false }]);
+    picked = merged.at(-1)?.id ?? null;
+    onchange(merged);
+  }
+
   function remove() {
     if (!current) return;
     const next = commands.filter((_, at) => at !== index);
@@ -125,7 +132,7 @@
           errors.message("You can save up to 50 commands. Remove some commands and try again.", "Could not import commands");
           return;
         }
-        const merged = mergeToolCommands(commands, imported);
+        const merged = mergeToolCommands(commands, imported.map(command => ({ ...command, openFiles: false })));
         picked = merged[commands.length]?.id ?? picked;
         onchange(merged);
       }
@@ -186,6 +193,7 @@
     </ul>
     <div class="moves">
       <button type="button" class="btn" disabled={commands.length >= MAX_USER_COMMANDS} onclick={add}>Add</button>
+      <button type="button" class="btn" disabled={!current || commands.length >= MAX_USER_COMMANDS} onclick={copyCommand}>Copy</button>
       <button type="button" class="btn" disabled={!current} onclick={remove}>Remove</button>
       <button type="button" class="btn" disabled={!current || index === 0} onclick={() => move(-1)}>Move Up</button>
       <button type="button" class="btn" disabled={!current || index === commands.length - 1} onclick={() => move(1)}
@@ -260,6 +268,8 @@
           <input type="text" class="text mono" placeholder="*.png; docs/**/*.md" value={current.patterns}
             disabled={!current.places.includes("file")} oninput={(e) => edit({ patterns: e.currentTarget.value })} />
         </label>
+        <Checkbox label="Use for Open on matching files" checked={current.openFiles === true}
+          disabled={!current.places.includes("file") || !current.patterns.trim()} onchange={openFiles => edit({ openFiles })} />
         <div class="field" role="group" aria-label="Shortcut">
           <span>Shortcut</span>
           <div class="path">

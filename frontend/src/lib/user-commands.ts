@@ -11,7 +11,7 @@ import type { RepositoryTool } from "./ipc/bindings";
 export const TOOL_PLACES = ["repository", "file", "commit"] as const;
 export type ToolPlace = (typeof TOOL_PLACES)[number];
 
-export const PLACEHOLDERS = ["repo", "root", "file", "relfile", "files", "commit", "shortcommit", "branch", "upstream", "remote", "issue", "line"] as const;
+export const PLACEHOLDERS = ["repo", "root", "file", "relfile", "files", "commit", "shortcommit", "branch", "upstream", "remote", "issue", "line", "commit2", "remoteUrl", "selectionFile", "fileOpen", "fileSave", "dirSelect", "git"] as const;
 export type Placeholder = (typeof PLACEHOLDERS)[number];
 
 export const OUTPUT_MODES = ["panel", "notification", "message", "silent"] as const;
@@ -32,6 +32,7 @@ export interface UserCommand {
   /** Re-read the repository when a captured run ends. */
   refresh: boolean;
   patterns: string;
+  openFiles?: boolean;
   shortcut: string;
   output: ToolOutput;
   replaceMessage: boolean;
@@ -109,6 +110,7 @@ export function commandProblem(command: UserCommand): string | null {
   if (command.program.includes(files) || command.cwd.includes(files) || words.some((word) => word.includes(files) && word !== files)) {
     return "${files} must be a separate argument.";
   }
+  if (command.detached && placeholdersOf(command).includes("selectionFile")) return "Turn off Run detached to use a selection file.";
   const unknown = placeholdersOf(command).find((name) => !known(name));
   if (unknown !== undefined) {
     const shown = unknown.startsWith("${") ? unknown : `\${${unknown}}`;
@@ -120,6 +122,9 @@ export function commandProblem(command: UserCommand): string | null {
 /** The placeholders the context has nothing for. `${repo}` always has a value. */
 export function missingFor(command: UserCommand, context: ToolContext): Placeholder[] {
   const has: Record<Placeholder, boolean> = {
+    commit2: Boolean(context.commit2),
+    selectionFile: selectedToolFiles(context).length > 0,
+    fileOpen: true, fileSave: true, dirSelect: true, git: true, remoteUrl: true,
     repo: true,
     root: true,
     file: context.file !== null,
@@ -137,6 +142,13 @@ export function missingFor(command: UserCommand, context: ToolContext): Placehol
 }
 
 const NEEDS: Record<Placeholder, string> = {
+  commit2: "two selected commits",
+  selectionFile: "selected files",
+  remoteUrl: "a remote URL",
+  fileOpen: "an input file",
+  fileSave: "an output file",
+  dirSelect: "a directory",
+  git: "Git",
   repo: "a repository",
   root: "a repository",
   file: "a selected file",
@@ -193,6 +205,7 @@ export function knownUserCommands(value: unknown): UserCommand[] | undefined {
       confirm: record.confirm === true,
       refresh: record.refresh === true,
       patterns: text(record.patterns).trim(),
+      ...(record.openFiles === true ? { openFiles: true } : {}),
       shortcut: text(record.shortcut).trim(),
       output: OUTPUT_MODES.find((mode) => mode === record.output) ?? "panel",
       replaceMessage: record.replaceMessage === true,
@@ -287,6 +300,11 @@ function toolLabel(command: UserCommand, trusted: boolean, keys: Keymap): string
   if (!trusted) return `${command.name} (review trust…)`;
   if (command.source && command.shortcut && !keys[toolPaletteId(command)]) return `${command.name} (shortcut unavailable)`;
   return command.name;
+}
+
+export function otherCommit(oid: string | null, ids: ReadonlySet<string>): string | null {
+  if (!oid || ids.size !== 2 || !ids.has(oid)) return null;
+  return [...ids].find(id => id !== oid) ?? null;
 }
 
 export function toolRequest(command: UserCommand, context: ToolContext): ToolRequest {

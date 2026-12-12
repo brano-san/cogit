@@ -490,7 +490,7 @@ pub fn use_git_program(program: std::path::PathBuf) {
     }
 }
 
-fn git_program() -> std::path::PathBuf {
+pub fn git_program() -> std::path::PathBuf {
     let held = GIT_PROGRAM.read().map_or_else(
         |poisoned| poisoned.into_inner().clone(),
         |held| held.clone(),
@@ -661,7 +661,7 @@ fn shell_word(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', r"'\''"))
 }
 
-fn redact_arg(arg: &str) -> String {
+pub fn redact_arg(arg: &str) -> String {
     // `http.extraHeader` and its URL-scoped form `http.<url>.extraHeader`.
     if let Some((key, _)) = arg.split_once('=')
         && key.to_ascii_lowercase().ends_with(".extraheader")

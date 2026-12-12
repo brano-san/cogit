@@ -196,8 +196,8 @@ pub use rerere::RerereStatus;
 pub use reset::ResetMode;
 pub use revision::{CommitPreview, RevisionCheck};
 pub use runner::{
-    CommandSink, GitOutput, git_version, gix_version, next_output_id, redact_command, redact_words,
-    use_git_program,
+    CommandSink, GitOutput, git_program, git_version, gix_version, next_output_id, redact_arg,
+    redact_command, redact_words, use_git_program,
 };
 pub use search::{
     CommitQuery, GraphCommit, GraphRows, GraphView, Passed, PassedCommits, ShownBy, SkippedRef,

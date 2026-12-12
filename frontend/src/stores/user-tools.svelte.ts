@@ -8,7 +8,7 @@ import { desktopBlock } from "$lib/ipc/repo-rows";
 import { effective, prettyKeys } from "$lib/keymap";
 import { listenUntilUndone } from "$lib/settings-sync";
 import {
-  knownUserCommands, repositoryToolShortcuts, toolMenuId, toolRequest, toolShortcuts, toolsSubmenu, withTools, type ToolPlace, type UserCommand,
+  placeholdersOf, knownUserCommands, repositoryToolShortcuts, toolMenuId, toolRequest, toolShortcuts, toolsSubmenu, withTools, type ToolPlace, type UserCommand,
 } from "$lib/user-commands";
 import { confirmation } from "$stores/confirm.svelte";
 import { errors } from "$stores/errors.svelte";
@@ -158,7 +158,16 @@ class UserToolsStore {
   async run(command: UserCommand, repo: RepoId, context: ToolContext): Promise<void> {
     try {
       if (command.source && !await this.#review(repo, command)) return;
-      const request = toolRequest(command, context);
+      const selected = { ...context };
+      for (const key of ["fileOpen", "fileSave", "dirSelect"] as const) {
+        if (!placeholdersOf(command).includes(key)) continue;
+        const { open, save } = await import("@tauri-apps/plugin-dialog");
+        const path = key === "fileSave" ? await save({ title: command.name }) :
+          await open({ title: command.name, directory: key === "dirSelect", multiple: false });
+        if (typeof path !== "string") return;
+        selected[key] = path;
+      }
+      const request = toolRequest(command, selected);
       if (command.confirm) {
         const preview = await previewUserCommand(repo, request);
         if (!await confirmation.ask({

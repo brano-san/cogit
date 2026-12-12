@@ -1,3 +1,4 @@
+import { PLACEHOLDERS } from "./user-commands";
 import { GIT_FIELDS } from "./repo-settings";
 import { prettyKeys } from "$lib/keymap";
 import { DEFAULT_SETTINGS, needsRestart, type GraphColumn, type Settings } from "./settings";
@@ -769,7 +770,7 @@ export const CATEGORIES: Category[] = [
             key: "userCommands",
             label: "Commands",
             hint: "Each appears in a Tools submenu of the menus you tick, and in the command palette as Tools: <name>. Arguments are split into words first (quote what holds spaces), then ${repo} (the repository root), ${file} (the selected file, absolute), ${relfile} (relative to the root), ${commit}, ${shortcommit} and ${branch} are filled in; a word stays one argument whatever it holds. No shell runs it and environment variables are not expanded. A command whose placeholder a menu cannot fill is left out of that menu. It runs on this computer: for a repository inside WSL ${repo} is its \\\\wsl.localhost\\… path.",
-            keywords: ["tools", "user commands", "custom", "external", "program", "script", "run", "placeholder", "arguments", "repo", "file", "commit", "branch", "menu"],
+            keywords: ["tools", "user commands", "custom", "external", "program", "script", "run", "placeholder", "arguments", "repo", "file", "commit", "branch", "menu", "applies to", "shortcut", "open", "import", "export", ...PLACEHOLDERS],
           },
         ],
       },
