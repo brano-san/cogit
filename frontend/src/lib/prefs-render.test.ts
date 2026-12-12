@@ -11,6 +11,7 @@ it.each([
   ["gitConfig", "Global Git defaults"],
   ["advancedFiles", "Maximum text diff size"],
   ["commit", "Automatically stash before Rebase"],
+  ["git", "Run git gc --auto when idle"],
 ])("renders the %s preference controls", (start, label) => {
   vi.stubGlobal("document", { activeElement: null });
   vi.stubGlobal("HTMLElement", class {});

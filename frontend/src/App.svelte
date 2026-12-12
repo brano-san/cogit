@@ -4270,6 +4270,33 @@ ${event.error}`,
     const timer = setInterval(revisitWorktrees, 60_000);
     return () => clearInterval(timer);
   });
+  $effect(() => {
+    if (!settings.current.pollClosed) return;
+    const timer = setInterval(() => repoPulse.checkClosed(), 60_000);
+    return () => clearInterval(timer);
+  });
+
+  const lastGc = new Map<string, number>();
+  $effect(() => {
+    if (!settings.current.idleGc) return;
+    let active = Date.now();
+    const touch = () => { active = Date.now(); };
+    const events = ["pointerdown", "keydown", "wheel", "pointermove"];
+    for (const name of events) window.addEventListener(name, touch, { passive: true });
+    const timer = setInterval(() => {
+      const current = repository.current;
+      if (!current || banner || repoPulse.busy || Date.now() - active < 300_000) return;
+      if (Date.now() - (lastGc.get(current.root) ?? 0) < 3_600_000) return;
+      lastGc.set(current.root, Date.now());
+      void runMaintenance(current.repo, "gc", { ...gcOptions(null, []), automatic: true }, () => {})
+        .catch(err => errors.report(err, "Automatic maintenance failed"));
+    }, 60_000);
+    return () => {
+      clearInterval(timer);
+      for (const name of events) window.removeEventListener(name, touch);
+    };
+  });
+
   $effect(() => repoPulse.fetchEvery(settings.current.backgroundFetchMinutes));
   // Only the repository on screen is watched; the rest are the pulse's (R-351).
   const shownRepository = new ShownRepository(showRepository);

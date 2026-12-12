@@ -507,7 +507,7 @@
                   onchange={(e) => set("protectedBranches", protectedNames(e.currentTarget.value))}
                 />
               </div>
-            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "spellEnUs" || field.key === "spellRuRu"}
+            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "spellEnUs" || field.key === "spellRuRu"}
               {@const key = field.key}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />

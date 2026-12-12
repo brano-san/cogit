@@ -489,3 +489,18 @@ fn gc_protects_the_loose_objects_used_to_undo_an_uncommitted_file_deletion() {
         "undo data\n"
     );
 }
+
+#[test]
+fn automatic_gc_keeps_stashes_and_does_not_force_repacking() {
+    let f = test_fixtures::Fixture::init().unwrap();
+    f.commit_file(0, "a", "base").unwrap();
+    f.write_file("a", "work").unwrap();
+    f.git(&["stash", "push"]).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let options = git_engine::GcOptions {
+        automatic: true,
+        ..Default::default()
+    };
+    repo.gc_with(options, &[], |_| {}).unwrap();
+    assert_eq!(f.git(&["stash", "list"]).unwrap().lines().count(), 1);
+}

@@ -504,7 +504,7 @@ export const commands = {
 	stashContents: (repo: RepoId, index: number) => typedError<StashContents_Serialize, GitError>(__TAURI_INVOKE("stash_contents", { repo, index })),
 	stashSelection: (repo: RepoId, paths: string[], message: string) => typedError<null, GitError>(__TAURI_INVOKE("stash_selection", { repo, paths, message })),
 	/**  Asked for after confirmation, with Git's progress on the status bar. */
-	runMaintenance: (repo: RepoId, task: MaintenanceTask, options: GcOptions, onProgress: Channel<string>) => typedError<null, GitError>(__TAURI_INVOKE("run_maintenance", { repo, task, options, onProgress })),
+	runMaintenance: (repo: RepoId, task: MaintenanceTask, options: GcOptions_Deserialize, onProgress: Channel<string>) => typedError<null, GitError>(__TAURI_INVOKE("run_maintenance", { repo, task, options, onProgress })),
 	addToExclude: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("add_to_exclude", { repo, paths })),
 	ignoreRules: (repo: RepoId, paths: string[]) => typedError<IgnoreRule[], GitError>(__TAURI_INVOKE("ignore_rules", { repo, paths })),
 	ignoreFiles: (repo: RepoId, dir: string) => typedError<IgnoreFile[], GitError>(__TAURI_INVOKE("ignore_files", { repo, dir })),
@@ -1958,7 +1958,18 @@ export type Found = {
 
 export type FoundKind = "branch" | "tag" | "commit" | "file";
 
-export type GcOptions = {
+export type GcOptions = GcOptions_Serialize | GcOptions_Deserialize;
+
+export type GcOptions_Deserialize = {
+	automatic?: boolean,
+	prune: GcPrune,
+	clearStashes: boolean,
+	clearLostCommits: boolean,
+	clearRecoveryStashes: boolean,
+};
+
+export type GcOptions_Serialize = {
+	automatic?: boolean,
 	prune: GcPrune,
 	clearStashes: boolean,
 	clearLostCommits: boolean,

@@ -364,6 +364,7 @@ describe("network page (F-942)", () => {
 it.each([
   ["push.recurseSubmodules", "gitConfig"],
   ["gpg.program", "gitConfig"],
+  ["gc --auto", "git"],
   ["nothing is staged", "commit"],
   [".gitmodules", "advancedFiles"],
 ])("finds %s in Preferences", (query, page) => {

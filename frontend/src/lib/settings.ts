@@ -93,6 +93,8 @@ export interface Settings {
   rebaseAutoStash: boolean;
   warnModules: boolean;
   diffLimit: number;
+  pollClosed: boolean;
+  idleGc: boolean;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -225,6 +227,8 @@ export const DEFAULT_SETTINGS: Settings = {
   rebaseAutoStash: true,
   warnModules: false,
   diffLimit: 1000,
+  pollClosed: false,
+  idleGc: false,
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,

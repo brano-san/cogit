@@ -192,6 +192,17 @@ class RepoPulseStore {
     }, wait);
   }
 
+  checkClosed(): void {
+    if (this.#busy()) return;
+    for (const root of this.#roots) {
+      const last = this.#lastRead.get(root);
+      if (root !== this.#owned && this.#rank(root) === CLOSED &&
+          (!last || Date.now() - last.end >= READ_COST_FACTOR * last.took)) this.#queue.request(root);
+    }
+  }
+
+  get busy() { return this.#busy(); }
+
   #readOpen(): void {
     const now = Date.now();
     for (const root of this.#roots) {

@@ -7,6 +7,18 @@ describe("the row a repository leaves on screen", () => {
   beforeAll(() => import("./repo-pulse.svelte"), 60_000);
   afterEach(() => vi.useRealTimers());
 
+  it("probes only closed rows on a periodic closed check", async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const { repoPulse } = await import("./repo-pulse.svelte");
+    repoPulse.watch(["open", "closed"], [], ["open"]);
+    await vi.advanceTimersByTimeAsync(2000);
+    readPulse.mockClear();
+    repoPulse.checkClosed();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(readPulse.mock.calls).toEqual([["closed"]]);
+  });
+
   // Reading it inside the close was the `repo.close` slowdown of 24.09.
   it("is read once the close has settled, not during it", async () => {
     vi.useFakeTimers();

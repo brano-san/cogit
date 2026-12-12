@@ -61,6 +61,13 @@ export const CATEGORIES: Category[] = [
         ],
       },
       {
+        title: "Background commands",
+        fields: [
+          { key: "pollClosed", label: "Check closed repositories for local changes", hint: "Refresh closed repository markers every minute without a watcher." },
+          { key: "idleGc", label: "Run git gc --auto when idle", hint: "Check the current repository after five idle minutes, at most once an hour." },
+        ],
+      },
+      {
         title: "Pull",
         fields: [
           {

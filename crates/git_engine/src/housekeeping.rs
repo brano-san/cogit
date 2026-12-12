@@ -39,6 +39,8 @@ pub enum GcPrune {
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GcOptions {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
     pub prune: GcPrune,
     pub clear_stashes: bool,
     pub clear_lost_commits: bool,
@@ -393,6 +395,16 @@ impl RepoHandle {
         mut on_line: impl FnMut(&str),
     ) -> Result<()> {
         self.refuse_under_commit_graph_lock()?;
+        if options.automatic
+            && (options.clear_stashes
+                || options.clear_lost_commits
+                || options.clear_recovery_stashes
+                || options.prune != GcPrune::TwoWeeks)
+        {
+            return Err(GitError::InvalidState(
+                "Automatic maintenance cannot clear recovery data.".to_owned(),
+            ));
+        }
         let prune = if options.clear_lost_commits {
             GcPrune::Now
         } else {
@@ -481,6 +493,10 @@ impl RepoHandle {
             ]);
         } else if let Some(expiry) = prune.reflog_expiry() {
             args.extend(["-c", expiry]);
+        }
+        if options.automatic {
+            args.extend(["-c", "gc.autoDetach=false", "gc", "--auto", prune.arg()]);
+            return self.stream_maintenance(&args, on_line);
         }
         args.extend(["gc", "--no-quiet", prune.arg()]);
         self.stream_maintenance(&args, &mut *on_line)?;
