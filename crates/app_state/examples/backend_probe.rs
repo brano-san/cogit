@@ -51,6 +51,10 @@ fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let host = (args.first().map(String::as_str) == Some("--agent") && args.len() > 1)
         .then(|| app_state::Host::Loopback(args.drain(..2).nth(1).unwrap_or_default().into()));
+    let first_screen = args.first().is_some_and(|arg| arg == "--first-screen");
+    if first_screen {
+        args.remove(0);
+    }
     let open = |path: &Path| match &host {
         Some(host) => state.open_repository_on(host, path),
         None => state.open_repository(path),
@@ -61,6 +65,7 @@ fn main() {
             "{root} ({:?})",
             app_state::location::RepoLocation::of(path)
         ));
+        let started = Instant::now();
         let repo = match open(path) {
             Ok(summary) => summary.repo,
             Err(err) => {
@@ -68,6 +73,34 @@ fn main() {
                 continue;
             }
         };
+        if first_screen {
+            let open_ms = ms(started);
+            let started = Instant::now();
+            let generation = state.begin_graph();
+            let query = git_engine::CommitQuery {
+                long_link_rows: Some(40),
+                ..Default::default()
+            };
+            let mut first = None;
+            let mut total = 0;
+            let result =
+                state.build_graph(repo, &query, generation, DEFAULT_CHUNK_SIZE, |progress| {
+                    total = progress.total;
+                    if total > 0 && first.is_none() {
+                        let wire = state.graph_window_wire(repo, generation, 0, 128);
+                        first = Some((ms(started), wire.len()));
+                    }
+                    true
+                });
+            match (result, first) {
+                (Err(err), _) => out(&format!("  graph failed: {err}")),
+                (_, Some((first, bytes))) if bytes > 0 => out(&format!(
+                    "  open={open_ms:.1} first={first:.1} full={:.1} rows={total} wire={bytes}",
+                    ms(started)
+                )),
+                _ => out("  no graph window"),
+            }
+        }
         time("open_repository", || open(path).map_err(|e| e.to_string()));
         time("screen wire", || -> Result<usize, git_engine::GitError> {
             let id = open(path)?.repo;
