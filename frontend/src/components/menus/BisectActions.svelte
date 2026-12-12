@@ -61,7 +61,7 @@
   export function banner(action: BannerAction) {
     const chosen = BANNER[action];
     if (chosen === "show") revealFound();
-    else if (chosen) void act(chosen, null);
+    else if (chosen) return act(chosen, null);
   }
 
   async function act(action: BisectAction, oid: string | null) {

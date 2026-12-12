@@ -293,6 +293,7 @@
   import { notices } from "$stores/notices.svelte";
   import { FETCH_MODULES, FIX_GIT, RUN_GC, gcOptions } from "$lib/health";
   import { HealthActions } from "$stores/health-actions.svelte";
+  import { BannerActionGuard } from "$stores/banner-actions.svelte";
   import { hooksNote, pendingHooks } from "$lib/pending-hooks";
   import { output } from "$stores/output.svelte";
   import { taskbar } from "$stores/taskbar.svelte";
@@ -1939,6 +1940,7 @@ ${event.error}`,
 
   /** Never changes the repository unasked: the answer is a question (R-149). */
   const initialiser = new ModuleInitialiser({
+    owner: () => submodules.owner,
     ask: (key) =>
       confirmation.ask({
         title: "Submodule is not initialized",
@@ -2100,7 +2102,13 @@ ${event.error}`,
     await afterRefChange(id);
   }
 
-  async function runBannerAction(action: BannerAction) {
+  const bannerAction = new BannerActionGuard();
+
+  function runBannerAction(action: BannerAction) {
+    return bannerAction.run(() => applyBannerAction(action)).catch(err => errors.report(err, "Could not refresh the repository"));
+  }
+
+  async function applyBannerAction(action: BannerAction) {
     if (bisectActions?.claims(action)) return bisectActions.banner(action);
     const id = repository.current?.repo;
     const state = repository.current?.state;
@@ -2121,7 +2129,7 @@ ${event.error}`,
           confirm: "Create Branch",
           validate: (value) => branchNameProblem(value, repository.localBranches.map((entry) => entry.name)),
         });
-        if (!name) return;
+        if (!name || repository.current?.repo !== id) return;
         await createBranch(id, name, null, true);
       }
     } catch (err) {
@@ -4526,7 +4534,7 @@ ${event.error}`,
   {/if}
 
   {#if banner && !shown.graph}
-    <StateBanner {banner} busy={repository.busy} onaction={runBannerAction} />
+    <StateBanner {banner} busy={repository.busy || bannerAction.busy} onaction={runBannerAction} />
   {/if}
 
   <div class="workspace" bind:clientWidth={workspaceWidth}>
@@ -4771,7 +4779,7 @@ ${event.error}`,
               ongroupcontext={(oids, x, y) => void selectionActions?.commitsContext(oids, x, y)}
               onhover={(id, oid, ondetails) => refActions?.prefetch(id, oid, ondetails)}
               {banner}
-              busy={repository.busy}
+              busy={repository.busy || bannerAction.busy}
               onbanneraction={runBannerAction}
               onworktreecontext={(x, y) => void refActions?.worktreeContext(x, y)}
               ontodocontext={(step, x, y) => void todoContext(step, x, y)}
@@ -4896,7 +4904,7 @@ ${event.error}`,
             active={focused === "diff"}
             onlinecontext={diffLineContext}
             onlinepick={pickToolLine}
-            oninitsubmodule={(path) => void initSubmoduleAt(path)}
+            oninitsubmodule={initSubmoduleAt}
             onstage={(keys, reverse) => void stageLines(keys, reverse)}
             onblame={() => void showBlame()}
             onwhitespace={(mode) => {

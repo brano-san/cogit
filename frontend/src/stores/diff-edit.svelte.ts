@@ -32,6 +32,7 @@ class DiffEditStore {
   /** Someone else wrote the file while it was edited: Reload or Keep Mine. */
   changedOnDisk = $state(false);
   saving = $state(false);
+  reloading = $state(false);
   error = $state<string | null>(null);
   /** Bumped when the editor must take `opened.text` again (a reload). */
   generation = $state(0);
@@ -44,6 +45,7 @@ class DiffEditStore {
 
   #pane: Pane | null = null;
   #last = "";
+  #session = 0;
 
   get active(): boolean {
     return this.opened !== null || this.refused !== null || this.loading;
@@ -61,17 +63,18 @@ class DiffEditStore {
 
   async start(repo: RepoId, spec: DiffSpec, path: string): Promise<void> {
     this.stop();
+    const session = this.#session;
     this.target = path;
     this.loading = true;
     try {
       const file = await readEditable(repo, spec, path);
-      if (this.target !== path) return;
+      if (this.#session !== session) return;
       if (file.kind === "refused") this.refused = file.reason;
       else this.opened = { repo, spec, path, base: file.base, text: file.text, shape: file.shape, stamp: file.stamp };
     } catch (err) {
-      this.refused = String(err instanceof Error ? err.message : err);
+      if (this.#session === session) this.refused = String(err instanceof Error ? err.message : err);
     } finally {
-      if (this.target === path) this.loading = false;
+      if (this.#session === session) this.loading = false;
     }
   }
 
@@ -121,6 +124,7 @@ class DiffEditStore {
   }
 
   stop(): void {
+    this.#session++;
     this.target = null;
     this.opened = null;
     this.refused = null;
@@ -134,11 +138,12 @@ class DiffEditStore {
   /** `force`: Keep Mine, over whatever is on disk now. True when the file is written. */
   async save(text: string, force = false): Promise<boolean> {
     const opened = this.opened;
-    if (!opened || this.saving) return false;
+    if (!opened || this.saving || this.reloading) return false;
     this.saving = true;
     this.error = null;
     try {
       const outcome = await saveEditable(opened.repo, opened.path, text, opened.shape, opened.stamp, force);
+      if (this.opened !== opened) return false;
       if (outcome.kind === "changedOnDisk") {
         this.changedOnDisk = true;
         return false;
@@ -160,9 +165,9 @@ class DiffEditStore {
       editor follows the disk; a dirty one asks. */
   async diskChanged(): Promise<void> {
     const opened = this.opened;
-    if (!opened || this.saving) return;
+    if (!opened || this.saving || this.reloading) return;
     const file = await readEditable(opened.repo, opened.spec, opened.path).catch(() => null);
-    if (!file || file.kind !== "text" || this.opened !== opened || file.stamp === opened.stamp) return;
+    if (!file || file.kind !== "text" || this.saving || this.reloading || this.opened !== opened || file.stamp === opened.stamp) return;
     if (this.dirty) {
       this.changedOnDisk = true;
       return;
@@ -173,15 +178,19 @@ class DiffEditStore {
   /** Reload: the disk wins, the edits go (undo brings them back). */
   async reload(): Promise<void> {
     const opened = this.opened;
-    if (!opened) return;
-    const file = await readEditable(opened.repo, opened.spec, opened.path).catch(() => null);
-    if (!file || this.opened !== opened) return;
-    if (file.kind === "refused") {
-      this.opened = null;
-      this.refused = file.reason;
-      return;
+    if (!opened || this.saving || this.reloading) return;
+    this.reloading = true;
+    this.error = null;
+    try {
+      const file = await readEditable(opened.repo, opened.spec, opened.path);
+      if (this.opened !== opened) return;
+      if (file.kind === "refused") this.error = file.reason;
+      else this.#take(file.base, file.text, file.shape, file.stamp);
+    } catch (err) {
+      if (this.opened === opened) this.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.reloading = false;
     }
-    this.#take(file.base, file.text, file.shape, file.stamp);
   }
 
   #take(base: string, text: string, shape: Shape, stamp: string): void {

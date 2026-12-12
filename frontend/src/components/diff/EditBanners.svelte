@@ -9,15 +9,16 @@
   }
 
   let { onkeep }: Props = $props();
+  const busy = $derived(diffEdit.saving || diffEdit.reloading);
 </script>
 
 {#if diffEdit.changedOnDisk}
   <p class="banner" role="alert">
-    The file changed on disk since you opened it.
-    <button type="button" class="btn sm" onclick={() => void diffEdit.reload()} title="Take the file on disk; your edits go"
+    {diffEdit.saving ? "Saving…" : diffEdit.reloading ? "Reloading…" : "The file changed on disk since you opened it."}
+    <button type="button" class="btn sm" disabled={busy} onclick={() => void diffEdit.reload()} title="Take the file on disk; your edits go"
       >Reload</button
     >
-    <button type="button" class="btn sm" onclick={onkeep} title="Write your text over the file on disk">Keep Mine</button>
+    <button type="button" class="btn sm" disabled={busy} onclick={onkeep} title="Write your text over the file on disk">Keep Mine</button>
   </p>
 {/if}
 {#if diffEdit.error}
@@ -27,6 +28,8 @@
 <style>
   .banner {
     display: flex;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
     align-items: center;
     gap: var(--sp-3);
     flex: 0 0 auto;

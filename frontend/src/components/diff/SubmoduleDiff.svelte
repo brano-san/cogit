@@ -1,5 +1,6 @@
 <script lang="ts">
   import { shortOid } from "$lib/format";
+  import { BannerActionGuard } from "$stores/banner-actions.svelte";
 
   /** What changed in a submodule is which commit the parent records — not any file. A
       submodule nobody checked out has nothing else to show, and saying so is the answer,
@@ -14,10 +15,11 @@
     inIndex: boolean;
     /** Absent in a window of its own: initialising is a write, and writes queue in the
         main window. */
-    oninit?: () => void;
+    oninit?: () => Promise<void>;
   }
 
   let { path, recorded, previous, checkedOut, inIndex, oninit }: Props = $props();
+  const init = new BannerActionGuard();
 </script>
 
 <div class="submodule">
@@ -47,7 +49,10 @@
       It has never been checked out, so its commits are not here to show.
     </p>
     {#if oninit}
-      <button type="button" class="btn" onclick={oninit}>Initialize this submodule</button>
+      {@const initialize = oninit}
+      <button type="button" class="btn" disabled={init.busy} onclick={() => void init.run(initialize)}>
+        {init.busy ? "Initializing…" : "Initialize this submodule"}
+      </button>
     {:else}
       <p class="note">Initialize it from the Diff panel of the main window.</p>
     {/if}
@@ -70,6 +75,7 @@
   }
 
   .what {
+    overflow-wrap: anywhere;
     margin: 0;
     color: var(--text-primary);
   }
@@ -105,7 +111,7 @@
     cursor: default;
   }
 
-  .btn:hover {
+  .btn:not(:disabled):hover {
     border-color: var(--state-focus-ring);
   }
 </style>

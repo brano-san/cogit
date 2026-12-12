@@ -18,6 +18,7 @@ export function moduleClick(state: Submodule["state"], screen?: ModuleScreen): "
 }
 
 export interface InitialiseDeps {
+  owner?: () => number | null;
   ask: (key: string) => Promise<boolean>;
   update: (key: string) => Promise<void>;
 }
@@ -35,8 +36,9 @@ export class ModuleInitialiser {
   async offer(key: string): Promise<void> {
     if (this.#asking.has(key)) return;
     this.#asking.add(key);
+    const owner = this.#deps.owner?.();
     try {
-      if (await this.#deps.ask(key)) await this.#deps.update(key);
+      if (await this.#deps.ask(key) && owner === this.#deps.owner?.()) await this.#deps.update(key);
     } finally {
       this.#asking.delete(key);
     }

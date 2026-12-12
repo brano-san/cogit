@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { BannerActionGuard } from "$stores/banner-actions.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { untrack } from "svelte";
@@ -77,6 +78,8 @@
 
   let data = $state.raw<SolverData | null>(null);
   let loadFailed = $state<string | null>(null);
+  const reloadAction = new BannerActionGuard();
+  const cancelAction = new BannerActionGuard();
   let prefs = $state<SolverPrefs>(loadPrefs());
   let editors = $state.raw<SolverEditors | null>(null);
   let snapshot = $state.raw<Snapshot | null>(null);
@@ -116,6 +119,19 @@
   const unresolved = $derived(snapshot?.unresolved ?? []);
   const open = $derived(new Set(unresolved));
   const current = $derived(snapshot?.currentId ?? null);
+
+  function reloadConflict() {
+    return reloadAction.run(async () => {
+      if (snapshot?.dirty && !(await confirmation.ask({
+        title: "Reload Conflict",
+        message: "Reload the conflict from disk and discard the edits in this window?",
+        confirm: "Reload",
+        warning: true,
+      }))) return;
+      saveFailed = null;
+      await load();
+    });
+  }
 
   async function load() {
     if (!request) return;
@@ -684,21 +700,21 @@
     {#if toolRunning}
       <div class="banner" role="status">
         <span>Waiting for external tool…</span>
-        <button type="button" class="btn sm" onclick={() => void cancelTool()}>Cancel</button>
+        <button type="button" class="btn sm" disabled={cancelAction.busy}
+          onclick={() => void cancelAction.run(cancelTool).catch(err => (saveFailed = failureText(err)))}>
+          {cancelAction.busy ? "Canceling…" : "Cancel"}
+        </button>
       </div>
     {/if}
-    {#if saveFailed}
+    {#if saveFailed || loadFailed}
       <div class="banner failure" role="alert">
-        <pre>{saveFailed}</pre>
-        {#if saveFailed.includes("changed since")}
-          <button type="button" class="btn sm" onclick={() => void load()}>Reload</button>
-        {/if}
+        <pre>{saveFailed ?? loadFailed}</pre>
       </div>
     {/if}
-    {#if outdated}
+    {#if outdated || loadFailed || saveFailed?.includes("changed since")}
       <div class="banner" role="status">
-        <span>The conflict changed outside this window.</span>
-        <button type="button" class="btn sm" onclick={() => void load()}>Reload</button>
+        <span>{reloadAction.busy ? "Reloading…" : saving ? "Saving…" : loadFailed ? "Reload failed." : "The conflict changed outside this window."}</span>
+        <button type="button" class="btn sm" disabled={saving || toolRunning || reloadAction.busy} onclick={() => void reloadConflict()}>Reload</button>
       </div>
     {/if}
     {#if note}

@@ -28,6 +28,15 @@ describe("a click on a submodule", () => {
 });
 
 describe("initialising a submodule", () => {
+  it("does not initialize the same path under a different owner after confirmation", async () => {
+    let owner = 1;
+    const update = vi.fn(async () => {});
+    const initialiser = new ModuleInitialiser({ owner: () => owner, ask: async () => true, update });
+    const pending = initialiser.offer("vendor/lib");
+    owner = 2;
+    await pending;
+    expect(update).not.toHaveBeenCalled();
+  });
   it("changes nothing when the user declines", async () => {
     const update = vi.fn(async () => {});
     const initialiser = new ModuleInitialiser({ ask: async () => false, update });

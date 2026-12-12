@@ -29,7 +29,7 @@
     onpopoutmerge: () => void;
     onresolveText: (text: string) => void;
     /** `git submodule update --init` for the path the panel is showing. */
-    oninitsubmodule: (path: string) => void;
+    oninitsubmodule: (path: string) => Promise<void>;
     /** Shown when there is nothing to diff: commit details, or why there is nothing. */
     fallback: Snippet;
     /** The Diff panel has the focus, so the keys of the diff are its (11 §7). */

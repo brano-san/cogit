@@ -25,7 +25,7 @@
 
 <div class="banner {banner.severity}">
   <span class="title">{banner.title}</span>
-  <span class="detail truncate" title={banner.detail}>{banner.detail}</span>
+  <span class="detail truncate" title={banner.detail}>{busy ? "Repository operation in progress…" : banner.detail}</span>
   {#each banner.actions as action (action)}
     <button type="button" disabled={busy} onclick={() => onaction(action)}>{LABELS[action]}</button>
   {/each}
@@ -34,6 +34,7 @@
 <style>
   .banner {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-4);
     flex: 0 0 auto;
@@ -58,7 +59,7 @@
   }
 
   .title {
-    flex: 0 0 auto;
+    overflow-wrap: anywhere;
     font-weight: 600;
   }
 
