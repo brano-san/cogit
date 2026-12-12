@@ -8,6 +8,7 @@ afterEach(() => {
 });
 
 it.each([
+  ["theme", "Highlight current line in Diff"],
   ["gitConfig", "Global Git defaults"],
   ["network", "Proxy for Cogit"],
   ["auth", "Ask for the master password on startup"],

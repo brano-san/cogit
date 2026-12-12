@@ -542,36 +542,36 @@ input.tick-box:disabled {
 
 /* Lezer token classes. Colour only — a background here would fight the diff fill (T7.6). */
 .tok-keyword {
-  color: var(--c-lane-5);
+  color: var(--syntax-keyword);
 }
 
 .tok-string {
-  color: var(--c-lane-3);
+  color: var(--syntax-string);
 }
 
 .tok-comment {
-  color: var(--text-secondary);
+  color: var(--syntax-comment);
   font-style: italic;
 }
 
 .tok-number,
 .tok-bool,
 .tok-atom {
-  color: var(--c-lane-6);
+  color: var(--syntax-number);
 }
 
 .tok-typeName,
 .tok-className,
 .tok-namespace {
-  color: var(--c-lane-2);
+  color: var(--syntax-type);
 }
 
 .tok-macroName {
-  color: var(--c-lane-1);
+  color: var(--syntax-macro);
 }
 
 .tok-propertyName {
-  color: var(--c-lane-4);
+  color: var(--syntax-property);
 }
 
 /* Markup (Markdown): weight and slant carry the meaning, colour only for headings and links. */
@@ -603,4 +603,8 @@ textarea.commit-message-guides {
   background-size: 1px 100%;
   background-repeat: no-repeat;
   background-origin: content-box;
+}
+
+:root[data-highlight-current] .cm-editor.cm-focused .cm-line.cm-activeLine {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }

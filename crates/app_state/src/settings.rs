@@ -189,3 +189,68 @@ fn explicit_proxy_modes_are_distinct() {
         Some("http://host:8123")
     );
 }
+
+#[test]
+fn theme_transfer_only_accepts_color_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("colors.theme");
+    let input = r##"{"tokens":{"fg.primary":"#123456"}}"##;
+    export_colors(&path, input).unwrap();
+    assert_eq!(import_colors(&path).unwrap(), input);
+    assert!(export_colors(&path, "{}").is_err());
+    assert_eq!(import_colors(&path).unwrap(), input);
+}
+
+fn theme_error(message: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message)
+}
+
+pub fn import_colors(path: &Path) -> std::io::Result<String> {
+    use std::io::Read as _;
+    if !path.is_file() {
+        return Err(theme_error("Choose a regular theme file."));
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)?
+        .take(262_145)
+        .read_to_string(&mut text)?;
+    if text.len() > 262_144 {
+        return Err(theme_error("Theme files must not exceed 256 KiB."));
+    }
+    Ok(text)
+}
+
+pub fn export_colors(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("theme"))
+        || text.len() > 262_144
+    {
+        return Err(theme_error("Choose a .theme file up to 256 KiB."));
+    }
+    let value: Value = serde_json::from_str(text)?;
+    let tokens = value["tokens"]
+        .as_object()
+        .ok_or_else(|| theme_error("Missing theme tokens."))?;
+    if tokens.values().any(|value| {
+        !value.as_str().is_some_and(|s| {
+            s.strip_prefix('#').is_some_and(|hex| {
+                matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        })
+    }) {
+        return Err(theme_error("Invalid theme color."));
+    }
+    let temp = path.with_extension("theme.writing");
+    let mut file = std::fs::File::create_new(&temp)?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err()
+        && let Err(err) = std::fs::remove_file(temp)
+    {
+        tracing::warn!(error = ?err, "could not remove incomplete theme");
+    }
+    result
+}

@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, indentLess, insertNewline, insertTab, redo, undo } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState, StateEffect, type Extension, type Text } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, type KeyBinding } from "@codemirror/view";
+import { EditorView, highlightActiveLine, keymap, lineNumbers, type KeyBinding } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { languageExtension, styleNonce, themeSpec } from "$lib/solver-editor";
 
@@ -17,6 +17,8 @@ export interface EditEvents {
 export function editing(events: EditEvents, keys: readonly KeyBinding[] = []): Extension {
   return [
     history(),
+    highlightActiveLine(),
+    EditorView.theme({ ".cm-activeLine": { backgroundColor: "transparent" } }),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => (events.save(), true) },
       ...keys,

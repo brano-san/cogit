@@ -3,12 +3,13 @@
   import { THEME_FILES, validValue } from "$lib/theme";
 
   interface Props {
+    title?: string;
     value: string;
     onclose: () => void;
     onselect: (color: string) => void;
   }
 
-  let { value, onclose, onselect }: Props = $props();
+  let { title = "Accent Color", value, onclose, onselect }: Props = $props();
   // svelte-ignore state_referenced_locally
   let text = $state(value);
   const color = $derived(text.trim().toLowerCase());
@@ -30,7 +31,7 @@
   }
 </script>
 
-<Dialog title="Accent Color" {onclose} onconfirm={apply}>
+<Dialog {title} {onclose} onconfirm={apply}>
   <div class="palette" role="group" aria-label="Preset colors">
     {#each presets as [name, swatch] (name)}
       <button type="button" class="btn swatch" aria-label={name} aria-pressed={color === swatch} data-tip={name}

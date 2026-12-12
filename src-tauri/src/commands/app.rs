@@ -385,3 +385,21 @@ pub async fn use_git(path: String) -> Result<(), GitError> {
     })
     .await
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn import_colors(path: String) -> Result<String, GitError> {
+    blocking("import_colors", move || {
+        app_state::settings::import_colors(Path::new(&path)).map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn export_colors(path: String, text: String) -> Result<(), GitError> {
+    blocking("export_colors", move || {
+        app_state::settings::export_colors(Path::new(&path), &text).map_err(Into::into)
+    })
+    .await
+}

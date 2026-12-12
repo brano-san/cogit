@@ -374,6 +374,7 @@ it.each([
   ["nothing is staged", "commit"],
   [".gitmodules", "advancedFiles"],
   ["viewer", "difftool"],
+  ["current line", "theme"],
 ])("finds %s in Preferences", (query, page) => {
   expect(firstMatch(query)).toBe(page);
 });

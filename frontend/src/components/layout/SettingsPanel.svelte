@@ -1,7 +1,8 @@
 <script lang="ts">
   import { errors } from "$stores/errors.svelte";
   import { avatars } from "$stores/avatars.svelte";
-  import { clearAvatarCache } from "$lib/ipc";
+  import { resolveTheme, colorFile, parseColors, SCHEMA, SYNTAX_COLORS } from "$lib/theme";
+  import { importColors, exportColors, clearAvatarCache } from "$lib/ipc";
   import { validProxy } from "$lib/network-settings";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
@@ -225,6 +226,44 @@
     if (typeof picked !== "string") return;
     set("gitPath", picked);
     gitChecker.check(picked);
+  }
+
+  const editableColors = [
+    ["fg.primary", "Text"], ["bg.editor", "Editor background"], ["bg.panel", "Panel background"],
+    ["diff.add.line", "Added lines"], ["diff.del.line", "Deleted lines"], ["diff.changed.line", "Changed lines"],
+    ["diff.add.word", "Added words"], ["diff.del.word", "Deleted words"], ["diff.changed.word", "Changed words"],
+    ["diff.move.line", "Moved lines"], ["diff.lineNumber", "Line numbers"],
+    ["syntax.keyword", "Keywords"], ["syntax.string", "Strings"], ["syntax.comment", "Comments"],
+    ["syntax.number", "Numbers"], ["syntax.type", "Types"], ["syntax.macro", "Macros"], ["syntax.property", "Properties"],
+  ] as const;
+  let token = $state<string>("fg.primary");
+  let editingColor = $state(false);
+  const selectedColor = $derived(draft.themeColors[token] ?? themeStore.colors[token] ?? resolveTheme(accentTheme).tokens[token] ?? accentColor);
+
+  function changeColor(value?: string) {
+    const colors = { ...draft.themeColors };
+    if (value) colors[token] = value;
+    else delete colors[token];
+    set("themeColors", colors);
+    editingColor = false;
+  }
+
+  async function transferColors(saveFile: boolean) {
+    try {
+      const { open, save } = await import("@tauri-apps/plugin-dialog");
+      if (saveFile) {
+        const path = await save({ title: "Export Theme", defaultPath: "cogit.theme", filters: [{ name: "Cogit theme", extensions: ["theme"] }] });
+        if (!path) return;
+        const colors = Object.fromEntries(Object.entries({ ...themeStore.colors, ...draft.themeColors })
+          .filter(([name]) => Object.hasOwn(SYNTAX_COLORS, name) || SCHEMA[name]?.type !== "string"));
+        await exportColors(path, colorFile(colors));
+      } else {
+        const path = await open({ title: "Import Theme", multiple: false, filters: [{ name: "Cogit theme", extensions: ["theme", "json"] }] });
+        if (typeof path === "string") set("themeColors", parseColors(await importColors(path)));
+      }
+    } catch (err) {
+      errors.report(err, saveFile ? "Could not export the theme" : "Could not import the theme");
+    }
   }
 
   let clearing = $state(false);
@@ -460,6 +499,25 @@
                   onchange={(next) => set("theme", next)}
                 />
               </div>
+            {:else if field.key === "themeColors"}
+              <div class="row">
+                {@render caption(field)}
+                <div class="accent-option">
+                  <Select value={token} options={editableColors} label="Color to change" onchange={key => token = key} />
+                  <button type="button" class="btn accent-choice" title="Choose color" onclick={() => editingColor = true}>
+                    <span class="accent-swatch" style:background={selectedColor}></span>
+                    <span class="mono">{selectedColor}</span>
+                  </button>
+                  <button type="button" class="btn" disabled={!draft.themeColors[token]} onclick={() => changeColor()}>Reset</button>
+                </div>
+                <div class="accent-option">
+                  <button type="button" class="btn" onclick={() => set("themeColors", { ...draft.themeColors,
+                    "fg.primary": themeStore.colors["bg.editor"]!, "bg.editor": themeStore.colors["fg.primary"]! })}>Swap Text and Background</button>
+                  <button type="button" class="btn" onclick={() => transferColors(false)}>Import…</button>
+                  <button type="button" class="btn" onclick={() => transferColors(true)}>Export…</button>
+                  <button type="button" class="btn" disabled={!Object.keys(draft.themeColors).length} onclick={() => set("themeColors", {})}>Reset All</button>
+                </div>
+              </div>
             {:else if field.key === "themeAccents"}
               <div class="row">
                 {@render caption(field)}
@@ -543,7 +601,7 @@
                   onchange={(e) => set("protectedBranches", protectedNames(e.currentTarget.value))}
                 />
               </div>
-            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "compareWorking" || field.key === "askMaster" || field.key === "spellEnUs" || field.key === "spellRuRu"}
+            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "compareWorking" || field.key === "askMaster" || field.key === "highlightCurrent" || field.key === "spellEnUs" || field.key === "spellRuRu"}
               {@const key = field.key}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />
@@ -1164,6 +1222,9 @@
   <RevealCredential entry={reveal} onclose={() => reveal = null} />
 {/if}
 
+{#if editingColor}
+  <AccentColorDialog title="Custom Color" value={selectedColor.slice(0, 7)} onclose={() => editingColor = false} onselect={changeColor} />
+{/if}
 {#if accentEditor}
   {@const { theme, color } = accentEditor}
   <AccentColorDialog value={color} onclose={() => (accentEditor = null)} onselect={(next) => {

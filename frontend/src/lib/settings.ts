@@ -1,3 +1,4 @@
+import { savedColors } from "./theme";
 import { knownRules, type FileTool } from "./file-tools";
 import { SUBJECT_HARD, SUBJECT_SOFT, validGuideColumn } from "$lib/commit-message";
 import { DEFAULT_DATE_PATTERN, validDatePattern, type DateMode } from "$lib/format";
@@ -105,6 +106,8 @@ export interface Settings {
   appProxy: "default" | "none" | "system" | "custom" | "git";
   proxyUrl: string;
   autoInstall: boolean;
+  themeColors: Record<string, string>;
+  highlightCurrent: boolean;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -248,6 +251,8 @@ export const DEFAULT_SETTINGS: Settings = {
   appProxy: "default",
   proxyUrl: "",
   autoInstall: false,
+  themeColors: {},
+  highlightCurrent: false,
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,
@@ -410,6 +415,10 @@ export function merge(stored: Partial<Settings> | null | undefined): Settings {
     const fallback = DEFAULT_SETTINGS[key];
     if (key === "ai") {
       merged.ai = knownAiConfig(value);
+      continue;
+    }
+    if (key === "themeColors") {
+      merged.themeColors = savedColors(value);
       continue;
     }
     if (key === "themeAccents") {

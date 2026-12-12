@@ -409,6 +409,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::cancel_operation,
             commands::list_operations,
             commands::read_settings,
+            commands::import_colors,
+            commands::export_colors,
             commands::read_user_theme,
             commands::write_setting,
             commands::default_keymap,

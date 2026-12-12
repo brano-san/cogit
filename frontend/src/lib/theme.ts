@@ -205,3 +205,38 @@ export function isTheme(value: unknown): value is Theme {
 export function isDarkTheme(theme: FixedTheme, files: Record<FixedTheme, ThemeFile> = THEME_FILES): boolean {
   return files[theme].family === "dark";
 }
+
+export const SYNTAX_COLORS: Record<string, string> = {
+  "syntax.keyword": "graph.lane.4",
+  "syntax.string": "graph.lane.2",
+  "syntax.comment": "fg.secondary",
+  "syntax.number": "graph.lane.5",
+  "syntax.type": "graph.lane.1",
+  "syntax.macro": "graph.lane.0",
+  "syntax.property": "graph.lane.3",
+};
+
+export function parseColors(text: string): TokenMap {
+  const input: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+  if (!isObject(input) || !isObject(input.tokens)) throw new Error("Choose a Cogit theme with a tokens object.");
+  const colors: TokenMap = {};
+  for (const [name, value] of Object.entries(input.tokens)) {
+    const type = Object.hasOwn(SYNTAX_COLORS, name) ? "color" : Object.hasOwn(SCHEMA, name) ? SCHEMA[name]?.type : null;
+    if (type === "string") continue;
+    if (!type || !validValue(type, value)) throw new Error("Invalid theme color: " + name);
+    colors[name] = value;
+  }
+  return colors;
+}
+
+export function colorFile(tokens: TokenMap): string {
+  return JSON.stringify({ tokens }, null, 2);
+}
+
+export function savedColors(value: unknown): TokenMap {
+  try {
+    return parseColors(JSON.stringify({ tokens: value }));
+  } catch {
+    return {};
+  }
+}

@@ -263,7 +263,9 @@ export const CATEGORIES: Category[] = [
         title: "Appearance",
         fields: [
           { key: "theme", label: "Theme", hint: "System follows the operating system's light or dark appearance.", keywords: ["system", "dark", "light", "grey", "gray"] },
-          { key: "themeAccents", label: "Accent color", hint: "Stored for the current theme. With System selected, it applies to the active Light or Dark theme.", keywords: ["colour", "highlight", "selection"] },
+          { key: "themeAccents", label: "Accent color", hint: "Stored for the current theme. System saves separate accents for Light and Dark.", keywords: ["colour", "highlight", "selection"] },
+          { key: "themeColors", label: "Custom colors", keywords: ["editor", "syntax", "background", "foreground", "import", "export", "theme file", "reset"] },
+          { key: "highlightCurrent", label: "Highlight current line in Diff", hint: "Outline the line containing the cursor while editing." },
           { key: "showRepositoryTabs", label: "Show repository tabs", keywords: ["tab bar", "repositories", "window"] },
           {
             key: "fontFamily",

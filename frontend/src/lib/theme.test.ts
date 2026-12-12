@@ -290,3 +290,11 @@ describe("file icon tokens", () => {
     expect(drift).toEqual([]);
   });
 });
+
+it("round-trips custom syntax colors and rejects unknown CSS values", async () => {
+  const { parseColors, colorFile } = await import("./theme");
+  const colors = { "syntax.keyword": THEME_FILES.light.tokens.accent!, "diff.add.line": THEME_FILES.dark.tokens.accent! };
+  expect(parseColors(colorFile(colors))).toEqual(colors);
+  expect(() => parseColors('{"tokens":{"bg.panel":"url(bad)"}}')).toThrow();
+  expect(() => parseColors('{"tokens":{"unlisted":"bad"}}')).toThrow();
+});

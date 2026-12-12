@@ -58,3 +58,16 @@ it("uses the active fixed theme's saved accent and restores defaults when its ov
   themeStore.apply("light", { dark: accents.dark });
   expect(vars.get("--accent")).toBe(THEME_FILES.light.tokens.accent);
 });
+
+it("paints separate syntax colors and clears the current line on reset", () => {
+  const vars = new Map<string, string>();
+  const root = { dataset: {} as Record<string, string>, style: { setProperty: vars.set.bind(vars) } };
+  vi.stubGlobal("document", { documentElement: root });
+  const color = THEME_FILES.light.tokens.accent!;
+  themeStore.apply("dark", {}, { "syntax.keyword": color }, true);
+  expect(vars.get("--syntax-keyword")).toBe(color);
+  expect(root.dataset.highlightCurrent).toBe("");
+  themeStore.apply("dark");
+  expect(vars.get("--syntax-keyword")).toBe(vars.get("--graph-lane-4"));
+  expect(root.dataset.highlightCurrent).toBeUndefined();
+});

@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SCHEMA, cssName } from "./theme";
+import { SCHEMA, SYNTAX_COLORS, cssName } from "./theme";
 
 /** A misspelt token is not an error anywhere: the declaration is dropped and the element
     quietly loses its spacing or its colour. Two dialogs shipped that way (R-152). */
@@ -26,6 +26,7 @@ describe("design tokens", () => {
     ...declared(readFileSync(join(SRC, "app.css"), "utf8")),
     ...declared(readFileSync(join(SRC, "aliases.css"), "utf8")),
     ...Object.keys(SCHEMA).map(cssName),
+    ...Object.keys(SYNTAX_COLORS).map(cssName),
   ]);
 
   it("uses no custom property that is declared nowhere", () => {

@@ -753,6 +753,8 @@ export const commands = {
 	 *  read: the page must not save its defaults over it.
 	 */
 	readSettings: () => typedError<string, GitError>(__TAURI_INVOKE("read_settings")),
+	importColors: (path: string) => typedError<string, GitError>(__TAURI_INVOKE("import_colors", { path })),
+	exportColors: (path: string, text: string) => typedError<null, GitError>(__TAURI_INVOKE("export_colors", { path, text })),
 	/**
 	 *  `user-theme.json` from the config directory: a partial theme laid over the chosen one.
 	 *  `{}` when there is none or it is damaged; the frontend validates the tokens.

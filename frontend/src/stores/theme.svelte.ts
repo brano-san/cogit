@@ -1,7 +1,7 @@
 import { readUserTheme } from "$lib/ipc";
 import { setNativeTheme } from "$lib/ipc/file-menus";
 import type { FixedTheme, Theme, ThemeAccents } from "$lib/settings";
-import { applyAccent, applyVariables, cssVariables, isDarkTheme, isTheme, resolveTheme, THEME_CACHE_KEY } from "$lib/theme";
+import { SYNTAX_COLORS, type TokenMap, applyAccent, applyVariables, cssVariables, isDarkTheme, isTheme, resolveTheme, THEME_CACHE_KEY } from "$lib/theme";
 import { SYSTEM_THEME_QUERY } from "$lib/theme-cache";
 import { resetTokenColors } from "$lib/theme-colors";
 import { trace } from "$lib/trace";
@@ -13,6 +13,9 @@ class ThemeStore {
   version = $state(0);
   resolved = $state<FixedTheme>("light");
   defaultAccent = $state(resolveTheme("light").tokens.accent!);
+  colors = $state.raw<TokenMap>({});
+  #custom: TokenMap = {};
+  #highlight = false;
   #id: Theme = "system";
   #accents: ThemeAccents = {};
   #media: MediaQueryList | undefined;
@@ -21,7 +24,9 @@ class ThemeStore {
   #warned = new Set<string>();
   #swaps = 0;
 
-  apply(id: Theme, accents: ThemeAccents = {}): void {
+  apply(id: Theme, accents: ThemeAccents = {}, custom: TokenMap = {}, highlight = false): void {
+    this.#custom = { ...custom };
+    this.#highlight = highlight;
     this.#id = id;
     this.#accents = { ...accents };
     if (id === "system" && typeof matchMedia === "function") {
@@ -44,12 +49,19 @@ class ThemeStore {
     this.defaultAccent = tokens.accent!;
     const accent = this.#accents[id];
     if (accent !== undefined) applyAccent(tokens, accent, id);
+    Object.assign(tokens, this.#custom);
+    for (const [name, fallback] of Object.entries(SYNTAX_COLORS)) {
+      tokens[name] = this.#custom[name] ?? tokens[fallback]!;
+    }
+    this.colors = tokens;
     for (const warning of warnings) {
       if (this.#warned.has(warning)) continue;
       this.#warned.add(warning);
       trace("theme", warning, "warn");
     }
     if (typeof document === "undefined") return;
+    if (this.#highlight) document.documentElement.dataset.highlightCurrent = "";
+    else delete document.documentElement.dataset.highlightCurrent;
     applyVariables(document.documentElement, id, cssVariables(tokens));
     resetTokenColors();
     try {

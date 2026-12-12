@@ -1472,6 +1472,14 @@ export async function avatarsFor(authors: Author[]) {
   return unwrap(await commands.avatars(authors));
 }
 
+export async function importColors(path: string) {
+  return unwrap(await commands.importColors(path));
+}
+
+export async function exportColors(path: string, text: string) {
+  return unwrap(await commands.exportColors(path, text));
+}
+
 export async function clearAvatarCache() {
   return unwrap(await commands.clearAvatarCache());
 }
