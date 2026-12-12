@@ -119,9 +119,8 @@ impl RepoHandle {
             })
             .filter_map(|reference| {
                 let tip = reference.try_id()?.detach();
-                Some((reference.name().shorten().to_string(), tip))
+                (tip != head).then(|| (reference.name().shorten().to_string(), tip))
             })
-            .filter(|(_, tip)| *tip != head)
             .collect();
         branches.sort_by(|a, b| a.0.cmp(&b.0));
         let tips: Vec<ObjectId> = branches.iter().map(|(_, tip)| *tip).collect();

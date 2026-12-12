@@ -261,7 +261,7 @@ impl Exclusion {
 
     /// `mark_parents_uninteresting`: everything already known below `id` is hidden too.
     fn hide(&mut self, id: ObjectId) {
-        let mut stack = vec![id];
+        let mut stack: crate::Parents = smallvec::smallvec![id];
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.get_mut(&id)
                 && !node.hidden
@@ -298,12 +298,13 @@ impl Exclusion {
                 continue;
             }
             // ponytail: scans the queue per hidden commit, as wide as the open lanes.
-            let interesting = self
-                .queue
-                .iter()
-                .any(|(_, id)| self.nodes.get(id).is_some_and(|node| !node.hidden));
             let newer = self.queue.peek().is_some_and(|&(t, _)| oldest_kept <= t);
-            slop = if interesting || newer { SLOP } else { slop - 1 };
+            let interesting = newer
+                || self
+                    .queue
+                    .iter()
+                    .any(|(_, id)| self.nodes.get(id).is_some_and(|node| !node.hidden));
+            slop = if interesting { SLOP } else { slop - 1 };
             if slop == 0 {
                 break;
             }
@@ -328,6 +329,7 @@ const RULES: [(&str, &str); 6] = [
 /// is `origin`, and beside a local branch `origin/x`, `refs/remotes/origin/x` is
 /// `remotes/origin/x`.
 fn shorten(full: &str, exists: &dyn Fn(&str) -> bool, strict: bool) -> String {
+    let mut name = String::with_capacity(full.len() + 18);
     for (i, (prefix, suffix)) in RULES.iter().enumerate().skip(1).rev() {
         let Some(short) = full
             .strip_prefix(prefix)
@@ -341,7 +343,13 @@ fn shorten(full: &str, exists: &dyn Fn(&str) -> bool, strict: bool) -> String {
             .iter()
             .enumerate()
             .filter(|(j, _)| *j != i)
-            .any(|(_, (pre, suf))| exists(&format!("{pre}{short}{suf}")));
+            .any(|(_, (pre, suf))| {
+                name.clear();
+                name.push_str(pre);
+                name.push_str(short);
+                name.push_str(suf);
+                exists(&name)
+            });
         if !ambiguous {
             return short.to_owned();
         }
