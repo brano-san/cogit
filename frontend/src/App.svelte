@@ -2,7 +2,7 @@
   import Icon from "$components/common/Icon.svelte";
   import { tick, untrack } from "svelte";
   import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
-  import { checkForUpdates, message, noSelfUpdateNote, oneCheckAtATime, type UpdateOutcome } from "$lib/updates";
+  import { checkForUpdates, hasOpenChild, message, noSelfUpdateNote, oneCheckAtATime, type UpdateOutcome } from "$lib/updates";
   import { leaveRepositoryDialogs } from "$lib/leaving";
   import { retryOf } from "$lib/retry";
   import { isEmptyQuery, parseQuery } from "$lib/query";
@@ -483,7 +483,7 @@
         mayInstall: () => mayInstallUpdate(),
         progress: (label) => (updateProgress = label),
       },
-      { quiet, automatic: settings.current.autoUpdate && settings.current.autoInstall },
+      { quiet, automatic: () => settings.current.autoUpdate && settings.current.autoInstall },
     );
   });
 
@@ -4171,7 +4171,23 @@ ${event.error}`,
     session.persist();
     await Promise.all([layout.saved(), settings.saved()]);
     // Asks only while operations run: "Exit When Done" installs once they are over.
-    return exitFlow.ask("command", false, listOperations);
+    let failed = false;
+    const ready = await exitFlow.ask("command", false, async () => {
+      try {
+        return await listOperations();
+      } catch (err) {
+        failed = true;
+        errors.report(err, "Could not check running operations");
+        return [];
+      }
+    });
+    if (!ready || failed) return false;
+    const { getAllWindows } = await import("@tauri-apps/api/window");
+    if (await hasOpenChild(await getAllWindows()) || unsavedWork() !== what) {
+      notices.inform("Update postponed", "Finish your work and close other Cogit windows, then check for updates again.");
+      return false;
+    }
+    return true;
   }
 
   /** No close request is pending here, so the window is destroyed rather than closed:

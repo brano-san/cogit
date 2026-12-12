@@ -12,7 +12,9 @@ export type DownloadEvent =
 export interface UpdateHandle {
   version: string;
   body?: string | null;
-  downloadAndInstall: (onEvent?: (event: DownloadEvent) => void) => Promise<void>;
+  install: () => Promise<void>;
+  close: () => Promise<void>;
+  download: (onEvent?: (event: DownloadEvent) => void) => Promise<void>;
 }
 
 export interface Updates {
@@ -68,10 +70,12 @@ export function message(outcome: UpdateOutcome): string {
  */
 export async function checkForUpdates(
   io: Updates,
-  { quiet = false, automatic = false }: { quiet?: boolean | (() => boolean); automatic?: boolean } = {},
+  { quiet = false, automatic = false }: { quiet?: boolean | (() => boolean); automatic?: boolean | (() => boolean) } = {},
 ): Promise<UpdateOutcome> {
   // Read when needed: Check for Updates pressed during the start-up check makes it speak.
   const silent = () => (typeof quiet === "function" ? quiet() : quiet);
+  const optedIn = () => typeof automatic === "function" ? automatic() : automatic;
+  const atStartup = silent() && optedIn();
   let found: UpdateHandle | null;
   try {
     found = await io.check();
@@ -87,34 +91,49 @@ export async function checkForUpdates(
     return outcome;
   }
 
-  if (!(automatic && silent()) && !(await io.confirm(outcome))) return outcome;
-  // Installing ends the app like Exit does, so it asks what Exit asks first.
-  if (!(await io.mayInstall())) return outcome;
-
-  const name = `Cogit ${found.version}`;
-  let total = 0;
-  let received = 0;
-  io.progress?.(`Downloading ${name}…`);
+  const unattended = atStartup && silent();
+  let installing = false;
   try {
-    await found.downloadAndInstall((event) => {
+    if (unattended && !optedIn()) return outcome;
+    if (!unattended && !(await io.confirm(outcome))) return outcome;
+    const name = `Cogit ${found.version}`;
+    let total = 0;
+    let received = 0;
+    io.progress?.(`Downloading ${name}…`);
+    await found.download((event) => {
+      if (event.event === "Finished") return;
       if (event.event === "Started") total = event.data.contentLength ?? 0;
-      if (event.event === "Progress") received += event.data.chunkLength;
-      if (event.event === "Finished") {
-        io.progress?.(`Installing ${name}…`);
-        return;
-      }
+      else received += event.data.chunkLength;
       const percent = total > 0 ? ` ${Math.min(Math.floor((received * 100) / total), 100)}%` : "";
       io.progress?.(`Downloading ${name}…${percent}`);
     });
+    if (unattended && !optedIn()) return outcome;
+    const joined = unattended && !silent();
+    if (joined && !(await io.confirm(outcome))) return outcome;
+    if (!(await io.mayInstall())) return outcome;
+    if (unattended && !joined && !silent()) {
+      if (!(await io.confirm(outcome)) || !(await io.mayInstall())) return outcome;
+    }
+    if (unattended && !optedIn()) return outcome;
+    io.progress?.(`Installing ${name}…`);
+    await found.install();
+    installing = true;
+    await io.relaunch();
+    return outcome;
   } catch (err) {
-    io.progress?.(null);
+    installing = false;
     const failed: UpdateOutcome = { kind: "failed", reason: String(err) };
     io.report(failed);
     return failed;
+  } finally {
+    if (!installing) io.progress?.(null);
+    await found.close().catch(err => io.report({ kind: "failed", reason: String(err) }));
   }
+}
 
-  await io.relaunch();
-  return outcome;
+export async function hasOpenChild(windows: readonly { label: string; isVisible(): Promise<boolean> }[]): Promise<boolean> {
+  const children = windows.filter(win => win.label !== "main" && !win.label.startsWith("errors-"));
+  return (await Promise.all(children.map(win => win.isVisible()))).some(Boolean);
 }
 
 /**

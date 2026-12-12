@@ -15,7 +15,9 @@ function handle(over: Partial<UpdateHandle> = {}): UpdateHandle {
   return {
     version: "0.2.0",
     body: "Faster graph.",
-    downloadAndInstall: vi.fn().mockResolvedValue(undefined),
+    install: vi.fn().mockResolvedValue(undefined),
+    close: vi.fn().mockResolvedValue(undefined),
+    download: vi.fn().mockResolvedValue(undefined),
     ...over,
   };
 }
@@ -86,7 +88,7 @@ group("checkForUpdates", () => {
 
     await checkForUpdates(side);
 
-    expect(found.downloadAndInstall).toHaveBeenCalledOnce();
+    expect(found.install).toHaveBeenCalledOnce();
     expect(side.relaunch).toHaveBeenCalledOnce();
   });
 
@@ -96,7 +98,7 @@ group("checkForUpdates", () => {
 
     await checkForUpdates(side);
 
-    expect(found.downloadAndInstall).not.toHaveBeenCalled();
+    expect(found.install).not.toHaveBeenCalled();
     expect(side.relaunch).not.toHaveBeenCalled();
   });
 
@@ -108,7 +110,7 @@ group("checkForUpdates", () => {
 
     await checkForUpdates(side);
 
-    expect(found.downloadAndInstall).not.toHaveBeenCalled();
+    expect(found.install).not.toHaveBeenCalled();
   });
 
   it("a failed check is told to the user, not swallowed", async () => {
@@ -121,7 +123,7 @@ group("checkForUpdates", () => {
   });
 
   it("a failed install does not relaunch into a half-written app", async () => {
-    const found = handle({ downloadAndInstall: vi.fn().mockRejectedValue(new Error("disk full")) });
+    const found = handle({ install: vi.fn().mockRejectedValue(new Error("disk full")) });
     const side = io({ check: vi.fn().mockResolvedValue(found) });
 
     const outcome = await checkForUpdates(side);
@@ -158,11 +160,11 @@ group("the start-up check", () => {
     await checkForUpdates(side, { quiet: true });
 
     expect(side.confirm).toHaveBeenCalledOnce();
-    expect(found.downloadAndInstall).not.toHaveBeenCalled();
+    expect(found.install).not.toHaveBeenCalled();
   });
 
   it("a failed install is still reported, quiet or not", async () => {
-    const found = handle({ downloadAndInstall: vi.fn().mockRejectedValue(new Error("disk full")) });
+    const found = handle({ install: vi.fn().mockRejectedValue(new Error("disk full")) });
     const side = io({ check: vi.fn().mockResolvedValue(found) });
 
     await checkForUpdates(side, { quiet: true });
@@ -194,7 +196,7 @@ group("installing while there is something to lose", () => {
 
     await checkForUpdates(side);
 
-    expect(found.downloadAndInstall).not.toHaveBeenCalled();
+    expect(found.install).not.toHaveBeenCalled();
     expect(side.relaunch).not.toHaveBeenCalled();
   });
 
@@ -212,7 +214,7 @@ group("install progress", () => {
   it("names the download with its percent, then the install, then clears", async () => {
     const said: (string | null)[] = [];
     const found = handle({
-      downloadAndInstall: vi.fn(async (onEvent) => {
+      download: vi.fn(async (onEvent) => {
         onEvent?.({ event: "Started", data: { contentLength: 200 } });
         onEvent?.({ event: "Progress", data: { chunkLength: 50 } });
         onEvent?.({ event: "Progress", data: { chunkLength: 150 } });
@@ -234,7 +236,7 @@ group("install progress", () => {
   it("says no percent when the size is unknown, and clears on a failure", async () => {
     const said: (string | null)[] = [];
     const found = handle({
-      downloadAndInstall: vi.fn(async (onEvent) => {
+      download: vi.fn(async (onEvent) => {
         onEvent?.({ event: "Started", data: {} });
         onEvent?.({ event: "Progress", data: { chunkLength: 50 } });
         throw new Error("network");
@@ -293,9 +295,65 @@ it("automatic startup installation still respects unsaved work", async () => {
   const side = io({ check: async () => update, mayInstall: async () => false });
   await checkForUpdates(side, { quiet: true, automatic: true });
   expect(side.confirm).not.toHaveBeenCalled();
-  expect(update.downloadAndInstall).not.toHaveBeenCalled();
+  expect(update.install).not.toHaveBeenCalled();
   side.mayInstall = async () => true;
   await checkForUpdates(side, { quiet: true, automatic: true });
-  expect(update.downloadAndInstall).toHaveBeenCalledTimes(1);
+  expect(update.install).toHaveBeenCalledTimes(1);
   expect(side.relaunch).toHaveBeenCalledTimes(1);
+});
+
+it("checks for new edits after the download and releases a declined package", async () => {
+  let edited = false;
+  const download = vi.fn(async () => { edited = true; });
+  const update = handle({ download });
+  const side = io({ check: async () => update, mayInstall: async () => !edited });
+  await checkForUpdates(side, { quiet: true, automatic: true });
+  expect(side.relaunch).not.toHaveBeenCalled();
+  expect(download).toHaveBeenCalledOnce();
+  expect(update.install).not.toHaveBeenCalled();
+  expect(update.close).toHaveBeenCalledOnce();
+});
+
+it("honors revoked startup consent while a request is pending", async () => {
+  let enabled = true;
+  const update = handle();
+  const side = io({ check: async () => { enabled = false; return update; } });
+  await checkForUpdates(side, { quiet: true, automatic: () => enabled });
+  expect(side.relaunch).not.toHaveBeenCalled();
+  expect(update.close).toHaveBeenCalledOnce();
+});
+
+it("releases a declined manual update", async () => {
+  const update = handle();
+  await checkForUpdates(io({ check: async () => update, confirm: () => false }));
+  expect(update.close).toHaveBeenCalledOnce();
+});
+
+it("distinguishes hidden spare windows from live editors using spare labels", async () => {
+  const { hasOpenChild } = await import("./updates");
+  const spare = { label: "spare-2", isVisible: async () => false };
+  expect(await hasOpenChild([spare])).toBe(false);
+  expect(await hasOpenChild([{ ...spare, isVisible: async () => true }])).toBe(true);
+});
+
+it("asks before installing if Help joins a silent download", async () => {
+  let quiet = true;
+  const update = handle({ download: async () => { quiet = false; } });
+  const side = io({ check: async () => update, confirm: vi.fn(() => false) });
+  await checkForUpdates(side, { quiet: () => quiet, automatic: true });
+  expect(side.confirm).toHaveBeenCalledOnce();
+  expect(update.install).not.toHaveBeenCalled();
+});
+
+it("does not bypass manual confirmation while awaiting the exit check", async () => {
+  let quiet = true;
+  const update = handle();
+  const side = io({
+    check: async () => update,
+    confirm: vi.fn(() => false),
+    mayInstall: async () => { quiet = false; return true; },
+  });
+  await checkForUpdates(side, { quiet: () => quiet, automatic: true });
+  expect(side.confirm).toHaveBeenCalledOnce();
+  expect(update.install).not.toHaveBeenCalled();
 });
