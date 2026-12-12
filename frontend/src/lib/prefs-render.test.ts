@@ -12,6 +12,8 @@ it.each([
   ["advancedFiles", "Maximum text diff size"],
   ["commit", "Automatically stash before Rebase"],
   ["git", "Run git gc --auto when idle"],
+  ["spelling", "Add Dictionary"],
+  ["diff", "Syntax highlighting by file name"],
   ["mergetool", "{mergedTitle}"],
   ["difftool", "Compare staged files with the working tree"],
   ["user-tools", "Import"],

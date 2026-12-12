@@ -565,6 +565,10 @@ export const CATEGORIES: Category[] = [
         title: "Dictionaries",
         fields: [
           {
+            key: "dictionaries", label: "Custom dictionaries", keywords: ["Hunspell", "MySpell", "dic", "aff"],
+            hint: "Choose UTF-8 .dic files. Matching .aff files are loaded from the same folder.",
+          },
+          {
             key: "spellEnUs",
             label: "English (US)",
             hint: "Misspelled words in the Commit window's message are underlined; right-click one for suggestions.",
@@ -625,6 +629,10 @@ export const CATEGORIES: Category[] = [
             label: "Width of the old side",
             hint: "The divider between the two columns sets it too.",
             keywords: ["split", "columns", "divider", "left", "right"],
+          },
+          {
+            key: "grammarRules", label: "Syntax highlighting by file name",
+            hint: "Enter comma-separated patterns and languages, for example *.inc;*.tpl=html, *.script=python. The first valid match wins.",
           },
           {
             key: "diffLayout",

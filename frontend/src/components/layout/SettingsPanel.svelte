@@ -221,6 +221,15 @@
     gitChecker.check(picked);
   }
 
+  async function dictionary(index: number) {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const path = await open({ title: "Choose Dictionary", multiple: false, filters: [{ name: "Dictionary", extensions: ["dic"] }] });
+    if (typeof path !== "string") return;
+    const paths = [...draft.dictionaries];
+    paths[index] = path;
+    set("dictionaries", [...new Set(paths)]);
+  }
+
   async function browseProgram(key: "mergeExternalTool" | "diffExternalTool" | "externalEditor" | ((path: string) => void), title: string) {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const picked = await open({
@@ -513,6 +522,23 @@
               {@const key = field.key}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />
+              </div>
+            {:else if field.key === "grammarRules"}
+              <div class="row">
+                {@render caption(field)}
+                <input class="text mono" aria-label={field.label} value={draft.grammarRules} onchange={e => set("grammarRules", e.currentTarget.value)} />
+              </div>
+            {:else if field.key === "dictionaries"}
+              <div class="row">
+                {@render caption(field)}
+                {#each draft.dictionaries as path, i}
+                  <div class="path">
+                    <input class="text mono" readonly value={path} aria-label="Dictionary path" title={path} />
+                    <button class="btn" type="button" onclick={() => dictionary(i)}>Change…</button>
+                    <button class="btn" type="button" onclick={() => set("dictionaries", draft.dictionaries.filter(p => p !== path))}>Remove</button>
+                  </div>
+                {/each}
+                <button class="btn" type="button" disabled={draft.dictionaries.length >= 16} onclick={() => dictionary(draft.dictionaries.length)}>Add Dictionary…</button>
               </div>
             {:else if field.key === "spellWords"}
               <div class="row">

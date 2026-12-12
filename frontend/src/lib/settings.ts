@@ -99,6 +99,8 @@ export interface Settings {
   diffRules: FileTool[];
   mergeRules: FileTool[];
   compareWorking: boolean;
+  grammarRules: string;
+  dictionaries: string[];
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -236,6 +238,8 @@ export const DEFAULT_SETTINGS: Settings = {
   diffRules: [],
   mergeRules: [],
   compareWorking: false,
+  grammarRules: "",
+  dictionaries: [],
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,
@@ -413,6 +417,10 @@ export function merge(stored: Partial<Settings> | null | undefined): Settings {
     }
     if (key === "graphFilterPatterns") {
       merged.graphFilterPatterns = knownPatterns(value) ?? merged.graphFilterPatterns;
+      continue;
+    }
+    if (key === "dictionaries") {
+      if (Array.isArray(value)) merged.dictionaries = value.filter((p): p is string => typeof p === "string" && /\.dic$/i.test(p)).slice(0, 16);
       continue;
     }
     if (key === "spellWords") {

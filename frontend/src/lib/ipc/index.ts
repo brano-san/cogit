@@ -1631,12 +1631,12 @@ export async function recentCommits(repo: RepoId, limit: number) {
   return unwrap(await commands.recentCommits(repo, limit));
 }
 
-export function spellingMisspelled(languages: SpellLanguage[], words: string[]): Promise<string[]> {
-  return commands.spellingMisspelled(languages, words);
+export async function spellingMisspelled(languages: SpellLanguage[], words: string[], paths: string[] = []): Promise<string[]> {
+  return unwrap(await commands.spellingMisspelled(languages, words, paths));
 }
 
-export function spellingSuggestions(languages: SpellLanguage[], word: string): Promise<string[]> {
-  return commands.spellingSuggestions(languages, word);
+export async function spellingSuggestions(languages: SpellLanguage[], word: string, paths: string[] = []): Promise<string[]> {
+  return unwrap(await commands.spellingSuggestions(languages, word, paths));
 }
 
 export async function setTaskbarState(signals: TaskbarSignals) {

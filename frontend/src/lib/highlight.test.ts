@@ -331,3 +331,9 @@ describe("mergePieces on a minified line", () => {
     ]);
   });
 });
+
+it("overrides the detected language by the first matching pattern", async () => {
+  const { mappedLanguage } = await import("./highlight");
+  expect(mappedLanguage("dir/code.zz", "*.zz;*.inc=rust,*.zz=python")).toBe("rust");
+  expect(mappedLanguage("x.rs", "*.rs=not-a-grammar")).toBeNull();
+});

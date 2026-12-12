@@ -61,6 +61,7 @@
   } from "$lib/diff-wrap";
   import { ScrollGuard, type PaneSide } from "$lib/diff-scroll-guard";
   import { sideCaptions, type SideCaptions } from "$lib/compare-params";
+  import { mappedLanguage } from "$lib/highlight";
   import { settings } from "$stores/settings.svelte";
   import DiffFindBar from "./DiffFindBar.svelte";
   import FileSummary from "./FileSummary.svelte";
@@ -210,7 +211,7 @@
   const EVERY_LINE: LineRange = { from: 1, to: Number.MAX_SAFE_INTEGER };
 
   const hunks = $derived<Hunk[]>(diff.kind === "text" ? diff.hunks : []);
-  const language = $derived(diff.kind === "text" ? diff.language : null);
+  const language = $derived(diff.kind === "text" ? mappedLanguage(path, settings.current.grammarRules) ?? diff.language : null);
   let grammar = $state<string | null>(null);
   $effect(() => {
     const wanted = language;

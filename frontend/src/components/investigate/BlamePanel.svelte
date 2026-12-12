@@ -7,7 +7,8 @@
   import Avatar from "$components/common/Avatar.svelte";
   import VirtualList from "$components/common/VirtualList.svelte";
   import OriginCard from "./OriginCard.svelte";
-  import { highlightLines, loadLanguage, mergePieces } from "$lib/highlight";
+  import { settings } from "$stores/settings.svelte";
+  import { mappedLanguage, highlightLines, loadLanguage, mergePieces } from "$lib/highlight";
   import { foreign, ON_MAC, primary } from "$lib/platform";
   import {
     ageOf,
@@ -31,7 +32,7 @@
 
   const ROW = 18;
   const tables = $derived(session.blame);
-  const language = $derived(languageOf(session.location.path));
+  const language = $derived(mappedLanguage(session.location.path, settings.current.grammarRules) ?? languageOf(session.location.path));
   let grammar = $state<string | null>(null);
   $effect(() => {
     const wanted = language;

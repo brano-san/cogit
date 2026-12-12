@@ -74,18 +74,18 @@ export function spellField(text: () => string): Attachment<HTMLTextAreaElement |
       onscroll();
     }
 
-    async function spell(chosen: SpellLanguage[], personal: readonly string[], found: readonly string[]) {
+    async function spell(chosen: SpellLanguage[], paths: string[], personal: readonly string[], found: readonly string[]) {
       const mine = ++run;
-      const key = chosen.join(",");
+      const key = JSON.stringify([chosen, paths]);
       if (key !== spelledFor) {
         spelled.clear();
         spelledFor = key;
       }
       const unknown = [...new Set(found)].filter((word) => !spelled.has(word) && !accepted(word, personal));
-      if (chosen.length > 0 && unknown.length > 0) {
+      if (chosen.length + paths.length > 0 && unknown.length > 0) {
         let wrong: Set<string>;
         try {
-          wrong = new Set(await spellingMisspelled(chosen, unknown));
+          wrong = new Set(await spellingMisspelled(chosen, unknown, paths));
         } catch (err) {
           notices.report(err, "Could not check the spelling");
           return;
@@ -93,14 +93,15 @@ export function spellField(text: () => string): Attachment<HTMLTextAreaElement |
         if (mine !== run) return;
         for (const word of unknown) spelled.set(word, wrong.has(word));
       }
-      misses = new Set(found.filter((word) => chosen.length > 0 && spelled.get(word) === true && !accepted(word, personal)));
+      misses = new Set(found.filter((word) => chosen.length + paths.length > 0 && spelled.get(word) === true && !accepted(word, personal)));
     }
 
     $effect(() => {
       const chosen = spellLanguages(settings.current);
+      const paths = [...settings.current.dictionaries];
       const personal = settings.current.spellWords;
       const found = spellWords(text()).map((one) => one.word);
-      const timer = setTimeout(() => void spell(chosen, personal, found), SPELL_PAUSE_MS);
+      const timer = setTimeout(() => void spell(chosen, paths, personal, found), SPELL_PAUSE_MS);
       return () => clearTimeout(timer);
     });
 
@@ -141,7 +142,7 @@ export function spellField(text: () => string): Attachment<HTMLTextAreaElement |
       if (!hit) return;
       event.preventDefault();
       const word = hit.textContent ?? "";
-      const suggestions = await spellingSuggestions(spellLanguages(settings.current), word).catch((err: unknown) => {
+      const suggestions = await spellingSuggestions(spellLanguages(settings.current), word, settings.current.dictionaries).catch((err: unknown) => {
         notices.report(err, "Could not read the spelling suggestions");
         return [];
       });

@@ -924,8 +924,8 @@ export const commands = {
 	 *  recent messages of the Commit window.
 	 */
 	recentCommits: (repo: RepoId, limit: number) => typedError<CommitDetails[], GitError>(__TAURI_INVOKE("recent_commits", { repo, limit })),
-	spellingMisspelled: (languages: SpellLanguage[], words: string[]) => __TAURI_INVOKE<string[]>("spelling_misspelled", { languages, words }),
-	spellingSuggestions: (languages: SpellLanguage[], word: string) => __TAURI_INVOKE<string[]>("spelling_suggestions", { languages, word }),
+	spellingMisspelled: (languages: SpellLanguage[], words: string[], paths: string[]) => typedError<string[], GitError>(__TAURI_INVOKE("spelling_misspelled", { languages, words, paths })),
+	spellingSuggestions: (languages: SpellLanguage[], word: string, paths: string[]) => typedError<string[], GitError>(__TAURI_INVOKE("spelling_suggestions", { languages, word, paths })),
 	commitTemplate: (repo: RepoId) => typedError<string | null, GitError>(__TAURI_INVOKE("commit_template", { repo })),
 	stageMode: (repo: RepoId, path: string, executable: boolean) => typedError<null, GitError>(__TAURI_INVOKE("stage_mode", { repo, path, executable })),
 	listPresets: (repo: RepoId) => typedError<PresetStatus[], GitError>(__TAURI_INVOKE("list_presets", { repo })),

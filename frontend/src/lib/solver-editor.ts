@@ -7,7 +7,7 @@ import {
   undoDepth,
 } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
-import { languageOf, languageSupport } from "$lib/highlight";
+import { languageOf, mappedLanguage, languageSupport } from "$lib/highlight";
 import {
   Compartment,
   EditorState,
@@ -513,7 +513,8 @@ const language = new Compartment();
 
 /** The grammar for a path, parsed in its own chunk; `null` for a file nobody knows. */
 export function languageExtension(path: string): Promise<Extension | null> {
-  return languageSupport(languageOf(path));
+  return import("$stores/settings.svelte").then(({ settings }) =>
+    languageSupport(mappedLanguage(path, settings.current.grammarRules) ?? languageOf(path)));
 }
 
 /** Tauri puts a nonce on the page's own style tags, and a CSP with a nonce ignores

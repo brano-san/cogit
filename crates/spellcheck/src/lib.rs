@@ -75,22 +75,33 @@ fn is_cyrillic(ch: char) -> bool {
     matches!(ch, '\u{0400}'..='\u{04FF}')
 }
 
-fn covering(languages: &[SpellLanguage], word: &str) -> impl Iterator<Item = &'static Dictionary> {
+fn covering<'a>(
+    languages: &[SpellLanguage],
+    word: &str,
+) -> impl Iterator<Item = &'a Dictionary> + use<'a> {
     languages
         .iter()
         .filter(|language| language.covers(word))
-        .filter_map(|language| language.dictionary())
+        .filter_map(|language| -> Option<&'a Dictionary> { language.dictionary() })
         .collect::<Vec<_>>()
         .into_iter()
 }
 
 #[must_use]
 pub fn misspelled(languages: &[SpellLanguage], words: &[String]) -> Vec<String> {
+    check_with(languages, words, &[])
+}
+
+pub fn check_with(
+    languages: &[SpellLanguage],
+    words: &[String],
+    custom: &[Dictionary],
+) -> Vec<String> {
     words
         .iter()
         .filter(|word| {
             let word: String = word.nfc().collect();
-            let mut dictionaries = covering(languages, &word).peekable();
+            let mut dictionaries = covering(languages, &word).chain(custom).peekable();
             dictionaries.peek().is_some() && !dictionaries.any(|dictionary| dictionary.check(&word))
         })
         .cloned()
@@ -99,9 +110,13 @@ pub fn misspelled(languages: &[SpellLanguage], words: &[String]) -> Vec<String> 
 
 #[must_use]
 pub fn suggestions(languages: &[SpellLanguage], word: &str) -> Vec<String> {
+    suggest_with(languages, word, &[])
+}
+
+pub fn suggest_with(languages: &[SpellLanguage], word: &str, custom: &[Dictionary]) -> Vec<String> {
     let word: String = word.nfc().collect();
     let mut out = Vec::new();
-    for dictionary in covering(languages, &word) {
+    for dictionary in covering(languages, &word).chain(custom) {
         let mut found = Vec::new();
         dictionary.suggest(&word, &mut found);
         for suggestion in found {
@@ -112,4 +127,95 @@ pub fn suggestions(languages: &[SpellLanguage], word: &str) -> Vec<String> {
     }
     out.truncate(MAX_SUGGESTIONS);
     out
+}
+
+#[derive(Default)]
+struct Custom {
+    files: Vec<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    dictionaries: Vec<Dictionary>,
+}
+
+pub fn with_dictionaries<T>(
+    paths: &[String],
+    run: impl FnOnce(&[Dictionary]) -> T,
+) -> Result<T, String> {
+    if paths.is_empty() {
+        return Ok(run(&[]));
+    }
+    if paths.len() > 16 {
+        return Err("Choose up to 16 dictionaries.".into());
+    }
+    let mut files = Vec::new();
+    for path in paths {
+        let dic = std::path::PathBuf::from(path);
+        if !path.to_ascii_lowercase().ends_with(".dic") {
+            return Err(format!("Expected a .dic file: {path}"));
+        }
+        for file in [dic.clone(), dic.with_extension("aff")] {
+            let time = match std::fs::metadata(&file) {
+                Ok(m) if m.is_file() && m.len() <= 16 * 1024 * 1024 => {
+                    Some(m.modified().map_err(|e| e.to_string())?)
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "Expected a regular dictionary file up to 16 MiB: {}",
+                        file.display()
+                    ));
+                }
+                Err(e) if file != dic && e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{}: {e}", file.display())),
+            };
+            files.push((file, time));
+        }
+    }
+    static CACHE: OnceLock<std::sync::Mutex<Custom>> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|e| e.to_string())?;
+    if files != cache.files {
+        let mut dictionaries = Vec::new();
+        for pair in files.as_chunks::<2>().0 {
+            let read = |file: &std::path::Path| {
+                std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))
+            };
+            let dic = read(&pair[0].0)?;
+            let aff = if pair[1].1.is_some() {
+                read(&pair[1].0)?
+            } else {
+                "SET UTF-8\n".to_owned()
+            };
+            dictionaries.push(
+                Dictionary::new(&aff, dic.trim_start_matches('\u{feff}'))
+                    .map_err(|e| format!("{}: {e}", pair[0].0.display()))?,
+            );
+        }
+        *cache = Custom {
+            files,
+            dictionaries,
+        };
+    }
+    Ok(run(&cache.dictionaries))
+}
+
+#[cfg(test)]
+mod custom_tests {
+    #[test]
+    fn reads_dictionary_and_affixes_from_matching_paths() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/dictionaries/en_US.dic");
+        let words = vec!["trees".to_owned(), "cogitxyzzy".to_owned()];
+        let wrong = super::with_dictionaries(&[path.into()], |custom| {
+            super::check_with(&[], &words, custom)
+        })
+        .unwrap();
+        assert_eq!(wrong, ["cogitxyzzy"]);
+        assert!(super::with_dictionaries(&[format!("{path}.txt")], |_| ()).is_err());
+    }
+
+    #[test]
+    fn plain_dictionary_works_without_builtins() {
+        let custom = spellbook::Dictionary::new("SET UTF-8\n", "1\ncogit\n").unwrap();
+        let words = vec!["cogit".into(), "cogitt".into()];
+        assert_eq!(super::check_with(&[], &words, &[custom]), ["cogitt"]);
+    }
 }

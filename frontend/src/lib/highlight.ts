@@ -1,3 +1,4 @@
+import { commandMatchesFiles } from "./user-commands";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import type { Parser } from "@lezer/common";
 import {
@@ -47,6 +48,17 @@ export function languageOf(path: string): string | null {
     dot >= 0 ? `${name.slice(0, dot)}.${ext}` : name,
   );
   return found ? found.name.toLowerCase() : null;
+}
+
+export function mappedLanguage(path: string, rules: string): string | null {
+  for (const entry of rules.split(",")) {
+    const at = entry.lastIndexOf("=");
+    const patterns = entry.slice(0, at).trim();
+    if (at < 1 || !patterns || !commandMatchesFiles({ patterns }, [path])) continue;
+    const name = entry.slice(at + 1).trim().toLowerCase();
+    if (name && LanguageDescription.matchLanguageName(languages, ALIASES[name] ?? name, false)) return name;
+  }
+  return null;
 }
 
 const parsers = new Map<string, Parser>();
