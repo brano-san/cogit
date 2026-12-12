@@ -152,3 +152,29 @@ fn viewer_receives_one_side_per_invocation() {
     assert!(line.contains("$LOCAL") && line.contains("$REMOTE"));
     assert_eq!(line.matches("'view'").count(), 2);
 }
+
+#[test]
+fn review_diff_tool_reads_the_declared_encoding() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file(
+        ".gitattributes",
+        "*.txt working-tree-encoding=windows-1251\n",
+    )
+    .unwrap();
+    std::fs::write(f.path().join("file0.txt"), [0xcf, 0xf0]).unwrap();
+    let out = f.git_dir().join("encoding");
+    let at = out.to_string_lossy().replace('\\', "/");
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    state.start_diff_tool(repo, &DiffSpec::WorkTreeVsIndex, "file0.txt", None, "sh",
+        &format!("-c \"echo $1 $2 > '{at}.tmp' && mv '{at}.tmp' '{at}'\" sh {{leftEncoding}} {{rightEncoding}}")).unwrap();
+    let started = Instant::now();
+    while !out.exists() {
+        assert!(started.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        std::fs::read_to_string(out).unwrap().trim(),
+        "UTF-8 windows-1251"
+    );
+}

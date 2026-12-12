@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MergeSides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    encoding: Option<String>,
     base: Option<Vec<u8>>,
     ours: Option<Vec<u8>>,
     theirs: Option<Vec<u8>>,
@@ -143,8 +145,11 @@ impl AppState {
         repo: RepoId,
         path: &str,
     ) -> Result<MergeSides, GitError> {
-        let sides = self.handle(repo)?.conflict_sides(path)?;
+        let handle = self.handle(repo)?;
+        let sides = handle.conflict_sides(path)?;
         Ok(MergeSides {
+            encoding: crate::external::encoding_hint(&handle, path)
+                .map(|encoding| encoding.name().to_owned()),
             submodule: sides.kind == git_engine::EntryKind::Submodule,
             base: sides.base,
             ours: sides.ours,
@@ -197,8 +202,12 @@ impl AppState {
             sides.theirs.as_deref(),
         )
         .map_err(|err| refused(&err.into()))?;
-        let left = crate::external::encoding_name(sides.ours.as_deref(), None);
-        let right = crate::external::encoding_name(sides.theirs.as_deref(), None);
+        let fallback = sides
+            .encoding
+            .as_deref()
+            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()));
+        let left = crate::external::encoding_name(sides.ours.as_deref(), fallback);
+        let right = crate::external::encoding_name(sides.theirs.as_deref(), fallback);
         let args = crate::external::tool_arguments(&args)
             .replace("{leftTitle}", "Ours")
             .replace("{rightTitle}", "Theirs")

@@ -195,6 +195,17 @@ fn accepts_both_title_spellings() {
     );
 }
 
+pub(crate) fn encoding_hint(
+    handle: &git_engine::RepoHandle,
+    path: &str,
+) -> Option<&'static encoding_rs::Encoding> {
+    handle
+        .diff_attributes()
+        .value(path, "working-tree-encoding")
+        .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+        .or_else(|| handle.fallback_encoding())
+}
+
 pub(crate) fn encoding_name(
     bytes: Option<&[u8]>,
     fallback: Option<&'static encoding_rs::Encoding>,
@@ -245,13 +256,25 @@ impl AppState {
                 .replace("{baseFile}", "{local}");
             if args.contains("Encoding}") || args.contains("{encoding}") {
                 let handle = self.handle(repo)?;
-                let (old, new) = handle.diff_sides(spec, path)?;
-                let fallback = handle.fallback_encoding();
-                let encoding = encoding_name(new.as_deref(), fallback);
+                let snapshot = handle.diff_snapshot(spec)?;
+                let source = match old_path {
+                    Some(old) => old,
+                    None => snapshot.rename_source(path)?.unwrap_or(path),
+                };
+                let (a, b) = snapshot.sizes(source, path)?;
+                let (left, right) = if a.max(b).unwrap_or_default() > diff_engine::MAX_IMAGE_BYTES {
+                    ("unknown", "unknown")
+                } else {
+                    let (old, new) = snapshot.sides(source, path)?;
+                    (
+                        encoding_name(old.as_deref(), encoding_hint(&handle, source)),
+                        encoding_name(new.as_deref(), encoding_hint(&handle, path)),
+                    )
+                };
                 args = args
-                    .replace("{leftEncoding}", encoding_name(old.as_deref(), fallback))
-                    .replace("{rightEncoding}", encoding)
-                    .replace("{encoding}", encoding);
+                    .replace("{leftEncoding}", left)
+                    .replace("{rightEncoding}", right)
+                    .replace("{encoding}", right);
             }
             Some(
                 diff_tool_shell_command(Platform::current(), program, &args)
