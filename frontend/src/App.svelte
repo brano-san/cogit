@@ -45,7 +45,6 @@
   import { exitFlow } from "$stores/exit.svelte";
   import { describeSkipped } from "$lib/skipped";
   import { health } from "$stores/health.svelte";
-  import SettingsPanel from "$components/layout/SettingsPanel.svelte";
   import HooksPanel from "$components/layout/HooksPanel.svelte";
   import FindObject from "$components/layout/FindObject.svelte";
   import CommandOutput from "$components/layout/CommandOutput.svelte";
@@ -413,6 +412,7 @@
   let journalOpen = $state(false);
   let journalBusy = $state(false);
   let paletteOpen = $state(false);
+  let SettingsPanel = $state.raw<typeof import("$components/layout/SettingsPanel.svelte").default>();
   let settingsOpen = $state(false);
   let repoSettingsOpen = $state(false);
   let sparseOpen = $state(false);
@@ -1227,7 +1227,16 @@
   /** The page Preferences opens on: right-click on the toolbar lands on Toolbar. */
   let settingsStart = $state<string | undefined>(undefined);
 
-  function openSettings(page?: string) {
+  async function openSettings(page?: string) {
+    if (!SettingsPanel) {
+      try {
+        SettingsPanel = (await import("$components/layout/SettingsPanel.svelte")).default;
+      } catch (err) {
+        errors.report(err, "Could not open Preferences");
+        return;
+      }
+      if (settingsOpen || modals.any) return;
+    }
     settingsAtOpen = { ...settings.current };
     toolbarAtOpen = toolbar.layout;
     keymapAtOpen = { ...settings.keymap };
@@ -5081,7 +5090,7 @@ ${event.error}`,
     />
   {/if}
 
-  {#if settingsOpen}
+  {#if settingsOpen && SettingsPanel}
     <SettingsPanel
       value={settings.current}
       {terminals}
