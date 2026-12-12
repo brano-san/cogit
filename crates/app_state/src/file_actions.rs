@@ -86,10 +86,21 @@ impl AppState {
     pub(crate) fn local_read_editable(
         &self,
         repo: RepoId,
+        legacy_encoding: bool,
         spec: &git_engine::DiffSpec,
         path: &str,
     ) -> Result<git_engine::editable::EditableFile> {
-        self.handle(repo)?.read_editable(spec, path)
+        use git_engine::editable::{EditableFile, TextEncoding};
+        let file = self.handle(repo)?.read_editable(spec, path)?;
+        if !legacy_encoding
+            && let EditableFile::Text { shape, .. } = &file
+            && matches!(shape.encoding, TextEncoding::Legacy(_))
+        {
+            return Ok(EditableFile::Refused {
+                reason: "Update Cogit to edit files in this encoding.".into(),
+            });
+        }
+        Ok(file)
     }
 
     /// Not quiet: the watcher's refresh is what re-reads the diff after a save.
@@ -174,4 +185,26 @@ impl AppState {
     ) -> Result<Vec<String>> {
         Ok(self.handle(repo)?.present_on_disk(paths))
     }
+}
+
+#[test]
+fn review_legacy_editors_receive_a_readable_refusal() {
+    use git_engine::editable::EditableFile;
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["config", "cogit.textEncoding", "windows-1251"])
+        .unwrap();
+    std::fs::write(f.path().join("file0.txt"), [0xcf, 0xf0]).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let spec = git_engine::DiffSpec::WorkTreeVsIndex;
+    assert!(matches!(
+        state
+            .local_read_editable(repo, false, &spec, "file0.txt")
+            .unwrap(),
+        EditableFile::Refused { .. }
+    ));
+    assert!(matches!(
+        state.read_editable(repo, &spec, "file0.txt").unwrap(),
+        EditableFile::Text { .. }
+    ));
 }

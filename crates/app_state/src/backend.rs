@@ -779,6 +779,7 @@ fn garbled(err: &serde_json::Error) -> GitError {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Remote {
+    preferences: bool,
     pub(crate) graph_wire: Option<u32>,
     agent: Arc<Agent>,
     id: RepoId,
@@ -816,6 +817,9 @@ impl Remote {
         stop: Option<&NetworkStop>,
         on_line: Option<&mut dyn FnMut(&str)>,
     ) -> Result<T, GitError> {
+        if let Request::Repo(call) = request {
+            call.check_preferences(self.preferences)?;
+        }
         let canceled = || stop.is_some_and(NetworkStop::is_stopped);
         match on_line {
             None => self.agent.stream(request, &canceled, &mut |_| {}),
@@ -920,6 +924,8 @@ pub(crate) enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 struct Opened {
     #[serde(default)]
+    preferences: bool,
+    #[serde(default)]
     graph_wire: Option<u32>,
     summary: RepoSummary,
     lane: Option<String>,
@@ -931,6 +937,7 @@ fn opened(
 ) -> Result<agent::Json, agent::Json> {
     answer(result.map(|summary| {
         Opened {
+            preferences: true,
             graph_wire: Some(crate::graph_wire::WIRE_VERSION),
             lane: state
                 .repos
@@ -1119,6 +1126,7 @@ impl AppState {
         )?;
         let Opened {
             summary,
+            preferences,
             graph_wire,
             ..
         } = agent.ask(
@@ -1128,6 +1136,7 @@ impl AppState {
             None,
         )?;
         let fresh = Remote {
+            preferences,
             graph_wire,
             agent,
             id: summary.repo,
@@ -1163,6 +1172,7 @@ impl AppState {
         let Opened {
             summary,
             lane,
+            preferences,
             graph_wire,
         } = agent.ask(request, None)?;
         let root = agent.host.local_path(&summary.root);
@@ -1180,6 +1190,7 @@ impl AppState {
         self.remotes.write().insert(
             id,
             Remote {
+                preferences,
                 graph_wire,
                 agent: agent.clone(),
                 id: summary.repo,

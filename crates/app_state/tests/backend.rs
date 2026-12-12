@@ -635,3 +635,38 @@ fn a_change_made_inside_wsl_reaches_the_window_without_a_refresh() {
     wsl(r#"rm -rf "$1""#);
     assert!(state.close_repository(repo));
 }
+
+#[test]
+fn review_agent_preserves_autostash_and_automatic_maintenance() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["switch", "-c", "pick-this"]).unwrap();
+    f.commit_file(1, "other.txt", "incoming\n").unwrap();
+    f.git(&["switch", "-"]).unwrap();
+    f.write_file("file0.txt", "staged work\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), f.path())
+        .unwrap()
+        .repo;
+    state
+        .cherry_pick(repo, true, &["pick-this".into()])
+        .unwrap();
+    assert_eq!(
+        f.git(&["show", ":file0.txt"]).unwrap().trim(),
+        "staged work"
+    );
+    assert_eq!(
+        f.git(&["show", "HEAD:other.txt"]).unwrap().trim(),
+        "incoming"
+    );
+    let options = git_engine::GcOptions {
+        automatic: true,
+        clear_stashes: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        state.run_maintenance_with(repo, git_engine::MaintenanceTask::Gc, options, |_| {}),
+        Err(git_engine::GitError::InvalidState(_))
+    ));
+}

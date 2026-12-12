@@ -33,12 +33,12 @@ use std::path::{Path, PathBuf};
 mod samples;
 
 macro_rules! call_fields {
-    ($name:ident { $($field:ident: $ty:ty,)* }) => {
+    ($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty,)* }) => {
         #[allow(non_camel_case_types)]
         #[derive(Debug, Serialize, Deserialize)]
         pub(crate) struct $name {
             repo: RepoId,
-            $($field: $ty,)*
+            $($(#[$attr])* $field: $ty,)*
         }
 
         #[cfg(test)]
@@ -135,9 +135,15 @@ macro_rules! route {
             [$($c)* $n,] [$stop] [$sink]; $($($rest)*)?);
     };
     (@munch [$call:ident $agent:ident] [$($mode:ident)?] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];
-        $n:ident: $t:ty $(, $($rest:tt)*)?) => {
+        $n:ident: WireFlag, $($rest:tt)*) => {
         route!(@munch [$call $agent] [$($mode)?] $name $local [$answer]
-            [$($p)* $n: $t,] [$($f)* $n: $t,] [$($o)* $n,] [$($l)* $call.$n,] [$($c)* $n,] [$stop] [$sink]; $($($rest)*)?);
+            [$($p)*] [$($f)* #[serde(default)] $n: bool,] [$($o)* $n: true,]
+            [$($l)* $call.$n,] [$($c)* true,] [$stop] [$sink]; $($rest)*);
+    };
+    (@munch [$call:ident $agent:ident] [$($mode:ident)?] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];
+        $(#[$attr:meta])* $n:ident: $t:ty $(, $($rest:tt)*)?) => {
+        route!(@munch [$call $agent] [$($mode)?] $name $local [$answer]
+            [$($p)* $n: $t,] [$($f)* $(#[$attr])* $n: $t,] [$($o)* $n,] [$($l)* $call.$n,] [$($c)* $n,] [$stop] [$sink]; $($($rest)*)?);
     };
     (@munch [$call:ident $agent:ident] [] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];) => {
         call_fields!($name { $($f)* });
@@ -303,7 +309,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn remove_from_repository(paths: &[String], delete_local: bool) -> Result<(), GitError> = local_remove_from_repository;
     fn move_path(from: &str, to: &str) -> Result<(), GitError> = local_move_path;
     fn set_index_flag(paths: &[String], flag: IndexFlag, on: bool) -> Result<(), GitError> = local_set_index_flag;
-    fn read_editable(spec: &git_engine::DiffSpec, path: &str) -> Result<git_engine::editable::EditableFile, GitError> = local_read_editable;
+    fn read_editable(legacy_encoding: WireFlag, spec: &git_engine::DiffSpec, path: &str) -> Result<git_engine::editable::EditableFile, GitError> = local_read_editable;
     fn save_editable(path: &str, text: &str, shape: git_engine::editable::Shape, stamp: &str, force: bool) -> Result<git_engine::editable::SaveOutcome, GitError> = local_save_editable;
     fn index_editor_sides(path: &str) -> Result<IndexEditorSides, GitError> = local_index_editor_sides;
     fn write_index_editor(path: &str, index: Option<&str>, worktree: Option<&str>) -> Result<(), GitError> = local_write_index_editor;
@@ -401,15 +407,15 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn split_preview(rev: &str) -> Result<crate::SplitPreview, GitError> = local_split_preview;
     fn split_commit_blocked(rev: &str) -> Result<Option<String>, GitError> = local_split_commit_blocked;
     fn split_commit(rev: &str, parts: &[crate::SplitPart]) -> Result<(), GitError> = local_split_commit;
-    fn merge(autostash: bool, options: &git_engine::MergeOptions) -> Result<(), git_engine::GitError> = local_merge;
-    fn merge_octopus(autostash: bool, options: &git_engine::OctopusOptions) -> Result<(), git_engine::GitError> = local_merge_octopus;
+    fn merge(#[serde(default)] autostash: bool, options: &git_engine::MergeOptions) -> Result<(), git_engine::GitError> = local_merge;
+    fn merge_octopus(#[serde(default)] autostash: bool, options: &git_engine::OctopusOptions) -> Result<(), git_engine::GitError> = local_merge_octopus;
     fn sparse_state() -> Result<git_engine::SparseState, GitError> = local_sparse_state;
     fn sparse_folders(dir: &str) -> Result<Vec<git_engine::SparseFolder>, GitError> = local_sparse_folders;
     fn sparse_preview(change: &git_engine::SparseChange) -> Result<git_engine::SparsePreview, GitError> = local_sparse_preview;
     fn sparse_apply(change: &git_engine::SparseChange, stop: &NetworkStop) -> Result<(), GitError> = local_sparse_apply;
     fn rebase(options: &git_engine::RebaseOptions) -> Result<(), git_engine::GitError> = local_rebase;
     fn skip_operation() -> Result<(), git_engine::GitError> = local_skip_operation;
-    fn cherry_pick(autostash: bool, commits: &[String]) -> Result<(), git_engine::GitError> = local_cherry_pick;
+    fn cherry_pick(#[serde(default)] autostash: bool, commits: &[String]) -> Result<(), git_engine::GitError> = local_cherry_pick;
     fn revert(commits: &[String]) -> Result<(), git_engine::GitError> = local_revert;
     fn solver_data(path: &str) -> Result<SolverData, GitError> = local_solver_data;
     fn mark_conflict_resolved(path: &str) -> Result<(), GitError> = local_mark_conflict_resolved;
@@ -451,4 +457,70 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn lock_worktree(path: &str, reason: Option<&str>) -> Result<(), git_engine::GitError> = local_lock_worktree;
     fn move_worktree(path: &str, to: &str) -> Result<(), git_engine::GitError> = local_move_worktree;
     fn unlock_worktree(path: &str) -> Result<(), git_engine::GitError> = local_unlock_worktree;
+}
+
+impl RepoCall {
+    pub(crate) fn check_preferences(&self, supported: bool) -> Result<(), GitError> {
+        if supported {
+            return Ok(());
+        }
+        let required = match self {
+            Self::merge(call) => call.autostash,
+            Self::merge_octopus(call) => call.autostash,
+            Self::cherry_pick(call) => call.autostash,
+            Self::run_maintenance_with(call) => call.options.automatic,
+            Self::checkout_changes_modules(_) => true,
+            _ => false,
+        };
+        if required {
+            return Err(GitError::InvalidState(
+                "Update the remote Cogit agent to use this option.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn review_legacy_replays_default_to_no_autostash() {
+    for call in [
+        RepoCall::merge(merge::sample()),
+        RepoCall::merge_octopus(merge_octopus::sample()),
+        RepoCall::cherry_pick(cherry_pick::sample()),
+    ] {
+        let mut value = serde_json::to_value(&call).unwrap();
+        value[call.name()]
+            .as_object_mut()
+            .unwrap()
+            .remove("autostash");
+        let decoded: RepoCall = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap()[call.name()]["autostash"],
+            false
+        );
+    }
+}
+
+#[test]
+fn review_older_agents_must_not_silently_change_writes() {
+    let mut gc = run_maintenance_with::sample();
+    gc.options.automatic = true;
+    for call in [
+        RepoCall::merge(merge::sample()),
+        RepoCall::merge_octopus(merge_octopus::sample()),
+        RepoCall::cherry_pick(cherry_pick::sample()),
+        RepoCall::run_maintenance_with(gc),
+        RepoCall::checkout_changes_modules(checkout_changes_modules::sample()),
+    ] {
+        assert!(call.check_preferences(false).is_err());
+        assert!(call.check_preferences(true).is_ok());
+    }
+    let mut pick = cherry_pick::sample();
+    pick.autostash = false;
+    assert!(RepoCall::cherry_pick(pick).check_preferences(false).is_ok());
+    assert!(
+        RepoCall::run_maintenance_with(run_maintenance_with::sample())
+            .check_preferences(false)
+            .is_ok()
+    );
 }
