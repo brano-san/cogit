@@ -224,7 +224,11 @@ fn theme_error(message: &str) -> std::io::Error {
 
 pub fn import_colors(path: &Path) -> std::io::Result<String> {
     use std::io::Read as _;
-    if !path.is_file() {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("theme") || ext.eq_ignore_ascii_case("json"))
+        || !path.is_file()
+    {
         return Err(theme_error("Choose a regular theme file."));
     }
     let mut text = String::new();
@@ -234,11 +238,11 @@ pub fn import_colors(path: &Path) -> std::io::Result<String> {
     if text.len() > 262_144 {
         return Err(theme_error("Theme files must not exceed 256 KiB."));
     }
+    validate_colors(&text)?;
     Ok(text)
 }
 
 pub fn export_colors(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("theme"))
@@ -246,7 +250,12 @@ pub fn export_colors(path: &Path, text: &str) -> std::io::Result<()> {
     {
         return Err(theme_error("Choose a .theme file up to 256 KiB."));
     }
-    let value: Value = serde_json::from_str(text)?;
+    validate_colors(text)?;
+    write_colors(path, text)
+}
+
+fn validate_colors(text: &str) -> std::io::Result<()> {
+    let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
     let tokens = value["tokens"]
         .as_object()
         .ok_or_else(|| theme_error("Missing theme tokens."))?;
@@ -259,6 +268,11 @@ pub fn export_colors(path: &Path, text: &str) -> std::io::Result<()> {
     }) {
         return Err(theme_error("Invalid theme color."));
     }
+    Ok(())
+}
+
+fn write_colors(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
     let temp = path.with_extension("theme.writing");
     let mut file = std::fs::File::create_new(&temp)?;
     let written = file.write_all(text.as_bytes());
@@ -270,6 +284,23 @@ pub fn export_colors(path: &Path, text: &str) -> std::io::Result<()> {
         tracing::warn!(error = ?err, "could not remove incomplete theme");
     }
     result
+}
+
+#[test]
+fn review_theme_import_rejects_unrelated_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, data) in [
+        ("other.json", "{}"),
+        ("other.txt", r#"{"tokens":{}}"#),
+        ("bad.theme", r#"{"tokens":{"x":123}}"#),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, data).unwrap();
+        assert!(import_colors(&path).is_err());
+    }
+    let path = dir.path().join("colors.JSON");
+    std::fs::write(&path, "\u{feff}{\"tokens\":{}}").unwrap();
+    assert!(import_colors(&path).is_ok());
 }
 
 #[test]
