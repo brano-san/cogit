@@ -512,9 +512,8 @@ function sideExtensions(label: string): Extension {
 const language = new Compartment();
 
 /** The grammar for a path, parsed in its own chunk; `null` for a file nobody knows. */
-export function languageExtension(path: string): Promise<Extension | null> {
-  return import("$stores/settings.svelte").then(({ settings }) =>
-    languageSupport(mappedLanguage(path, settings.current.grammarRules) ?? languageOf(path)));
+export function languageExtension(path: string, rules: string): Promise<Extension | null> {
+  return languageSupport(mappedLanguage(path, rules) ?? languageOf(path));
 }
 
 /** Tauri puts a nonce on the page's own style tags, and a CSP with a nonce ignores

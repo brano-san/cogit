@@ -34,6 +34,8 @@
   import { editContext } from "$lib/mac-edit-context";
   import { foreign, ON_MAC, primary } from "$lib/platform";
   import { followSettings } from "$lib/settings-sync";
+  import { followGrammar } from "$lib/highlight";
+  import { createSolverSession } from "$lib/solver-session.svelte";
   import { SolverEditors, languageExtension, type PaneName, type Snapshot } from "$lib/solver-editor";
   import {
     resolveClose,
@@ -114,7 +116,6 @@
   const unresolved = $derived(snapshot?.unresolved ?? []);
   const open = $derived(new Set(unresolved));
   const current = $derived(snapshot?.currentId ?? null);
-  const aligned = $derived(settings.current.diffLayout === "aligned");
 
   async function load() {
     if (!request) return;
@@ -161,18 +162,18 @@
   $effect(() => {
     const made = docs;
     if (!made || !oursEl || !resultEl || !theirsEl || !request) return;
-    const created = new SolverEditors(
-      { ours: oursEl, result: resultEl, theirs: theirsEl },
+    const hosts = { ours: oursEl, result: resultEl, theirs: theirsEl };
+    const created: SolverEditors = createSolverSession(initial => new SolverEditors(
+      hosts,
       made,
-      editorOptions(),
+      initial,
       () => {
         snapshot = created.snapshot;
         tick += 1;
       },
-    );
+    ), editorOptions);
     editors = created;
     snapshot = created.snapshot;
-    void languageExtension(request.path).then((extension) => created.setLanguage(extension));
     return () => {
       created.destroy();
       editors = null;
@@ -198,17 +199,10 @@
   }
 
   $effect(() => {
-    const options = {
-      aligned,
-      baseChanges: prefs.baseChanges,
-      shown: { ours: panes.ours, theirs: panes.theirs },
-      resultBelow: panes.below,
-      context: contextLines(),
-      wrap: settings.current.diffWrap,
-    };
     const made = editors;
+    if (!made || !request) return;
     // The editors report back by writing `tick`, which this effect must not then depend on.
-    untrack(() => made?.setOptions(options));
+    return followGrammar(languageExtension(request.path, settings.current.grammarRules), grammar => untrack(() => made.setLanguage(grammar)));
   });
 
   function setLayout(layout: SolverLayout) {

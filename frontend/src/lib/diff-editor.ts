@@ -1,9 +1,9 @@
 import { defaultKeymap, history, historyKeymap, indentLess, insertNewline, insertTab, redo, undo } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
-import { EditorState, StateEffect, type Extension, type Text } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, type Text } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers, type KeyBinding } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
-import { languageExtension, styleNonce, themeSpec } from "$lib/solver-editor";
+import { styleNonce, themeSpec } from "$lib/solver-editor";
 
 export interface EditEvents {
   /** Any edit, undo or redo: the page compares against the saved text itself. */
@@ -37,6 +37,7 @@ export function editing(events: EditEvents, keys: readonly KeyBinding[] = []): E
 /** The working file alone, in the Edit window (F-722). */
 export class DiffEditor {
   #view: EditorView;
+  #language = new Compartment();
   #saved: Text;
 
   /** `done`: Esc, the window closes through the question about unsaved edits. */
@@ -47,6 +48,7 @@ export class DiffEditor {
         doc: text,
         extensions: [
           styleNonce(),
+          this.#language.of([]),
           EditorView.theme(themeSpec),
           lineNumbers(),
           syntaxHighlighting(classHighlighter),
@@ -90,9 +92,8 @@ export class DiffEditor {
     return this.#view.hasFocus;
   }
 
-  async useLanguageOf(path: string): Promise<void> {
-    const grammar = await languageExtension(path);
-    if (grammar) this.#view.dispatch({ effects: StateEffect.appendConfig.of(grammar) });
+  setLanguage(grammar: Extension | null): void {
+    this.#view.dispatch({ effects: this.#language.reconfigure(grammar ?? []) });
   }
 
   destroy(): void {

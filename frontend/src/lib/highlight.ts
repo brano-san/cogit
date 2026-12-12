@@ -15,7 +15,7 @@ export interface Token {
 
 export const MAX_HIGHLIGHT_LINES = 5000;
 
-const ALIASES: Record<string, string> = { svelte: "html" };
+const grammarName = (name: string) => name === "svelte" ? "html" : name;
 
 const EXTRA_EXTENSIONS: Record<string, string> = {
   pyi: "python",
@@ -41,7 +41,7 @@ export function languageOf(path: string): string | null {
   const name = /^.+\.in$/i.test(file) ? file.slice(0, -3) : file;
   const dot = name.lastIndexOf(".");
   const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
-  const extra = EXTRA_EXTENSIONS[ext];
+  const extra = Object.hasOwn(EXTRA_EXTENSIONS, ext) ? EXTRA_EXTENSIONS[ext] : undefined;
   if (extra) return extra;
   const found = LanguageDescription.matchFilename(
     languages,
@@ -56,9 +56,17 @@ export function mappedLanguage(path: string, rules: string): string | null {
     const patterns = entry.slice(0, at).trim();
     if (at < 1 || !patterns || !commandMatchesFiles({ patterns }, [path])) continue;
     const name = entry.slice(at + 1).trim().toLowerCase();
-    if (name && LanguageDescription.matchLanguageName(languages, ALIASES[name] ?? name, false)) return name;
+    if (name && LanguageDescription.matchLanguageName(languages, grammarName(name), false)) return name;
   }
   return null;
+}
+
+export function followGrammar<T>(pending: Promise<T>, apply: (grammar: T) => void): () => void {
+  let active = true;
+  void pending.then(grammar => {
+    if (active) apply(grammar);
+  });
+  return () => { active = false; };
 }
 
 const parsers = new Map<string, Parser>();
@@ -71,7 +79,7 @@ export function languageSupport(
   const description = language
     ? LanguageDescription.matchLanguageName(
         languages,
-        ALIASES[language] ?? language,
+        grammarName(language),
         false,
       )
     : null;

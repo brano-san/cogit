@@ -1,6 +1,9 @@
 <script lang="ts">
   import { ON_MAC } from "$lib/platform";
   import { prettyKeys } from "$lib/keymap";
+  import { settings } from "$stores/settings.svelte";
+  import { followGrammar } from "$lib/highlight";
+  import { languageExtension } from "$lib/solver-editor";
   import { DiffEditor } from "$lib/diff-editor";
   import { diffEdit } from "$stores/diff-edit.svelte";
   import { untrack } from "svelte";
@@ -17,7 +20,7 @@
   let { ondone, doneLabel = "Close" }: Props = $props();
 
   let host: HTMLDivElement | undefined = $state();
-  let editor: DiffEditor | null = null;
+  let editor = $state.raw<DiffEditor | null>(null);
 
   const opened = $derived(diffEdit.opened);
   /** A new editor for the file and for each reload; a save keeps the one there is. */
@@ -33,7 +36,6 @@
         save: () => void save(),
         done: ondone,
       });
-      void created.useLanguageOf(file.path);
       return created;
     });
     editor = made;
@@ -42,8 +44,13 @@
     return () => {
       diffEdit.detach();
       made.destroy();
-      if (editor === made) editor = null;
+      editor = null;
     };
+  });
+
+  $effect(() => {
+    const made = editor;
+    if (made && opened) return followGrammar(languageExtension(opened.path, settings.current.grammarRules), grammar => made.setLanguage(grammar));
   });
 
   async function save(force = false) {

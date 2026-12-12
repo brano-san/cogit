@@ -337,3 +337,21 @@ it("overrides the detected language by the first matching pattern", async () => 
   expect(mappedLanguage("dir/code.zz", "*.zz;*.inc=rust,*.zz=python")).toBe("rust");
   expect(mappedLanguage("x.rs", "*.rs=not-a-grammar")).toBeNull();
 });
+
+it("ignores inherited property names as extensions and language names", async () => {
+  const { mappedLanguage, languageOf } = await import("./highlight");
+  expect(mappedLanguage("doc.txt", "*.txt=constructor,*.txt=python")).toBe("python");
+  expect(languageOf("doc.constructor")).toBeNull();
+});
+
+it("ignores an earlier grammar when another file replaces it", async () => {
+  const { followGrammar } = await import("./highlight");
+  const old = Promise.withResolvers<string>();
+  const applied: string[] = [];
+  const stop = followGrammar(old.promise, value => applied.push(value));
+  stop();
+  followGrammar(Promise.resolve("python"), value => applied.push(value));
+  old.resolve("rust");
+  await old.promise;
+  expect(applied).toEqual(["python"]);
+});

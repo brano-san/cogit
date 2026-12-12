@@ -8,7 +8,7 @@
   import VirtualList from "$components/common/VirtualList.svelte";
   import OriginCard from "./OriginCard.svelte";
   import { settings } from "$stores/settings.svelte";
-  import { mappedLanguage, highlightLines, loadLanguage, mergePieces } from "$lib/highlight";
+  import { followGrammar, mappedLanguage, highlightLines, loadLanguage, mergePieces } from "$lib/highlight";
   import { foreign, ON_MAC, primary } from "$lib/platform";
   import {
     ageOf,
@@ -36,7 +36,7 @@
   let grammar = $state<string | null>(null);
   $effect(() => {
     const wanted = language;
-    void loadLanguage(wanted).then(() => (grammar = wanted));
+    return followGrammar(loadLanguage(wanted), loaded => grammar = loaded ? wanted : null);
   });
   const tokens = $derived(
     tables && grammar === language ? highlightLines(tables.lines.map((line) => line.text), language) : [],

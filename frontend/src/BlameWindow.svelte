@@ -125,6 +125,7 @@
         <EmptyState title="Blaming {request.path}…" />
       {:else}
         <BlameView
+          path={request.path}
           lines={blame.lines}
           cursor={blame.cursor}
           {highlighted}

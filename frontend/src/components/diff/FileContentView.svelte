@@ -63,7 +63,7 @@
       }),
     });
     let alive = true;
-    void languageExtension(path).then((grammar) => {
+    void languageExtension(path, settings.current.grammarRules).then((grammar) => {
       if (alive && grammar) view.dispatch({ effects: StateEffect.appendConfig.of(grammar) });
     });
     return () => {

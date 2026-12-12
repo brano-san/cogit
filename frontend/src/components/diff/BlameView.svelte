@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { followGrammar, highlightLines, loadLanguage, mappedLanguage, mergePieces } from "$lib/highlight";
   import VirtualList from "$components/common/VirtualList.svelte";
   import { settings } from "$stores/settings.svelte";
   import { shortOid } from "$lib/format";
@@ -6,6 +7,7 @@
   import type { BlameLine } from "$lib/ipc";
 
   interface Props {
+    path: string;
     lines: readonly BlameLine[];
     /** Index of the current line, whose history the window shows. */
     cursor: number;
@@ -17,7 +19,15 @@
     onlinecontext?: (line: BlameLine, event: MouseEvent) => void;
   }
 
-  let { lines, cursor, highlighted, onpick, onopen, onlinecontext }: Props = $props();
+  let { path, lines, cursor, highlighted, onpick, onopen, onlinecontext }: Props = $props();
+
+  const language = $derived(mappedLanguage(path, settings.current.grammarRules));
+  let grammar = $state<string | null>(null);
+  $effect(() => {
+    const wanted = language;
+    return followGrammar(loadLanguage(wanted), loaded => grammar = loaded ? wanted : null);
+  });
+  const tokens = $derived(grammar && grammar === language ? highlightLines(lines.map(line => line.text), grammar) : []);
 </script>
 
 <VirtualList items={lines} rowHeight={ROW_HEIGHT} buffer={12} label="Blame" reveal={cursor}>
@@ -49,7 +59,13 @@
         <span class="annotation"></span>
       {/if}
       <span class="num tabular">{line.line}</span>
-      <span class="code mono">{line.text}</span>
+      <span class="code mono">
+        {#if tokens[at]?.length}
+          {#each mergePieces(line.text, tokens[at]!, []) as piece}<span class={piece.cls}>{piece.text}</span>{/each}
+        {:else}
+          {line.text}
+        {/if}
+      </span>
     </div>
   {/snippet}
 </VirtualList>

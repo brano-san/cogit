@@ -61,7 +61,7 @@
   } from "$lib/diff-wrap";
   import { ScrollGuard, type PaneSide } from "$lib/diff-scroll-guard";
   import { sideCaptions, type SideCaptions } from "$lib/compare-params";
-  import { mappedLanguage } from "$lib/highlight";
+  import { mappedLanguage, followGrammar } from "$lib/highlight";
   import { settings } from "$stores/settings.svelte";
   import DiffFindBar from "./DiffFindBar.svelte";
   import FileSummary from "./FileSummary.svelte";
@@ -215,7 +215,7 @@
   let grammar = $state<string | null>(null);
   $effect(() => {
     const wanted = language;
-    void loadLanguage(wanted).then(() => (grammar = wanted));
+    return followGrammar(loadLanguage(wanted), loaded => grammar = loaded ? wanted : null);
   });
 
   const entries = $derived(
@@ -986,7 +986,6 @@
         },
         diffEdit.opened?.text,
       );
-      void languageSupport(language).then((grammar) => created.setLanguage(grammar));
       return created;
     });
     editor = made;
@@ -996,6 +995,11 @@
       made.destroy();
       editor = null;
     };
+  });
+
+  $effect(() => {
+    const made = editor;
+    if (made) return followGrammar(languageSupport(language), grammar => made.setLanguage(grammar));
   });
 
   /** The editor had the focus when the layout switched: its old pane goes, and the focus with it. */
