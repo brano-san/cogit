@@ -423,12 +423,7 @@ impl AppState {
             };
             Ok(parse(&plain)?
                 .into_iter()
-                .find(|entry| {
-                    entry.host == host
-                        && entry.key.is_some() == ssh
-                        && entry.account.is_none()
-                        && entry.ai.is_none()
-                })
+                .find(|entry| entry.is(host, ssh))
                 .map(|entry| entry.secret))
         })
     }
