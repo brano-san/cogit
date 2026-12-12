@@ -96,7 +96,6 @@
   import HostingAccountDialog from "$components/layout/HostingAccountDialog.svelte";
   import MasterPasswordDialog from "$components/layout/MasterPasswordDialog.svelte";
   import HostKeyDialog from "$components/layout/HostKeyDialog.svelte";
-  import { signedIn } from "$stores/sign-in.svelte";
   import StashDialogs from "$components/layout/StashDialogs.svelte";
   import GitMissingDialog from "$components/layout/GitMissingDialog.svelte";
   import { GitMissingStore } from "$stores/git-missing.svelte";
@@ -185,7 +184,6 @@
   import { chooseTool, comparisonRequest } from "$lib/file-tools";
   import { autostashDialog } from "$stores/autostash-dialog.svelte";
   import { networkDialog } from "$stores/network-dialog.svelte";
-  import { trackedRemote } from "$lib/network-runs";
   import { refActivation, type CheckoutRequest } from "$lib/ref-checkout";
   import { foundStep } from "$lib/found";
   import { revealRef } from "$lib/ref-reveal";
@@ -240,7 +238,6 @@
     commitFiles as readCommitFiles,
     mergeInto,
     stashSelection,
-    fetchRemote,
     onMenuCommand,
     openInTerminal,
     rereadRepository,
@@ -268,7 +265,6 @@
     rebaseOnto,
     skipOperation,
     removeIndexLock,
-    trustDirectory,
     showRepository,
     probeGit,
     findGitCandidates,
@@ -295,20 +291,8 @@
   import { issueLinks } from "$stores/issue-links.svelte";
   import { errorWindow } from "$stores/error-window.svelte";
   import { notices } from "$stores/notices.svelte";
-  import {
-    BLOCKED_BY_COMMIT_GRAPH_LOCK,
-    FETCH_MODULES,
-    FIX_GIT,
-    GC_PRUNE,
-    MAINTENANCE,
-    RUN_GC,
-    TRUST_DIRECTORY,
-    GC_CHECKS,
-    GC_LOST,
-    gcOptions,
-    gcWarning,
-    maintenanceBlocker,
-  } from "$lib/health";
+  import { FETCH_MODULES, FIX_GIT, RUN_GC, gcOptions } from "$lib/health";
+  import { HealthActions } from "$stores/health-actions.svelte";
   import { hooksNote, pendingHooks } from "$lib/pending-hooks";
   import { output } from "$stores/output.svelte";
   import { taskbar } from "$stores/taskbar.svelte";
@@ -383,7 +367,6 @@
   let worktreesFolded = $state(false);
   /** Network operations whose git the footer's Cancel can stop, oldest first. */
   let networkOps = $state.raw<number[]>([]);
-  let maintenanceProgress = $state.raw(new Map<symbol, string>());
   const gitMissing = new GitMissingStore({
     probe: probeGit,
     candidates: findGitCandidates,
@@ -979,6 +962,7 @@
     close: () => void closeCurrent(),
     refresh: () => {
       for (const kind of EVERYTHING) diskPasses.add(kind);
+      void health.recheck().catch(err => errors.report(err, "Could not check repository health"));
     },
     branch: () => void runBannerAction("createBranch"),
     "reset-layout": () => layout.reset(),
@@ -1847,6 +1831,10 @@ ${event.error}`,
       if (submodules.ownerRoot !== null) moduleMemory.openModule(moduleRoot(submodules.ownerRoot, row.key));
       repository.keep();
       repository.adopt(opened);
+      if (health.checkedRepo !== submodules.owner) {
+        const owner = repository.openRepos.find(entry => entry.repo === submodules.owner);
+        checkHealth(owner ?? opened);
+      }
       refs.adopt(opened.root, buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() }));
       void reloadGraph();
       void refs.loadUrls(opened.repo);
@@ -1929,88 +1917,24 @@ ${event.error}`,
     }
   }
 
-  /** A warning's own button. Fetching is the one fix Cogit runs for the user: it changes
-      nothing but the submodule's object database (R-179). */
-  async function runNoticeAction(action: import("$lib/health").HealthAction, lead?: string) {
-    if (action.id === FIX_GIT) {
-      gitMissing.reopen(gitReasonOf(notices.current?.body ?? ""));
-      return;
-    }
-    const maintenance = MAINTENANCE[action.id];
-    if (maintenance) {
-      const graphTask = maintenance.task === "commitGraph" || maintenance.task === "clearCommitGraphLock";
-      const fromHealth = graphTask && action.targets.length > 0;
-      const targets = fromHealth ? action.targets : [""];
-      const blocker = maintenanceBlocker(action.id, health.all, fromHealth ? targets : undefined);
-      if (blocker) return runNoticeAction(blocker, BLOCKED_BY_COMMIT_GRAPH_LOCK);
-      const id = fromHealth ? health.checkedRepo : repository.current?.repo;
-      if (!id) return;
-      const title = action.label.replace("…", "");
-      const gc = maintenance.task === "gc";
-      const asked = await confirmation.askWithChecks({
-        title,
-        message: lead ? `${lead} ${maintenance.question}` : maintenance.question,
-        confirm: "Run",
-        checks: gc ? GC_CHECKS : undefined,
-        choice: gc
-          ? { label: "Prune unreachable objects older than", value: "twoWeeks", options: GC_PRUNE, disabledBy: GC_LOST }
-          : undefined,
-      });
-      if (!asked.yes) return;
-      const options = gcOptions(asked.choice, asked.checks);
-      const warning = gc ? gcWarning(options) : null;
-      if (warning && !(await confirmation.ask({ title, message: warning, confirm: "Run", warning: true }))) return;
-      const operation = Symbol();
-      let succeeded = false;
-      let reporting = true;
-      try {
-        for (const path of targets) {
-          const target = path === "" ? id : (await openSubmodule(id, path)).repo;
-          await runMaintenance(target, maintenance.task, options, (line) => {
-            if (reporting) maintenanceProgress = new Map(maintenanceProgress).set(operation, line);
-          });
-        }
-        succeeded = true;
-        successToast.show(maintenance.done);
-      } catch (err) {
-        errors.report(err, "Maintenance failed");
-      } finally {
-        reporting = false;
-        const remaining = new Map(maintenanceProgress);
-        remaining.delete(operation);
-        maintenanceProgress = remaining;
+  const healthActions = new HealthActions({
+    current: () => repository.current,
+    report: (err, title) => errors.report(err, title),
+    inform: (title, body) => notices.inform(title, body),
+    success: (message) => successToast.show(message),
+    async refresh(owner, affected, action) {
+      if (action === FETCH_MODULES && submodules.owner === owner) await submodules.refresh();
+      const shown = repository.current?.repo;
+      if (action === RUN_GC && shown !== undefined && affected.includes(shown)) {
+        await Promise.all([stashes.refresh(shown), recovery.refresh(shown), safety.refresh()]);
       }
-      const current = fromHealth ? health.checkedRepo : repository.current?.repo;
-      if (current?.valueOf() !== id.valueOf()) return;
-      const refreshed = await Promise.allSettled([
-        health.recheck(),
-        ...(gc ? [stashes.refresh(id), recovery.refresh(id), safety.refresh()] : []),
-      ]);
-      const failed = refreshed.find((result) => result.status === "rejected");
-      if (failed) errors.report(failed.reason, "Could not refresh after maintenance");
-      if (succeeded && !fromHealth && notices.current?.action?.id === action.id) notices.dismiss();
-      return;
-    }
-    if (action.id === TRUST_DIRECTORY) {
-      const id = repository.current?.repo;
-      if (!id) return;
-      await trustDirectory(id).catch((err) => errors.report(err, "Could not trust the folder"));
-      await health.recheck();
-      return;
-    }
-    const owner = submodules.owner;
-    if (action.id !== FETCH_MODULES || !owner) return;
-    for (const key of action.targets) {
-      try {
-        const opened = await openSubmodule(owner, key);
-        const remote = await trackedRemote(opened.repo);
-        if (remote) await signedIn((credential) => fetchRemote(opened.repo, remote, () => {}, credential));
-      } catch (err) {
-        errors.report(err, `Could not fetch in ${key}`);
-      }
-    }
-    await health.recheck();
-    await submodules.refresh();
+    },
+  });
+
+  function runNoticeAction(action: import("$lib/health").HealthAction) {
+    if (action.id !== FIX_GIT) return void healthActions.run(action);
+    const problem = notices.current;
+    if (problem) gitMissing.reopen(gitReasonOf(problem.body), () => notices.withdraw(problem.title, problem.body));
   }
 
   /** Never changes the repository unasked: the answer is a question (R-149). */
@@ -2432,7 +2356,7 @@ ${event.error}`,
       // One opened anew shows its submodules (R-546).
       if (!wasOpen.has(opened.root)) moduleMemory.opened(opened.root);
       void submodules.own(opened.repo, opened.root);
-      void health.check(opened.repo, opened.root, opened.name);
+      checkHealth(opened);
       session.setActive(opened.root);
       session.opened(opened.root);
       const graphShown = timed(story, "graph", () => reloadGraph());
@@ -2478,6 +2402,10 @@ ${event.error}`,
     return repository.current?.root === entry.root ? entry.root : null;
   }
 
+  function checkHealth({ repo, root, name }: Pick<import("$lib/ipc").RepoSummary, "repo" | "root" | "name">) {
+    void health.check(repo, root, name).catch(err => errors.report(err, "Could not check repository health"));
+  }
+
   async function comeBack(root: string) {
     const story = `open:${root}`;
     const ownTree = submodules.ownerRoot === root;
@@ -2498,7 +2426,7 @@ ${event.error}`,
     trace(story, "switch: showing what was kept, checking it");
     refs.adopt(opened.root, buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() }));
     if (!ownTree) void submodules.own(opened.repo, opened.root);
-    void health.check(opened.repo, opened.root, opened.name);
+    checkHealth(opened);
     session.setActive(opened.root);
     session.opened(opened.root);
     void refs.loadUrls(opened.repo);
@@ -3309,6 +3237,7 @@ ${event.error}`,
     worktrees.selected = entry.path;
     repository.keep();
     repository.adopt(opened);
+    checkHealth(opened);
     refs.adopt(opened.root, buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() }));
     void reloadGraph();
     void refs.loadUrls(opened.repo);
@@ -5184,7 +5113,7 @@ ${event.error}`,
       onusegit={(path) => void switchGit(path)}
       onclose={() => (settingsOpen = false)}
       ignored={health.ignored}
-      onunignore={(root, warning) => void health.unignore(root, warning)}
+      onunignore={(root, warning) => void health.unignore(root, warning).catch(err => errors.report(err, "Could not reset the warning"))}
       start={settingsStart}
       toolbarLayout={toolbar.layout}
       ontoolbar={(next) => void toolbar.setLayout(next)}
@@ -5229,7 +5158,8 @@ ${event.error}`,
   <Notifications
     onopenurl={(url) => void fileMenus.openExternal(url).catch((err) => errors.report(err, "Could not open the link"))}
     onshowoutput={(record) => void output.openRecord(record)}
-    onaction={(action) => void runNoticeAction(action)}
+    onaction={runNoticeAction}
+    progress={healthActions.progress}
   />
 
   {#if aboutOpen && info}
@@ -5440,7 +5370,7 @@ ${event.error}`,
       bulk: networkActions?.bulkProgress(),
       network: network.running ?? undefined,
       networkProgress: network.progress ?? undefined,
-      maintenance: [...maintenanceProgress.values()].at(-1),
+      maintenance: healthActions.progress ?? undefined,
       hooks: runningHooks,
       opening: repository.busy,
       starting: startingBackends,

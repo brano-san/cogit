@@ -122,7 +122,7 @@
 <svelte:window {onkeydown} onfocus={() => { if (review.repo !== null) refresh(); }} />
 
 <TooltipLayer />
-<Notifications onopenurl={() => {}} onshowoutput={() => {}} onaction={() => {}} />
+<Notifications />
 
 <div class="window">
   {#if !request}

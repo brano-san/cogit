@@ -2,6 +2,7 @@ import type { GcOptions, GcPrune, HealthFinding, HealthIssue, MaintenanceTask } 
 
 export interface HealthPlace {
   label: string;
+  scope?: "Repository" | "Submodule";
   /** Where a broken path points, for the row it belongs to. */
   detail?: string;
 }
@@ -22,6 +23,7 @@ export interface HealthWarning {
 export interface HealthAction {
   id: string;
   label: string;
+  unavailable?: string;
   /** The submodules it acts in, as paths from the repository that was checked. */
   targets: string[];
 }
@@ -76,7 +78,9 @@ export function maintenanceBlocker(
   if (!lock) return null;
   if (targets === undefined) return lock;
   const affected = lock.targets.filter((path) => targets.includes(path));
-  return affected.length > 0 ? { ...lock, targets: affected } : null;
+  if (!affected.length) return null;
+  const label = affected.length === 1 ? "Remove lock…" : `Remove lock (${affected.length})…`;
+  return { ...lock, label, targets: affected };
 }
 
 /** Git's own default first; anything shorter asks again before it runs. */
@@ -169,8 +173,9 @@ function idOf(issue: HealthIssue): string {
       return `${issue.kind}:${issue.foreign ? "foreign" : "gone"}`;
     case "lfsPointers":
       return `lfsPointers:${issue.installed}`;
-    case "missingModuleCommit":
     case "unsafeDirectory":
+      return issue.path.endsWith("/*") ? "unsafeDirectory:wildcard" : issue.kind;
+    case "missingModuleCommit":
     case "replacedHistory":
     case "housekeepingDue":
     case "noCommitGraph":
@@ -228,6 +233,20 @@ const DOCS = {
   precompose: "https://git-scm.com/docs/git-config#Documentation/git-config.txt-coreprecomposeUnicode",
 };
 
+function shellArg(value: string): string {
+  return /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function trustCommand(path: string): string {
+  return `git config --global --add safe.directory ${shellArg(path)}`;
+}
+
+export function moduleFetchCommand(remote?: string): string {
+  return "git fetch --progress --prune" + (remote ? ` ${shellArg(remote)}` : "");
+}
+
+const WRITE_GRAPH = "git commit-graph write --reachable --changed-paths --progress";
+
 function describe(issue: HealthIssue): Omit<HealthWarning, "id" | "places"> {
   switch (issue.kind) {
     case "housekeepingDue":
@@ -237,7 +256,11 @@ function describe(issue: HealthIssue): Omit<HealthWarning, "id" | "places"> {
           "There are more loose objects or packs than gc.auto and gc.autoPackLimit allow, so " +
           "every command reads more files than it needs to. git gc packs them together.",
         docs: DOCS.gc,
-        fixes: ["git count-objects -v", "git gc"],
+        fixes: [
+          "git -c gc.writeCommitGraph=false -c gc.refs/stash.reflogExpire=never " +
+            "-c gc.refs/stash.reflogExpireUnreachable=never gc --no-quiet --prune=2.weeks.ago",
+          WRITE_GRAPH,
+        ],
         action: { id: RUN_GC, label: "Run gc…", targets: [] },
       };
     case "noCommitGraph":
@@ -247,28 +270,27 @@ function describe(issue: HealthIssue): Omit<HealthWarning, "id" | "places"> {
           "Without a commit-graph, history walks (the log, ahead/behind counts, merge bases) " +
           "read every commit object. Writing one changes no commit.",
         docs: DOCS.commitGraph,
-        fixes: ["git commit-graph write --reachable --changed-paths"],
+        fixes: [WRITE_GRAPH],
         action: { id: WRITE_COMMIT_GRAPH, label: "Write commit-graph…", targets: [] },
       };
     case "staleGcLock":
       return {
         title: "A stale gc lock blocks automatic maintenance",
         body:
-          `gc.pid was written ${issue.hours} hours ago by a git gc that did not finish. While ` +
+          "A previous git gc left gc.pid behind. While " +
           "it is there, every automatic gc is skipped. Remove it only if no gc is running.",
         docs: DOCS.gc,
-        fixes: ["rm .git/gc.pid"],
+        fixes: [],
         action: { id: CLEAR_GC_LOCK, label: "Remove gc.pid…", targets: [] },
       };
     case "staleCommitGraphLock":
       return {
         title: "A stale commit-graph lock blocks commit-graph writes",
         body:
-          `A commit-graph lock was left ${issue.minutes} minutes ago by a git gc or git commit-graph that did ` +
-          "not finish. While it is there, every commit-graph write fails, and so does git gc. Remove it only if " +
+          "The lock blocks commit-graph writes and git gc. Remove it only if " +
           "neither is running.",
         docs: DOCS.commitGraph,
-        fixes: ["rm .git/objects/info/commit-graph.lock"],
+        fixes: [],
         action: { id: CLEAR_COMMIT_GRAPH_LOCK, label: "Remove lock…", targets: [] },
       };
     case "sparseCheckout":
@@ -331,25 +353,36 @@ function describe(issue: HealthIssue): Omit<HealthWarning, "id" | "places"> {
         fixes: ["git replace --list", "git --no-replace-objects log"],
       };
     case "unsafeDirectory":
+      if (issue.path.endsWith("/*")) {
+        return {
+          title: "Git detected dubious ownership",
+          body: "Git treats a trailing /* as permission to trust every repository under the parent folder.",
+          docs: DOCS.safeDirectory,
+          fixes: [],
+          action: {
+            id: TRUST_DIRECTORY, label: "Trust this folder", targets: [],
+            unavailable: "Rename the folder to avoid granting wildcard access.",
+          },
+        };
+      }
       return {
-        title: "Git does not trust this repository's folder",
+        title: "Git detected dubious ownership",
         body:
-          "The folder is owned by another user and is not listed in safe.directory, so Git " +
-          "refuses to run in it (\"detected dubious ownership\"). Commits, fetches and every " +
-          "other command fail until the folder is trusted.",
+          "Git refuses to run in folders owned by another user. Only trust folders you recognize. " +
+          "This adds the listed paths to your global Git configuration on the repository’s host.",
         docs: DOCS.safeDirectory,
-        fixes: [`git config --global --add safe.directory ${issue.path}`],
+        fixes: [trustCommand(issue.path)],
         action: { id: TRUST_DIRECTORY, label: "Trust this folder", targets: [] },
       };
     case "missingModuleCommit":
       return {
         title: "Submodule commit is not available locally",
         body:
-          "The parent records a commit that the submodule's repository does not have: it has " +
-          "not been fetched yet. Until it is, the submodule cannot be compared with it and a " +
-          "checkout of the recorded commit fails. Fetching in the submodule brings it.",
+          "The parent points to a commit missing from the submodule. Cogit fetches from its tracked remote, " +
+          "then falls back to origin or the first configured remote if none is tracked. " +
+          "Fetch also prunes obsolete remote-tracking branches.",
         docs: DOCS.fetch,
-        fixes: ["git fetch"],
+        fixes: [moduleFetchCommand()],
         action: { id: FETCH_MODULES, label: "Fetch in submodule", targets: [] },
       };
     case "ignoreCaseMismatch":
@@ -413,26 +446,46 @@ function describe(issue: HealthIssue): Omit<HealthWarning, "id" | "places"> {
 /** One warning per problem, however many repositories and submodules share it. */
 export function groupFindings(findings: readonly HealthFinding[], repoName: string): HealthWarning[] {
   const byId = new Map<string, HealthWarning & { rank: number }>();
+  const seen = new Set<string>();
   for (const finding of findings) {
     const id = idOf(finding.issue);
-    const place: HealthPlace = { label: placeOf(repoName, finding.module) };
+    const key = `${id}:${finding.module}`;
+    if (seen.has(key)) continue;
+    const place: HealthPlace = {
+      label: placeOf(repoName, finding.module),
+      scope: finding.module ? "Submodule" : "Repository",
+    };
     const detail = detailOf(finding.issue);
     if (detail !== undefined) place.detail = detail;
 
     const held = byId.get(id);
     if (held) {
+      if (held.action) seen.add(key);
+      if (finding.issue.kind === "unsafeDirectory" && !held.action?.unavailable) {
+        held.fixes.push(trustCommand(finding.issue.path));
+      }
       held.places.push(place);
       held.action?.targets.push(finding.module);
       continue;
     }
     const described = describe(finding.issue);
-    if (described.action) described.action = { ...described.action, targets: [finding.module] };
+    if (described.action) {
+      seen.add(key);
+      described.action.targets.push(finding.module);
+    }
     byId.set(id, {
       id,
       ...described,
       places: [place],
       rank: SEVERITY[finding.issue.kind],
     });
+  }
+  for (const { action } of byId.values()) {
+    if (!action || action.targets.length < 2) continue;
+    const count = action.targets.length;
+    if (action.id === TRUST_DIRECTORY) action.label = `Trust all ${count} folders`;
+    else if (action.id === FETCH_MODULES) action.label = `Fetch in ${count} submodules`;
+    else action.label = `${action.label.replace("…", "")} (${count})…`;
   }
   return [...byId.values()]
     .sort((a, b) => a.rank - b.rank)

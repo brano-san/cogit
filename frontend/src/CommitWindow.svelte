@@ -621,7 +621,7 @@
     />
   {/if}
 
-  <Notifications onopenurl={() => {}} onshowoutput={() => {}} onaction={() => {}} />
+  <Notifications />
 {/if}
 
 <style>

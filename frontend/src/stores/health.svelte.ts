@@ -15,9 +15,14 @@ class HealthStore {
   #root = $state<string | null>(null);
   #checked: { repo: RepoId; name: string } | null = null;
   #read = 0;
+  #changes = Promise.resolve();
 
   get checkedRepo(): RepoId | null {
     return this.#checked?.repo ?? null;
+  }
+
+  get checked() {
+    return this.#checked;
   }
 
   get all(): readonly HealthWarning[] {
@@ -46,16 +51,18 @@ class HealthStore {
   }
 
   /** After a fix: the same repository asked again, with what was put off still put off. */
-  async recheck(): Promise<void> {
+  async recheck(): Promise<boolean> {
     const checked = this.#checked;
-    if (!checked) return;
+    if (!checked) return false;
     const asked = ++this.#read;
-    try {
-      const findings = await repositoryHealth(checked.repo);
-      if (this.#checked === checked && this.#read === asked) this.#all = groupFindings(findings, checked.name);
-    } catch {
-      // A check that cannot run has nothing to warn about; the open itself succeeded.
-    }
+    const current = () => this.#checked === checked && this.#read === asked;
+    const findings = await repositoryHealth(checked.repo).catch(err => {
+      if (current()) throw err;
+      return [];
+    });
+    if (!current()) return false;
+    this.#all = groupFindings(findings, checked.name);
+    return true;
   }
 
   remindLater(id: string): void {
@@ -69,21 +76,31 @@ class HealthStore {
     const warning = this.#all.find((held) => held.id === id);
     const root = this.#root;
     if (!warning || root === null) return;
-    this.ignored = {
+    await this.#change(() => ({
       ...this.ignored,
       [root]: { ...(this.ignored[root] ?? {}), [warning.id]: warning.title },
-    };
-    await writeKey(KEY, this.ignored);
+    }));
   }
 
-  async unignore(root: string, id: string): Promise<void> {
-    const inner = { ...(this.ignored[root] ?? {}) };
-    delete inner[id];
-    const next = { ...this.ignored };
-    if (Object.keys(inner).length === 0) delete next[root];
-    else next[root] = inner;
-    this.ignored = next;
-    await writeKey(KEY, next);
+  unignore(root: string, id: string): Promise<void> {
+    return this.#change(() => {
+      const inner = { ...(this.ignored[root] ?? {}) };
+      delete inner[id];
+      const next = { ...this.ignored };
+      if (Object.keys(inner).length === 0) delete next[root];
+      else next[root] = inner;
+      return next;
+    });
+  }
+
+  #change(update: () => IgnoredWarnings): Promise<void> {
+    const apply = async () => {
+      const next = update();
+      await writeKey(KEY, next);
+      this.ignored = next;
+    };
+    this.#changes = this.#changes.then(apply, apply);
+    return this.#changes;
   }
 
   clear(): void {

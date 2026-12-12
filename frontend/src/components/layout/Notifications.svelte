@@ -1,34 +1,80 @@
 <script lang="ts">
   import Icon from "$components/common/Icon.svelte";
   import QueueNav from "$components/common/QueueNav.svelte";
-  import type { HealthAction } from "$lib/health";
+  import { FETCH_MODULES, RUN_GC, TRUST_DIRECTORY, type HealthAction } from "$lib/health";
+  import { openExternal } from "$lib/ipc/file-menus";
   import CopyButton from "$components/common/CopyButton.svelte";
   import { splitLinks } from "$lib/links";
-  import { placesShown } from "$lib/notices";
+  import { noticeBlocker, placesShown } from "$lib/notices";
+  import { foreign, ON_MAC, primary } from "$lib/platform";
   import { notices } from "$stores/notices.svelte";
 
   /** The one notification window: errors and repository warnings, errors first. The warning
       window was the model — icon, `N of M`, arrows, close — and each entry brings its own
       buttons (doc/12-risks.md, R-178). */
   interface Props {
-    onopenurl: (url: string) => void;
-    onshowoutput: (record: number) => void;
-    onaction: (action: HealthAction) => void;
+    onopenurl?: (url: string) => void;
+    onshowoutput?: (record: number) => void;
+    onaction?: (action: HealthAction) => void;
+    progress?: string | null;
   }
 
-  let { onopenurl, onshowoutput, onaction }: Props = $props();
+  let {
+    onopenurl = (url) => void openExternal(url).catch(err => notices.report(err, "Could not open the link")),
+    onshowoutput, onaction, progress = null,
+  }: Props = $props();
 
   const notice = $derived(notices.current);
+  const key = $derived(notice?.key);
+  let panel = $state<HTMLElement>();
+  let body = $state<HTMLDivElement>();
+
+  $effect.pre(() => {
+    if (!key) return;
+    if (body) body.scrollTop = 0;
+    retainFocus();
+  });
+
+  function retainFocus() {
+    if (panel?.contains(document.activeElement)) panel.focus({ preventScroll: true });
+  }
+
+  function step(delta: -1 | 1) {
+    if (!notices.all[notices.at + delta]) return;
+    retainFocus();
+    notices.step(delta);
+  }
+
+  function navigate(node: HTMLElement) {
+    function keydown(event: KeyboardEvent) {
+      if (event.altKey || primary(event, ON_MAC) || foreign(event, ON_MAC) || event.shiftKey) return;
+      if (event.key === "Escape" || event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") {
+          if (!event.repeat) notices.dismiss();
+        } else step(event.key === "ArrowUp" ? -1 : 1);
+      } else if (event.key === "Enter" && event.repeat) event.preventDefault();
+    }
+    node.addEventListener("keydown", keydown);
+    return { destroy: () => node.removeEventListener("keydown", keydown) };
+  }
+
   /** The entry whose list of places was opened past the first few. */
-  let expandedFor = $state<string | null>(null);
+  let expandedFor = $state.raw<import("$lib/health").HealthPlace[]>();
 </script>
 
 {#if notice}
-  {@const expanded = expandedFor === notice.key}
+  {@const expanded = expandedFor === notice.places}
   {@const places = placesShown(notice.places ?? [], expanded)}
+  {@const blocked = noticeBlocker(notice, !!onaction, progress, places.more)}
   <section
+    use:navigate
+    bind:this={panel}
     class="notice {notice.severity}"
     role="alert"
+    tabindex="-1"
+    aria-keyshortcuts="ArrowUp ArrowDown Escape"
     aria-label={notice.title}
   >
     <header>
@@ -46,19 +92,19 @@
           at={notices.at}
           total={notices.all.length}
           noun="notification"
-          onstep={(delta) => notices.step(delta)}
+          onstep={step}
         />
         <button
           type="button"
           class="close"
-          title={notice.warning ? "Remind me later" : "Close"}
+          title={notice.warning ? "Remind me when I reopen this repository" : "Close"}
           aria-label="Close"
           onclick={() => notices.dismiss()}><Icon name="close" /></button
         >
       </span>
     </header>
 
-    <div class="body">
+    <div class="body" bind:this={body}>
       <p class="text">{notice.body}</p>
 
       {#if notice.output}
@@ -70,57 +116,64 @@
 
       {#if places.shown.length > 0}
         <ul class="places" class:scroll={expanded}>
-          {#each places.shown as place (place.label)}
+          {#each places.shown as place, index (index)}
             <li>
-              <span class="place">{place.label}</span>
+              <span class="place">{#if place.scope}<span class="hint">{place.scope} · </span>{/if}<bdi>{place.label}</bdi></span>
               {#if place.detail}<span class="mono detail">{place.detail}</span>{/if}
             </li>
           {/each}
         </ul>
         {#if places.more > 0}
-          <button type="button" class="link" onclick={() => (expandedFor = notice.key)}>
-            and {places.more} more
+          <button type="button" class="link" onclick={() => { retainFocus(); expandedFor = notice.places; }}>
+            Show all {notice.places?.length} entries
           </button>
         {/if}
       {/if}
 
       {#if notice.fixes && notice.fixes.length > 0}
         <p class="hint">
-          To fix it, run {(notice.places?.length ?? 0) > 1 ? "in each one listed" : "there"}:
+          {notice.action?.id === TRUST_DIRECTORY
+            ? "Git commands on the repository’s host"
+            : notice.action?.id === FETCH_MODULES ? "Manual command for each submodule’s default remote"
+            : notice.action?.id === RUN_GC ? "Default maintenance commands in each listed location"
+            : (notice.places?.length ?? 0) > 1 ? "Git commands for each listed location" : "Git commands"}
         </p>
-        {#each notice.fixes as fix (fix)}
-          <div class="fix">
-            <code class="mono">{fix}</code>
-            <CopyButton class="btn" text={fix} />
-          </div>
-        {/each}
+        <div class="fix">
+          <code class="mono">{notice.fixes.join("\n")}</code>
+          <CopyButton class="btn sm" text={notice.fixes.join("\n")} label={notice.fixes.length > 1 ? "Copy all" : "Copy"} />
+        </div>
       {/if}
 
       {#if notice.docs}
         <button type="button" class="link" onclick={() => onopenurl(notice.docs ?? "")}>
-          What this means — Git documentation
+          {notice.docs.includes("git-lfs.com") ? "Git LFS documentation" : "Git documentation"}
         </button>
+      {/if}
+      {#if notice.warning}
+        <p class="hint">“Remind me later” hides this warning until you reopen the repository. Reset ignored warnings in Preferences ▸ Behavior ▸ Don’t show again.</p>
       {/if}
     </div>
 
+    {#if blocked}<div class="blocked" role="status">{blocked}</div>{/if}
     <footer>
-      {#if notice.action}
-        {@const action = notice.action}
-        <button type="button" class="btn" onclick={() => onaction(action)}>{action.label}</button>
-      {/if}
-      <span class="grow"></span>
       {#if notice.record !== undefined}
         {@const record = notice.record}
-        <button type="button" class="btn" onclick={() => onshowoutput(record)}>Show Output</button>
+        <button type="button" class="btn sm" disabled={!onshowoutput} onclick={() => onshowoutput?.(record)}>
+          {onshowoutput ? "Show Output" : "Output in main window"}
+        </button>
       {/if}
       {#if notice.warning}
-        <button type="button" class="btn" onclick={() => notices.dismiss()}>Remind me later</button>
-        <button type="button" class="btn" onclick={() => void notices.ignore()}
-          >Ignore for this repository</button
-        >
+        <button type="button" class="btn sm" disabled={notices.saving} onclick={() => { retainFocus(); void notices.ignore(); }}>
+          {notices.saving ? "Saving…" : "Ignore for this repository"}
+        </button>
+        <button type="button" class="btn sm" onclick={() => notices.dismiss()}>Remind me later</button>
       {:else}
-        <CopyButton class="btn" text={notice.report} />
-        <button type="button" class="btn" onclick={() => notices.dismiss()}>Close</button>
+        <CopyButton class="btn sm" text={notice.report} />
+        <button type="button" class="btn sm" onclick={() => notices.dismiss()}>Close</button>
+      {/if}
+      {#if notice.action}
+        {@const action = notice.action}
+        <button type="button" class="btn sm primary" disabled={!!blocked} onclick={() => { retainFocus(); onaction?.(action); }}>{action.label}</button>
       {/if}
     </footer>
   </section>
@@ -231,6 +284,7 @@
   }
 
   .text {
+    white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
   }
@@ -264,21 +318,28 @@
   }
 
   .places li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-3);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: var(--sp-3);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .place {
     font-weight: 600;
   }
 
+  .place .hint {
+    margin-right: var(--sp-2);
+  }
+
   .detail {
     color: var(--text-secondary);
-    overflow-wrap: anywhere;
+    white-space: pre-wrap;
   }
 
   .hint {
+    font-weight: 400;
     color: var(--text-secondary);
   }
 
@@ -290,6 +351,9 @@
   }
 
   .fix code {
+    min-width: 0;
+    white-space: pre-wrap;
+    user-select: text;
     flex: 1 1 auto;
     padding: var(--sp-1) var(--sp-3);
     background: var(--surface-input);
@@ -313,8 +377,19 @@
     text-decoration: underline;
   }
 
+  .blocked {
+    flex: none;
+    padding: var(--sp-2) var(--sp-4);
+    font-size: var(--fs-dense);
+    overflow-wrap: anywhere;
+    max-height: 4em;
+    overflow: auto;
+  }
+
   footer {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     flex: none;
     align-items: center;
     gap: var(--sp-3);
@@ -322,23 +397,11 @@
     border-top: 1px solid var(--divider);
   }
 
-  .grow {
-    flex: 1 1 auto;
-  }
-
-  .notice :global(.btn) {
-    height: var(--h-button-sm);
-    padding: 0 var(--sp-4);
-    background: var(--surface-input);
-    color: var(--text-primary);
-    border: 1px solid var(--field-border);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-dense);
-    white-space: nowrap;
-    cursor: default;
-  }
-
-  .notice :global(.btn:hover) {
-    border-color: var(--status-ref);
+  footer .btn {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--h-button-sm);
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 </style>

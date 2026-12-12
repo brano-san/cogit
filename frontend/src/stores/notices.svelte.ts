@@ -19,6 +19,7 @@ class NoticeStore {
   #key = $state<string | null>(null);
   #index = $state(0);
   #seq = 0;
+  saving = $state(false);
 
   get all(): Notice[] {
     return queueOf(this.#errors, health.warnings.map(warningNotice), this.#results);
@@ -128,10 +129,17 @@ class NoticeStore {
 
   async ignore(): Promise<void> {
     const current = this.current;
-    if (!current?.warning) return;
+    if (!current?.warning || this.saving) return;
     const at = this.at;
-    await health.ignore(current.warning);
-    this.#follow(at);
+    this.saving = true;
+    try {
+      await health.ignore(current.warning);
+      if (this.#key === current.key && this.at === at) this.#follow(at);
+    } catch (err) {
+      this.report(err, "Could not save ignored warning");
+    } finally {
+      this.saving = false;
+    }
   }
 
   dismissAll(): void {

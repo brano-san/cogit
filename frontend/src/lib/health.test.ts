@@ -34,6 +34,41 @@ describe("placeOf", () => {
 });
 
 describe("groupFindings", () => {
+  it("shows both default GC commands, including the stash protection and graph write", () => {
+    const [warning] = groupFindings([{
+      module: "nested/lib", issue: { kind: "housekeepingDue", loose: 7000, packs: 1, packBytes: 300 },
+    }], "dtv");
+    expect(warning?.fixes[0]).toContain("gc.refs/stash.reflogExpireUnreachable=never");
+    expect(warning?.fixes[0]).toContain("gc --no-quiet --prune=2.weeks.ago");
+    expect(warning?.fixes[1]).toBe("git commit-graph write --reachable --changed-paths --progress");
+  });
+
+  it("never offers a wildcard as a single safe folder", () => {
+    const [warning] = groupFindings([{
+      module: "vendor/*", issue: { kind: "unsafeDirectory", path: "/home/user/repo/vendor/*" },
+    }], "dtv");
+    expect(warning?.fixes).toEqual([]);
+    expect(warning?.action?.unavailable).toContain("wildcard");
+  });
+
+  it("lists one safe command per distinct agent folder, including the root", () => {
+    const unsafe = (module: string, path: string): HealthFinding => ({
+      module, issue: { kind: "unsafeDirectory", path },
+    });
+    const child = unsafe("import/lib", "/home/user/dtv/import/lib");
+    const [warning] = groupFindings([
+      unsafe("", "/home/user/dtv"), child, child,
+      unsafe("other", "/home/user/dtv/it's $(other)"),
+    ], "dtv");
+    expect(warning?.action?.targets).toEqual(["", "import/lib", "other"]);
+    expect(warning?.action?.label).toBe("Trust all 3 folders");
+    expect(warning?.fixes).toEqual([
+      "git config --global --add safe.directory /home/user/dtv",
+      "git config --global --add safe.directory /home/user/dtv/import/lib",
+      "git config --global --add safe.directory '/home/user/dtv/it'\\''s $(other)'",
+    ]);
+  });
+
   it("has nothing to say about a healthy repository", () => {
     expect(groupFindings([], "dtv_device")).toEqual([]);
   });
@@ -107,10 +142,12 @@ describe("groupFindings", () => {
     const [warning] = groupFindings([missing("import/kors"), missing("import/libjam")], "dtv");
 
     expect(warning!.title).toBe("Submodule commit is not available locally");
-    expect(warning!.places[0]).toEqual({ label: "dtv [import/kors]", detail: "20483bd723" });
+    expect(warning!.fixes).toEqual(["git fetch --progress --prune"]);
+    expect(warning!.body).toContain("tracked remote");
+    expect(warning!.places[0]).toEqual({ scope: "Submodule", label: "dtv [import/kors]", detail: "20483bd723" });
     expect(warning!.action).toEqual({
       id: "fetch-modules",
-      label: "Fetch in submodule",
+      label: "Fetch in 2 submodules",
       targets: ["import/kors", "import/libjam"],
     });
   });
@@ -165,7 +202,7 @@ describe("the stale commit-graph lock", () => {
   it("is a warning with a button that removes it", () => {
     const [warning] = groupFindings([locked], "cogit");
     expect(warning?.title).toBe("A stale commit-graph lock blocks commit-graph writes");
-    expect(warning?.fixes).toEqual(["rm .git/objects/info/commit-graph.lock"]);
+    expect(warning?.fixes).toEqual([]);
     expect(warning?.action?.id).toBe(CLEAR_COMMIT_GRAPH_LOCK);
     expect(MAINTENANCE[CLEAR_COMMIT_GRAPH_LOCK]?.question).toMatch(/git gc or git commit-graph/);
   });

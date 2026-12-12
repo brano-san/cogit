@@ -14,6 +14,7 @@ const { CogitError } = await import("$lib/ipc");
 const { notices } = await import("./notices.svelte");
 const { errors } = await import("./errors.svelte");
 const { health } = await import("./health.svelte");
+const { noticeBlocker } = await import("$lib/notices");
 
 const refusal = (text: string) => new CogitError({ kind: "invalidState", data: text });
 
@@ -75,6 +76,44 @@ describe("the notification window", () => {
   it("has nothing to say until something goes wrong", () => {
     expect(notices.current).toBeUndefined();
     expect(notices.errorCount).toBe(0);
+  });
+
+  it("counts warning groups, copies all trust commands and advances after the recheck", async () => {
+    const data = ["one", "two"].map(module => ({
+      module, issue: { kind: "unsafeDirectory", path: `/work/${module}` },
+    }));
+    commands.repositoryHealth.mockResolvedValueOnce({ status: "ok", data: [...data, { module: "", issue: ignoreCase }] });
+    await health.check(404, "/work", "work");
+    expect(notices.all).toHaveLength(2);
+    expect(notices.current?.fixes?.join("\n")).toBe(
+      "git config --global --add safe.directory /work/one\ngit config --global --add safe.directory /work/two",
+    );
+    notices.step(1);
+    notices.step(-1);
+    commands.repositoryHealth.mockResolvedValueOnce({ status: "ok", data: [{ module: "", issue: ignoreCase }] });
+    await health.recheck();
+    expect(notices.at).toBe(0);
+    expect(notices.all).toHaveLength(1);
+    expect(notices.current?.warning).toBe("ignoreCaseMismatch:false");
+  });
+
+  it("keeps a warning available if saving Ignore failed", async () => {
+    await warn(ignoreCase);
+    commands.writeSetting.mockRejectedValueOnce(new Error("read-only settings"));
+    await notices.ignore();
+    expect(notices.current?.body).toContain("read-only settings");
+    notices.dismiss();
+    expect(notices.current?.warning).toBe("ignoreCaseMismatch:false");
+  });
+
+  it("explains unavailable child actions, concealed folders, empty targets and pending work", async () => {
+    await warn({ kind: "unsafeDirectory", path: "/work" });
+    const notice = notices.current!;
+    expect(noticeBlocker(notice, false, null, 0)).toContain("main window");
+    expect(noticeBlocker(notice, true, null, 3)).toContain("Show all");
+    expect(noticeBlocker(notice, true, "Working…", 0)).toBe("Working…");
+    expect(noticeBlocker(notice, true, null, 0)).toBeNull();
+    expect(noticeBlocker({ ...notice, action: { ...notice.action!, targets: [] } }, true, null, 0)).toContain("No folders");
   });
 
   it("names what did not work, not that Cogit stopped", () => {

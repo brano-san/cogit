@@ -11,6 +11,7 @@ vi.mock("$lib/ipc/bindings", () => ({ commands, events: {} }));
 vi.mock("$lib/settings-file", () => ({ readKey: vi.fn(async () => null), writeKey: vi.fn(async () => {}) }));
 
 const { health } = await import("./health.svelte");
+const { writeKey } = await import("$lib/settings-file");
 
 const finding = {
   module: "",
@@ -64,4 +65,27 @@ it("does not restore a commit-graph warning from a scan that began before the wr
   await old;
 
   expect(health.warnings).toEqual([]);
+});
+
+it("ignores a failed scan of a previous owner and rescans the new owner on refresh", async () => {
+  let rejectOld: (error: Error) => void = () => {};
+  commands.repositoryHealth.mockImplementationOnce(() => new Promise((_, reject) => (rejectOld = reject)));
+  const pending = health.check(11, "/old", "old");
+  commands.repositoryHealth.mockResolvedValue({ status: "ok", data: [finding] });
+  await health.check(12, "/new", "new");
+  rejectOld(new Error("closed"));
+  await pending;
+  await health.recheck();
+  expect(commands.repositoryHealth).toHaveBeenLastCalledWith(12);
+  expect(health.warnings[0]?.places[0]?.label).toBe("new");
+});
+
+it("keeps a failed reset and applies the next one without losing other warnings", async () => {
+  health.ignored = { repo: { a: "First", b: "Second" } };
+  vi.mocked(writeKey).mockRejectedValueOnce(new Error("locked"));
+  const first = health.unignore("repo", "a");
+  const next = health.unignore("repo", "b");
+  await expect(first).rejects.toThrow("locked");
+  await next;
+  expect(health.ignored).toEqual({ repo: { a: "First" } });
 });

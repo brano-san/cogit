@@ -1,5 +1,5 @@
 import { CogitError, type GitCommandError, type GitError, type GitOutput } from "$lib/ipc";
-import { FIX_GIT, type HealthAction, type HealthPlace, type HealthWarning } from "$lib/health";
+import { FIX_GIT, TRUST_DIRECTORY, type HealthAction, type HealthPlace, type HealthWarning } from "$lib/health";
 import { logLines } from "$lib/output-highlight";
 
 /** `info` is how an operation the user started ended; it never counts as an error. */
@@ -29,6 +29,17 @@ export interface Notice {
 export const OUTPUT_LINES_SHOWN = 400;
 
 export const PLACES_SHOWN = 5;
+
+export function noticeBlocker(notice: Notice, supported: boolean, progress: string | null, more: number) {
+  if (!notice.action) return null;
+  if (notice.action.unavailable) return notice.action.unavailable;
+  if (!supported) return "Use the main window to fix this problem.";
+  if (notice.action.id === FIX_GIT) return null;
+  if (progress !== null) return progress;
+  if (!notice.action.targets.length) return "No folders are available. Refresh the repository.";
+  if (more && notice.action.id === TRUST_DIRECTORY) return "Show all folders before trusting them.";
+  return null;
+}
 
 type CommandRun = Pick<GitCommandError, "command" | "exitCode" | "stdout" | "stderr" | "repo"> &
   Partial<Pick<GitOutput, "durationMs" | "startedAtMs">>;

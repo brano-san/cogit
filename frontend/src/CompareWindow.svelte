@@ -149,7 +149,7 @@
     onanswer={(choice) => unsavedPrompt.answer(choice)}
   />
 {/if}
-<Notifications onopenurl={() => {}} onshowoutput={() => {}} onaction={() => {}} />
+<Notifications />
 
 <div class="window">
   {#if !request}
