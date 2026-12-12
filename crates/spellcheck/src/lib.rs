@@ -131,71 +131,95 @@ pub fn suggest_with(languages: &[SpellLanguage], word: &str, custom: &[Dictionar
 
 #[derive(Default)]
 struct Custom {
-    files: Vec<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    dictionaries: Vec<Dictionary>,
+    files: Vec<(std::path::PathBuf, u64)>,
+    dictionaries: std::sync::Arc<Vec<Dictionary>>,
+}
+
+fn dictionary_text(path: &std::path::Path, optional: bool) -> Result<String, String> {
+    use std::io::Read as _;
+    const MAX: u64 = 16 * 1024 * 1024;
+    let problem = |e: std::io::Error| format!("{}: {e}", path.display());
+    let invalid = || {
+        format!(
+            "Expected a regular dictionary file up to 16 MiB: {}",
+            path.display()
+        )
+    };
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() && meta.len() <= MAX => {}
+        Ok(_) => return Err(invalid()),
+        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok("SET UTF-8\n".into());
+        }
+        Err(e) => return Err(problem(e)),
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .map_err(problem)?
+        .take(MAX + 1)
+        .read_to_string(&mut text)
+        .map_err(problem)?;
+    if text.len() as u64 > MAX {
+        return Err(invalid());
+    }
+    Ok(text)
 }
 
 pub fn with_dictionaries<T>(
     paths: &[String],
     run: impl FnOnce(&[Dictionary]) -> T,
 ) -> Result<T, String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::sync::Arc;
+    static CACHE: OnceLock<std::sync::Mutex<Custom>> = OnceLock::new();
     if paths.is_empty() {
         return Ok(run(&[]));
     }
     if paths.len() > 16 {
         return Err("Choose up to 16 dictionaries.".into());
     }
+    let cache = CACHE.get_or_init(Default::default);
     let mut files = Vec::new();
+    let mut texts = Vec::new();
     for path in paths {
         let dic = std::path::PathBuf::from(path);
-        if !path.to_ascii_lowercase().ends_with(".dic") {
+        if !dic
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dic"))
+        {
             return Err(format!("Expected a .dic file: {path}"));
         }
-        for file in [dic.clone(), dic.with_extension("aff")] {
-            let time = match std::fs::metadata(&file) {
-                Ok(m) if m.is_file() && m.len() <= 16 * 1024 * 1024 => {
-                    Some(m.modified().map_err(|e| e.to_string())?)
-                }
-                Ok(_) => {
-                    return Err(format!(
-                        "Expected a regular dictionary file up to 16 MiB: {}",
-                        file.display()
-                    ));
-                }
-                Err(e) if file != dic && e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(format!("{}: {e}", file.display())),
-            };
-            files.push((file, time));
-        }
+        let text = dictionary_text(&dic, false)?;
+        let aff = dictionary_text(&dic.with_extension("aff"), true)?;
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        aff.hash(&mut hash);
+        files.push((dic, hash.finish()));
+        texts.push((text, aff));
     }
-    static CACHE: OnceLock<std::sync::Mutex<Custom>> = OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(|e| e.to_string())?;
-    if files != cache.files {
-        let mut dictionaries = Vec::new();
-        for pair in files.as_chunks::<2>().0 {
-            let read = |file: &std::path::Path| {
-                std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))
-            };
-            let dic = read(&pair[0].0)?;
-            let aff = if pair[1].1.is_some() {
-                read(&pair[1].0)?
-            } else {
-                "SET UTF-8\n".to_owned()
-            };
-            dictionaries.push(
-                Dictionary::new(&aff, dic.trim_start_matches('\u{feff}'))
-                    .map_err(|e| format!("{}: {e}", pair[0].0.display()))?,
-            );
-        }
-        *cache = Custom {
-            files,
-            dictionaries,
-        };
+    let cached = {
+        let entry = cache.lock().map_err(|e| e.to_string())?;
+        (entry.files == files).then(|| Arc::clone(&entry.dictionaries))
+    };
+    if let Some(cached) = cached {
+        return Ok(run(&cached));
     }
-    Ok(run(&cache.dictionaries))
+    let mut dictionaries = Vec::new();
+    for ((dic, aff), (path, _)) in texts.into_iter().zip(&files) {
+        dictionaries.push(
+            Dictionary::new(
+                aff.trim_start_matches('\u{feff}'),
+                dic.trim_start_matches('\u{feff}'),
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?,
+        );
+    }
+    let dictionaries = Arc::new(dictionaries);
+    *cache.lock().map_err(|e| e.to_string())? = Custom {
+        files,
+        dictionaries: Arc::clone(&dictionaries),
+    };
+    Ok(run(&dictionaries))
 }
 
 #[cfg(test)]
@@ -218,4 +242,29 @@ mod custom_tests {
         let words = vec!["cogit".into(), "cogitt".into()];
         assert_eq!(super::check_with(&[], &words, &[custom]), ["cogitt"]);
     }
+}
+
+#[test]
+fn review_same_timestamp_dictionary_replacement_is_visible() {
+    let path = std::env::temp_dir().join(format!("cogit-test-{}.dic", std::process::id()));
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    use std::io::Write as _;
+    file.write_all(b"1\nalpha\n").unwrap();
+    drop(file);
+    let stamp = path.metadata().unwrap().modified().unwrap();
+    let check = || {
+        with_dictionaries(&[path.to_string_lossy().into_owned()], |custom| {
+            check_with(&[], &["alpha".into(), "bravo".into()], custom)
+        })
+        .unwrap()
+    };
+    let first = check();
+    let mut file = std::fs::File::create(&path).unwrap();
+    file.write_all(b"1\nbravo\n").unwrap();
+    file.set_modified(stamp).unwrap();
+    drop(file);
+    let second = check();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(first, ["bravo"]);
+    assert_eq!(second, ["alpha"]);
 }
