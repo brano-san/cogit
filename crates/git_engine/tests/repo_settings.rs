@@ -291,3 +291,33 @@ fn the_hosting_provider_is_kept_in_the_repository() {
         Some("bitbucket-server")
     );
 }
+
+#[test]
+fn single_tag_patterns_win_over_group_captures() {
+    let f = test_fixtures::linear(1).unwrap();
+    for tag in ["v1.0", "v2.0", "alpha"] {
+        f.git(&["tag", tag]).unwrap();
+    }
+    open(&f)
+        .write_repo_settings(&[
+            change("cogit.tagGroupPatterns", Some("^zzz;^v([0-9]+)")),
+            change("cogit.tagSinglePatterns", Some("^v2")),
+        ])
+        .unwrap();
+    let tags = open(&f).tags().unwrap();
+    let group = |name| {
+        tags.iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .group
+            .as_deref()
+    };
+    assert_eq!(group("v1.0"), Some("1"));
+    assert_eq!(group("v2.0"), Some(""));
+    assert_eq!(group("alpha"), None);
+    assert!(
+        open(&f)
+            .write_repo_settings(&[change("cogit.tagGroupPatterns", Some("["))])
+            .is_err()
+    );
+}

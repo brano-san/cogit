@@ -29,6 +29,9 @@ pub const REPO_SETTING_KEYS: &[&str] = &[
     "http.sslVerify",
     "http.sslCAInfo",
     "cogit.tagGroupSeparator",
+    "cogit.tagGroupPatterns",
+    "cogit.tagSinglePatterns",
+    "cogit.textEncoding",
     "cogit.commitPrefixPattern",
     "cogit.commitPrefixTemplate",
     "cogit.issuePattern",
@@ -190,6 +193,22 @@ impl RepoHandle {
                 stranger.key
             )));
         }
+        for change in changes {
+            let Some(value) = &change.value else { continue };
+            match offered(&change.key) {
+                Some("cogit.tagGroupPatterns" | "cogit.tagSinglePatterns") => {
+                    tag_patterns(value)?;
+                }
+                Some("cogit.textEncoding")
+                    if encoding_rs::Encoding::for_label(value.as_bytes()).is_none() =>
+                {
+                    return Err(GitError::InvalidState(format!(
+                        "Unknown text encoding: {value}"
+                    )));
+                }
+                _ => {}
+            }
+        }
         let current = self.repo_settings();
         for change in changes {
             let key = offered(&change.key).unwrap_or(&change.key);
@@ -275,6 +294,15 @@ fn offered(key: &str) -> Option<&'static str> {
         .iter()
         .find(|known| known.eq_ignore_ascii_case(key))
         .copied()
+}
+
+pub(crate) fn tag_patterns(value: &str) -> Result<Vec<regex::Regex>> {
+    value
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| regex::Regex::new(s).map_err(|err| GitError::InvalidState(err.to_string())))
+        .collect()
 }
 
 #[cfg(test)]

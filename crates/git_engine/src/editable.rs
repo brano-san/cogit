@@ -11,7 +11,7 @@ pub const MAX_EDIT_BYTES: usize = 1_000_000;
 
 /// How the bytes on disk were made; `text` is the same content with `\n` line breaks and
 /// without the final one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Shape {
     pub encoding: TextEncoding,
@@ -20,12 +20,13 @@ pub struct Shape {
     pub final_newline: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum TextEncoding {
     Utf8,
     Utf16Le,
     Utf16Be,
+    Legacy(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
@@ -63,6 +64,13 @@ pub enum SaveOutcome {
 
 /// The text and its shape, or why it cannot be edited without changing bytes it did not touch.
 pub fn decode(bytes: &[u8]) -> std::result::Result<(String, Shape), String> {
+    decode_with(bytes, None)
+}
+
+fn decode_with(
+    bytes: &[u8],
+    fallback: Option<&'static encoding_rs::Encoding>,
+) -> std::result::Result<(String, Shape), String> {
     if bytes.len() > MAX_EDIT_BYTES {
         return Err(format!(
             "The file is larger than {} MB; edit it in your editor.",
@@ -84,7 +92,21 @@ pub fn decode(bytes: &[u8]) -> std::result::Result<(String, Shape), String> {
             true,
         )
     } else {
-        (utf8(bytes)?, TextEncoding::Utf8, false)
+        match (utf8(bytes), fallback) {
+            (Ok(text), _) => (text, TextEncoding::Utf8, false),
+            (Err(err), None) => return Err(err),
+            (Err(err), Some(codec)) => {
+                let (text, invalid) = codec.decode_without_bom_handling(bytes);
+                if invalid || codec.encode(&text).0.as_ref() != bytes {
+                    return Err(err);
+                }
+                (
+                    text.into_owned(),
+                    TextEncoding::Legacy(codec.name().to_owned()),
+                    false,
+                )
+            }
+        }
     };
     if decoded.contains('\0') {
         return Err("A binary file cannot be edited here.".to_owned());
@@ -114,8 +136,7 @@ pub fn decode(bytes: &[u8]) -> std::result::Result<(String, Shape), String> {
 }
 
 /// The bytes `decode` read `text` from, with the same shape.
-#[must_use]
-pub fn encode(text: &str, shape: Shape) -> Vec<u8> {
+pub fn encode(text: &str, shape: Shape) -> Result<Vec<u8>> {
     let mut body = text.to_owned();
     if shape.final_newline {
         body.push('\n');
@@ -123,7 +144,18 @@ pub fn encode(text: &str, shape: Shape) -> Vec<u8> {
     if shape.eol == Eol::Crlf {
         body = body.replace('\n', "\r\n");
     }
-    match shape.encoding {
+    Ok(match shape.encoding {
+        TextEncoding::Legacy(label) => {
+            let codec = encoding_rs::Encoding::for_label(label.as_bytes())
+                .ok_or_else(|| GitError::InvalidState(format!("Unknown encoding: {label}")))?;
+            let (bytes, _, invalid) = codec.encode(&body);
+            if invalid || codec.decode_without_bom_handling(&bytes).0 != body {
+                return Err(GitError::InvalidState(format!(
+                    "Some characters cannot be saved as {label}."
+                )));
+            }
+            bytes.into_owned()
+        }
         TextEncoding::Utf8 => {
             let mut out = if shape.bom {
                 vec![0xEF, 0xBB, 0xBF]
@@ -148,12 +180,12 @@ pub fn encode(text: &str, shape: Shape) -> Vec<u8> {
             }
             out
         }
-    }
+    })
 }
 
 /// The read-only side: never written back, so a lossy read only costs how it looks.
-fn plain(bytes: &[u8]) -> String {
-    match decode(bytes) {
+fn plain(bytes: &[u8], fallback: Option<&'static encoding_rs::Encoding>) -> String {
+    match decode_with(bytes, fallback) {
         Ok((text, _)) => text,
         Err(_) => {
             let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n");
@@ -178,6 +210,13 @@ fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> std::result::Result<String, 
 }
 
 impl RepoHandle {
+    pub fn fallback_encoding(&self) -> Option<&'static encoding_rs::Encoding> {
+        self.repo
+            .config_snapshot()
+            .string("cogit.textEncoding")
+            .and_then(|label| encoding_rs::Encoding::for_label(&label))
+    }
+
     fn editable_path(&self, path: &str) -> Result<std::path::PathBuf> {
         if self.is_bare() {
             return Err(GitError::InvalidState(
@@ -216,12 +255,17 @@ impl RepoHandle {
             Err(err) => return Err(err),
         };
         let bytes = std::fs::read(&file)?;
-        Ok(match decode(&bytes) {
+        let fallback = self
+            .diff_attributes()
+            .value(path, "working-tree-encoding")
+            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+            .or_else(|| self.fallback_encoding());
+        Ok(match decode_with(&bytes, fallback) {
             Ok((text, shape)) => EditableFile::Text {
                 base: self
                     .diff_sides(spec, path)?
                     .0
-                    .map_or_else(String::new, |old| plain(&old)),
+                    .map_or_else(String::new, |old| plain(&old, fallback)),
                 text,
                 shape,
                 stamp: self.stamp_of(&bytes),
@@ -246,7 +290,7 @@ impl RepoHandle {
                 return Ok(SaveOutcome::ChangedOnDisk);
             }
         }
-        let bytes = encode(text, shape);
+        let bytes = encode(text, shape)?;
         std::fs::write(&file, &bytes)?;
         Ok(SaveOutcome::Saved {
             stamp: self.stamp_of(&bytes),
@@ -260,7 +304,16 @@ mod tests {
 
     fn round_trip(bytes: &[u8]) {
         let (text, shape) = decode(bytes).unwrap();
-        assert_eq!(encode(&text, shape), bytes, "{shape:?}");
+        assert_eq!(encode(&text, shape.clone()).unwrap(), bytes, "{shape:?}");
+    }
+
+    #[test]
+    fn fallback_encoding_is_lossless() {
+        let bytes = b"\xcf\xf0\xe8\xe2\xe5\xf2\r\n";
+        let (text, shape) = decode_with(bytes, Some(encoding_rs::WINDOWS_1251)).unwrap();
+        assert_eq!(text, "Привет");
+        assert_eq!(encode(&text, shape.clone()).unwrap(), bytes);
+        assert!(encode("🙂", shape).is_err());
     }
 
     #[test]
@@ -281,7 +334,7 @@ mod tests {
         assert_eq!(text, "one\ntwo");
         assert!(shape.bom && shape.final_newline && shape.eol == Eol::Crlf);
         assert_eq!(
-            encode("one\nnew\ntwo", shape),
+            encode("one\nnew\ntwo", shape).unwrap(),
             b"\xEF\xBB\xBFone\r\nnew\r\ntwo\r\n"
         );
     }

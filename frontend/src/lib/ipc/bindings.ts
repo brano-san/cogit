@@ -32,12 +32,12 @@ export const commands = {
 	keyPath: string,
 	passphrase: string,
 	remember: boolean,
-} | null) => typedError<RepoSummary, GitError>(__TAURI_INVOKE("open_repository", { path, key })),
+} | null) => typedError<RepoSummary_Serialize, GitError>(__TAURI_INVOKE("open_repository", { path, key })),
 	/**
 	 *  The panels' re-read of the repository they show: by id, so it never lists a submodule
 	 *  or worktree opened from a tree (R-543).
 	 */
-	rereadRepository: (repo: RepoId, background: boolean | null) => typedError<RepoSummary, GitError>(__TAURI_INVOKE("reread_repository", { repo, background })),
+	rereadRepository: (repo: RepoId, background: boolean | null) => typedError<RepoSummary_Serialize, GitError>(__TAURI_INVOKE("reread_repository", { repo, background })),
 	/**
 	 *  The walk and its layout stay in Rust; the channel only says how far it got and the
 	 *  rows go out by `graph_window` (R-193). Dropping the channel cancels the walk.
@@ -102,7 +102,7 @@ export const commands = {
 	/**  The counters and the conflicted paths from one read, for the refresh after a mutation. */
 	workingState: (repo: RepoId) => typedError<WorkingState, GitError>(__TAURI_INVOKE("working_state", { repo })),
 	/**  Refs and state without reopening the repository, for the refresh after a commit. */
-	repoRefs: (repo: RepoId) => typedError<RepoRefs, GitError>(__TAURI_INVOKE("repo_refs", { repo })),
+	repoRefs: (repo: RepoId) => typedError<RepoRefs_Serialize, GitError>(__TAURI_INVOKE("repo_refs", { repo })),
 	stagePaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_paths", { repo, paths })),
 	/**
 	 *  Stage all: every change git sees, not a path list (doc/12-risks.md, R-311). `files` is
@@ -571,7 +571,7 @@ export const commands = {
 	worktreeLeftover: (repo: RepoId, path: string) => typedError<boolean, GitError>(__TAURI_INVOKE("worktree_leftover", { repo, path })),
 	deleteWorktreeLeftover: (repo: RepoId, path: string) => typedError<null, GitError>(__TAURI_INVOKE("delete_worktree_leftover", { repo, path })),
 	/**  A worktree in the panels, not in the Repositories list (R-184). */
-	openWorktree: (owner: RepoId, path: string) => typedError<RepoSummary, GitError>(__TAURI_INVOKE("open_worktree", { owner, path })),
+	openWorktree: (owner: RepoId, path: string) => typedError<RepoSummary_Serialize, GitError>(__TAURI_INVOKE("open_worktree", { owner, path })),
 	/**  What removing a worktree would lose, read as three parallel reads (R-675). Cancellable. */
 	scanWorktreeRemoval: (repo: RepoId, path: string, onChunk: Channel<WorktreeScanChunk_Deserialize>) => typedError<null, GitError>(__TAURI_INVOKE("scan_worktree_removal", { repo, path, onChunk })),
 	pruneWorktree: (repo: RepoId, path: string) => typedError<null, GitError>(__TAURI_INVOKE("prune_worktree", { repo, path })),
@@ -728,7 +728,7 @@ export const commands = {
 	 *  Opens a submodule from its node in the tree: the panels follow it, the Repositories
 	 *  panel does not gain an entry for it (doc/12-risks.md, R-109).
 	 */
-	openSubmodule: (owner: RepoId, key: string) => typedError<RepoSummary, GitError>(__TAURI_INVOKE("open_submodule", { owner, key })),
+	openSubmodule: (owner: RepoId, key: string) => typedError<RepoSummary_Serialize, GitError>(__TAURI_INVOKE("open_submodule", { owner, key })),
 	/**  Run in the background after a repository opens; nothing in it changes the repository. */
 	repositoryHealth: (repo: RepoId) => typedError<HealthFinding[], GitError>(__TAURI_INVOKE("repository_health", { repo })),
 	trustDirectory: (repo: RepoId) => typedError<null, GitError>(__TAURI_INVOKE("trust_directory", { repo })),
@@ -2984,10 +2984,22 @@ export type RepoPulse = {
 };
 
 /**  What a commit moves besides the counters: the refs and the operation state (R-316). */
-export type RepoRefs = {
+export type RepoRefs = RepoRefs_Serialize | RepoRefs_Deserialize;
+
+/**  What a commit moves besides the counters: the refs and the operation state (R-316). */
+export type RepoRefs_Deserialize = {
 	head: Head,
 	branches: Branch[],
-	tags: Tag[],
+	tags: Tag_Deserialize[],
+	state: RepoState,
+	indexLock: string | null,
+};
+
+/**  What a commit moves besides the counters: the refs and the operation state (R-316). */
+export type RepoRefs_Serialize = {
+	head: Head,
+	branches: Branch[],
+	tags: Tag_Serialize[],
 	state: RepoState,
 	indexLock: string | null,
 };
@@ -3026,14 +3038,31 @@ export type RepoStatus = {
 	dirtySubmodules: number,
 };
 
-export type RepoSummary = {
+export type RepoSummary = RepoSummary_Serialize | RepoSummary_Deserialize;
+
+export type RepoSummary_Deserialize = {
 	repo: RepoId,
 	root: string,
 	name: string,
 	isBare: boolean,
 	head: Head,
 	branches: Branch[],
-	tags: Tag[],
+	tags: Tag_Deserialize[],
+	status: RepoStatus,
+	state: RepoState,
+	indexLock: string | null,
+	/**  `cogit.tagGroupSeparator`, `/` when unset; read on every open, so a refresh sees a change. */
+	tagGroupSeparator: string,
+};
+
+export type RepoSummary_Serialize = {
+	repo: RepoId,
+	root: string,
+	name: string,
+	isBare: boolean,
+	head: Head,
+	branches: Branch[],
+	tags: Tag_Serialize[],
 	status: RepoStatus,
 	state: RepoState,
 	indexLock: string | null,
@@ -3476,15 +3505,7 @@ export type SystemFont = {
 	installed: string[] | null,
 };
 
-export type Tag = {
-	name: string,
-	fullName: string,
-	/**  Peeled through every tag object, so the label sits on the commit (R-157). */
-	oid: string,
-	isAnnotated: boolean,
-	/**  False for a tag on a tree or a blob: it cannot start a walk, so its box is off. */
-	pointsToCommit: boolean,
-};
+export type Tag = Tag_Serialize | Tag_Deserialize;
 
 export type TagRequest = {
 	name: string,
@@ -3493,6 +3514,28 @@ export type TagRequest = {
 	/**  A message makes the tag annotated, which is what a release wants. */
 	message: string | null,
 	force: boolean,
+};
+
+export type Tag_Deserialize = {
+	name: string,
+	fullName: string,
+	/**  Peeled through every tag object, so the label sits on the commit (R-157). */
+	oid: string,
+	isAnnotated: boolean,
+	/**  False for a tag on a tree or a blob: it cannot start a walk, so its box is off. */
+	pointsToCommit: boolean,
+	group?: string | null,
+};
+
+export type Tag_Serialize = {
+	name: string,
+	fullName: string,
+	/**  Peeled through every tag object, so the label sits on the commit (R-157). */
+	oid: string,
+	isAnnotated: boolean,
+	/**  False for a tag on a tree or a blob: it cannot start a walk, so its box is off. */
+	pointsToCommit: boolean,
+	group?: string | null,
 };
 
 export type TagsMode = "none" | 
@@ -3517,7 +3560,7 @@ export type TerminalChoice = {
 	label: string,
 };
 
-export type TextEncoding = "utf8" | "utf16Le" | "utf16Be";
+export type TextEncoding = "utf8" | "utf16Le" | "utf16Be" | { legacy: string };
 
 /**  Where the free text of the filter is looked for; any one field matching is enough. */
 export type TextFields = {

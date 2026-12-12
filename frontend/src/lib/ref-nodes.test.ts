@@ -574,6 +574,11 @@ describe("folders (#11)", () => {
     expect(outline(nodes, "group:tags")).toEqual(["release/", "  1.0", "  1.1", "v/0"]);
   });
 
+  it("respects regex groups and single exceptions", () => {
+    const tags = [{ ...tag("v1.0"), group: "v1" }, { ...tag("x/y"), group: "" }];
+    expect(outline(buildRefTree(input({ tags })), "group:tags")).toEqual(["v1/", "  v1.0", "x/y"]);
+  });
+
   it("keeps tags flat when the separator is empty", () => {
     const nodes = buildRefTree(input({ tags: [tag("release/1.0")], tagSeparator: "" }));
     expect(outline(nodes, "group:tags")).toEqual(["release/1.0"]);

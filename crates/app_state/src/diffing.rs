@@ -87,7 +87,7 @@ impl AppState {
         shape: git_engine::editable::Shape,
         options: &diff_engine::DiffOptions,
     ) -> Result<diff_engine::FileDiff, git_engine::GitError> {
-        let edited = git_engine::editable::encode(text, shape);
+        let edited = git_engine::editable::encode(text, shape)?;
         self.diff_with(repo, spec, path, options, Some(edited))
     }
 
@@ -473,7 +473,9 @@ fn convert(
         let bytes = side?;
         let (encoding, skip) = match encoding_rs::Encoding::for_bom(bytes) {
             Some((encoding, len)) if encoding != encoding_rs::UTF_8 => (encoding, len),
-            _ if std::str::from_utf8(bytes).is_err() => (declared?, 0),
+            _ if std::str::from_utf8(bytes).is_err() => {
+                (declared.or_else(|| handle.fallback_encoding())?, 0)
+            }
             _ => return None,
         };
         let (text, _) = encoding.decode_without_bom_handling(&bytes[skip..]);

@@ -47,7 +47,7 @@ fn a_file_changed_since_it_was_read_is_not_overwritten_unless_forced() {
     std::fs::write(f.path().join("file0.txt"), "theirs\n").unwrap();
 
     let saved = repo
-        .save_editable("file0.txt", "mine", shape, &stamp, false)
+        .save_editable("file0.txt", "mine", shape.clone(), &stamp, false)
         .unwrap();
     assert!(matches!(saved, SaveOutcome::ChangedOnDisk));
     assert_eq!(

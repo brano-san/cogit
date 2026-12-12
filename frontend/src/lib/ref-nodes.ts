@@ -140,7 +140,8 @@ function segments(name: string, separator: string): string[] {
 function nest(rows: RefNode[], leaves: readonly RefNode[], depth: number, how: Nesting): void {
   const root: Level = { folders: new Map(), leaves: [] };
   for (const leaf of leaves) {
-    const parts = segments(leaf.label, how.separator);
+    const group = leaf.tag?.group;
+    const parts = group == null ? segments(leaf.label, how.separator) : group ? [group, leaf.label] : [leaf.label];
     let level = root;
     for (const part of parts.slice(0, -1)) {
       let next = level.folders.get(part);

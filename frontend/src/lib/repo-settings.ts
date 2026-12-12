@@ -248,6 +248,21 @@ export const FIELDS: readonly SettingField[] = [
   },
   ...NETWORK_FIELDS,
   {
+    key: "cogit.textEncoding", tab: "encoding", label: "Fallback text encoding",
+    control: { kind: "text", placeholder: "windows-1252" }, fallback: "",
+    hint: "For non-UTF text without a declared encoding. Saving requires a lossless conversion.",
+  },
+  {
+    key: "cogit.tagGroupPatterns", tab: "tags", label: "Group patterns",
+    control: { kind: "text", placeholder: "^(release|beta)-" }, fallback: "",
+    hint: "Separate regular expressions with semicolons. The first capture or the match names the folder. Other tags use the separator.",
+  },
+  {
+    key: "cogit.tagSinglePatterns", tab: "tags", label: "Single patterns",
+    control: { kind: "text", placeholder: "^latest$" }, fallback: "",
+    hint: "Keep matching tags outside folders. Separate regular expressions with semicolons.",
+  },
+  {
     key: "cogit.tagGroupSeparator",
     tab: "tags",
     label: "Group separator",

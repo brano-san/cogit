@@ -53,6 +53,8 @@ pub struct Tag {
     pub is_annotated: bool,
     /// False for a tag on a tree or a blob: it cannot start a walk, so its box is off.
     pub points_to_commit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// Ignores inherited `GIT_*` variables: `gix` honours `GIT_INDEX_FILE` and friends,
@@ -514,6 +516,19 @@ impl RepoHandle {
             .tags()
             .map_err(|err| GitError::Internal(format!("cannot list tags: {err}")))?;
 
+        let snapshot = self.repo.config_snapshot();
+        let patterns = |key: &str| {
+            snapshot
+                .string(key)
+                .and_then(|value| {
+                    crate::repo_settings::tag_patterns(&value.to_string())
+                        .inspect_err(|err| tracing::warn!(%err, key, "invalid tag patterns"))
+                        .ok()
+                })
+                .unwrap_or_default()
+        };
+        let single = patterns("cogit.tagSinglePatterns");
+        let groups = patterns("cogit.tagGroupPatterns");
         let mut tags = Vec::new();
         for reference in refs.flatten() {
             let full_name = reference.name().as_bstr().to_string();
@@ -541,7 +556,22 @@ impl RepoHandle {
                     (peeled, kind)
                 }
             };
+            let group = if single.iter().any(|pattern| pattern.is_match(&name)) {
+                Some(String::new())
+            } else {
+                groups.iter().find_map(|pattern| {
+                    let matched = pattern.captures(&name)?;
+                    Some(
+                        matched
+                            .get(1)
+                            .or_else(|| matched.get(0))?
+                            .as_str()
+                            .to_owned(),
+                    )
+                })
+            };
             tags.push(Tag {
+                group,
                 name,
                 full_name,
                 oid: peeled.to_string(),
