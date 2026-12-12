@@ -318,7 +318,7 @@ impl RepoHandle {
         self.branch_list(false)
     }
 
-    fn branch_list(&self, divergence: bool) -> Result<Vec<Branch>> {
+    fn branch_tips(&self) -> Result<(Vec<Branch>, usize)> {
         let platform = self
             .repo
             .references()
@@ -332,6 +332,7 @@ impl RepoHandle {
             .map_err(|err| GitError::Internal(format!("cannot list local branches: {err}")))?;
         collect(local, BranchKind::Local, head_name.as_ref(), &mut branches);
 
+        let local_count = branches.len();
         let remote = platform
             .remote_branches()
             .map_err(|err| GitError::Internal(format!("cannot list remote branches: {err}")))?;
@@ -342,14 +343,32 @@ impl RepoHandle {
             &mut branches,
         );
 
+        Ok((branches, local_count))
+    }
+
+    fn branch_list(&self, divergence: bool) -> Result<Vec<Branch>> {
+        let (mut branches, local_count) = self.branch_tips()?;
         let reader = divergence.then(|| crate::graph_walk::CommitReader::new(&self.repo));
         let mut graph = reader
             .as_ref()
             .map(crate::graph_walk::CommitReader::divergence_graph);
-        for branch in &mut branches {
-            if branch.kind == BranchKind::Local {
-                self.fill_upstream(branch, reader.as_ref().zip(graph.as_mut()));
-            }
+        let simple = std::cell::LazyCell::new(|| {
+            local_count > 1
+                && self
+                    .repo
+                    .config_snapshot()
+                    .string("push.default")
+                    .is_none_or(|value| value.as_slice() == b"simple")
+        });
+        let mut uses_upstream = std::collections::HashMap::new();
+        let (local, _) = branches.split_at_mut(local_count);
+        for branch in local {
+            self.fill_upstream(
+                branch,
+                reader.as_ref().zip(graph.as_mut()),
+                &|| *simple,
+                &mut uses_upstream,
+            );
         }
 
         branches.sort_by(|a, b| a.name.cmp(&b.name));
@@ -407,28 +426,49 @@ impl RepoHandle {
             &crate::graph_walk::CommitReader<'_>,
             &mut DivergenceGraph<'_, '_>,
         )>,
+        simple: &dyn Fn() -> bool,
+        uses_upstream: &mut std::collections::HashMap<Vec<u8>, bool>,
     ) {
-        let Ok(full) = gix::refs::FullName::try_from(branch.full_name.as_str()) else {
+        let Ok(full) = <&gix::refs::FullNameRef>::try_from(branch.full_name.as_str()) else {
             return;
         };
-        branch.push_remote = self
-            .repo
-            .branch_remote_name(full.shorten(), gix::remote::Direction::Push)
-            .map(|name| name.as_bstr().to_string());
-        let Some(Ok(tracking)) = self
-            .repo
-            .branch_remote_tracking_ref_name(full.as_ref(), gix::remote::Direction::Fetch)
-        else {
+        use gix::remote::Direction::{Fetch, Push};
+        let push = self.repo.branch_remote_name(full.shorten(), Push);
+        branch.push_remote = push.as_ref().map(|name| name.as_bstr().to_string());
+        let Some(Ok(tracking)) = self.repo.branch_remote_tracking_ref_name(full, Fetch) else {
             return;
         };
-        let pushed = match self
-            .repo
-            .branch_remote_tracking_ref_name(full.as_ref(), gix::remote::Direction::Push)
-        {
-            Some(found) => found.ok(),
-            None => self.triangular_push_tracking(full.as_ref()),
-        }
-        .filter(|pushed| pushed.as_ref() != tracking.as_ref());
+        let shared = simple()
+            && push.is_some_and(|push| {
+                let name = push.as_bstr();
+                if !self
+                    .repo
+                    .branch_remote_name(full.shorten(), Fetch)
+                    .is_some_and(|fetch| fetch.as_bstr() == name)
+                {
+                    return false;
+                }
+                if let Some(&shared) = uses_upstream.get::<[u8]>(name.as_ref()) {
+                    return shared;
+                }
+                let shared = self
+                    .repo
+                    .branch_remote(full.shorten(), Push)
+                    .is_some_and(|remote| {
+                        remote.is_ok_and(|remote| remote.refspecs(Push).is_empty())
+                    });
+                uses_upstream.insert(name.to_vec(), shared);
+                shared
+            });
+        let pushed = if shared {
+            None
+        } else {
+            match self.repo.branch_remote_tracking_ref_name(full, Push) {
+                Some(found) => found.ok(),
+                None => self.triangular_push_tracking(full),
+            }
+            .filter(|pushed| pushed.as_ref() != tracking.as_ref())
+        };
         branch.push_target = pushed.as_ref().map(|name| name.shorten().to_string());
         branch.upstream = Some(tracking.shorten().to_string());
         let Some((reader, graph)) = walk else {

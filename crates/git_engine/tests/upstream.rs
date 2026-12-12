@@ -288,3 +288,18 @@ fn a_divergence_past_the_bounded_walk_matches_git() {
     );
     assert!(branch.ahead >= 700);
 }
+
+#[test]
+fn explicit_push_mapping_overrides_simple_tracking() {
+    let f = test_fixtures::with_remote().unwrap();
+    f.git(&["config", "push.default", "simple"]).unwrap();
+    f.git(&[
+        "config",
+        "remote.origin.push",
+        "refs/heads/main:refs/heads/other",
+    ])
+    .unwrap();
+    let branch = head_branch(&open(&f));
+    assert_eq!(branch.upstream.as_deref(), Some("origin/main"));
+    assert_eq!(branch.push_target.as_deref(), Some("origin/other"));
+}
