@@ -9,6 +9,7 @@ import {
   type ErrorEntry,
 } from "$lib/ipc";
 import { entryOf, isNextStep, pushEntry } from "$lib/error-window";
+import { sameCommandRoot } from "$lib/retry";
 import { untrack } from "svelte";
 
 /** A warning younger than this is not cleared by a conflict list that is still the one read
@@ -40,6 +41,7 @@ class ErrorWindowStore {
   entries = $state.raw<ErrorEntry[]>([]);
   #viewed = $state.raw<ReadonlySet<number>>(new Set());
   #owner = false;
+  #active: string | null = null;
   #loading = new Set<number>();
   #born = new Map<number, number>();
   /** A burst of failures opens the window once: a call already on its way covers them. */
@@ -126,14 +128,23 @@ class ErrorWindowStore {
   conflictsResolved(repo: string): void {
     const now = Date.now();
     // The journal names the root with the OS's slashes, the repository list with `/`.
-    const same = (a: string, b: string) => a.replace(/\\/g, "/") === b.replace(/\\/g, "/");
     const stale = (entry: ErrorEntry) =>
       entry.offer === "showConflicts" &&
-      same(entry.repo, repo) &&
+      sameCommandRoot(entry.repo, repo) &&
       now - (this.#born.get(entry.id) ?? 0) > FRESH_MS;
     if (!this.entries.some(stale)) return;
     this.entries = this.entries.filter((entry) => !stale(entry));
     this.#publish();
+  }
+
+  setActiveRoot(root: string | null): void {
+    if (root === this.#active) return;
+    this.#active = root;
+    if (this.entries.some(entry => entry.offer)) this.#publish();
+  }
+
+  #blocked(entry: ErrorEntry): boolean {
+    return !!entry.offer && !sameCommandRoot(entry.repo, this.#active);
   }
 
   #act(action: ErrorAction, id: number | null, offers: ErrorOffers): void {
@@ -154,14 +165,18 @@ class ErrorWindowStore {
       return;
     }
     const entry = this.entries.find((held) => held.id === id);
+    if (!entry || (action !== "dismiss" && (entry.offer !== action || this.#blocked(entry)))) return;
     this.entries = this.entries.filter((held) => held.id !== id);
     this.#publish();
-    if (action === "showConflicts" && entry) offers.showConflicts(entry.repo);
-    if (action === "pull" && entry) offers.pull(entry.repo);
+    if (action === "showConflicts" && this.#active) offers.showConflicts(this.#active);
+    if (action === "pull" && this.#active) offers.pull(this.#active);
   }
 
   #publish(): void {
-    void publishErrorQueue(this.entries).catch(() => {});
+    const entries = this.entries.map(entry => this.#blocked(entry)
+      ? { ...entry, blocked: `Select ${entry.repo} in the main window to use this action.` }
+      : entry);
+    void publishErrorQueue(entries).catch(() => {});
   }
 }
 

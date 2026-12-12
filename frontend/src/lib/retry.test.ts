@@ -16,6 +16,12 @@ describe("what Retry repeats", () => {
     expect(retryOf(pushed, null, "origin")).toBeNull();
   });
 
+  it("does not retry a push in a different case-sensitive working tree", () => {
+    const repo = "user@host:/work/Tool";
+    expect(retryOf({ ...pushed, repo }, "user@host:/work/tool", "origin")).toBeNull();
+    expect(retryOf({ ...pushed, repo }, repo, "origin")).toBe("push");
+  });
+
   it("offers nothing when the command went to another remote", () => {
     const upstream = { ...pushed, operation: "Fetch", command: "git fetch --progress upstream" };
     expect(retryOf(upstream, "C:/repos/a", "origin")).toBeNull();

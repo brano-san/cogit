@@ -74,6 +74,7 @@ beforeEach(async () => {
     Promise.resolve(record(id, { summary: `failed ${id}` })),
   );
   stop = await errorWindow.own({ showConflicts: () => {}, pull: () => {} });
+  errorWindow.setActiveRoot("C:/repos/cogit");
   // What the window had is gone with it; so is what it never got, for a clean start.
   for (const entry of errorWindow.entries) act("viewed", entry.id);
   act("closed");
@@ -156,6 +157,26 @@ describe("a failed command and the Errors window", () => {
 // R-841: a push refused as behind is a warning that offers Pull, and stays when the
 // conflict list, which it has nothing to do with, is read empty.
 describe("a push the remote refused as behind", () => {
+  it("keeps an offer for a background repo until that same repo is active", async () => {
+    const pull = vi.fn();
+    stop();
+    stop = await errorWindow.own({ showConflicts: () => {}, pull });
+    errorWindow.setActiveRoot("C:/another");
+    commands.commandOutcome.mockResolvedValue(record(79, { expected: "pushBehind", repo: "C:\\repos\\cogit" }));
+    await errorWindow.command(event(79));
+    expect(emitted.queue.at(-1)?.[0]).toMatchObject({ blocked: expect.stringContaining("C:\\repos\\cogit") });
+    act("pull", 79);
+    expect(pull).not.toHaveBeenCalled();
+    expect(errorWindow.entries).toHaveLength(1);
+    errorWindow.setActiveRoot("C:/repos/cogit");
+    act("showConflicts", 79);
+    expect(errorWindow.entries).toHaveLength(1);
+    act("pull", 79);
+    act("pull", 79);
+    expect(pull).toHaveBeenCalledOnce();
+    expect(errorWindow.entries).toHaveLength(0);
+  });
+
   it("is a warning that pulls the repository it was about", async () => {
     vi.useFakeTimers();
     const pull = vi.fn();

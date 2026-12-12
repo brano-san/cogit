@@ -9,7 +9,9 @@ interface Ran {
 
 const KINDS: readonly RetryKind[] = ["push", "pull", "fetch"];
 
-const same = (a: string, b: string) => a.replaceAll("\\", "/").toLowerCase() === b.replaceAll("\\", "/").toLowerCase();
+export function sameCommandRoot(a: string, b: string | null): boolean {
+  return b !== null && a.replaceAll("\\", "/") === b.replaceAll("\\", "/");
+}
 
 /** The flags a plain run of the toolbar's operation carries itself. */
 const PLAIN_FLAGS: ReadonlySet<string> = new Set(["--progress", "--prune", "--ff-only"]);
@@ -31,7 +33,7 @@ function plainRemote(command: string, kind: RetryKind): string | null | undefine
     repository it ran in, and only when it went to the remote a new run would use. */
 export function retryOf(ran: Ran, root: string | null, remote: string | null): RetryKind | null {
   const kind = KINDS.find((known) => known === ran.operation.toLowerCase());
-  if (!kind || root === null || !same(ran.repo, root)) return null;
+  if (!kind || !sameCommandRoot(ran.repo, root)) return null;
   const named = plainRemote(ran.command, kind);
   if (named === undefined || (named !== null && named !== remote)) return null;
   return kind;

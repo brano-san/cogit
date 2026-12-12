@@ -4396,6 +4396,7 @@ ${event.error}`,
     const current = repository.current;
     if (!current || current.root !== root) return;
     await conflicts.refresh(current.repo);
+    if (repository.current?.repo !== current.repo) return;
     const first = conflicts.paths[0];
     if (first) await openWorktreeDiff(first);
   }
@@ -4405,6 +4406,11 @@ ${event.error}`,
     if (repository.current?.root !== root) return;
     await networkActions?.pullNow();
   }
+
+  $effect(() => {
+    const root = repository.current?.root ?? null;
+    untrack(() => errorWindow.setActiveRoot(root));
+  });
 
   // The Errors window sends its choices here; failed commands anywhere reach its queue.
   $effect(() => {

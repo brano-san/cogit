@@ -100,6 +100,7 @@
   }
 
   async function act(entry: ErrorEntry, action: "showConflicts" | "pull") {
+    if (entry.blocked) return;
     await sendErrorsAction(action, entry.id);
     await focusMainWindow().catch(() => {});
   }
@@ -148,13 +149,14 @@
           <p class="note">
             The full output of this command is no longer in the journal. Open the log file to see it.
           </p>
+          {#if current.blocked}<p class="note">{current.blocked}</p>{/if}
           {#if logProblem}<p class="note">{logProblem}</p>{/if}
           <div class="buttons">
             <Button onclick={() => void openLog()} title={logPath}>Open log</Button>
             {#if current.offer === "showConflicts"}
-              <Button variant="primary" onclick={() => void act(current, "showConflicts")}>Show conflicts</Button>
+              <Button variant="primary" disabled={!!current.blocked} onclick={() => void act(current, "showConflicts")}>Show conflicts</Button>
             {:else if current.offer === "pull"}
-              <Button variant="primary" onclick={() => void act(current, "pull")}>Pull</Button>
+              <Button variant="primary" disabled={!!current.blocked} onclick={() => void act(current, "pull")}>Pull</Button>
             {/if}
             {#if entries.length > 1}
               <Button onclick={() => dismiss(current)} title="Remove this entry from the list">Dismiss</Button>
@@ -168,14 +170,14 @@
         {logPath}
         heading={current.title}
         warned={current.kind === "warning"}
-        note={current.kind === "warning" ? current.summary : undefined}
+        note={current.kind === "warning" ? [current.summary, current.blocked].filter(Boolean).join(" ") : undefined}
         onclose={() => void closeThisWindow()}
       >
         {#snippet actions()}
           {#if current.offer === "showConflicts"}
-            <Button variant="primary" onclick={() => void act(current, "showConflicts")}>Show conflicts</Button>
+            <Button variant="primary" disabled={!!current.blocked} onclick={() => void act(current, "showConflicts")}>Show conflicts</Button>
           {:else if current.offer === "pull"}
-            <Button variant="primary" onclick={() => void act(current, "pull")}>Pull</Button>
+            <Button variant="primary" disabled={!!current.blocked} onclick={() => void act(current, "pull")}>Pull</Button>
           {/if}
           {#if entries.length > 1}
             <Button onclick={() => dismiss(current)} title="Remove this entry from the list">Dismiss</Button>
