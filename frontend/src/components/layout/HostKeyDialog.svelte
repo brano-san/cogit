@@ -24,7 +24,8 @@
     ask
       ? [
           {
-            label: "Trust and Connect",
+            label: hostKeys.sending === ask.id ? "Sending reply…" : "Trust and Connect",
+            disabled: hostKeys.sending === ask.id,
             tip: "ssh adds the key to known_hosts and connects; it does not ask about this host again",
             primary: true,
             onclick: () => hostKeys.answer(ask.id, true),
@@ -36,7 +37,7 @@
 
 {#if ask}
   {#key ask.id}
-    <TemplateDialog title="Unknown SSH Host Key" onclose={() => hostKeys.answer(ask.id, false)} {actions} destructive>
+    <TemplateDialog title="Unknown SSH Host Key" status={hostKeys.failure} onclose={() => hostKeys.answer(ask.id, false)} {actions} destructive>
       <p class="sub">
         This server's SSH key is not in your known_hosts file. Compare the fingerprint with the one the server's owner
         publishes before you trust it: a key you do not recognize can mean the connection is being intercepted.

@@ -38,15 +38,28 @@ describe("host key questions", () => {
     expect(withdrawn(asks, 1).map((a) => a.id)).toEqual([2]);
   });
 
-  it("shows the oldest question and answers it once", () => {
+  it("shows the oldest question and answers it once", async () => {
     hostKeys.add(ask(1, "a.example"));
     hostKeys.add(ask(2, "b.example"));
     expect(hostKeys.current?.question.host).toBe("a.example");
 
-    hostKeys.answer(1, true);
+    const sent = hostKeys.answer(1, true);
     hostKeys.answer(1, false);
     expect(answered).toEqual([[1, true]]);
+    await sent;
     expect(hostKeys.current?.question.host).toBe("b.example");
+  });
+
+  it("keeps a failed host answer available for retry until withdrawn", async () => {
+    const { answerHostKey } = await import("$lib/ipc");
+    vi.mocked(answerHostKey).mockRejectedValueOnce(new Error("reply failed"));
+    hostKeys.add(ask(9));
+    await hostKeys.answer(9, true);
+    expect(hostKeys.current?.id).toBe(9);
+    expect(hostKeys.failure).toBe("reply failed");
+    await hostKeys.answer(9, false);
+    expect(hostKeys.current).toBeNull();
+    expect(hostKeys.failure).toBeNull();
   });
 
   it("drops a question the backend withdrew without answering it", () => {

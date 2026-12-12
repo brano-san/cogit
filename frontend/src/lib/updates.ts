@@ -57,7 +57,7 @@ export function message(outcome: UpdateOutcome): string {
         ? `Cogit ${outcome.version} is available. Install it and restart?`
         : `Cogit ${outcome.version} is available.\n\n${outcome.notes}\n\nInstall it and restart?`;
     case "failed":
-      return `Could not check for updates.\n\n${outcome.reason}`;
+      return `Update failed.\n\n${outcome.reason}`;
   }
 }
 
@@ -93,12 +93,14 @@ export async function checkForUpdates(
 
   const unattended = atStartup && silent();
   let installing = false;
+  let step = "confirm the update";
   try {
     if (unattended && !optedIn()) return outcome;
     if (!unattended && !(await io.confirm(outcome))) return outcome;
     const name = `Cogit ${found.version}`;
     let total = 0;
     let received = 0;
+    step = "download the update";
     io.progress?.(`Downloading ${name}…`);
     await found.download((event) => {
       if (event.event === "Finished") return;
@@ -108,6 +110,7 @@ export async function checkForUpdates(
       io.progress?.(`Downloading ${name}…${percent}`);
     });
     if (unattended && !optedIn()) return outcome;
+    step = "prepare for restart";
     const joined = unattended && !silent();
     if (joined && !(await io.confirm(outcome))) return outcome;
     if (!(await io.mayInstall())) return outcome;
@@ -115,14 +118,16 @@ export async function checkForUpdates(
       if (!(await io.confirm(outcome)) || !(await io.mayInstall())) return outcome;
     }
     if (unattended && !optedIn()) return outcome;
+    step = "install the update";
     io.progress?.(`Installing ${name}…`);
     await found.install();
     installing = true;
+    step = "restart Cogit";
     await io.relaunch();
     return outcome;
   } catch (err) {
     installing = false;
-    const failed: UpdateOutcome = { kind: "failed", reason: String(err) };
+    const failed: UpdateOutcome = { kind: "failed", reason: `Could not ${step}.\n${String(err)}` };
     io.report(failed);
     return failed;
   } finally {

@@ -129,6 +129,7 @@ group("checkForUpdates", () => {
     const outcome = await checkForUpdates(side);
 
     expect(outcome.kind).toBe("failed");
+    expect(message(outcome)).toContain("install");
     expect(side.relaunch).not.toHaveBeenCalled();
     expect(side.report).toHaveBeenCalledWith({ kind: "failed", reason: expect.stringContaining("disk full") });
   });

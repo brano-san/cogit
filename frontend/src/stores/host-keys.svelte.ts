@@ -11,19 +11,31 @@ export function withdrawn(asks: readonly HostKeyAsk[], id: number): HostKeyAsk[]
 class HostKeyQueue {
   asks = $state.raw<HostKeyAsk[]>([]);
   current = $derived<HostKeyAsk | null>(this.asks[0] ?? null);
+  sending = $state<number | null>(null);
+  failure = $state<string | null>(null);
 
   add(ask: HostKeyAsk): void {
     this.asks = queued(this.asks, ask);
   }
 
   withdraw(id: number): void {
+    if (this.current?.id === id) this.failure = null;
+    if (this.sending === id) this.sending = null;
     this.asks = withdrawn(this.asks, id);
   }
 
-  answer(id: number, accept: boolean): void {
-    if (!this.asks.some((ask) => ask.id === id)) return;
-    this.withdraw(id);
-    void answerHostKey(id, accept);
+  async answer(id: number, accept: boolean): Promise<void> {
+    if (this.current?.id !== id || this.sending !== null) return;
+    this.sending = id;
+    this.failure = null;
+    try {
+      await answerHostKey(id, accept);
+      this.withdraw(id);
+    } catch (err) {
+      if (this.current?.id === id) this.failure = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (this.sending === id) this.sending = null;
+    }
   }
 
   listen(): () => void {

@@ -54,10 +54,33 @@ describe("GitMissingStore startup check", () => {
 });
 
 describe("GitMissingStore choose", () => {
+  it("ignores duplicate picks and does not apply a probe after cancellation", async () => {
+    const { store, deps } = make(() => works("2.50"));
+    store.reopen(null);
+    const first = store.choose("git");
+    const second = store.choose("git");
+    store.continueWithout();
+    await Promise.all([first, second]);
+    expect(deps.probe).toHaveBeenCalledOnce();
+    expect(deps.apply).not.toHaveBeenCalled();
+  });
+
+  it("keeps the picker open with the actual error when applying fails", async () => {
+    const { store, deps } = make(() => works("2.50"));
+    store.reopen(null);
+    deps.apply.mockRejectedValueOnce(new Error("Git disappeared"));
+    expect(await store.choose("git")).toBe(false);
+    expect(store.picked).toMatchObject({ state: "bad", reason: "Git disappeared" });
+    expect(store.open).not.toBeNull();
+    expect(deps.save).not.toHaveBeenCalled();
+  });
   it("applies, saves and closes on a working git", async () => {
     const { store, deps } = make((path) => (path === "D:/g/git.exe" ? works("2.50.1") : broken("no")));
     await store.check("");
+    const resolved = vi.fn();
+    store.reopen(null, resolved);
     expect(await store.choose("D:/g/git.exe")).toBe(true);
+    expect(resolved).toHaveBeenCalledOnce();
     expect(deps.apply).toHaveBeenCalledWith("D:/g/git.exe");
     expect(deps.save).toHaveBeenCalledWith("D:/g/git.exe");
     expect(store.open).toBeNull();

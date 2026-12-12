@@ -17,6 +17,7 @@
   let { store }: Props = $props();
 
   const dialog = $derived(store.open);
+  const checking = $derived(store.picked?.state === "checking");
   const hint = installHint(OS);
 
   async function browse() {
@@ -43,7 +44,7 @@
     onclose={() => store.continueWithout()}
     actions={[
       { label: "Download Git", onclick: () => void download(), tip: GIT_DOWNLOAD_URL },
-      { label: "Choose git executable…", onclick: () => void browse(), primary: true },
+      { label: "Choose Git executable…", onclick: () => void browse().catch(err => errors.report(err, "Could not select Git")), primary: true, disabled: checking },
     ]}
   >
     <p class="sub">{WHY_GIT} Without it you can still browse repositories, but nothing can be changed.</p>
@@ -59,7 +60,7 @@
         {:else if store.picked.state === "bad"}
           <Icon name="error" /> {store.picked.path}: {store.picked.reason}
         {:else}
-          Checking {store.picked.path}…
+          {store.applying ? "Applying" : "Checking"} {store.picked.path}…
         {/if}
       </div>
     {/if}
@@ -76,7 +77,7 @@
             <li>
               <span class="path mono truncate" title={candidate.path}>{candidate.path}</span>
               <span class="version">{candidate.version}</span>
-              <Button size="sm" onclick={() => void store.choose(candidate.path)}>Use</Button>
+              <Button size="sm" disabled={checking} onclick={() => void store.choose(candidate.path)}>Use</Button>
             </li>
           {/each}
         </ul>
