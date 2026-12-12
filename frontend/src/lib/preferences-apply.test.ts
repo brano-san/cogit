@@ -119,3 +119,50 @@ describe("applying Preferences", () => {
     expect(fake.rebuiltMenu).toHaveBeenCalledOnce();
   });
 });
+
+it("coalesces a cold open and respects a modal even when Preferences is cached", async () => {
+  const { preferencesOpener } = await import("./preferences-apply");
+  const pending = Promise.withResolvers<string>();
+  const load = vi.fn(() => pending.promise);
+  const show = vi.fn();
+  let blocked = false;
+  const open = preferencesOpener(load, () => blocked, show, vi.fn());
+  const first = open("graph");
+  void open("toolbar");
+  pending.resolve("panel");
+  await first;
+  expect(load).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledExactlyOnceWith("panel", "graph");
+  blocked = true;
+  await open();
+  expect(show).toHaveBeenCalledOnce();
+});
+
+it("reports one load failure and allows another request, checking the modal after load", async () => {
+  const { preferencesOpener } = await import("./preferences-apply");
+  const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("panel");
+  const report = vi.fn();
+  const show = vi.fn();
+  let blocked = false;
+  const open = preferencesOpener(load, () => blocked, show, report);
+  await Promise.all([open(), open()]);
+  expect(report).toHaveBeenCalledOnce();
+  const pending = open();
+  blocked = true;
+  await pending;
+  expect(show).not.toHaveBeenCalled();
+  blocked = false;
+  await open("graph");
+  expect(show).toHaveBeenCalledOnce();
+});
+
+it("drops a file result after a newer pick, draft change or Cancel", async () => {
+  const { preferenceFileRequest } = await import("./preferences-apply");
+  const requests = preferenceFileRequest();
+  const first = requests.start();
+  const second = requests.start();
+  expect(first()).toBe(false);
+  expect(second()).toBe(true);
+  requests.cancel();
+  expect(second()).toBe(false);
+});

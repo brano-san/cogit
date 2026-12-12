@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import type { DiffSpec, RepoId, Whitespace } from "./ipc";
 import type { Keymap } from "./keymap";
 import { sameKeymap } from "./preferences";
@@ -51,4 +52,38 @@ export async function applyPreferences(next: Settings, keymap: Keymap, host: App
   } else if (open && touched.some((key) => REDIFF.includes(key))) {
     await diff.load(open.id, open.spec, open.path);
   }
+}
+
+export function preferencesOpener<T>(
+  load: () => Promise<T>,
+  blocked: () => boolean,
+  show: (panel: T, page?: string) => void,
+  report: (error: unknown) => void,
+) {
+  let opening = false;
+  return async (page?: string) => {
+    if (opening) return;
+    opening = true;
+    try {
+      await tick();
+      if (blocked()) return;
+      const panel = await load();
+      if (!blocked()) show(panel, page);
+    } catch (error) {
+      report(error);
+    } finally {
+      opening = false;
+    }
+  };
+}
+
+export function preferenceFileRequest() {
+  let generation = 0;
+  return {
+    start() {
+      const current = ++generation;
+      return () => current === generation;
+    },
+    cancel() { generation++; },
+  };
 }

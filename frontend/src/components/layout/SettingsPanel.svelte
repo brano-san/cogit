@@ -6,7 +6,8 @@
   import { validProxy } from "$lib/network-settings";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
+  import { preferenceFileRequest } from "$lib/preferences-apply";
   import Dialog from "$components/common/Dialog.svelte";
   import Checkbox from "$components/common/Checkbox.svelte";
   import Radio from "$components/common/Radio.svelte";
@@ -248,18 +249,27 @@
     editingColor = false;
   }
 
+  const files = preferenceFileRequest();
+  onDestroy(files.cancel);
+
   async function transferColors(saveFile: boolean) {
+    const current = files.start();
     try {
       const { open, save } = await import("@tauri-apps/plugin-dialog");
+      if (!current()) return;
       if (saveFile) {
         const path = await save({ title: "Export Theme", defaultPath: "cogit.theme", filters: [{ name: "Cogit theme", extensions: ["theme"] }] });
-        if (!path) return;
+        if (!path || !current()) return;
         const colors = Object.fromEntries(Object.entries({ ...themeStore.colors, ...draft.themeColors })
           .filter(([name]) => Object.hasOwn(SYNTAX_COLORS, name) || SCHEMA[name]?.type !== "string"));
         await exportColors(path, colorFile(colors));
       } else {
         const path = await open({ title: "Import Theme", multiple: false, filters: [{ name: "Cogit theme", extensions: ["theme", "json"] }] });
-        if (typeof path === "string") set("themeColors", parseColors(await importColors(path)));
+        if (typeof path !== "string" || !current()) return;
+        const text = await importColors(path);
+        if (!current()) return;
+        const colors = parseColors(text);
+        set("themeColors", colors);
       }
     } catch (err) {
       errors.report(err, saveFile ? "Could not export the theme" : "Could not import the theme");
@@ -284,15 +294,17 @@
   }
 
   async function dictionary(index: number) {
+    const current = files.start();
     const { open } = await import("@tauri-apps/plugin-dialog");
     const path = await open({ title: "Choose Dictionary", multiple: false, filters: [{ name: "Dictionary", extensions: ["dic"] }] });
-    if (typeof path !== "string") return;
+    if (!current() || typeof path !== "string") return;
     const paths = [...draft.dictionaries];
     paths[index] = path;
     set("dictionaries", [...new Set(paths)]);
   }
 
   async function browseProgram(key: "mergeExternalTool" | "diffExternalTool" | "externalEditor" | ((path: string) => void), title: string) {
+    const current = files.start();
     const { open } = await import("@tauri-apps/plugin-dialog");
     const picked = await open({
       title,
@@ -300,7 +312,7 @@
       directory: false,
       filters: ON_WINDOWS ? [{ name: "Programs", extensions: ["exe", "cmd", "bat"] }] : undefined,
     });
-    if (typeof picked !== "string") return;
+    if (!current() || typeof picked !== "string") return;
     if (typeof key === "function") key(picked);
     else set(key, picked);
   }
@@ -328,6 +340,7 @@
   }
 
   function set<K extends keyof Settings>(key: K, next: Settings[K]) {
+    files.cancel();
     draft = { ...draft, [key]: next };
     onapply(draft, draftKeys);
   }
@@ -1205,6 +1218,7 @@
         }
         if (active === "graph") invalidDatePattern = null;
         sliderReset += 1;
+        files.cancel();
         draft = restoreCategory(draft, active);
         draftKeys = restoreKeys(draftKeys, active);
         onapply(draft, draftKeys);

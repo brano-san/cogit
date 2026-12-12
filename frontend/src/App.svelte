@@ -188,7 +188,7 @@
   import { refActivation, type CheckoutRequest } from "$lib/ref-checkout";
   import { foundStep } from "$lib/found";
   import { revealRef } from "$lib/ref-reveal";
-  import { applyPreferences, type ApplyHost } from "$lib/preferences-apply";
+  import { applyPreferences, preferencesOpener, type ApplyHost } from "$lib/preferences-apply";
   import { capFraction, commitHeightAfterDrag, floorFraction, PANELS, bottomPaneAfterDrag, type PanelId } from "$lib/perspectives";
   import { DIFF_PANEL_MIN_HEIGHT_PX, GRAPH_PANEL_MIN_HEIGHT, GRAPH_PANEL_MIN_HEIGHT_PX, graphPanelMinWidth } from "$lib/graph-panel";
   import { closeStep, holdsPanels, reopenClick, repoClick } from "$lib/repo-click";
@@ -1230,22 +1230,19 @@
   /** The page Preferences opens on: right-click on the toolbar lands on Toolbar. */
   let settingsStart = $state<string | undefined>(undefined);
 
-  async function openSettings(page?: string) {
-    if (!SettingsPanel) {
-      try {
-        SettingsPanel = (await import("$components/layout/SettingsPanel.svelte")).default;
-      } catch (err) {
-        errors.report(err, "Could not open Preferences");
-        return;
-      }
-      if (settingsOpen || modals.any) return;
-    }
-    settingsAtOpen = { ...settings.current };
-    toolbarAtOpen = toolbar.layout;
-    keymapAtOpen = { ...settings.keymap };
-    settingsStart = page;
-    settingsOpen = true;
-  }
+  const openSettings = preferencesOpener(
+    async () => SettingsPanel ?? (await import("$components/layout/SettingsPanel.svelte")).default,
+    () => settingsOpen || modals.any,
+    (panel, page) => {
+      SettingsPanel = panel;
+      settingsAtOpen = { ...settings.current };
+      toolbarAtOpen = toolbar.layout;
+      keymapAtOpen = { ...settings.keymap };
+      settingsStart = page;
+      settingsOpen = true;
+    },
+    err => errors.report(err, "Could not open Preferences"),
+  );
 
   async function revertSettings() {
     const before = settingsAtOpen;
