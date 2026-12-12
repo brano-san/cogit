@@ -56,6 +56,18 @@ impl Queue {
         source: Arc<S>,
         ready: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
+        Self::from_source(cache, source, ready)
+    }
+
+    pub fn source(&self) -> Arc<dyn Source> {
+        Arc::clone(&self.inner.source)
+    }
+
+    pub fn from_source(
+        cache: Arc<Cache>,
+        source: Arc<dyn Source>,
+        ready: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 cache,

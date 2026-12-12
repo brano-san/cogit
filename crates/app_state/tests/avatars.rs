@@ -408,3 +408,18 @@ fn clearing_the_cache_forgets_loaded_pictures_without_enabling_the_service() {
     state.clear_avatar_cache(cache).unwrap();
     assert!(state.avatars(&authors())[0].image.is_none());
 }
+
+#[test]
+fn review_clear_retains_the_selected_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new();
+    let source = Arc::new(Never);
+    let weak = Arc::downgrade(&source);
+    state
+        .enable_avatars_with(dir.path().into(), source)
+        .unwrap();
+    state.clear_avatar_cache(dir.path().into()).unwrap();
+    assert!(weak.upgrade().is_some());
+    state.disable_avatars();
+    assert!(weak.upgrade().is_none());
+}

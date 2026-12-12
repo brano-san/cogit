@@ -36,13 +36,17 @@ impl std::fmt::Debug for Avatars {
 }
 
 impl Avatars {
-    pub fn new<S: Source>(
+    pub fn source(&self) -> Arc<dyn Source> {
+        self.queue.source()
+    }
+
+    pub fn new(
         dir: PathBuf,
-        source: Arc<S>,
+        source: Arc<dyn Source>,
         events: broadcast::Sender<AppEvent>,
     ) -> Result<Self, avatars::CacheError> {
         let cache = Arc::new(Cache::open(dir)?);
-        let queue = Queue::new(Arc::clone(&cache), source, move |email: &str| {
+        let queue = Queue::from_source(Arc::clone(&cache), source, move |email: &str| {
             let _ = events.send(AppEvent::AvatarReady {
                 email: email.to_string(),
             });

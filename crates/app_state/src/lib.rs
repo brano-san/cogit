@@ -400,11 +400,11 @@ impl AppState {
     pub fn clear_avatar_cache(&self, dir: std::path::PathBuf) -> Result<(), git_engine::GitError> {
         let _change = self.picture_changes.lock();
         let old = self.pictures.write().take();
-        let enabled = old.is_some();
+        let source = old.as_ref().map(Avatars::source);
         drop(old);
         let cleared = ::avatars::Cache::clear_files(&dir);
-        if enabled {
-            self.start_gravatar(dir)
+        if let Some(source) = source {
+            self.start_avatars(dir, source)
                 .map_err(|err| git_engine::GitError::Io(err.to_string()))?;
         }
         cleared.map_err(Into::into)
@@ -419,10 +419,10 @@ impl AppState {
         self.start_avatars(dir, source)
     }
 
-    fn start_avatars<S: ::avatars::Source>(
+    fn start_avatars(
         &self,
         dir: std::path::PathBuf,
-        source: std::sync::Arc<S>,
+        source: std::sync::Arc<dyn ::avatars::Source>,
     ) -> Result<(), ::avatars::CacheError> {
         let service = Avatars::new(dir, source, self.events.clone())?;
         let old = self.pictures.write().replace(service);
