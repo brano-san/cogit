@@ -84,14 +84,12 @@ pub fn is_excluded(path: &Path) -> bool {
 /// at it, the case probe of the health check included (doc/12-risks.md, R-591).
 #[must_use]
 pub fn is_nested_git_noise(relative: &Path) -> bool {
-    let mut parts = relative
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy());
+    let mut parts = relative.components().map(|part| part.as_os_str());
     if !parts.any(|name| name == ".git") {
         return false;
     }
     !matches!(
-        parts.next().as_deref(),
+        parts.next().and_then(std::ffi::OsStr::to_str),
         Some("HEAD" | "packed-refs" | "refs")
     )
 }
@@ -100,14 +98,14 @@ pub fn is_nested_git_noise(relative: &Path) -> bool {
 /// change of the parent's working tree, which compares the gitlink with that HEAD (R-541).
 /// A module path with a `logs` or `objects` part of its own is taken for git's.
 fn is_module_tip(inner: &str) -> bool {
-    if inner
-        .split('/')
-        .any(|part| matches!(part, "logs" | "objects"))
-    {
-        return false;
+    let mut tip = false;
+    for part in inner.split('/') {
+        if matches!(part, "logs" | "objects") {
+            return false;
+        }
+        tip |= part == "refs";
     }
-    matches!(inner.rsplit('/').next(), Some("HEAD" | "packed-refs"))
-        || inner.split('/').any(|part| part == "refs")
+    tip || matches!(inner.rsplit('/').next(), Some("HEAD" | "packed-refs"))
 }
 
 #[must_use]

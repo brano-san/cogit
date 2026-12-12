@@ -420,10 +420,15 @@ impl Route {
     fn classify<'a>(&'a self, path: &'a Path) -> Option<(ChangeKind, &'a Path, &'a Path)> {
         // The private directory first: in a linked worktree it lies inside the common one.
         let private = watch_relative(path, &self.git_dir, self.canonical_git_dir.as_deref());
-        let shared = private
-            .is_none()
-            .then(|| watch_relative(path, &self.common_dir, self.canonical_common_dir.as_deref()));
-        let relative = if let Some(inside) = private.or(shared.flatten()) {
+        let shared = || {
+            if self.git_dir.as_os_str() == self.common_dir.as_os_str()
+                && self.canonical_git_dir == self.canonical_common_dir
+            {
+                return None;
+            }
+            watch_relative(path, &self.common_dir, self.canonical_common_dir.as_deref())
+        };
+        let relative = if let Some(inside) = private.or_else(shared) {
             // Component-wise, before any string is made: `objects` is most of the events.
             if inside.starts_with("objects") {
                 return None;
