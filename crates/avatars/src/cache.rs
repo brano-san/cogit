@@ -68,6 +68,31 @@ impl std::fmt::Debug for Cache {
 }
 
 impl Cache {
+    pub fn clear_files(dir: &Path) -> std::io::Result<()> {
+        if !dir.try_exists()? {
+            return Ok(());
+        }
+        if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
+            return Err(std::io::Error::other(
+                "The avatar cache is a symbolic link.",
+            ));
+        }
+        for item in std::fs::read_dir(dir)? {
+            let item = item?;
+            let name = item.file_name();
+            let name = name.to_string_lossy();
+            let picture = name.strip_suffix(".png").is_some_and(|id| {
+                id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+            if item.file_type()?.is_file()
+                && (picture || matches!(name.as_ref(), INDEX | "index.json.partial"))
+            {
+                std::fs::remove_file(item.path())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Creating the directory is what "avatars are on" means; `off` never calls this.
     pub fn open(dir: PathBuf) -> Result<Self, CacheError> {
         std::fs::create_dir_all(&dir).map_err(|source| CacheError::Io {

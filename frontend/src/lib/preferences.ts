@@ -443,7 +443,7 @@ export const CATEGORIES: Category[] = [
             key: "avatars",
             label: "Author avatars",
             hint: "Gravatar is asked for an MD5 of the address, never the address itself.",
-            keywords: ["gravatar", "picture", "face", "network"],
+            keywords: ["gravatar", "picture", "face", "network", "clear cache"],
           },
           {
             key: "graphAvatarsChangedOnly",

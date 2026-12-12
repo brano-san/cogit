@@ -348,3 +348,18 @@ fn a_stored_picture_reaches_the_index_when_the_cache_is_flushed() {
     ));
     assert_eq!(reopened.lookup("nobody@example.com"), Lookup::Missing);
 }
+
+#[test]
+fn clear_removes_cache_data_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let picture = dir
+        .path()
+        .join(format!("{}.png", avatars::email_hash("test@example.com")));
+    std::fs::write(&picture, PNG).unwrap();
+    std::fs::write(dir.path().join("index.json"), "{}").unwrap();
+    std::fs::write(dir.path().join("personal.png"), PNG).unwrap();
+    Cache::clear_files(dir.path()).unwrap();
+    assert!(!picture.exists());
+    assert!(!dir.path().join("index.json").exists());
+    assert!(dir.path().join("personal.png").exists());
+}

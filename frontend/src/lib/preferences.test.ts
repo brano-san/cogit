@@ -368,6 +368,7 @@ it.each([
   ["selectionFile", "user-tools"],
   ["Applies to", "user-tools"],
   ["show password", "auth"],
+  ["clear cache", "graph"],
   ["Hunspell", "spelling"],
   ["gc --auto", "git"],
   ["nothing is staged", "commit"],

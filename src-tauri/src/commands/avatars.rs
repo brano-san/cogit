@@ -70,3 +70,14 @@ pub async fn set_avatars(
     })
     .await
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_avatar_cache(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppContext>,
+) -> Result<(), GitError> {
+    let dir = cache_dir(&app)?.join("avatars");
+    let state = state.state.clone();
+    blocking("clear_avatar_cache", move || state.clear_avatar_cache(dir)).await
+}

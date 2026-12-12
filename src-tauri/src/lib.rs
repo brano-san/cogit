@@ -358,6 +358,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::avatars::avatars,
             commands::avatars::avatar_window,
             commands::avatars::set_avatars,
+            commands::avatars::clear_avatar_cache,
             commands::terminal_choices,
             commands::open_in_terminal,
             commands::desktop::desktop_info,

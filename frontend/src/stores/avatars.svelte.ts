@@ -11,6 +11,13 @@ class AvatarStore {
 
   #window: readonly Commitish[] = [];
   #epoch = 0;
+  #generation = 0;
+
+  clear(): void {
+    this.#generation++;
+    clearTimeout(this.#queued);
+    this.rows.clear();
+  }
   #queued: ReturnType<typeof setTimeout> | undefined;
 
   /** The window changes on every frame of a scroll. The queue only cares where the
@@ -33,7 +40,7 @@ class AvatarStore {
     }
     if (epoch !== this.#epoch) return;
     if (wanted) await this.load(this.#window);
-    else this.rows.clear();
+    else this.clear();
   }
 
   /** The rows on screen. The whole window goes to the queue every time — that is what
@@ -52,6 +59,7 @@ class AvatarStore {
   }
 
   async #settled(authors: readonly Author[]): Promise<void> {
+    const generation = this.#generation;
     try {
       const epoch = this.#epoch;
       await avatarWindow(authors.map((author) => author.email));
@@ -59,7 +67,7 @@ class AvatarStore {
       const missing = authors.filter((author) => !this.rows.has(keyOf(author.email)));
       if (missing.length === 0) return;
       const rows = await avatarsFor(missing);
-      if (epoch === this.#epoch) this.#merge(rows);
+      if (epoch === this.#epoch && generation === this.#generation && this.enabled) this.#merge(rows);
     } catch {
       // A missing avatar is a fallback, not a dialog.
     }
@@ -71,10 +79,11 @@ class AvatarStore {
     const key = keyOf(email);
     const author = this.#window.find((row) => keyOf(row.authorEmail) === key);
     if (!author) return;
+    const generation = this.#generation;
     try {
       const epoch = this.#epoch;
       const rows = await avatarsFor([{ name: author.authorName, email: author.authorEmail }]);
-      if (epoch === this.#epoch) this.#merge(rows);
+      if (epoch === this.#epoch && generation === this.#generation && this.enabled) this.#merge(rows);
     } catch {
       // Same: the row keeps its initials.
     }

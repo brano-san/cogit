@@ -262,6 +262,7 @@ pub struct AppState {
     next_entry_id: AtomicU32,
     passwords: credentials::Passwords,
     pictures: RwLock<Option<Avatars>>,
+    picture_changes: parking_lot::Mutex<()>,
     ci: parking_lot::Mutex<hosting::CiCache>,
     preset_dir: RwLock<Option<std::path::PathBuf>>,
     /// The newest diff batch asked for per repository. An older answer never displaces
@@ -336,6 +337,7 @@ impl AppState {
             next_entry_id: AtomicU32::new(1),
             passwords: Arc::default(),
             pictures: RwLock::new(None),
+            picture_changes: parking_lot::Mutex::new(()),
             ci: parking_lot::Mutex::default(),
             preset_dir: RwLock::new(None),
             newest_diff: RwLock::new(HashMap::new()),
@@ -382,7 +384,12 @@ impl AppState {
 
     /// Turning avatars on is what creates the cache directory; `off` never gets here.
     pub fn enable_avatars(&self, dir: std::path::PathBuf) -> Result<(), ::avatars::CacheError> {
-        self.enable_avatars_with(
+        let _change = self.picture_changes.lock();
+        self.start_gravatar(dir)
+    }
+
+    fn start_gravatar(&self, dir: std::path::PathBuf) -> Result<(), ::avatars::CacheError> {
+        self.start_avatars(
             dir,
             std::sync::Arc::new(::avatars::Gravatar::with_proxy(|| {
                 settings::network_proxy(false)
@@ -390,7 +397,29 @@ impl AppState {
         )
     }
 
+    pub fn clear_avatar_cache(&self, dir: std::path::PathBuf) -> Result<(), git_engine::GitError> {
+        let _change = self.picture_changes.lock();
+        let old = self.pictures.write().take();
+        let enabled = old.is_some();
+        drop(old);
+        let cleared = ::avatars::Cache::clear_files(&dir);
+        if enabled {
+            self.start_gravatar(dir)
+                .map_err(|err| git_engine::GitError::Io(err.to_string()))?;
+        }
+        cleared.map_err(Into::into)
+    }
+
     pub fn enable_avatars_with<S: ::avatars::Source>(
+        &self,
+        dir: std::path::PathBuf,
+        source: std::sync::Arc<S>,
+    ) -> Result<(), ::avatars::CacheError> {
+        let _change = self.picture_changes.lock();
+        self.start_avatars(dir, source)
+    }
+
+    fn start_avatars<S: ::avatars::Source>(
         &self,
         dir: std::path::PathBuf,
         source: std::sync::Arc<S>,
@@ -405,6 +434,7 @@ impl AppState {
     /// every avatar read takes is released, and never on an async worker (the command
     /// calls it through `blocking`).
     pub fn disable_avatars(&self) {
+        let _change = self.picture_changes.lock();
         let old = self.pictures.write().take();
         drop(old);
     }

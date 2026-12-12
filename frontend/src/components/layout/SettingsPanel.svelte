@@ -1,5 +1,7 @@
 <script lang="ts">
   import { errors } from "$stores/errors.svelte";
+  import { avatars } from "$stores/avatars.svelte";
+  import { clearAvatarCache } from "$lib/ipc";
   import { validProxy } from "$lib/network-settings";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
@@ -225,6 +227,23 @@
     gitChecker.check(picked);
   }
 
+  let clearing = $state(false);
+  let cleared = $state(false);
+
+  async function clearCache() {
+    clearing = true;
+    cleared = false;
+    try {
+      await clearAvatarCache();
+      avatars.clear();
+      cleared = true;
+    } catch (err) {
+      errors.report(err, "Could not clear the avatar cache");
+    } finally {
+      clearing = false;
+    }
+  }
+
   async function dictionary(index: number) {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const path = await open({ title: "Choose Dictionary", multiple: false, filters: [{ name: "Dictionary", extensions: ["dic"] }] });
@@ -429,6 +448,8 @@
                   {/each}
                 </div>
               </div>
+              <button type="button" class="btn" disabled={clearing} onclick={clearCache}>Clear Avatar Cache</button>
+              {#if cleared}<p class="hint" role="status">Avatar cache cleared.</p>{/if}
             {:else if field.key === "theme"}
               <div class="row">
                 {@render caption(field)}

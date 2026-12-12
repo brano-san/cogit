@@ -625,6 +625,7 @@ export const commands = {
 	 *  no request and no address leaving the machine (M14 T14.3).
 	 */
 	setAvatars: (enabled: boolean) => typedError<null, GitError>(__TAURI_INVOKE("set_avatars", { enabled })),
+	clearAvatarCache: () => typedError<null, GitError>(__TAURI_INVOKE("clear_avatar_cache")),
 	/**  The terminals this platform can offer, for the settings dropdown. */
 	terminalChoices: () => __TAURI_INVOKE<TerminalChoice[]>("terminal_choices"),
 	/**

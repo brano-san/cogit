@@ -43,3 +43,21 @@ it("provides graph row initials while the visible avatar window IPC is in flight
     vi.useRealTimers();
   }
 });
+
+it("ignores an avatar read started before the cache was cleared", async () => {
+  const email = "author@example.test";
+  const picture = { email, initials: "A", color: "", image: "old" };
+  const pending = Promise.withResolvers<typeof picture[]>();
+  ipc.avatarsFor.mockReturnValueOnce(pending.promise);
+  try {
+    await avatars.apply(true);
+    await avatars.load([{ authorName: "Author", authorEmail: email }]);
+    const reading = avatars.refresh(email);
+    avatars.clear();
+    pending.resolve([picture]);
+    await reading;
+    expect(avatars.look(email)).toBeUndefined();
+  } finally {
+    await avatars.apply(false);
+  }
+});

@@ -391,3 +391,20 @@ fn five_hundred_authors_do_not_block_the_first_graph_window() {
         "{first:?}"
     );
 }
+
+#[test]
+fn clearing_the_cache_forgets_loaded_pictures_without_enabling_the_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("avatars");
+    let state = AppState::new();
+    state.clear_avatar_cache(cache.clone()).unwrap();
+    assert!(!cache.exists());
+    state
+        .enable_avatars_with(cache.clone(), Arc::new(Always(b"png".to_vec())))
+        .unwrap();
+    state.avatar_window(&["ada@example.com".to_owned()]);
+    state.drain_avatars();
+    assert!(state.avatars(&authors())[0].image.is_some());
+    state.clear_avatar_cache(cache).unwrap();
+    assert!(state.avatars(&authors())[0].image.is_none());
+}

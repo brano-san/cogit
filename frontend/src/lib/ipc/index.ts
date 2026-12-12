@@ -1472,6 +1472,10 @@ export async function avatarsFor(authors: Author[]) {
   return unwrap(await commands.avatars(authors));
 }
 
+export async function clearAvatarCache() {
+  return unwrap(await commands.clearAvatarCache());
+}
+
 export async function setAvatars(enabled: boolean) {
   return unwrap(await commands.setAvatars(enabled));
 }
