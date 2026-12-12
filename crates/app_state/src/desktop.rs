@@ -374,3 +374,13 @@ fn command_for(launch: &Launch, cwd: Option<&Path>) -> std::process::Command {
         .stderr(Stdio::null());
     command
 }
+
+pub(crate) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.write(true).create_new(true).open(path)
+}

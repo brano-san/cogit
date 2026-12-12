@@ -550,3 +550,33 @@ fn second_commit_and_chosen_paths_are_single_arguments() {
         ["abc", "one two"]
     );
 }
+
+#[test]
+fn review_confirmed_selections_have_separate_paths() {
+    let f = test_fixtures::linear(1).unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let mut asked = request("git", "--version ${selectionFile}");
+    asked.confirm = true;
+    asked.context = full();
+    let first = state
+        .preview_user_command(repo, &asked, config.path())
+        .unwrap();
+    let second = state
+        .preview_user_command(repo, &asked, config.path())
+        .unwrap();
+    assert_ne!(first.line, second.line);
+    asked.confirmation = Some(first.confirmation);
+    let stop = git_engine::NetworkStop::default();
+    state
+        .run_user_command(repo, &asked, &stop, config.path())
+        .unwrap();
+    assert_eq!(std::fs::read_dir(config.path()).unwrap().count(), 0);
+    asked.context.files = vec!["other.txt".into()];
+    assert!(
+        state
+            .run_user_command(repo, &asked, &stop, config.path())
+            .is_err()
+    );
+}

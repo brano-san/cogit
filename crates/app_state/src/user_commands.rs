@@ -546,13 +546,24 @@ impl AppState {
                 ));
             }
             let contents = values.files.join("\n") + "\n";
-            let path = config_dir.join(format!(
-                "selection-{}-{}.txt",
-                std::process::id(),
-                digest(contents.as_bytes())
-            ));
+            let nonce = match request.confirmation.as_deref().filter(|_| request.confirm) {
+                Some(token) => token
+                    .split_once('.')
+                    .map(|(id, _)| id)
+                    .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or_else(|| {
+                        invalid("Preview the selection again before running this command.")
+                    })?
+                    .to_owned(),
+                None => {
+                    let mut random = [0; 16];
+                    getrandom::fill(&mut random).map_err(|err| invalid(err.to_string()))?;
+                    format!("{:032x}", u128::from_le_bytes(random))
+                }
+            };
+            let path = config_dir.join(format!("selection-{nonce}.txt"));
             values.selection_file = Some(path.to_string_lossy().into_owned());
-            Some((path, contents))
+            Some((path, contents, nonce))
         } else {
             None
         };
@@ -600,9 +611,9 @@ impl AppState {
                 "Confirm the expanded command before running it. Its arguments or working directory may have changed.",
             ));
         }
-        let _selection = if let Some((path, contents)) = &expanded.selection {
+        let _selection = if let Some((path, contents, _)) = &expanded.selection {
             std::fs::create_dir_all(config_dir).map_err(io_error)?;
-            let mut file = std::fs::File::create_new(path).map_err(io_error)?;
+            let mut file = crate::desktop::create_private_file(path).map_err(io_error)?;
             let cleanup = SelectionFile(path);
             file.write_all(contents.as_bytes()).map_err(io_error)?;
             Some(cleanup)
@@ -665,7 +676,7 @@ fn output_tail(stdout: &str, stderr: &str) -> String {
 
 #[derive(Serialize)]
 struct ExpandedTool {
-    selection: Option<(PathBuf, String)>,
+    selection: Option<(PathBuf, String, String)>,
     program: String,
     args: Vec<String>,
     cwd: PathBuf,
@@ -685,7 +696,11 @@ impl ExpandedTool {
         let data =
             serde_json::to_vec(&(root, &request.name, request.detached, &request.source, self))
                 .map_err(|err| invalid(err.to_string()))?;
-        Ok(digest(&data))
+        let hash = digest(&data);
+        Ok(match &self.selection {
+            Some((_, _, nonce)) => format!("{nonce}.{hash}"),
+            None => hash,
+        })
     }
 }
 
