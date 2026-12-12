@@ -159,8 +159,10 @@ pub(crate) fn encode_rows<C: WireCommit>(
     for segment in rows.iter().flat_map(|row| &row.segments) {
         out.extend_from_slice(&segment.to.to_le_bytes());
     }
-    for link in rows.iter().flat_map(|row| &row.links) {
-        out.extend_from_slice(&link.segment.to_le_bytes());
+    if links != 0 {
+        for link in rows.iter().flat_map(|row| &row.links) {
+            out.extend_from_slice(&link.segment.to_le_bytes());
+        }
     }
 
     out.extend(rows.iter().map(|row| row.color));
@@ -179,11 +181,13 @@ pub(crate) fn encode_rows<C: WireCommit>(
     for commit in commits {
         commit.write_oid(&mut out, oid_bytes);
     }
-    for link in rows.iter().flat_map(|row| &row.links) {
-        write_padded(&mut out, link.oid.as_bytes(), oid_bytes);
+    if links != 0 {
+        for link in rows.iter().flat_map(|row| &row.links) {
+            write_padded(&mut out, link.oid.as_bytes(), oid_bytes);
+        }
     }
     for commit in commits {
-        for field in commit.texts() {
+        for field in &commit.texts()[..fields] {
             out.extend_from_slice(field.as_bytes());
         }
     }

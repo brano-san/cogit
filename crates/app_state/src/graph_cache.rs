@@ -489,6 +489,8 @@ impl Prefill {
         let mut read = 0;
         // This reader's own: the cache's lock is not held while it reads.
         let mut names = git_engine::Names::default();
+        let mut wanted: Vec<ObjectId> = Vec::new();
+        let mut got: Vec<(ObjectId, CommitText)> = Vec::new();
         loop {
             if self.walks.load(Ordering::SeqCst) != self.since {
                 return Ok(read);
@@ -500,28 +502,26 @@ impl Prefill {
             if from >= to {
                 return Ok(read);
             }
-            let (mailmap, wanted): (Arc<Mailmap>, Vec<ObjectId>) = {
+            let mailmap = {
                 let texts = texts.lock();
-                let wanted = laid.commits[from..to]
-                    .iter()
-                    .map(|c| c.id)
-                    .filter(|oid| !texts.by_oid.contains_key(oid))
-                    .collect();
-                (Arc::clone(&texts.mailmap), wanted)
+                wanted.extend(
+                    laid.commits[from..to]
+                        .iter()
+                        .map(|c| c.id)
+                        .filter(|oid| !texts.by_oid.contains_key(oid)),
+                );
+                Arc::clone(&texts.mailmap)
             };
-            let got: Vec<(ObjectId, CommitText)> = wanted
-                .into_iter()
-                .filter_map(|oid| {
-                    handle
-                        .commit_text_of(oid, &mailmap, &mut names)
-                        .inspect_err(|err| tracing::error!(error = ?err, context = "graph text"))
-                        .ok()
-                        .map(|text| (oid, text))
-                })
-                .collect();
+            got.extend(wanted.drain(..).filter_map(|oid| {
+                handle
+                    .commit_text_of(oid, &mailmap, &mut names)
+                    .inspect_err(|err| tracing::error!(error = ?err, context = "graph text"))
+                    .ok()
+                    .map(|text| (oid, text))
+            }));
             read += got.len();
             let mut texts = texts.lock();
-            for (oid, text) in got {
+            for (oid, text) in got.drain(..) {
                 texts.insert(oid, text);
             }
             from = to;
@@ -944,6 +944,26 @@ impl AppState {
         })
     }
 
+    fn window_handle(
+        &self,
+        repo: RepoId,
+        texts: &Mutex<Texts>,
+        commits: &[Node],
+    ) -> Option<RepoHandle> {
+        let missing = {
+            let cache = texts.lock();
+            commits
+                .iter()
+                .any(|node| !cache.by_oid.contains_key(&node.id))
+        };
+        if !missing {
+            return None;
+        }
+        self.handle(repo)
+            .inspect_err(|err| tracing::error!(error = ?err, context = "graph window"))
+            .ok()
+    }
+
     /// Rows `start..start + count` of graph `generation`, cut short at what is laid out;
     /// `None` once a newer graph replaced it. A graph's rows get their subject and author
     /// here, read once per row (R-302).
@@ -955,10 +975,6 @@ impl AppState {
         start: u32,
         count: u32,
     ) -> Option<GraphWindow> {
-        let handle = self
-            .handle(repo)
-            .inspect_err(|err| tracing::error!(error = ?err, context = "graph window"))
-            .ok();
         let WindowSlice {
             total,
             commits,
@@ -969,6 +985,7 @@ impl AppState {
         } = self.window_slice(repo, generation, start, count)?;
         let commits = match (&texts, carried) {
             (Some(texts), _) => {
+                let handle = self.window_handle(repo, texts, &commits);
                 let mut texts = texts.lock();
                 commits
                     .iter()
@@ -1023,10 +1040,6 @@ impl AppState {
         start: u32,
         count: u32,
     ) -> Option<Vec<u8>> {
-        let handle = self
-            .handle(repo)
-            .inspect_err(|err| tracing::error!(error = ?err, context = "graph window"))
-            .ok();
         let WindowSlice {
             total,
             commits,
@@ -1036,28 +1049,41 @@ impl AppState {
             complete,
         } = self.window_slice(repo, generation, start, count)?;
         let none = CommitText::default();
-        let encode = |texts: &[&CommitText]| {
-            let wire: Vec<WireNode<'_>> = commits
-                .iter()
-                .zip(texts.iter().copied().chain(std::iter::repeat(&none)))
-                .map(|(node, text)| WireNode { node, text })
-                .collect();
+        let encode = |wire: Vec<WireNode<'_>>| {
             crate::graph_wire::encode_rows(start, total, complete, &wire, &rows)
         };
         Some(match (&texts, &carried) {
             (Some(texts), _) => {
+                let handle = self.window_handle(repo, texts, &commits);
                 let mut texts = texts.lock();
-                for node in &commits {
-                    texts.read_missing(node, handle.as_ref());
+                if let Some(handle) = &handle {
+                    for node in &commits {
+                        texts.read_missing(node, Some(handle));
+                    }
                 }
-                let refs: Vec<&CommitText> = commits
-                    .iter()
-                    .map(|node| texts.by_oid.get(&node.id).unwrap_or(&none))
-                    .collect();
-                encode(&refs)
+                encode(
+                    commits
+                        .iter()
+                        .map(|node| WireNode {
+                            node,
+                            text: texts.by_oid.get(&node.id).unwrap_or(&none),
+                        })
+                        .collect(),
+                )
             }
-            (None, Some(carried)) => encode(&carried.iter().collect::<Vec<_>>()),
-            (None, None) => encode(&[]),
+            (None, _) => encode(
+                commits
+                    .iter()
+                    .enumerate()
+                    .map(|(index, node)| WireNode {
+                        node,
+                        text: carried
+                            .as_ref()
+                            .and_then(|texts| texts.get(index))
+                            .unwrap_or(&none),
+                    })
+                    .collect(),
+            ),
         })
     }
 

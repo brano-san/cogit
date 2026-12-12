@@ -109,6 +109,19 @@ impl Trace {
         index(self.groups.len() - 1)
     }
 
+    fn finish(mut self, node_style: Vec<u8>, segment_style: Vec<u8>) -> Paint {
+        for group in &mut self.segment_group {
+            *group = self.groups.get(*group as usize).map_or(NONE, |g| g.lane);
+        }
+        Paint {
+            node_lane: self.node_lane,
+            node_style,
+            segment_first: self.segment_first,
+            segment_lane: self.segment_group,
+            segment_style,
+        }
+    }
+
     fn lane_of(&self, group: u32) -> u32 {
         self.groups.get(group as usize).map_or(NONE, |g| g.lane)
     }
@@ -121,7 +134,12 @@ fn trace(
     parents: &dyn ParentRows,
     row_of: &dyn Fn(&str) -> Option<u32>,
 ) -> Trace {
-    let mut trace = Trace::default();
+    let mut trace = Trace {
+        node_lane: Vec::with_capacity(rows.len()),
+        segment_first: Vec::with_capacity(rows.len() + 1),
+        segment_group: Vec::with_capacity(rows.iter().map(|row| row.segments.len()).sum()),
+        ..Trace::default()
+    };
     // Lane of the stub under a cut link's child, by (child, parent), for the stub above.
     let mut stubs: HashMap<(u32, u32), u32> = HashMap::new();
     let mut next_lane = 0_u32;
@@ -305,11 +323,16 @@ fn main_history(rows: &[GraphRow], parents: &dyn ParentRows) -> Vec<bool> {
 
 /// Each tip's first parents, down to what the main line reaches or a tip above took.
 fn chains(rows: &[GraphRow], parents: &dyn ParentRows, tips: &[(u32, u8)]) -> Vec<u8> {
-    let shared = main_history(rows, parents);
     let mut claimed = vec![0_u8; rows.len()];
-    let mut order: Vec<(u32, u8)> = tips.to_vec();
-    order.sort_by_key(|(row, _)| *row);
-    for (tip, slot) in order {
+    if tips.is_empty() {
+        return claimed;
+    }
+    let shared = main_history(rows, parents);
+    let mut order = std::borrow::Cow::Borrowed(tips);
+    if !tips.is_sorted_by_key(|(row, _)| *row) {
+        order.to_mut().sort_by_key(|(row, _)| *row);
+    }
+    for &(tip, slot) in order.iter() {
         let mark = slot.min(PAINT_SLOT - 1) + 1;
         let mut at = Some(tip);
         while let Some(commit) = at {
@@ -414,6 +437,10 @@ pub fn paint(
     spec: &PaintSpec,
 ) -> Paint {
     let trace = trace(rows, parents, row_of);
+    if spec.tips.is_empty() && !spec.varying && !spec.mergeable && spec.ancestry_of.is_none() {
+        let segments = trace.segment_group.len();
+        return trace.finish(vec![0; rows.len()], vec![0; segments]);
+    }
     let mut claimed = chains(rows, parents, &spec.tips);
     if spec.varying {
         varying(rows, parents, &mut claimed);
@@ -476,11 +503,6 @@ pub fn paint(
             slot_of(row) | dim(kin_of(row) != 0)
         })
         .collect();
-    let segment_lane = trace
-        .segment_group
-        .iter()
-        .map(|&group| trace.lane_of(group))
-        .collect();
     let mut segment_style: Vec<u8> = trace
         .segment_group
         .iter()
@@ -494,11 +516,5 @@ pub fn paint(
         let (slot, lit) = edge(child, own, end);
         segment_style[segment] = slot | dim(lit);
     }
-    Paint {
-        node_lane: trace.node_lane,
-        node_style,
-        segment_first: trace.segment_first,
-        segment_lane,
-        segment_style,
-    }
+    trace.finish(node_style, segment_style)
 }
