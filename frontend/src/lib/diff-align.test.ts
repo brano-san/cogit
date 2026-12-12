@@ -81,3 +81,9 @@ describe("alignLines", () => {
     expect(performance.now() - start).toBeLessThan(budget(50));
   });
 });
+
+it("breaks score ties in favor of a final matching pair, then skipping the left row", () => {
+  expect(rows(alignLines(["x", "x"], ["x"]))).toBe("0:- 1:0");
+  expect(rows(alignLines(["x"], ["x", "x"]))).toBe("-:0 0:1");
+  expect(rows(alignLines(["x", "y"], ["y", "x"]))).toBe("-:0 0:1 1:-");
+});

@@ -108,3 +108,10 @@ describe("blockInline", () => {
     expect(out.right[1]).toEqual([]);
   });
 });
+
+it("walks both extreme diagonals through the last supported edit distance", () => {
+  const suffix = "+".repeat(1500);
+  expect(blockInline(["unchanged"], ["unchanged" + suffix])?.right).toEqual([[[9, 1509]]]);
+  expect(blockInline(["unchanged" + suffix], ["unchanged"])?.left).toEqual([[[9, 1509]]]);
+  expect(blockInline(["unchanged"], ["unchanged" + suffix + "+"])).toBeNull();
+});
