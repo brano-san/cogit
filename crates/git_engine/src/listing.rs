@@ -109,10 +109,11 @@ fn is_binary(data: &[u8]) -> bool {
 #[must_use]
 fn preview(line: &str) -> String {
     let trimmed = line.trim();
-    if trimmed.chars().count() <= PREVIEW_CHARS {
-        return trimmed.to_owned();
-    }
-    trimmed.chars().take(PREVIEW_CHARS).collect()
+    let end = trimmed
+        .char_indices()
+        .nth(PREVIEW_CHARS)
+        .map_or(trimmed.len(), |(i, _)| i);
+    trimmed[..end].to_owned()
 }
 
 impl RepoHandle {
@@ -121,12 +122,13 @@ impl RepoHandle {
     /// Sorted and deduplicated, because a file can be both in the index and reported by
     /// the worktree walk, and a list the user searches should not show it twice.
     pub fn all_files(&self) -> Result<Vec<String>> {
-        let mut paths: BTreeSet<String> = BTreeSet::new();
+        let mut paths = Vec::new();
 
         if !self.repo.is_bare() {
             let index = self.current_index()?;
+            paths.reserve(index.entries().len());
             for entry in index.entries() {
-                paths.insert(entry.path(&index).to_string());
+                paths.push(entry.path(&index).to_string());
             }
 
             // The walk is what adds files no commit has ever seen; `UntrackedFiles::Files`
@@ -141,12 +143,14 @@ impl RepoHandle {
                 let item =
                     item.map_err(|err| GitError::Internal(format!("status failed: {err}")))?;
                 if let gix::status::Item::IndexWorktree(worktree) = item {
-                    paths.insert(worktree.rela_path().to_string());
+                    paths.push(worktree.rela_path().to_string());
                 }
             }
         }
 
-        Ok(paths.into_iter().collect())
+        paths.sort_unstable();
+        paths.dedup();
+        Ok(paths)
     }
 
     /// Every file of `rev`'s tree, sorted: what a commit's file list shows as unchanged.
@@ -257,9 +261,9 @@ impl RepoHandle {
         let files = self.worktree_files()?;
         let paths: BTreeSet<String> = files
             .staged
-            .iter()
-            .chain(files.unstaged.iter())
-            .map(|file| file.path.clone())
+            .into_iter()
+            .chain(files.unstaged)
+            .map(|file| file.path)
             .collect();
         Ok(paths.into_iter().collect())
     }

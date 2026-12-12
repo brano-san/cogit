@@ -86,21 +86,21 @@ impl RepoHandle {
                 if !ignored.contains(&line.oid) {
                     break;
                 }
-                let parent = format!("{}^", line.oid);
-                if !cache.contains_key(&parent) {
+                if !cache.contains_key(&line.oid) {
+                    let parent = format!("{}^", line.oid);
                     // A root commit has no parent, and then there is nowhere left to look.
                     let Ok(older) = self.blame_raw(path, &parent) else {
                         break;
                     };
-                    cache.insert(parent.clone(), older);
+                    cache.insert(line.oid.clone(), older);
                 }
-                let Some(older) = cache.get(&parent).and_then(|older| older.get(index)) else {
+                let Some(older) = cache.get(&line.oid).and_then(|older| older.get(index)) else {
                     break;
                 };
-                line.oid = older.oid.clone();
-                line.summary = older.summary.clone();
-                line.author = older.author.clone();
-                line.email = older.email.clone();
+                line.oid.clone_from(&older.oid);
+                line.summary.clone_from(&older.summary);
+                line.author.clone_from(&older.author);
+                line.email.clone_from(&older.email);
                 line.timestamp = older.timestamp;
             }
         }

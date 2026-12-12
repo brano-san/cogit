@@ -37,16 +37,20 @@ impl RepoHandle {
     pub fn review_base(&self, branch: &str) -> Result<Option<String>> {
         let remotes = self.remotes()?;
         let remote = self.review_remote(branch, &remotes);
-        let mut candidates = Vec::new();
-        if let Some(default) = self.remote_default(&remote) {
-            candidates.push(default);
-        }
-        candidates.extend(MAIN_NAMES.map(|name| format!("refs/heads/{name}")));
-        candidates.extend(MAIN_NAMES.map(|name| format!("refs/remotes/{remote}/{name}")));
-        if let Some(base) = candidates
+        let mut candidates = self
+            .remote_default(&remote)
             .into_iter()
-            .find(|name| self.commit_of(name).is_some())
-        {
+            .chain(
+                MAIN_NAMES
+                    .into_iter()
+                    .map(|name| format!("refs/heads/{name}")),
+            )
+            .chain(
+                MAIN_NAMES
+                    .into_iter()
+                    .map(|name| format!("refs/remotes/{remote}/{name}")),
+            );
+        if let Some(base) = candidates.find(|name| self.commit_of(name).is_some()) {
             return Ok(Some(base));
         }
         let branches = self.branches_without_divergence()?;

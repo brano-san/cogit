@@ -138,6 +138,9 @@ fn split_summary(text: &str) -> String {
 }
 
 fn joined_lines(head: &str) -> String {
+    if !head.contains('\n') {
+        return head.trim().to_owned();
+    }
     let mut summary = String::with_capacity(head.len());
     for (index, line) in head.lines().enumerate() {
         if index > 0 {
@@ -283,7 +286,7 @@ impl RepoHandle {
 
         Ok(CommitDetails {
             oid: commit.id().to_string(),
-            parents: commit.parent_ids().map(|id| id.to_string()).collect(),
+            parents: decoded.parents().map(|id| id.to_string()).collect(),
             trailers: parse_trailers(&body),
             summary,
             body,
@@ -345,7 +348,7 @@ impl RepoHandle {
         // A commit without a signature header is "N" without asking git: most histories sign
         // nothing, and every window of the graph cost a process for that answer.
         let mut signed = Vec::new();
-        let mut statuses = Vec::new();
+        let mut statuses = Vec::with_capacity(oids.len());
         for oid in oids {
             if oid.is_empty() || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 continue;
@@ -428,13 +431,15 @@ impl RepoHandle {
         raw: &[u8],
         header: Option<&gix::bstr::BStr>,
     ) -> (String, Option<String>) {
-        let header = header.map(ToString::to_string);
-        let configured = self
-            .repo
-            .config_snapshot()
-            .string("i18n.commitEncoding")
-            .map(|value| value.to_string());
-        decode_message(raw, header.as_deref(), configured.as_deref())
+        if let Some(header) = header {
+            return decode_message(raw, Some(&crate::search::lossy(header)), None);
+        }
+        let snapshot = self.repo.config_snapshot();
+        let configured = snapshot.string("i18n.commitEncoding");
+        let label = configured
+            .as_deref()
+            .map(|label| String::from_utf8_lossy(label));
+        decode_message(raw, None, label.as_deref())
     }
 
     /// `similarity` is the rename threshold in percent, as `git diff -M<n>%`.
