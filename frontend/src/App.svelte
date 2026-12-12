@@ -483,7 +483,7 @@
         mayInstall: () => mayInstallUpdate(),
         progress: (label) => (updateProgress = label),
       },
-      { quiet },
+      { quiet, automatic: settings.current.autoUpdate && settings.current.autoInstall },
     );
   });
 

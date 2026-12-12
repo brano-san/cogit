@@ -104,6 +104,7 @@ export interface Settings {
   askMaster: boolean;
   appProxy: "default" | "none" | "system" | "custom" | "git";
   proxyUrl: string;
+  autoInstall: boolean;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -246,6 +247,7 @@ export const DEFAULT_SETTINGS: Settings = {
   askMaster: false,
   appProxy: "default",
   proxyUrl: "",
+  autoInstall: false,
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,

@@ -287,3 +287,15 @@ group("oneCheckAtATime", () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 });
+
+it("automatic startup installation still respects unsaved work", async () => {
+  const update = handle();
+  const side = io({ check: async () => update, mayInstall: async () => false });
+  await checkForUpdates(side, { quiet: true, automatic: true });
+  expect(side.confirm).not.toHaveBeenCalled();
+  expect(update.downloadAndInstall).not.toHaveBeenCalled();
+  side.mayInstall = async () => true;
+  await checkForUpdates(side, { quiet: true, automatic: true });
+  expect(update.downloadAndInstall).toHaveBeenCalledTimes(1);
+  expect(side.relaunch).toHaveBeenCalledTimes(1);
+});

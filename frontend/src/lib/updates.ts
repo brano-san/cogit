@@ -68,7 +68,7 @@ export function message(outcome: UpdateOutcome): string {
  */
 export async function checkForUpdates(
   io: Updates,
-  { quiet = false }: { quiet?: boolean | (() => boolean) } = {},
+  { quiet = false, automatic = false }: { quiet?: boolean | (() => boolean); automatic?: boolean } = {},
 ): Promise<UpdateOutcome> {
   // Read when needed: Check for Updates pressed during the start-up check makes it speak.
   const silent = () => (typeof quiet === "function" ? quiet() : quiet);
@@ -87,7 +87,7 @@ export async function checkForUpdates(
     return outcome;
   }
 
-  if (!(await io.confirm(outcome))) return outcome;
+  if (!(automatic && silent()) && !(await io.confirm(outcome))) return outcome;
   // Installing ends the app like Exit does, so it asks what Exit asks first.
   if (!(await io.mayInstall())) return outcome;
 

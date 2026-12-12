@@ -867,6 +867,10 @@
               <div class="row check nested">
                 <Checkbox checked={draft.notificationsSystemFailure} disabled={disabledBy(draft, field.dependsOn)} onchange={(checked) => set("notificationsSystemFailure", checked)} label={field.label} />
               </div>
+            {:else if field.key === "autoInstall"}
+              <div class="row check">
+                <Checkbox checked={draft.autoInstall} disabled={!draft.autoUpdate} onchange={checked => set("autoInstall", checked)} label={field.label} />
+              </div>
             {:else if field.key === "autoUpdate"}
               <div class="row check">
                 <Checkbox checked={draft.autoUpdate} onchange={(checked) => set("autoUpdate", checked)} label={field.label} />

@@ -804,6 +804,10 @@ export const CATEGORIES: Category[] = [
         title: "Automatic checks",
         fields: [
           {
+            key: "autoInstall", label: "Automatically download and install updates", dependsOn: "autoUpdate",
+            hint: "At startup, install an available update and restart after checking for unsaved work and running operations.",
+          },
+          {
             key: "autoUpdate",
             label: "Check for updates when Cogit starts",
             hint: "Once per start, quietly: Cogit speaks only when there is a new version.",

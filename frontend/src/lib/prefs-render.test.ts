@@ -19,6 +19,7 @@ it.each([
   ["mergetool", "{mergedTitle}"],
   ["difftool", "Compare staged files with the working tree"],
   ["user-tools", "Import"],
+  ["updates", "Automatically download and install updates"],
 ])("renders the %s preference controls", (start, label) => {
   vi.stubGlobal("document", { activeElement: null });
   vi.stubGlobal("HTMLElement", class {});
