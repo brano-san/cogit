@@ -409,3 +409,26 @@ fn converted_and_plain_rows_keep_their_order_across_batches() {
         );
     }
 }
+
+#[test]
+fn review_converted_addition_summary_matches_single_diff() {
+    let f = test_fixtures::linear(1).unwrap();
+    std::fs::write(f.path().join("wide.txt"), b"\xff\xfea\0b\0").unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let spec = DiffSpec::WorkTreeVsIndex;
+    let options = DiffOptions {
+        text_limit: Some(2),
+        ..Default::default()
+    };
+    let single = state.diff_file(repo, &spec, "wide.txt", &options).unwrap();
+    let files = ready(
+        state
+            .diff_files(repo, &spec, &["wide.txt".into()], &options, 0)
+            .unwrap(),
+    );
+    assert_eq!(
+        serde_json::to_value(&files[0].diff).unwrap(),
+        serde_json::to_value(single).unwrap()
+    );
+}

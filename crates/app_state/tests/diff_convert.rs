@@ -74,3 +74,60 @@ fn a_utf16_file_with_a_bom_is_diffed_as_text() {
     assert_eq!(converted.as_deref(), Some("decoded from UTF-16LE"));
     assert!(lines.contains("beta"), "{lines}");
 }
+
+#[test]
+fn review_fallback_preserves_images_and_binary_attributes() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["config", "cogit.textEncoding", "windows-1251"])
+        .unwrap();
+    f.write_file(".gitattributes", "*.bin -diff\n").unwrap();
+    std::fs::write(f.path().join("a.bin"), b"\xe0").unwrap();
+    std::fs::write(f.path().join("b.dat"), b"\xe0\0").unwrap();
+    std::fs::write(f.path().join("c.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let diff = |path| {
+        state
+            .diff_file(
+                repo,
+                &DiffSpec::WorkTreeVsIndex,
+                path,
+                &DiffOptions::default(),
+            )
+            .unwrap()
+    };
+    assert!(matches!(diff("a.bin"), FileDiff::Binary { .. }));
+    assert!(matches!(diff("b.dat"), FileDiff::Binary { .. }));
+    assert!(matches!(diff("c.png"), FileDiff::Image { .. }));
+}
+
+#[test]
+fn review_invalid_legacy_bytes_remain_distinguishable() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["config", "cogit.textEncoding", "Shift_JIS"])
+        .unwrap();
+    let path = f.path().join("bad.txt");
+    std::fs::write(&path, [0x81]).unwrap();
+    f.git(&["add", "bad.txt"]).unwrap();
+    std::fs::write(path, [0x82]).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let diff = state
+        .diff_file(
+            repo,
+            &DiffSpec::WorkTreeVsIndex,
+            "bad.txt",
+            &DiffOptions::default(),
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            diff,
+            FileDiff::Text {
+                lossy_encoding: true,
+                ..
+            }
+        ),
+        "{diff:?}"
+    );
+}

@@ -152,13 +152,26 @@ pub(crate) fn diff_in(
             &content(attributes.content(path)),
         ),
     };
-    let present = (old.is_some(), new.is_some());
-    let diff = explain_unchanged(diff, handle, spec, (old_path, path), present);
-    Ok(named(
-        mark_absent(diff, present),
+    Ok(finish_diff(
+        diff,
+        handle,
         snapshot,
+        spec,
         (old_path, path),
+        (old.is_some(), new.is_some()),
     ))
+}
+
+fn finish_diff(
+    diff: diff_engine::FileDiff,
+    handle: &git_engine::RepoHandle,
+    snapshot: &git_engine::DiffSnapshot<'_>,
+    spec: &git_engine::DiffSpec,
+    paths: (&str, &str),
+    present: (bool, bool),
+) -> diff_engine::FileDiff {
+    let diff = explain_unchanged(diff, handle, spec, paths, present);
+    named(mark_absent(diff, present), snapshot, paths)
 }
 
 impl AppState {
@@ -279,7 +292,14 @@ impl AppState {
                     index,
                     diff_engine::FileDiffEntry {
                         path: path.clone(),
-                        diff: mark_converted(diff, label),
+                        diff: finish_diff(
+                            mark_converted(diff, label),
+                            &handle,
+                            &snapshot,
+                            spec,
+                            (old_path, path),
+                            (old.is_some(), new.is_some()),
+                        ),
                     },
                 ));
                 continue;
@@ -310,8 +330,7 @@ impl AppState {
             .map(|(entry, (source, present))| {
                 let diff_engine::FileDiffEntry { path, diff } = entry;
                 let old_path = source.unwrap_or(&path);
-                let diff = explain_unchanged(diff, &handle, spec, (old_path, &path), present);
-                let diff = named(mark_absent(diff, present), &snapshot, (old_path, &path));
+                let diff = finish_diff(diff, &handle, &snapshot, spec, (old_path, &path), present);
                 diff_engine::FileDiffEntry { diff, path }
             });
         if summaries.is_empty() {
@@ -497,19 +516,33 @@ fn convert<'a>(
         .value(path, "working-tree-encoding")
         .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
         .or_else(|| handle.fallback_encoding());
-    let decode = |side: Option<&[u8]>| -> Option<(&'static encoding_rs::Encoding, Vec<u8>)> {
-        let bytes = side?;
+    let decode = |side: Option<&[u8]>| {
+        let bytes = side.unwrap_or_default();
         let (encoding, skip) = match encoding_rs::Encoding::for_bom(bytes) {
             Some((encoding, len)) if encoding != encoding_rs::UTF_8 => (encoding, len),
-            _ if declared.is_some() && std::str::from_utf8(bytes).is_err() => (declared?, 0),
-            _ => return None,
+            Some(_) => return Some(None),
+            None if declared.is_some() && std::str::from_utf8(bytes).is_err() => (declared?, 0),
+            None => return Some(None),
         };
-        let (text, _) = encoding.decode_without_bom_handling(&bytes[skip..]);
-        Some((encoding, text.into_owned().into_bytes()))
+        let text = encoding.decode_without_bom_handling_and_without_replacement(&bytes[skip..])?;
+        Some(Some((encoding, text.into_owned().into_bytes())))
     };
-    match (decode(old), decode(new)) {
+    match (decode(old)?, decode(new)?) {
         (None, None) => None,
         (old_decoded, new_decoded) => {
+            let kind = attributes.content(path);
+            if matches!(kind, git_engine::DiffContent::Binary(_)) {
+                return None;
+            }
+            for bytes in [old, new].into_iter().flatten() {
+                if diff_engine::image_mime(bytes).is_some()
+                    || (kind == git_engine::DiffContent::Detect
+                        && encoding_rs::Encoding::for_bom(bytes).is_none()
+                        && diff_engine::invalid_character(bytes).is_some())
+                {
+                    return None;
+                }
+            }
             let name = old_decoded
                 .as_ref()
                 .or(new_decoded.as_ref())
