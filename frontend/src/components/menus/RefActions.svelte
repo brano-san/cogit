@@ -516,7 +516,7 @@
         if (oid) await attempt("Revert failed", () => revertCommits(id, [oid]));
         return;
       case "rebase":
-        if (oid) await attempt("Could not rebase", () => rebaseOnto(id, { onto: revisionOf(at, oid), autostash: true }));
+        if (oid) await attempt("Could not rebase", () => rebaseOnto(id, { onto: revisionOf(at, oid), autostash: settings.current.rebaseAutoStash }));
         return;
       case "modify":
         return modify(id, at);
@@ -806,7 +806,7 @@
       validate: (value) => (value.trim() === "" ? "Name a branch, tag or commit" : null),
     });
     if (onto === null) return;
-    await attempt("Could not rebase", () => rebaseOnto(id, { onto: onto.trim(), upstream: oid, autostash: true }));
+    await attempt("Could not rebase", () => rebaseOnto(id, { onto: onto.trim(), upstream: oid, autostash: settings.current.rebaseAutoStash }));
   }
 
   async function saveMessage(message: string) {

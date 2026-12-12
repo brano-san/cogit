@@ -194,3 +194,16 @@ fn the_users_own_stashes_stay_as_they_were() {
         BASE.replacen('1', "one", 1).replace("10\n", "ten\n")
     );
 }
+
+#[test]
+fn cherry_pick_carries_local_edits_and_cleans_up() {
+    let f = in_the_way();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    repo.cherry_pick_with_autostash(&["topic".to_owned()])
+        .unwrap();
+    assert_eq!(
+        read(&f, "a.txt"),
+        BASE.replacen('1', "one", 1).replace("10\n", "ten\n")
+    );
+    assert!(backups(&f).is_empty());
+}

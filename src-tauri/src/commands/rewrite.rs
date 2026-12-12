@@ -38,6 +38,7 @@ pub async fn merge(
     state: tauri::State<'_, crate::AppContext>,
     repo: RepoId,
     options: MergeOptions,
+    autostash: bool,
 ) -> Result<(), GitError> {
     let app_state = state.state.clone();
     mutating(
@@ -45,7 +46,7 @@ pub async fn merge(
         repo,
         OperationKind::Merge,
         "merge",
-        move || app_state.merge(repo, &options),
+        move || app_state.merge(repo, autostash, &options),
     )
     .await
 }
@@ -57,6 +58,7 @@ pub async fn merge_octopus(
     state: tauri::State<'_, crate::AppContext>,
     repo: RepoId,
     options: OctopusOptions,
+    autostash: bool,
 ) -> Result<(), GitError> {
     let app_state = state.state.clone();
     mutating(
@@ -64,7 +66,7 @@ pub async fn merge_octopus(
         repo,
         OperationKind::Merge,
         "merge",
-        move || app_state.merge_octopus(repo, &options),
+        move || app_state.merge_octopus(repo, autostash, &options),
     )
     .await
 }
@@ -88,13 +90,14 @@ pub async fn rebase(
 }
 
 macro_rules! replay_command {
-    ($name:ident, $title:literal) => {
+    ($name:ident, $title:literal $(, $autostash:ident)?) => {
         #[tauri::command]
         #[specta::specta]
         pub async fn $name(
             state: tauri::State<'_, crate::AppContext>,
             repo: RepoId,
             commits: Vec<String>,
+            $($autostash: bool,)?
         ) -> Result<(), GitError> {
             let app_state = state.state.clone();
             mutating_titled(
@@ -103,14 +106,14 @@ macro_rules! replay_command {
                 OperationKind::Commit,
                 $title,
                 stringify!($name),
-                move || app_state.$name(repo, &commits),
+                move || app_state.$name(repo, $($autostash,)? &commits),
             )
             .await
         }
     };
 }
 
-replay_command!(cherry_pick, "Cherry-picking");
+replay_command!(cherry_pick, "Cherry-picking", autostash);
 replay_command!(revert, "Reverting");
 
 #[tauri::command]

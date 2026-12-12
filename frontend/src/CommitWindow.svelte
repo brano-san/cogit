@@ -241,7 +241,14 @@
         const rule = { pattern: settings.current.commitPrefixPattern, template: settings.current.commitPrefixTemplate };
         prefix = branchPrefix(effectiveRule(rule, repoRule(own)), headBranch(refs?.head));
         message = initialMessage(readDraft(), seed);
-        const start = opening(request.paths, worktree.staged, worktree.unstaged);
+        const choice = settings.current.emptyIndex;
+        const askFiles = choice === "ask" && !request.paths.length && !worktree.staged.length && worktree.unstaged.some(file => file.status === "untracked");
+        const include = askFiles && await ask({
+          title: "Nothing Staged",
+          message: "Include untracked files in the selection? Cancel selects only tracked changes.",
+          confirm: "Include Untracked",
+        });
+        const start = opening(request.paths, worktree.staged, worktree.unstaged, choice === "all" || include ? "all" : "tracked");
         mode = start.mode;
         tickAll(start.ticked);
         loaded = true;

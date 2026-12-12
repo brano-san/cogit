@@ -2063,7 +2063,7 @@ ${event.error}`,
     const oid = commit.oid;
     if (!id || !oid) return;
     try {
-      await rebaseOnto(id, { onto: refAt(oid, repo?.branches ?? [], repo?.tags ?? []), autostash: true });
+      await rebaseOnto(id, { onto: refAt(oid, repo?.branches ?? [], repo?.tags ?? []), autostash: settings.current.rebaseAutoStash });
     } catch (err) {
       errors.report(err, "Could not rebase");
     }
@@ -2591,7 +2591,7 @@ ${event.error}`,
         if (!way) return;
         await mergeInto(id, { source, noFastForward: way.noFastForward, squash: false, message: null });
       } else if (action.id === "rebase") {
-        await rebaseOnto(id, { onto: revision(action.object), autostash: true });
+        await rebaseOnto(id, { onto: revision(action.object), autostash: settings.current.rebaseAutoStash });
       } else if (action.id === "setUpstream") {
         await setUpstream(id, action.subject, action.object);
       } else if (action.id === "moveBranch") {

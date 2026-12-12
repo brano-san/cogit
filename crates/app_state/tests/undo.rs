@@ -482,6 +482,7 @@ fn undoing_a_merge_puts_the_branch_back_where_it_was() {
     state
         .merge(
             repo,
+            false,
             &git_engine::MergeOptions {
                 source: "dev".to_owned(),
                 no_fast_forward: true,
@@ -511,6 +512,7 @@ fn undoing_an_octopus_merge_puts_the_branch_back_where_it_was() {
     state
         .merge_octopus(
             repo,
+            false,
             &git_engine::OctopusOptions {
                 sources: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
                 no_fast_forward: true,
@@ -535,6 +537,7 @@ fn undoing_a_merge_moves_the_branch_back_after_the_user_left_it() {
     state
         .merge(
             repo,
+            false,
             &git_engine::MergeOptions {
                 source: "dev".to_owned(),
                 no_fast_forward: true,
@@ -664,6 +667,7 @@ fn a_merge_finished_after_its_conflict_can_be_undone() {
         state
             .merge(
                 repo,
+                false,
                 &git_engine::MergeOptions {
                     source: "side".to_owned(),
                     no_fast_forward: false,
@@ -727,6 +731,7 @@ fn undoing_a_discard_over_a_conflicting_commit_shows_the_conflict() {
 fn merge_side(state: &AppState, repo: RepoId) -> Result<(), git_engine::GitError> {
     state.merge(
         repo,
+        false,
         &git_engine::MergeOptions {
             source: "side".to_owned(),
             no_fast_forward: false,
@@ -1518,6 +1523,7 @@ fn merge_dev(state: &AppState, repo: RepoId) {
     state
         .merge(
             repo,
+            false,
             &git_engine::MergeOptions {
                 source: "dev".to_owned(),
                 no_fast_forward: true,
@@ -1584,6 +1590,7 @@ fn a_merge_finished_by_cogit_is_checked_like_any_other() {
         state
             .merge(
                 repo,
+                false,
                 &git_engine::MergeOptions {
                     source: "side".to_owned(),
                     no_fast_forward: false,
@@ -1729,6 +1736,7 @@ fn a_hard_reset_keeps_a_conflict_fixed_by_hand_for_undo() {
     let head = head_oid(&state, repo);
     let _ = state.merge(
         repo,
+        false,
         &git_engine::MergeOptions {
             source: "side".to_owned(),
             no_fast_forward: false,

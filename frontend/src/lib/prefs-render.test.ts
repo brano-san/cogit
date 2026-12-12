@@ -9,6 +9,7 @@ afterEach(() => {
 
 it.each([
   ["gitConfig", "Global Git defaults"],
+  ["commit", "Automatically stash before Rebase"],
 ])("renders the %s preference controls", (start, label) => {
   vi.stubGlobal("document", { activeElement: null });
   vi.stubGlobal("HTMLElement", class {});

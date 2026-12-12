@@ -450,6 +450,39 @@ impl RepoHandle {
         Ok(AutostashOutcome::Kept { clean })
     }
 
+    pub fn cherry_pick_with_autostash(&self, commits: &[String]) -> Result<()> {
+        if commits.is_empty()
+            || self.state()?.is_interrupted_operation()
+            || !self.has_tracked_changes()?
+        {
+            return self.cherry_pick(commits);
+        }
+        let made = self.stash_push_if_any(&StashOptions {
+            message: "cogit: autostash before cherry-pick".to_owned(),
+            include_untracked: false,
+            keep_index: false,
+        })?;
+        let Some(oid) = self.keep_as_backup(made)? else {
+            return self.cherry_pick(commits);
+        };
+        let picked = self.cherry_pick(commits);
+        if picked.is_err()
+            && !self
+                .state()
+                .is_ok_and(|state| !state.is_interrupted_operation())
+        {
+            self.list_stash(&oid)?;
+            return picked;
+        }
+        let restored = self.run_git(&["stash", "apply", "--index", &oid]);
+        if restored.is_ok() {
+            self.forget_backup(&oid);
+        } else {
+            self.list_stash(&oid)?;
+        }
+        picked.and(restored.map(drop))
+    }
+
     /// A stash kept in `refs/cogit/backup` goes on top of the list, under its own message.
     fn list_stash(&self, oid: &str) -> Result<()> {
         let message = self

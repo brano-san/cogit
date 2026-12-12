@@ -29,10 +29,14 @@ export function opening(
   paths: readonly string[],
   staged: readonly FileEntry[],
   unstaged: readonly FileEntry[],
+  selection: "tracked" | "all" = "all",
 ): { mode: CommitMode; ticked: string[] } {
   const listed = (mode: CommitMode) => listedFiles(mode, staged, unstaged).map((file) => file.path);
   if (paths.length === 0) {
     const mode = staged.length > 0 ? "staged" : "local";
+    if (mode === "local" && selection === "tracked") {
+      return { mode, ticked: unstaged.filter(file => file.status !== "untracked").map(file => file.path) };
+    }
     return { mode, ticked: listed(mode) };
   }
   const pending = new Set(unstaged.map((file) => file.path));

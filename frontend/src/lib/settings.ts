@@ -88,6 +88,9 @@ export interface Settings {
       $1…$9 (F-943). Repository ▸ Settings can override both. Empty pattern: no prefix. */
   commitPrefixPattern: string;
   commitPrefixTemplate: string;
+  emptyIndex: "all" | "tracked" | "ask";
+  autoStash: boolean;
+  rebaseAutoStash: boolean;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -215,6 +218,9 @@ export const DEFAULT_SETTINGS: Settings = {
   userCommands: [],
   commitPrefixPattern: "",
   commitPrefixTemplate: "$1: ",
+  emptyIndex: "all",
+  autoStash: false,
+  rebaseAutoStash: true,
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,
@@ -277,6 +283,7 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
   theme: THEMES.map(([id]) => id),
   fileDoubleClick: ["open", "stage"],
   filterCase: ["ignore", "match", "smart"],
+  emptyIndex: ["all","tracked","ask"],
   commitComments: ["keep", "strip"],
   dateFormat: ["smart", "relative", "both", "custom"],
   algorithm: ["histogram", "myers"],

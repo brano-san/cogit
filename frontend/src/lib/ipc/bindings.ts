@@ -403,12 +403,12 @@ export const commands = {
 	/**  Kept once a command has succeeded with it. */
 	remember: boolean,
 } | null, onProgress: Channel<string>) => typedError<null, GitError>(__TAURI_INVOKE("fetch_depth", { repo, remote, depth, credential, onProgress })),
-	merge: (repo: RepoId, options: MergeOptions) => typedError<null, GitError>(__TAURI_INVOKE("merge", { repo, options })),
+	merge: (repo: RepoId, options: MergeOptions, autostash: boolean) => typedError<null, GitError>(__TAURI_INVOKE("merge", { repo, options, autostash })),
 	/**  Several branches into the current one (F-952). */
-	mergeOctopus: (repo: RepoId, options: OctopusOptions) => typedError<null, GitError>(__TAURI_INVOKE("merge_octopus", { repo, options })),
+	mergeOctopus: (repo: RepoId, options: OctopusOptions, autostash: boolean) => typedError<null, GitError>(__TAURI_INVOKE("merge_octopus", { repo, options, autostash })),
 	rebase: (repo: RepoId, options: RebaseOptions) => typedError<null, GitError>(__TAURI_INVOKE("rebase", { repo, options })),
 	skipOperation: (repo: RepoId) => typedError<null, GitError>(__TAURI_INVOKE("skip_operation", { repo })),
-	cherryPick: (repo: RepoId, commits: string[]) => typedError<null, GitError>(__TAURI_INVOKE("cherry_pick", { repo, commits })),
+	cherryPick: (repo: RepoId, commits: string[], autostash: boolean) => typedError<null, GitError>(__TAURI_INVOKE("cherry_pick", { repo, commits, autostash })),
 	revert: (repo: RepoId, commits: string[]) => typedError<null, GitError>(__TAURI_INVOKE("revert", { repo, commits })),
 	/**  Every lost commit, newest first, in chunks; the answer is how many were sent. */
 	lostCommits: (repo: RepoId, onChunk: Channel<CommitRow_Deserialize[]>) => typedError<number, GitError>(__TAURI_INVOKE("lost_commits", { repo, onChunk })),

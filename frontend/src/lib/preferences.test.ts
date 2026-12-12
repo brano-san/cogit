@@ -364,6 +364,7 @@ describe("network page (F-942)", () => {
 it.each([
   ["push.recurseSubmodules", "gitConfig"],
   ["gpg.program", "gitConfig"],
+  ["nothing is staged", "commit"],
 ])("finds %s in Preferences", (query, page) => {
   expect(firstMatch(query)).toBe(page);
 });

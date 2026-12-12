@@ -27,12 +27,20 @@ const OCTOPUS_SUMMARY: &str = "An octopus merge cannot stop on conflicts, so Git
 
 impl RepoHandle {
     pub fn merge(&self, options: &MergeOptions) -> Result<()> {
+        self.merge_configured(options, false)
+    }
+
+    pub fn merge_configured(&self, options: &MergeOptions, autostash: bool) -> Result<()> {
         let source = options.source.trim();
         if source.is_empty() {
             return Err(GitError::InvalidState("nothing to merge".to_owned()));
         }
 
-        let mut args = vec!["merge"];
+        let mut args = if autostash {
+            vec!["merge", "--autostash"]
+        } else {
+            vec!["merge"]
+        };
         if options.squash {
             args.push("--squash");
         } else if options.no_fast_forward {
@@ -53,6 +61,14 @@ impl RepoHandle {
     /// `git merge a b c`. A conflict is refused by Git as a whole; the error says so above
     /// Git's own output.
     pub fn merge_octopus(&self, options: &OctopusOptions) -> Result<()> {
+        self.merge_octopus_configured(options, false)
+    }
+
+    pub fn merge_octopus_configured(
+        &self,
+        options: &OctopusOptions,
+        autostash: bool,
+    ) -> Result<()> {
         let sources: Vec<&str> = options
             .sources
             .iter()
@@ -65,7 +81,11 @@ impl RepoHandle {
             ));
         }
 
-        let mut args = vec!["merge"];
+        let mut args = if autostash {
+            vec!["merge", "--autostash"]
+        } else {
+            vec!["merge"]
+        };
         if options.no_fast_forward {
             args.push("--no-ff");
         }

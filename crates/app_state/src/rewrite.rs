@@ -227,12 +227,13 @@ impl AppState {
     pub(crate) fn local_merge(
         &self,
         repo: RepoId,
+        autostash: bool,
         options: &git_engine::MergeOptions,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
         let before = crate::safety::Before::head(&handle)?;
-        let result = handle.merge(options);
+        let result = handle.merge_configured(options, autostash);
         self.record_move(
             repo,
             &handle,
@@ -246,12 +247,13 @@ impl AppState {
     pub(crate) fn local_merge_octopus(
         &self,
         repo: RepoId,
+        autostash: bool,
         options: &git_engine::OctopusOptions,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
         let before = crate::safety::Before::head(&handle)?;
-        let result = handle.merge_octopus(options);
+        let result = handle.merge_octopus_configured(options, autostash);
         self.record_move(
             repo,
             &handle,
@@ -289,9 +291,10 @@ impl AppState {
     pub(crate) fn local_cherry_pick(
         &self,
         repo: RepoId,
+        autostash: bool,
         commits: &[String],
     ) -> Result<(), git_engine::GitError> {
-        self.replay(repo, commits, true)
+        self.replay(repo, commits, true, autostash)
     }
 
     pub(crate) fn local_revert(
@@ -299,7 +302,7 @@ impl AppState {
         repo: RepoId,
         commits: &[String],
     ) -> Result<(), git_engine::GitError> {
-        self.replay(repo, commits, false)
+        self.replay(repo, commits, false, false)
     }
 
     fn replay(
@@ -307,11 +310,14 @@ impl AppState {
         repo: RepoId,
         commits: &[String],
         pick: bool,
+        autostash: bool,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
         let before = crate::safety::Before::head(&handle)?;
-        let result = if pick {
+        let result = if autostash {
+            handle.cherry_pick_with_autostash(commits)
+        } else if pick {
             handle.cherry_pick(commits)
         } else {
             handle.revert(commits)

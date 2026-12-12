@@ -27,7 +27,8 @@ export async function fetchWith(repo: RepoId, remote: string, options: FetchOpti
 }
 
 export async function pullWith(repo: RepoId, remote: string, options: PullOptions, onLine: (line: string) => void, credential: SignIn | null = null) {
-  return unwrap(await commands.pullWith(repo, remote, options, credential, lines(onLine)));
+  const autostash = options.autostash || (await import("$stores/settings.svelte")).settings.current.autoStash;
+  return unwrap(await commands.pullWith(repo, remote, { ...options, autostash }, credential, lines(onLine)));
 }
 
 export async function pushWith(repo: RepoId, options: PushOptions, onLine: (line: string) => void, credential: SignIn | null = null) {

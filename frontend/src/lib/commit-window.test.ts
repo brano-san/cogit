@@ -222,3 +222,10 @@ describe("parseColumnWidths", () => {
     expect(parseColumnWidths(JSON.stringify({ name: 300, state: 10 }))).toEqual({ name: 300, state: 60 });
   });
 });
+
+it("only filters untracked files for an implicit empty-index selection", () => {
+  const local = [file("a"), file("b", "untracked")];
+  expect(opening([], [], local, "tracked").ticked).toEqual(["a"]);
+  expect(opening(["b"], [], local, "tracked").ticked).toEqual(["b"]);
+  expect(opening([], [file("c")], local, "tracked").ticked).toEqual(["c"]);
+});

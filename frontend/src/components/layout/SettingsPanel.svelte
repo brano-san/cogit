@@ -507,7 +507,7 @@
                   onchange={(e) => set("protectedBranches", protectedNames(e.currentTarget.value))}
                 />
               </div>
-            {:else if field.key === "spellEnUs" || field.key === "spellRuRu"}
+            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "spellEnUs" || field.key === "spellRuRu"}
               {@const key = field.key}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />
@@ -645,6 +645,11 @@
                   }}
                 />
               </label>
+            {:else if field.key === "emptyIndex"}
+              <div class="row">
+                {@render caption(field)}
+                <Select value={draft.emptyIndex} options={[["all","All including untracked"],["tracked","All tracked"],["ask","Ask"]] as const} label={field.label} onchange={(next) => set("emptyIndex", next)} />
+              </div>
             {:else if field.key === "commitComments"}
               <div class="row">
                 {@render caption(field)}

@@ -109,6 +109,9 @@ export const CATEGORIES: Category[] = [
       {
         title: "Commit Message",
         fields: [
+          { key: "emptyIndex", label: "If nothing is staged", hint: "Choose which local changes to select in the Commit window." },
+          { key: "autoStash", label: "Automatically stash tracked changes", hint: "For Pull, Merge and Cherry-pick. Conflicting changes stay in the stash." },
+          { key: "rebaseAutoStash", label: "Automatically stash before Rebase", hint: "Pass --autostash on Rebase. Otherwise Git uses its own settings." },
           { key: "messageGuides", label: "Message guides", hint: "Show column guides in the commit message field.", keywords: ["subject", "body", "ruler"] },
           { key: "messageSubjectColumn", label: "Subject column", dependsOn: "messageGuides", hint: "Warn when the first line exceeds this column.", keywords: ["length", "ruler"] },
           { key: "messageBodyColumn", label: "Body column", dependsOn: "messageGuides", hint: "Mark the suggested width of the message body.", keywords: ["length", "ruler"] },
