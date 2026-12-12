@@ -110,7 +110,7 @@ jobs:
           - name: macos-arm64
             os: macos-latest
             arch: aarch64
-            experimental: true
+            experimental: false
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       ARCH: ${{ matrix.arch }}

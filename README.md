@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-brightgreen?logo=windows&logoColor=white" alt="Windows 10 | 11">
   <img src="https://img.shields.io/badge/Ubuntu-22.04%2B-brightgreen?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04+">
   <img src="https://img.shields.io/badge/Debian-12%2B-brightgreen?logo=debian&logoColor=white" alt="Debian 12+">
-  <img src="https://img.shields.io/badge/macOS-experimental-yellow?logo=apple&logoColor=white" alt="macOS experimental">
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-brightgreen?logo=apple&logoColor=white" alt="macOS Apple Silicon">
   <img src="https://img.shields.io/badge/Git-2.45%2B-brightgreen?logo=git&logoColor=white" alt="Git 2.45+">
 </p>
 
@@ -28,7 +28,7 @@
 |---|---|---|
 | Windows 10 / 11 (x64) | installer (`.msi`, `-setup.exe`) and portable `.zip` | Microsoft Edge WebView2 Runtime (preinstalled on Windows 11; the installers fetch it if missing) |
 | Ubuntu 22.04+ / Debian 12+ (x86_64) | `.deb` and portable `.AppImage` | `libwebkit2gtk-4.1`, GTK 3, glibc 2.35+ |
-| macOS (Apple Silicon) | experimental `.dmg` | See the macOS installation instructions below |
+| macOS (Apple Silicon) | `.dmg` | See the macOS installation instructions below |
 
 Every platform also needs the system `git` (2.45 or newer): reading history works without
 it, but every write (commit, checkout, merge, push) runs `git`. Cogit explains how to point
@@ -85,7 +85,7 @@ Applications. Eject the disk image before launching the installed copy.
 - `Cogit_<version>_aarch64_notarized.dmg` carries a Developer ID signature and an Apple
   notarization ticket. If the release also includes `Cogit_<version>_aarch64.app.tar.gz`
   and its `.sig`, this build supports **Cogit → Check for Updates…**.
-- `Cogit_<version>_aarch64.dmg` is the unsigned experimental build. Gatekeeper may ask
+- `Cogit_<version>_aarch64.dmg` is the build without a Developer ID signature. Gatekeeper may ask
   you to allow it in **System Settings → Privacy & Security → Open Anyway** after the
   first launch attempt. To update, replace Cogit in Applications with a new download.
 
