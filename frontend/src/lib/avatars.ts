@@ -17,6 +17,7 @@ export function avatarTooltip(
   trailers?: readonly Trailer[],
 ): string {
   const author = name && email ? `${name} <${email}>` : name || email;
+  if (!committer && !trailers?.length) return author;
   const lines = author ? [author] : [];
   if (committer) lines.push(`Committed by ${committer}`);
   if (trailers?.length) {
@@ -54,7 +55,9 @@ export function mergeRows(rows: Map<string, AvatarRow>, incoming: readonly Avata
   for (const row of incoming) {
     const key = keyOf(row.email);
     const held = rows.get(key);
-    rows.set(key, held?.image && !row.image ? { ...row, image: held.image } : row);
+    const image = held?.image && !row.image ? held.image : row.image;
+    if (held && held.email === row.email && held.image === image && held.color === row.color && held.initials === row.initials) continue;
+    rows.set(key, image === row.image ? row : { ...row, image });
   }
 }
 
@@ -62,13 +65,14 @@ export function mergeRows(rows: Map<string, AvatarRow>, incoming: readonly Avata
     looks like the one that has. Colour is not mirrored: it needs an MD5 the frontend has
     no other use for, and a neutral square until the answer lands reads as "loading". */
 export function initialsOf(name: string, email: string): string {
-  const words = name.split(/\s+/).filter(Boolean);
-  const letters =
-    words.length === 0
-      ? [...email.trim()].slice(0, 1)
-      : words.length === 1
-        ? [...words[0]!].slice(0, 1)
-        : [...[...words[0]!].slice(0, 1), ...[...words[words.length - 1]!].slice(0, 1)];
-
-  return letters.join("").toUpperCase() || "?";
+  const trimmed = name.trim();
+  const source = trimmed || email.trim();
+  if (!source) return "?";
+  let letters = String.fromCodePoint(source.codePointAt(0)!);
+  if (trimmed) {
+    let last = source.length - 1;
+    while (last > 0 && !/\s/.test(source[last - 1]!)) last--;
+    if (last > 0) letters += String.fromCodePoint(source.codePointAt(last)!);
+  }
+  return letters.toUpperCase();
 }
