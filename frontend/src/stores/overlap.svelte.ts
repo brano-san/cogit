@@ -11,6 +11,7 @@ class OverlapStore {
   readonly rows = new SvelteMap<string, OverlapRow>();
   base = $state<string | null>(null);
 
+  #repo: RepoId | null = null;
   #generation = 0;
 
   toggle(): void {
@@ -18,13 +19,17 @@ class OverlapStore {
   }
 
   async load(repo: RepoId, base: string, window: readonly string[]): Promise<void> {
+    if (repo !== this.#repo) {
+      this.clear();
+      this.#repo = repo;
+    }
+    const generation = ++this.#generation;
     if (!this.enabled || window.length === 0) return;
 
     const fresh = base !== this.base;
     const missing = fresh ? window : window.filter((oid) => !this.rows.has(oid));
     if (missing.length === 0) return;
 
-    const generation = ++this.#generation;
     try {
       const computed = await overlapWindow(repo, base, [...missing]);
       if (generation !== this.#generation) return;
@@ -50,6 +55,7 @@ class OverlapStore {
   }
 
   clear(): void {
+    this.#repo = null;
     this.#generation += 1;
     this.rows.clear();
     this.base = null;

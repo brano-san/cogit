@@ -444,8 +444,9 @@
   $effect(() => {
     const id = repository.current?.repo;
     const base = selection.oid;
-    if (!id || !base || !overlap.enabled) return;
-    void overlap.load(id, base, visibleOids);
+    if (!id || !base || !overlap.enabled) return untrack(() => overlap.clear());
+    const rows = visibleOids;
+    untrack(() => void overlap.load(id, base, rows));
   });
 
   const labels = $derived(

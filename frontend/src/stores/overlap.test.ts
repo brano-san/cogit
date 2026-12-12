@@ -38,3 +38,30 @@ it("bounds the selected base cache across long scrolls", async () => {
     overlap.toggle();
   }
 });
+
+it("does not reuse overlap rows across repositories sharing a base", async () => {
+  overlap.clear();
+  if (!overlap.enabled) overlap.toggle();
+  try {
+    await overlap.load(REPO, "a", ["b"]);
+    await overlap.load(2, "a", ["b"]);
+    expect(commands.overlapWindow).toHaveBeenLastCalledWith(2, "a", ["b"]);
+  } finally {
+    overlap.clear();
+    overlap.toggle();
+  }
+});
+
+it("discards a pending base change when the user returns to cached rows", async () => {
+  if (!overlap.enabled) overlap.toggle();
+  try {
+    await overlap.load(REPO, "a", ["b"]);
+    const pending = overlap.load(REPO, "b", ["b"]);
+    await overlap.load(REPO, "a", ["b"]);
+    await pending;
+    expect(overlap.rowOf("b", "a")).toBeDefined();
+  } finally {
+    overlap.clear();
+    overlap.toggle();
+  }
+});
