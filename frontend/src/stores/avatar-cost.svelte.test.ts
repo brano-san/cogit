@@ -73,3 +73,17 @@ it("cancels the queued download on disable", async () => {
   await avatars.apply(false);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("does not read old authors after clearing during a window update", async () => {
+  vi.useFakeTimers();
+  const first = Promise.withResolvers<{ status: string }>();
+  commands.avatarWindow.mockReturnValueOnce(first.promise);
+  commands.avatars.mockClear();
+  await avatars.apply(true);
+  await avatars.load(authors(0));
+  await vi.advanceTimersByTimeAsync(200);
+  avatars.clear();
+  first.resolve({ status: "ok" });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(commands.avatars).not.toHaveBeenCalled();
+});

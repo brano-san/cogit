@@ -63,7 +63,7 @@ class AvatarStore {
     try {
       const epoch = this.#epoch;
       await avatarWindow(authors.map((author) => author.email));
-      if (epoch !== this.#epoch) return;
+      if (epoch !== this.#epoch || generation !== this.#generation) return;
       const missing = authors.filter((author) => !this.rows.has(keyOf(author.email)));
       if (missing.length === 0) return;
       const rows = await avatarsFor(missing);
