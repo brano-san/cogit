@@ -230,10 +230,19 @@ impl Texts {
 
     /// `text` read by another reader takes this cache's copies of its names.
     fn insert(&mut self, oid: ObjectId, mut text: CommitText) {
-        let names = self.names.bytes();
         self.names.share(&mut text);
-        self.bytes += text_bytes(&text) + self.names.bytes() - names;
-        self.by_oid.insert(oid, text);
+        self.store(oid, text);
+    }
+
+    fn store(&mut self, oid: ObjectId, text: CommitText) {
+        self.bytes += text_bytes(&text);
+        if let Some(old) = self.by_oid.insert(oid, text) {
+            self.bytes -= text_bytes(&old);
+        }
+    }
+
+    fn footprint(&self) -> usize {
+        self.bytes + self.names.bytes()
     }
 
     /// `row` with its text, read now if nothing read it yet.
@@ -248,7 +257,9 @@ impl Texts {
             return;
         }
         match handle.map(|handle| handle.commit_text_of(node.id, &self.mailmap, &mut self.names)) {
-            Some(Ok(text)) => self.insert(node.id, text),
+            Some(Ok(text)) => {
+                self.store(node.id, text);
+            }
             Some(Err(err)) => {
                 tracing::error!(error = ?err, context = "graph window: commit text");
             }
@@ -303,7 +314,11 @@ impl Graph {
     /// What the cache's budget counts for this graph, and for the one it keeps.
     fn footprint(&self) -> usize {
         self.bytes
-            + self.shown.texts.as_ref().map_or(0, |t| t.lock().bytes)
+            + self
+                .shown
+                .texts
+                .as_ref()
+                .map_or(0, |t| t.lock().footprint())
             + self.shown.paint.lock().bytes()
             + self.base.as_ref().map_or(0, |base| {
                 let texts = base
@@ -315,7 +330,7 @@ impl Graph {
                             .as_ref()
                             .is_none_or(|own| !Arc::ptr_eq(t, own))
                     })
-                    .map_or(0, |t| t.lock().bytes);
+                    .map_or(0, |t| t.lock().footprint());
                 self.base_bytes + texts + base.paint.lock().bytes()
             })
             + self
@@ -1183,6 +1198,26 @@ mod tests {
     use git_engine::CommitQuery;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn concurrent_text_readers_charge_a_row_and_its_names_once() {
+        let f = test_fixtures::linear(1).unwrap();
+        let handle = git_engine::RepoHandle::open(f.path()).unwrap();
+        let texts = super::Texts::new(handle.mailmap());
+        let mut texts = texts.lock();
+        let id = super::ObjectId::from_hex(f.oid("HEAD").unwrap().as_bytes()).unwrap();
+        let node = super::Node {
+            id,
+            time: 0,
+            parents: Default::default(),
+        };
+        texts.read_missing(&node, Some(&handle));
+        let text = texts.by_oid[&id].clone();
+        let bytes = super::text_bytes(&text) + texts.names.bytes();
+        assert_eq!(texts.footprint(), bytes);
+        texts.insert(id, text);
+        assert_eq!(texts.footprint(), bytes);
+    }
 
     #[test]
     fn nothing_goes_while_everything_fits() {
