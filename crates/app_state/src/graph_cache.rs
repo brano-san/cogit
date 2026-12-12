@@ -182,8 +182,8 @@ impl KnownCommits for NodeIndex<'_> {
 }
 
 #[derive(Debug, Default, Clone)]
-struct Laid {
-    commits: Vec<Node>,
+pub(crate) struct Laid {
+    pub(crate) commits: Vec<Node>,
     texts: Vec<CommitText>,
     rows: Vec<GraphRow>,
     /// Filled once the walk is over; what the next walk takes time and parents from.
@@ -851,8 +851,31 @@ impl AppState {
             };
             on_progress(progress)
         };
-        let skipped = crate::graph_layout::lay_out(&handle, query, chunk_size, rows, on_chunk)?;
-        Ok(self.finish_walk(repo, generation, skipped, record, source.is_some(), started))
+        let mut visit = self.topology.get().map(crate::topology::Store::visit);
+        let skipped = crate::graph_layout::lay_out(
+            &handle,
+            query,
+            chunk_size,
+            rows,
+            visit
+                .as_mut()
+                .map(|cache| cache as &mut dyn git_engine::Topology),
+            on_chunk,
+        )?;
+        let skipped =
+            self.finish_walk(repo, generation, skipped, record, source.is_some(), started);
+        if raw && let Some(visit) = visit {
+            let laid = self
+                .graph
+                .read()
+                .view(repo, generation)
+                .filter(|(_, ended)| *ended)
+                .map(|(shown, _)| Arc::clone(&shown.laid));
+            if let Some(laid) = laid {
+                visit.finish(laid);
+            }
+        }
+        Ok(skipped)
     }
 
     fn finish_walk(

@@ -33,7 +33,7 @@ pub async fn avatars(
 }
 
 /// The current user's cache folder (the portable build's own, else the system's).
-pub(super) fn cache_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, GitError> {
+pub(crate) fn cache_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, GitError> {
     match portable::layout() {
         Some(layout) => Ok(layout.cache()),
         None => app

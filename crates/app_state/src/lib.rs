@@ -53,6 +53,7 @@ mod stashing;
 mod streams;
 pub mod taskbar;
 pub mod terminal;
+mod topology;
 pub mod user_commands;
 mod walks;
 mod watching;
@@ -276,6 +277,7 @@ pub struct AppState {
     /// One graph is on screen at a time; a newer request makes the walk before it stop.
     graph_generation: AtomicU32,
     graph: Arc<RwLock<graph_cache::GraphCache>>,
+    topology: std::sync::OnceLock<topology::Store>,
     reachable: parking_lot::Mutex<HashMap<RepoId, git_engine::Reachable>>,
     /// Merged-by-patch answers per repository (F-949); taken out while a scan runs.
     merges: parking_lot::Mutex<HashMap<RepoId, git_engine::MergeCache>>,
@@ -346,6 +348,7 @@ impl AppState {
             queue: Queue::default(),
             graph_generation: AtomicU32::new(0),
             graph: Arc::new(RwLock::new(graph_cache::GraphCache::default())),
+            topology: std::sync::OnceLock::new(),
             reachable: parking_lot::Mutex::new(HashMap::new()),
             merges: parking_lot::Mutex::new(HashMap::new()),
             merge_scan: AtomicU32::new(0),

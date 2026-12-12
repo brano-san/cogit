@@ -15,6 +15,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let state = Arc::new(AppState::new());
+    if let Some(home) = std::env::home_dir().filter(|home| home.is_absolute()) {
+        state.use_topology_cache(home.join(".cache/cogit"));
+    }
     let input = BufReader::new(io::stdin());
     let output = BufWriter::new(io::stdout());
     let forwarded = Arc::clone(&state);

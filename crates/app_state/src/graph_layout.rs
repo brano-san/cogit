@@ -13,6 +13,7 @@ pub(crate) fn lay_out(
     query: &git_engine::CommitQuery,
     chunk_size: usize,
     rows: git_engine::GraphRows<'_, '_>,
+    topology: Option<&mut dyn git_engine::Topology>,
     mut on_chunk: impl FnMut(GraphChunk) -> bool,
 ) -> Result<Vec<git_engine::SkippedRef>, git_engine::GitError> {
     let flat = query.filters_rows();
@@ -130,6 +131,7 @@ pub(crate) fn lay_out(
         chunk_size,
         rows,
         lines.then_some(&passed),
+        topology,
         on_commits,
     )?;
 

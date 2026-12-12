@@ -255,7 +255,7 @@ impl RepoHandle {
         rows: GraphRows<'_, '_>,
         on_chunk: impl FnMut(Vec<GraphCommit>) -> bool,
     ) -> Result<Vec<SkippedRef>> {
-        self.graph_commits_passing(query, chunk_size, rows, None, on_chunk)
+        self.graph_commits_passing(query, chunk_size, rows, None, None, on_chunk)
     }
 
     /// `graph_commits` that lists in `passed` the commits the filter left out, in order.
@@ -265,6 +265,7 @@ impl RepoHandle {
         chunk_size: usize,
         rows: GraphRows<'_, '_>,
         passed: Option<&PassedCommits>,
+        topology: Option<&mut dyn crate::Topology>,
         on_chunk: impl FnMut(Vec<GraphCommit>) -> bool,
     ) -> Result<Vec<SkippedRef>> {
         let GraphRows {
@@ -286,11 +287,21 @@ impl RepoHandle {
                 uncached.object_cache_size(None);
                 &uncached
             };
-            let reader = CommitReader::new(objects);
+            let mut reader = CommitReader::new(objects);
             // A filtered list shows matches from every line, the merged ones too (#26).
             let first_parent = query.view.first_parent && !query.filters_rows();
             let shallow = self.shallow_commits();
             let merging = head.zip(self.merge_head()).filter(|_| !first_parent);
+            if let Some(cache) = topology
+                && !reader.has_graph()
+                && !query.view.date_order
+                && merging.is_none()
+                && shallow.is_empty()
+                && self.allows_topology()
+                && cache.load(self.common_dir())
+            {
+                reader.topology = Some(cache);
+            }
             let leveled = !query.view.date_order
                 && merging.is_none()
                 && shallow.is_empty()

@@ -266,10 +266,16 @@ where
     }
 }
 
-/// Commit time and parents: from the commit-graph file when there is one, else the object.
+pub trait Topology {
+    fn load(&mut self, common: &std::path::Path) -> bool;
+    fn lookup(&self, id: &ObjectId) -> Option<(i64, Parents, u32)>;
+    fn level(&self, id: &ObjectId) -> Option<u32>;
+}
+
 pub(crate) struct CommitReader<'a> {
     repo: &'a gix::Repository,
     graph: Option<gix::commitgraph::Graph>,
+    pub(crate) topology: Option<&'a dyn Topology>,
 }
 
 impl<'a> CommitReader<'a> {
@@ -283,7 +289,11 @@ impl<'a> CommitReader<'a> {
             .inspect_err(|err| tracing::warn!(error = %err, "commit-graph unreadable, not used"))
             .ok()
             .flatten();
-        Self { repo, graph }
+        Self {
+            repo,
+            graph,
+            topology: None,
+        }
     }
 
     pub(crate) fn divergence_graph(&self) -> crate::repo::DivergenceGraph<'a, '_> {
@@ -291,6 +301,9 @@ impl<'a> CommitReader<'a> {
     }
 
     pub(crate) fn level(&self, id: &ObjectId) -> Option<u32> {
+        if let Some(topology) = self.topology {
+            return topology.level(id);
+        }
         let graph = self.graph.as_ref()?;
         Some(graph.commit_at(graph.lookup(id)?).generation())
     }
@@ -302,12 +315,13 @@ impl<'a> CommitReader<'a> {
     }
 
     pub(crate) fn has_sound_levels(&self) -> bool {
-        self.graph.as_ref().is_some_and(|graph| {
-            graph.iter_commits().all(|commit| {
-                let level = commit.generation();
-                level != 0 && level < gix::commitgraph::GENERATION_NUMBER_MAX
+        self.topology.is_some()
+            || self.graph.as_ref().is_some_and(|graph| {
+                graph.iter_commits().all(|commit| {
+                    let level = commit.generation();
+                    level != 0 && level < gix::commitgraph::GENERATION_NUMBER_MAX
+                })
             })
-        })
     }
 
     pub(crate) fn read(&self, id: ObjectId) -> Option<(i64, Parents)> {
@@ -316,6 +330,11 @@ impl<'a> CommitReader<'a> {
     }
 
     pub(crate) fn read_with_level(&self, id: ObjectId) -> Option<(i64, Parents, u32)> {
+        if let Some(entry) = self.topology.and_then(|index| index.lookup(&id))
+            && self.repo.has_object(id)
+        {
+            return Some(entry);
+        }
         if let Some(graph) = &self.graph
             && let Some(at) = graph.lookup(id)
         {
@@ -412,6 +431,24 @@ fn walk_header(iter: gix::objs::CommitRefIter<'_>) -> Option<(i64, Parents)> {
 }
 
 impl RepoHandle {
+    pub(crate) fn allows_topology(&self) -> bool {
+        self.repo.object_hash() == gix::hash::Kind::Sha1
+            && self.repo.is_shallow().is_ok_and(|value| !value)
+            && (self.repo.objects.ignore_replacements
+                || self
+                    .repo
+                    .objects
+                    .store_ref()
+                    .replacements()
+                    .next()
+                    .is_none())
+            && matches!(self.git_dir().join("MERGE_HEAD").try_exists(), Ok(false))
+            && matches!(
+                self.common_dir().join("info/grafts").try_exists(),
+                Ok(false)
+            )
+    }
+
     pub(crate) fn shallow_commits(&self) -> Vec<ObjectId> {
         match self.repo.shallow_commits() {
             Ok(Some(commits)) => {
@@ -478,6 +515,23 @@ mod tests {
     #[test]
     fn first_parents_only_leave_the_merged_side_out() {
         assert_eq!(walk(MERGED, &[5], true, &[]), [5, 2, 1]);
+    }
+
+    #[test]
+    fn private_levels_are_only_for_unmodified_object_walks() {
+        let fixture = test_fixtures::linear(3).unwrap();
+        let handle = crate::RepoHandle::open(fixture.path()).unwrap();
+        assert!(handle.allows_topology());
+        for path in [
+            handle.git_dir().join("MERGE_HEAD"),
+            handle.common_dir().join("info/grafts"),
+            handle.git_dir().join("shallow"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, fixture.oid("HEAD").unwrap()).unwrap();
+            assert!(!handle.allows_topology());
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
