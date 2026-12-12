@@ -94,7 +94,9 @@ impl AppState {
     }
 
     pub(crate) fn local_trust_directory(&self, repo: RepoId) -> Result<(), git_engine::GitError> {
-        self.handle(repo)?.trust_directory()
+        self.handle(repo)?.trust_directory()?;
+        self.handles.forget(repo);
+        Ok(())
     }
 }
 

@@ -217,6 +217,8 @@ pub struct ErrorEntry {
     pub command: String,
     pub summary: String,
     pub offer: Option<ErrorOffer>,
+    #[specta(optional)]
+    pub blocked: Option<String>,
     /// The same failure again collapses into this entry rather than growing the list.
     pub repeats: u32,
 }

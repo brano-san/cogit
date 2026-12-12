@@ -136,7 +136,30 @@ impl RepoHandle {
     }
 
     pub fn trust_directory(&self) -> crate::Result<()> {
+        static TRUST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = TRUST
+            .lock()
+            .map_err(|err| GitError::Internal(err.to_string()))?;
         let path = crate::slash_path(self.root());
+        if !self.root().is_absolute() || Path::new(&path) != self.root() || path.ends_with("/*") {
+            return Err(GitError::InvalidState(format!(
+                "Cannot safely represent {} as a single safe.directory entry",
+                self.root().display()
+            )));
+        }
+        let config = gix::config::File::from_globals().map_err(|err| {
+            GitError::InvalidState(format!("Cannot read Git configuration: {err}"))
+        })?;
+        if config
+            .strings("safe.directory")
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take_while(|value| !value.is_empty())
+            .any(|value| value == path.as_bytes() || value == b"*")
+        {
+            return Ok(());
+        }
         self.run_git(&["config", "--global", "--add", "safe.directory", &path])?;
         Ok(())
     }
@@ -261,4 +284,51 @@ impl RepoHandle {
             })
             .collect()
     }
+}
+
+#[test]
+fn reduced_trust_is_rechecked_against_protected_config() {
+    let Some(config) = std::env::var_os("COGIT_TEST_REDUCED") else {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".gitconfig");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("COGIT_TEST_REDUCED", &config)
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .args([
+                "--exact",
+                "health::reduced_trust_is_rechecked_against_protected_config",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    assert_eq!(std::env::var_os("GIT_CONFIG_GLOBAL"), Some(config.clone()));
+    let f = test_fixtures::linear(1).unwrap();
+    let path = crate::slash_path(f.path());
+    f.git(&["config", "safe.directory", &path]).unwrap();
+    let open = || {
+        let opts = crate::repo::env_free().with_trust(gix::sec::Trust::Reduced);
+        RepoHandle::from_repo(gix::open_opts(f.path(), opts).unwrap())
+    };
+    let refused = |handle: &RepoHandle| {
+        handle.health_report().iter().any(|finding| {
+            matches!(&finding.issue, HealthIssue::UnsafeDirectory { path: p } if p == &path)
+        })
+    };
+    let handle = open();
+    assert!(refused(&handle));
+    handle.trust_directory().unwrap();
+    assert!(!refused(&open()));
+    handle.trust_directory().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(config)
+            .unwrap()
+            .matches(&path)
+            .count(),
+        1
+    );
 }

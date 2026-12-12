@@ -67,6 +67,57 @@ fn a_repository_opened_through_the_agent_reads_as_the_local_one() {
 }
 
 #[test]
+fn trusting_an_agent_submodule_writes_only_its_root_once() {
+    let name = "trusting_an_agent_submodule_writes_only_its_root_once";
+    let Some(path) = std::env::var_os("COGIT_TEST_TRUST_CONFIG") else {
+        let home = test_fixtures::tempdir().unwrap();
+        let config = home.path().join(".gitconfig");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("COGIT_TEST_TRUST_CONFIG", &config)
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .args(["--exact", name])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    assert_eq!(std::env::var_os("GIT_CONFIG_GLOBAL"), Some(path.clone()));
+    let f = test_fixtures::with_submodule().unwrap();
+    let state = AppState::new();
+    let owner = state
+        .open_repository_on(&loopback(), f.path())
+        .unwrap()
+        .repo;
+    let child = state.open_submodule(owner, "vendor/lib").unwrap().repo;
+    assert!(state.is_remote(child));
+    assert_eq!(state.agent_process_id(owner), state.agent_process_id(child));
+    state.health(owner).unwrap();
+    state.trust_directory(child).unwrap();
+    state.trust_directory(child).unwrap();
+    let config = std::fs::read_to_string(&path).unwrap();
+    let target = git_engine::slash_path(&state.get(child).unwrap().root);
+    assert_eq!(config.matches(&target).count(), 1, "{config}");
+    assert_eq!(config.matches("directory =").count(), 1, "{config}");
+    let lock = std::path::PathBuf::from(path).with_file_name(".gitconfig.lock");
+    std::fs::write(&lock, "").unwrap();
+    let git_engine::GitError::Command(failure) = state.trust_directory(owner).unwrap_err() else {
+        panic!("expected the original Git error");
+    };
+    assert!(failure.command.contains("safe.directory"));
+    assert_ne!(failure.exit_code.unwrap(), 0);
+    assert!(failure.stderr.contains("lock"), "{failure:?}");
+    assert!(!state.health(owner).unwrap().iter().any(|finding| {
+        matches!(
+            finding.issue,
+            git_engine::HealthIssue::UnsafeDirectory { .. }
+        )
+    }));
+}
+
+#[test]
 fn an_error_in_the_agent_arrives_as_the_same_git_error() {
     let folder = test_fixtures::tempdir().unwrap();
     let near = AppState::new().open_repository(folder.path()).unwrap_err();

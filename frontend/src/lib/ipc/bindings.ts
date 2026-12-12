@@ -1668,6 +1668,7 @@ export type ErrorEntry = {
 	command: string,
 	summary: string,
 	offer: ErrorOffer | null,
+	blocked?: string | null,
 	/**  The same failure again collapses into this entry rather than growing the list. */
 	repeats: number,
 };
