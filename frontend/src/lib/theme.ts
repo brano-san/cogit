@@ -230,7 +230,8 @@ export function parseColors(text: string): TokenMap {
 }
 
 export function colorFile(tokens: TokenMap): string {
-  return JSON.stringify({ tokens }, null, 2);
+  const colors = Object.fromEntries(Object.entries(tokens).filter(([name]) => SCHEMA[name]?.type !== "string"));
+  return JSON.stringify({ tokens: colors }, null, 2);
 }
 
 export function savedColors(value: unknown): TokenMap {

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 vi.mock("$lib/ipc", () => ({ readUserTheme: async () => "{}" }));
 vi.mock("$lib/ipc/file-menus", () => ({ setNativeTheme: async () => {} }));
 
-import { THEME_FILES } from "$lib/theme";
+import { THEME_FILES, colorFile, parseColors } from "$lib/theme";
 import { bootTheme, themeStore } from "./theme.svelte";
 
 afterEach(() => {
@@ -70,4 +70,19 @@ it("paints separate syntax colors and clears the current line on reset", () => {
   themeStore.apply("dark");
   expect(vars.get("--syntax-keyword")).toBe(vars.get("--graph-lane-4"));
   expect(root.dataset.highlightCurrent).toBeUndefined();
+});
+
+it("lets an explicit accent override imported tokens and reset to the imported accent", () => {
+  const palette = THEME_FILES.light.tokens;
+  const accent = THEME_FILES.light.tokens["fg.primary"]!;
+  themeStore.apply("light", { light: accent }, palette);
+  expect(themeStore.colors.accent).toBe(accent);
+  expect(themeStore.colors["selected.bar"]).toBe(accent);
+  const exported = JSON.parse(colorFile(themeStore.colors));
+  expect(exported.tokens).not.toHaveProperty("syntax.theme");
+  expect(parseColors(colorFile(themeStore.colors)).accent).toBe(accent);
+  themeStore.apply("light", {}, palette);
+  expect(themeStore.colors.accent).toBe(palette.accent);
+  themeStore.apply("dark", {}, palette);
+  expect(themeStore.defaultAccent).toBe(palette.accent);
 });

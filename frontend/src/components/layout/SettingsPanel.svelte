@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errors } from "$stores/errors.svelte";
   import { avatars } from "$stores/avatars.svelte";
-  import { resolveTheme, colorFile, parseColors, SCHEMA, SYNTAX_COLORS } from "$lib/theme";
+  import { resolveTheme, colorFile, parseColors } from "$lib/theme";
   import { importColors, exportColors, clearAvatarCache } from "$lib/ipc";
   import { validProxy } from "$lib/network-settings";
   import Icon from "$components/common/Icon.svelte";
@@ -260,15 +260,18 @@
       if (saveFile) {
         const path = await save({ title: "Export Theme", defaultPath: "cogit.theme", filters: [{ name: "Cogit theme", extensions: ["theme"] }] });
         if (!path || !current()) return;
-        const colors = Object.fromEntries(Object.entries({ ...themeStore.colors, ...draft.themeColors })
-          .filter(([name]) => Object.hasOwn(SYNTAX_COLORS, name) || SCHEMA[name]?.type !== "string"));
-        await exportColors(path, colorFile(colors));
+        await exportColors(path, colorFile(themeStore.colors));
       } else {
         const path = await open({ title: "Import Theme", multiple: false, filters: [{ name: "Cogit theme", extensions: ["theme", "json"] }] });
         if (typeof path !== "string" || !current()) return;
         const text = await importColors(path);
         if (!current()) return;
         const colors = parseColors(text);
+        if (colors.accent) {
+          const accents = { ...draft.themeAccents };
+          delete accents[accentTheme];
+          draft = { ...draft, themeAccents: accents };
+        }
         set("themeColors", colors);
       }
     } catch (err) {

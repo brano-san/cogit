@@ -46,10 +46,10 @@ class ThemeStore {
     const id = choice === "system" ? (this.#media?.matches ? "dark" : "light") : choice;
     const { tokens, warnings } = resolveTheme(id, this.#user);
     this.resolved = id;
+    Object.assign(tokens, this.#custom);
     this.defaultAccent = tokens.accent!;
     const accent = this.#accents[id];
     if (accent !== undefined) applyAccent(tokens, accent, id);
-    Object.assign(tokens, this.#custom);
     for (const [name, fallback] of Object.entries(SYNTAX_COLORS)) {
       tokens[name] = this.#custom[name] ?? tokens[fallback]!;
     }
