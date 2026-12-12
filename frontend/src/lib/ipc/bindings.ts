@@ -814,6 +814,7 @@ export const commands = {
 } | null, onProgress: Channel<string>) => typedError<string, GitError>(__TAURI_INVOKE("clone_repository", { request, credential, onProgress })),
 	/**  Cogit's password store: locked or not, and the sign-ins in it; never a secret (R-891). */
 	credentialStore: () => typedError<CredentialStore, GitError>(__TAURI_INVOKE("credential_store")),
+	revealCredential: (host: string, ssh: boolean, password: string) => typedError<string | null, GitError>(__TAURI_INVOKE("reveal_credential", { host, ssh, password })),
 	/**  `false`: not the master password. */
 	unlockCredentials: (password: string) => typedError<boolean, GitError>(__TAURI_INVOKE("unlock_credentials", { password })),
 	/**  The first store; `null`: no master password. */

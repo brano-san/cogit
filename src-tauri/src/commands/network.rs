@@ -200,6 +200,24 @@ pub async fn credential_store(
     .await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn reveal_credential(
+    state: tauri::State<'_, crate::AppContext>,
+    host: String,
+    ssh: bool,
+    password: String,
+) -> Result<Option<String>, GitError> {
+    let app_state = state.state.clone();
+    let password = zeroize::Zeroizing::new(password);
+    blocking("reveal_credential", move || {
+        app_state
+            .reveal_credential(&host, ssh, &password)
+            .map_err(store_error)
+    })
+    .await
+}
+
 /// `false`: not the master password.
 #[tauri::command]
 #[specta::specta]

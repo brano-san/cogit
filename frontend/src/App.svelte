@@ -569,6 +569,7 @@
         .catch((err) => errors.report(err, "Could not read the application info"));
       void remoteOps.detectLfs();
       const settingsRead = Promise.all([settings.load(), layout.load()]).then(async () => {
+        if (settings.current.askMaster) void masterPassword.beforeUse().catch(err => errors.report(err, "Could not unlock the password store"));
         diff.whitespace = settings.current.ignoreWhitespace;
         layout.switch(settings.current.startupPerspective);
         // Only after the settings are read: the tick is what permits the network call.

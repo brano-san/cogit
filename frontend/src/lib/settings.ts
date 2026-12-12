@@ -101,6 +101,7 @@ export interface Settings {
   compareWorking: boolean;
   grammarRules: string;
   dictionaries: string[];
+  askMaster: boolean;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -240,6 +241,7 @@ export const DEFAULT_SETTINGS: Settings = {
   compareWorking: false,
   grammarRules: "",
   dictionaries: [],
+  askMaster: false,
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,

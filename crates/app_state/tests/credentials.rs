@@ -376,3 +376,37 @@ fn only_private_keys_are_offered_the_standard_names_first() {
     assert_eq!(names, ["id_ed25519", "id_rsa", "work_key"]);
     assert!(app_state::private_keys(&dir.path().join("missing")).is_empty());
 }
+
+#[test]
+fn reveal_requires_a_fresh_master_password_even_when_unlocked() {
+    let (_dir, state) = state_with_store();
+    state
+        .store_credential(&sign_in("a.example", None, "test-value"))
+        .unwrap();
+    assert!(
+        state
+            .reveal_credential("a.example", false, "")
+            .unwrap()
+            .is_none()
+    );
+    assert!(state.change_master_password("", Some("master")).unwrap());
+    assert!(
+        state
+            .reveal_credential("a.example", false, "wrong")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        state
+            .reveal_credential("a.example", true, "master")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        state
+            .reveal_credential("a.example", false, "master")
+            .unwrap()
+            .as_deref(),
+        Some("test-value")
+    );
+}

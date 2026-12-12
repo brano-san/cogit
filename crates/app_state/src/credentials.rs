@@ -411,6 +411,28 @@ impl AppState {
         })
     }
 
+    pub fn reveal_credential(
+        &self,
+        host: &str,
+        ssh: bool,
+        password: &str,
+    ) -> Result<Option<String>, SecretError> {
+        self.with_store(|store| {
+            let Some(plain) = store.authenticated_read(password)? else {
+                return Ok(None);
+            };
+            Ok(parse(&plain)?
+                .into_iter()
+                .find(|entry| {
+                    entry.host == host
+                        && entry.key.is_some() == ssh
+                        && entry.account.is_none()
+                        && entry.ai.is_none()
+                })
+                .map(|entry| entry.secret))
+        })
+    }
+
     pub fn unlock_credentials(&self, password: &str) -> Result<bool, SecretError> {
         let password = Zeroizing::new(password.to_owned());
         self.with_store(|store| Ok(store.unlock(&password)?))

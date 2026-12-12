@@ -1153,6 +1153,10 @@ export async function credentialStore() {
 }
 
 /** `false`: not the master password. */
+export async function revealCredential(entry: import("./bindings").KnownCredential, password: string) {
+  return unwrap(await commands.revealCredential(entry.host, entry.keyPath !== null, password));
+}
+
 export async function unlockCredentials(password: string) {
   return unwrap(await commands.unlockCredentials(password));
 }

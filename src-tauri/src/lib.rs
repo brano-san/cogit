@@ -421,6 +421,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::clone::clipboard_repository_url,
             commands::clone::clone_repository,
             commands::network::credential_store,
+            commands::network::reveal_credential,
             commands::network::unlock_credentials,
             commands::network::create_credential_store,
             commands::network::change_master_password,

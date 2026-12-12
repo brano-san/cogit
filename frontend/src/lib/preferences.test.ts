@@ -366,6 +366,7 @@ it.each([
   ["gpg.program", "gitConfig"],
   ["selectionFile", "user-tools"],
   ["Applies to", "user-tools"],
+  ["show password", "auth"],
   ["Hunspell", "spelling"],
   ["gc --auto", "git"],
   ["nothing is staged", "commit"],

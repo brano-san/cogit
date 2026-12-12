@@ -145,6 +145,18 @@ impl PasswordStore {
         self.unlock_file(&file, password)
     }
 
+    pub(crate) fn authenticated_read(
+        &self,
+        password: &str,
+    ) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+        let file = self.load()?.ok_or(StoreError::Locked)?;
+        if !file.master_password || password.is_empty() {
+            return Ok(None);
+        }
+        let key = derive(password, &file.salt, file.kdf)?;
+        Ok(decrypt(&file, &key).ok())
+    }
+
     fn unlock_file(&self, file: &File, password: &str) -> Result<bool, StoreError> {
         let key = derive(password, &file.salt, file.kdf)?;
         if decrypt(file, &key).is_err() {

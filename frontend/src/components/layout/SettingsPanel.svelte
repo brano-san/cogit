@@ -33,6 +33,8 @@
   import { createGitChecker, describeCheck, type GitCheck } from "$lib/git-check";
   import { ON_MAC, ON_WINDOWS } from "$lib/platform";
   import { fontFamilies, installCommandLineTool, probeGit } from "$lib/ipc";
+  import RevealCredential from "./RevealCredential.svelte";
+  let reveal = $state<import("$lib/ipc").KnownCredential | null>(null);
   import { credentials } from "$stores/credentials.svelte";
   import { hosting } from "$stores/hosting.svelte";
   import { providerLabel, serverOf } from "$lib/hosting";
@@ -518,7 +520,7 @@
                   onchange={(e) => set("protectedBranches", protectedNames(e.currentTarget.value))}
                 />
               </div>
-            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "compareWorking" || field.key === "spellEnUs" || field.key === "spellRuRu"}
+            {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "compareWorking" || field.key === "askMaster" || field.key === "spellEnUs" || field.key === "spellRuRu"}
               {@const key = field.key}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />
@@ -961,6 +963,10 @@
                   <button
                     type="button"
                     class="btn action"
+                    disabled={!credentials.hasMasterPassword}
+                    title={credentials.hasMasterPassword ? "Verify your master password to view this sign-in" : "Set a master password first"}
+                    onclick={() => reveal = known}>Show Password…</button>
+                  <button type="button" class="btn action"
                     aria-label={`Remove the sign-in for ${known.host}`}
                     onclick={() => void credentials.remove(known)}>Remove</button
                   >
@@ -1105,6 +1111,9 @@
     <button type="button" class="btn primary" onclick={accept}>OK</button>
   {/snippet}
 </Dialog>
+{#if reveal}
+  <RevealCredential entry={reveal} onclose={() => reveal = null} />
+{/if}
 
 {#if accentEditor}
   {@const { theme, color } = accentEditor}

@@ -149,7 +149,10 @@ export const CATEGORIES: Category[] = [
     id: "auth",
     title: "Authentication",
     parent: "commands",
-    groups: [{ title: "Sign-ins", fields: [] }],
+    groups: [{ title: "Sign-ins", fields: [{
+      key: "askMaster", label: "Ask for the master password on startup", keywords: ["unlock", "show password", "credentials", "token"],
+      hint: "Only when the password store is locked. Cancel keeps the store locked.",
+    }] }],
   },
   {
     id: "hosting",
