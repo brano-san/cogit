@@ -132,6 +132,12 @@ pub(crate) struct Before {
 }
 
 impl Before {
+    pub(crate) fn branch_moved(&self, handle: &git_engine::RepoHandle) -> bool {
+        matches!((&self.head, handle.head()),
+            (git_engine::Head::Branch { name, oid }, Ok(git_engine::Head::Branch { name: current, oid: tip }))
+                if *name == current && *oid != tip)
+    }
+
     /// Merges, picks and the graph's own rebase plans move only the checked-out branch;
     /// listing the others would blame them for moves made elsewhere while one waits.
     pub(crate) fn head(handle: &git_engine::RepoHandle) -> Result<Self, git_engine::GitError> {

@@ -2,6 +2,11 @@
 
 use crate::{AppState, Recovery, RepoId, backup_failed, named, short};
 
+enum Replay {
+    Pick { autostash: bool },
+    Revert,
+}
+
 impl AppState {
     pub(crate) fn local_abort_operation(&self, repo: RepoId) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
@@ -294,7 +299,7 @@ impl AppState {
         autostash: bool,
         commits: &[String],
     ) -> Result<(), git_engine::GitError> {
-        self.replay(repo, commits, true, autostash)
+        self.replay(repo, commits, Replay::Pick { autostash })
     }
 
     pub(crate) fn local_revert(
@@ -302,29 +307,30 @@ impl AppState {
         repo: RepoId,
         commits: &[String],
     ) -> Result<(), git_engine::GitError> {
-        self.replay(repo, commits, false, false)
+        self.replay(repo, commits, Replay::Revert)
     }
 
     fn replay(
         &self,
         repo: RepoId,
         commits: &[String],
-        pick: bool,
-        autostash: bool,
+        operation: Replay,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
         let before = crate::safety::Before::head(&handle)?;
-        let result = if autostash {
-            handle.cherry_pick_with_autostash(commits)
-        } else if pick {
-            handle.cherry_pick(commits)
-        } else {
-            handle.revert(commits)
+        let (verb, result) = match operation {
+            Replay::Pick { autostash: true } => {
+                ("Cherry-pick", handle.cherry_pick_with_autostash(commits))
+            }
+            Replay::Pick { autostash: false } => ("Cherry-pick", handle.cherry_pick(commits)),
+            Replay::Revert => ("Revert", handle.revert(commits)),
         };
-        let verb = if pick { "Cherry-pick" } else { "Revert" };
         let what = format!("{verb} {} commit(s)", commits.len());
-        self.record_move(repo, &handle, before, what, &result);
+        let moved = result.is_ok()
+            || (matches!(operation, Replay::Pick { autostash: true })
+                && before.branch_moved(&handle));
+        self.record_head_change(repo, &handle, before, what, moved);
         result
     }
 
@@ -339,11 +345,22 @@ impl AppState {
         what: String,
         result: &Result<T, git_engine::GitError>,
     ) {
+        self.record_head_change(repo, handle, before, what, result.is_ok());
+    }
+
+    fn record_head_change(
+        &self,
+        repo: RepoId,
+        handle: &git_engine::RepoHandle,
+        before: crate::safety::Before,
+        what: String,
+        moved: bool,
+    ) {
         // An `edit` stop is not an error, yet the branch has not reached its end either.
         let stopped = handle
             .state()
             .is_ok_and(|state| state.is_interrupted_operation());
-        if result.is_err() && !stopped {
+        if !moved && !stopped {
             return;
         }
         let recovery = crate::safety::moved_from(handle, before, !stopped);

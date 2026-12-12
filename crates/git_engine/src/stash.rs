@@ -471,14 +471,16 @@ impl RepoHandle {
                 .state()
                 .is_ok_and(|state| !state.is_interrupted_operation())
         {
-            self.list_stash(&oid)?;
+            if let Err(err) = self.list_stash(&oid) {
+                tracing::error!(error = ?err, stash = %oid, context = "cherry-pick backup retained");
+            }
             return picked;
         }
         let restored = self.run_git(&["stash", "apply", "--index", &oid]);
         if restored.is_ok() {
             self.forget_backup(&oid);
-        } else {
-            self.list_stash(&oid)?;
+        } else if let Err(err) = self.list_stash(&oid) {
+            tracing::error!(error = ?err, stash = %oid, context = "cherry-pick backup retained");
         }
         picked.and(restored.map(drop))
     }

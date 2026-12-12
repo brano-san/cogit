@@ -1881,3 +1881,27 @@ fn undoing_a_sparse_change_refuses_while_a_leaving_file_has_local_changes() {
         "edited\n"
     );
 }
+
+#[test]
+fn review_pick_keeps_undo_when_index_restore_fails() {
+    let f = test_fixtures::linear(1).unwrap();
+    let before = f.oid("HEAD").unwrap();
+    f.git(&["switch", "-c", "pick-this"]).unwrap();
+    f.commit_file(1, "file0.txt", "incoming\n").unwrap();
+    f.git(&["switch", "-"]).unwrap();
+    f.write_file("file0.txt", "staged work\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    let (state, repo) = open(&f);
+    let error = state
+        .cherry_pick(repo, true, &["pick-this".into()])
+        .unwrap_err();
+    assert!(error.to_string().contains("stash"), "{error:?}");
+    assert_ne!(before, f.oid("HEAD").unwrap());
+    assert_eq!(
+        f.git(&["show", "stash@{0}:file0.txt"]).unwrap().trim(),
+        "staged work"
+    );
+    assert!(state.safety_log().iter().any(|entry| entry.undoable));
+    state.undo_last(repo).unwrap();
+    assert_eq!(before, f.oid("HEAD").unwrap());
+}
