@@ -43,8 +43,8 @@ impl<R: FnMut(ObjectId) -> Option<(i64, Parents, u32)>> SmartOrder<R> {
             merge: None,
             nodes: Default::default(),
             unreadable: Default::default(),
-            frontier: BinaryHeap::new(),
-            ready: BinaryHeap::new(),
+            frontier: BinaryHeap::with_capacity(tips.len()),
+            ready: BinaryHeap::with_capacity(tips.len()),
             preferred: Vec::new(),
         };
         for tip in tips {
@@ -144,6 +144,13 @@ impl<R: FnMut(ObjectId) -> Option<(i64, Parents, u32)>> SmartOrder<R> {
         let Some(node) = self.nodes.get(&id).filter(|node| node.waiting == 0) else {
             return false;
         };
+        if self
+            .frontier
+            .peek()
+            .is_none_or(|&((level, _), _)| level != u32::MAX && level <= node.level)
+        {
+            return true;
+        }
         self.settle(node.level);
         self.nodes.get(&id).is_some_and(|node| node.waiting == 0)
     }

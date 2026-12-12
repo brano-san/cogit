@@ -201,6 +201,9 @@ pub(crate) fn contains_lowered(haystack: &str, needle: &str) -> bool {
     if !haystack.is_ascii() {
         return lower(haystack).contains(needle);
     }
+    if haystack.len() < needle.len() {
+        return false;
+    }
     LOWERED.with_borrow_mut(|buffer| {
         buffer.clear();
         buffer.push_str(haystack);

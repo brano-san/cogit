@@ -346,6 +346,12 @@ impl RepoHandle {
         Ok((branches, local_count))
     }
 
+    pub(crate) fn named_branches(&self) -> Result<Vec<Branch>> {
+        let (mut branches, _) = self.branch_tips()?;
+        branches.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(branches)
+    }
+
     fn branch_list(&self, divergence: bool) -> Result<Vec<Branch>> {
         let (mut branches, local_count) = self.branch_tips()?;
         let reader = divergence.then(|| crate::graph_walk::CommitReader::new(&self.repo));

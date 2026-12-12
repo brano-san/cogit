@@ -230,11 +230,13 @@ where
     I: Iterator<Item = T>,
 {
     let mut items: Vec<Option<T>> = source.map(Some).collect();
-    let at: HashMap<Id, usize> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| item.as_ref().map(|item| (item.id(), index)))
-        .collect();
+    let mut at = HashMap::<Id, usize>::with_capacity(items.len());
+    at.extend(
+        items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| item.as_ref().map(|item| (item.id(), index))),
+    );
     let follow = if first_parent { 1 } else { usize::MAX };
     let mut children = vec![0_usize; items.len()];
     for item in items.iter().flatten() {

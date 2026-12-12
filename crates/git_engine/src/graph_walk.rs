@@ -179,8 +179,9 @@ where
         first_parent: bool,
         shallow: Vec<ObjectId>,
     ) -> Self {
+        let tips = tips.into_iter();
         let mut walk = Self {
-            queue: BinaryHeap::new(),
+            queue: BinaryHeap::with_capacity(tips.size_hint().0),
             seen: gix::hashtable::HashSet::default(),
             read,
             first_parent,

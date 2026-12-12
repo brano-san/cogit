@@ -32,7 +32,10 @@ impl RepoHandle {
         }
 
         let mut found = Vec::new();
-        for branch in self.branches_without_divergence()? {
+        for branch in self.named_branches()? {
+            if found.len() == limit {
+                break;
+            }
             if contains_lowered(&branch.name, &needle) {
                 found.push(Found {
                     kind: FoundKind::Branch,
@@ -43,6 +46,9 @@ impl RepoHandle {
             }
         }
         for tag in self.tags()? {
+            if found.len() == limit {
+                break;
+            }
             if contains_lowered(&tag.name, &needle) {
                 found.push(Found {
                     kind: FoundKind::Tag,
@@ -60,7 +66,10 @@ impl RepoHandle {
         } else {
             Vec::new()
         };
-        let mut listed: HashSet<String> = by_prefix.iter().map(|item| item.oid.clone()).collect();
+        let mut listed: HashSet<gix::ObjectId> = by_prefix
+            .iter()
+            .filter_map(|item| gix::ObjectId::from_hex(item.oid.as_bytes()).ok())
+            .collect();
         let mut commits = by_prefix.len();
         found.extend(by_prefix);
         if commits < limit {
@@ -74,16 +83,22 @@ impl RepoHandle {
                 },
                 ..CommitQuery::default()
             };
-            self.search_commits(&search, 50, |chunk| {
+            let rows = crate::GraphRows {
+                reuse: None,
+                record: None,
+                text: true,
+                cut: None,
+            };
+            self.graph_commits(&search, 50, rows, |chunk| {
                 for row in chunk {
-                    if !listed.insert(row.oid.clone()) {
+                    if !listed.insert(row.id) {
                         continue;
                     }
                     found.push(Found {
                         kind: FoundKind::Commit,
-                        label: row.summary,
-                        detail: row.author_name,
-                        oid: row.oid,
+                        label: row.text.summary,
+                        detail: row.text.author_name.to_string(),
+                        oid: row.id.to_string(),
                     });
                     commits += 1;
                 }
@@ -91,6 +106,10 @@ impl RepoHandle {
             })?;
         }
 
+        if found.len() >= limit {
+            found.truncate(limit);
+            return Ok(found);
+        }
         for path in self.head_paths(&needle, limit)? {
             found.push(Found {
                 kind: FoundKind::File,
@@ -117,6 +136,9 @@ impl RepoHandle {
             .lookup_prefix(prefix, Some(&mut candidates))
         {
             tracing::error!(error = ?err, context = "find: looking up an object id prefix");
+            return Vec::new();
+        }
+        if candidates.is_empty() {
             return Vec::new();
         }
         let mut ids: Vec<gix::ObjectId> = candidates.into_iter().collect();

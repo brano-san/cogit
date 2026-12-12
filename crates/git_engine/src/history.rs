@@ -270,7 +270,11 @@ impl RepoHandle {
         };
 
         let text = CommitText {
-            summary: crate::search::lossy(message.summary().as_ref()).into_owned(),
+            summary: match message.summary() {
+                std::borrow::Cow::Borrowed(summary) => crate::search::lossy(summary).into_owned(),
+                std::borrow::Cow::Owned(summary) => String::from_utf8(summary.into())
+                    .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
+            },
             author_name: names.intern(author_name),
             author_email: names.intern(author_email),
             committer_identity,

@@ -192,3 +192,18 @@ fn finding_spawns_no_process() {
 
     assert!(log.lock().unwrap().is_empty());
 }
+
+#[test]
+fn limited_results_keep_branch_then_tag_then_commit_order() {
+    let f = test_fixtures::linear(4).unwrap();
+    f.git(&["branch", "commit-b"]).unwrap();
+    f.git(&["branch", "commit-a"]).unwrap();
+    f.git(&["tag", "commit-tag"]).unwrap();
+    let repo = open(&f);
+    let all = repo.find("commit", 20).unwrap();
+    assert_eq!(all[0].label, "commit-a");
+    assert_eq!(all[2].kind, FoundKind::Tag);
+    for limit in 0..=all.len() {
+        assert_eq!(repo.find("commit", limit).unwrap(), all[..limit]);
+    }
+}

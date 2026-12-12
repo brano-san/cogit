@@ -66,24 +66,20 @@ const SCAN_CHUNK: usize = 16;
 impl CommitQuery {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        Self {
-            long_link_rows: None,
-            text_in: TextFields::default(),
-            ..self.clone()
-        } == Self::default()
+        !self.filters_rows() && self.visible_refs.is_none() && self.view == GraphView::default()
     }
 
     /// A per-commit predicate forces a flat list; narrowing the ticked refs or following
     /// first parents only does not (R-51). The fields to search mean nothing without text.
     #[must_use]
     pub fn filters_rows(&self) -> bool {
-        Self {
-            visible_refs: None,
-            view: GraphView::default(),
-            long_link_rows: None,
-            text_in: TextFields::default(),
-            ..self.clone()
-        } != Self::default()
+        self.author.is_some()
+            || self.message.is_some()
+            || self.oid_prefix.is_some()
+            || self.since.is_some()
+            || self.until.is_some()
+            || self.path.is_some()
+            || self.text.is_some()
     }
 }
 
@@ -398,81 +394,94 @@ impl RepoHandle {
         let mut names = crate::Names::default();
         let text = self.text_match(query);
         let heavy = text.as_ref().is_some_and(TextMatch::is_heavy);
-        let shared = heavy.then(|| self.repo.clone().into_sync());
-        let mut walk = walk;
-        // Kept across batches: a batch is one commit unless the filter is heavy.
-        let mut read: Vec<GraphCommit> = Vec::new();
-        let mut hits: Vec<bool> = Vec::new();
+        let passes = |repo: &gix::Repository, commit: &GraphCommit| {
+            filter.matches(commit.view())
+                && text
+                    .as_ref()
+                    .is_none_or(|text| text.matches(repo, commit.view(), &mailmap))
+        };
+        let mut emit = |commit: GraphCommit, hit: bool| {
+            // The path last, because it costs two tree lookups per candidate.
+            let shown = hit
+                && query
+                    .path
+                    .as_ref()
+                    .is_none_or(|path| self.touches(&commit.id, path));
+            if !shown {
+                if let Some(passed) = rows.passed {
+                    passed.0.borrow_mut().push(Passed {
+                        before: chunk.len(),
+                        oid: commit.id,
+                        first_parent: commit.parents.first().copied(),
+                    });
+                }
+                return true;
+            }
 
-        loop {
-            // Diffing trees costs far more than walking, so a batch of those is tested at
-            // once on every core; the rows still leave in walk order.
-            let mut failure = None;
-            for (id, parents, time) in walk.by_ref().take(if heavy { SCAN_BATCH } else { 1 }) {
-                match self.graph_commit(id, parents, time, rows.text, &mailmap, &mut names) {
-                    Ok(commit) => read.push(commit),
-                    Err(err) => {
-                        failure = Some(err);
-                        break;
-                    }
+            if let Some(record) = rows.record.as_deref_mut() {
+                record.push(commit.id, commit.time, &commit.parents);
+            }
+            chunk.push(commit);
+            if chunk.len() >= chunk_size {
+                let full = std::mem::replace(&mut chunk, Vec::with_capacity(chunk_size));
+                if !on_chunk(full) {
+                    return false;
                 }
             }
-            if read.is_empty() && failure.is_none() {
-                break;
-            }
-            let passes = |repo: &gix::Repository, commit: &GraphCommit| {
-                filter.matches(commit.view())
-                    && text
-                        .as_ref()
-                        .is_none_or(|text| text.matches(repo, commit.view(), &mailmap))
-            };
-            hits.clear();
-            match &shared {
-                Some(shared) if read.len() > 1 => hits.extend(
+            true
+        };
+        if heavy {
+            let shared = self.repo.clone().into_sync();
+            let mut walk = walk;
+            let mut read: Vec<GraphCommit> = Vec::new();
+            let mut hits: Vec<bool> = Vec::new();
+
+            loop {
+                // Diffing trees costs far more than walking, so a batch of those is tested at
+                // once on every core; the rows still leave in walk order.
+                let mut failure = None;
+                for (id, parents, time) in walk.by_ref().take(SCAN_BATCH) {
+                    match self.graph_commit(id, parents, time, rows.text, &mailmap, &mut names) {
+                        Ok(commit) => read.push(commit),
+                        Err(err) => {
+                            failure = Some(err);
+                            break;
+                        }
+                    }
+                }
+                if read.is_empty() && failure.is_none() {
+                    break;
+                }
+                hits.resize(read.len(), false);
+                if read.len() == 1 {
+                    hits[0] = passes(&self.repo, &read[0]);
+                } else {
                     read.par_chunks(SCAN_CHUNK)
-                        .map(|part| {
+                        .zip(hits.par_chunks_mut(SCAN_CHUNK))
+                        .for_each(|(part, flags)| {
                             let repo = shared.to_thread_local();
-                            part.iter()
-                                .map(|commit| passes(&repo, commit))
-                                .collect::<Vec<_>>()
-                        })
-                        .collect::<Vec<_>>()
-                        .concat(),
-                ),
-                _ => hits.extend(read.iter().map(|commit| passes(&self.repo, commit))),
-            }
-
-            for (commit, &hit) in read.drain(..).zip(&hits) {
-                // The path last, because it costs two tree lookups per candidate.
-                let shown = hit
-                    && query
-                        .path
-                        .as_ref()
-                        .is_none_or(|path| self.touches(&commit.id, path));
-                if !shown {
-                    if let Some(passed) = rows.passed {
-                        passed.0.borrow_mut().push(Passed {
-                            before: chunk.len(),
-                            oid: commit.id,
-                            first_parent: commit.parents.first().copied(),
+                            for (commit, hit) in part.iter().zip(flags) {
+                                *hit = passes(&repo, commit);
+                            }
                         });
-                    }
-                    continue;
                 }
-
-                if let Some(record) = rows.record.as_deref_mut() {
-                    record.push(commit.id, commit.time, &commit.parents);
-                }
-                chunk.push(commit);
-                if chunk.len() >= chunk_size {
-                    let full = std::mem::replace(&mut chunk, Vec::with_capacity(chunk_size));
-                    if !on_chunk(full) {
+                for (commit, &hit) in read.drain(..).zip(&hits) {
+                    if !emit(commit, hit) {
                         return Ok(());
                     }
                 }
+                if let Some(err) = failure {
+                    return Err(err);
+                }
             }
-            if let Some(err) = failure {
-                return Err(err);
+        } else {
+            for (id, parents, time) in walk {
+                let commit =
+                    self.graph_commit(id, parents, time, rows.text, &mailmap, &mut names)?;
+                let hit = passes(&self.repo, &commit);
+                if !emit(commit, hit) {
+                    return Ok(());
+                }
             }
         }
 
