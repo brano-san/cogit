@@ -173,6 +173,7 @@
   import { compareUrl, diffWindowTitle } from "$lib/compare-params";
   import { askMerge } from "$lib/merge-choice";
   import { dropActions, nameOf, parseDrag, type DropAction, type DropActionId, type DragPayload } from "$lib/drop-target";
+  import { diffSelectedCommand, showDropDiff } from "$lib/drop-diff";
   import { dragOver } from "$stores/drag-over.svelte";
   import { moveEntry, planPublished } from "$lib/rebase-plan";
   import { splitRequest } from "$lib/split-off";
@@ -1087,6 +1088,7 @@
       actions,
     ),
     ...bisectCommands(repo?.state, (action) => bisectActions?.command(action)),
+    diffSelectedCommand(reloadGraph),
     ...toolPaletteCommands(settings.current.userCommands, toolContext, runPaletteTool, activeDesktopBlock, personalToolKeys),
     ...toolPaletteCommands(sharedTools, toolContext, runPaletteTool, activeDesktopBlock, repositoryToolKeys, sharedToolFile?.trusted),
     ...remoteCommands(
@@ -2537,9 +2539,9 @@ ${event.error}`,
     await mutate((repo) => rollbackTo(repo, rev, paths), paths);
   }
 
-  function oidOfDrag(item: DragPayload): string | undefined {
+  function oidOfDrag(item: DragPayload, commitOnly = false): string | undefined {
     if (item.kind === "commit") return item.id;
-    if (item.kind === "tag") return repo?.tags.find((tag) => tag.name === item.id)?.oid;
+    if (item.kind === "tag") return repo?.tags.find((tag) => tag.name === item.id && (!commitOnly || tag.pointsToCommit))?.oid;
     const kind = item.kind === "branch" ? "local" : "remote";
     return repo?.branches.find((branch) => branch.kind === kind && branch.name === item.id)?.oid;
   }
@@ -2572,7 +2574,7 @@ ${event.error}`,
       .then(() => refreshProgress());
   }
 
-  const DROP_FAILURE: Record<DropActionId, string> = {
+  const DROP_FAILURE: Record<Exclude<DropActionId, "diff">, string> = {
     merge: "Could not merge",
     rebase: "Could not rebase",
     squash: "Could not squash",
@@ -2584,9 +2586,14 @@ ${event.error}`,
   };
 
   async function runDropAction(action: DropAction) {
+    const menu = dropMenu;
     dropMenu = null;
     const id = repository.current?.repo;
-    if (!id || action.disabled) return;
+    if (!id || !menu || action.disabled) return;
+
+    if (action.id === "diff") {
+      return showDropDiff(action.subject, action.object, reloadGraph, [menu.source, menu.target]);
+    }
 
     if (action.id === "squash" || action.id === "reorder") {
       await replan(action, action.subject, action.object);

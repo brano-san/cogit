@@ -104,7 +104,9 @@ describe("dropActions", () => {
     "branch:feature": "f1",
     "branch:main": "m1",
     "remote:origin/main": "m1",
+    "remote:origin/dev": "d1",
     "tag:v1": "t1",
+    "tag:v2": "t2",
     "commit:c1": "c1",
     "commit:m1": "m1",
   };
@@ -124,7 +126,7 @@ describe("dropActions", () => {
     dropActions(source, target, given).find((action) => action.id === id);
 
   it("offers merge and rebase for a branch on a branch", () => {
-    expect(ids(feature, main)).toEqual(["merge", "rebase"]);
+    expect(ids(feature, main)).toEqual(["diff", "merge", "rebase"]);
   });
 
   it("does not rebase a branch onto its own commit", () => {
@@ -159,22 +161,53 @@ describe("dropActions", () => {
   });
 
   it("cherry-picks a commit onto the checked-out branch or moves the branch to it", () => {
-    expect(ids(commit, main)).toEqual(["cherryPick", "moveBranch"]);
+    expect(ids(commit, main)).toEqual(["diff", "cherryPick", "moveBranch"]);
     expect(find(commit, main, "cherryPick", context("dev"))?.disabled).toBeTruthy();
     expect(find(commit, main, "cherryPick", context("main"))?.disabled).toBeUndefined();
     expect(find(commit, main, "moveBranch")).toMatchObject({ subject: "main", object: "c1" });
   });
 
   it("squashes or reorders a commit on a commit", () => {
-    expect(ids(commit, { kind: "commit", id: "m1" })).toEqual(["squash", "reorder"]);
+    expect(ids(commit, { kind: "commit", id: "m1" })).toEqual(["diff", "squash", "reorder"]);
   });
 
-  it("offers nothing for a drop on itself or a pair with no meaning", () => {
+  it("offers a read-only diff first for every pair of distinct tips, keeping the drag order", () => {
+    const ends: DragPayload[] = [
+      feature, main, remote, tag, commit, { kind: "commit", id: "m1" },
+      { kind: "remote", id: "origin/dev" }, { kind: "tag", id: "v2" },
+    ];
+    for (const source of ends) {
+      for (const target of ends) {
+        const from = context().oidOf(source);
+        const to = context().oidOf(target);
+        if (from === to) continue;
+        const [first] = dropActions(source, target, context());
+        expect(first).toMatchObject({ id: "diff", destructive: false, subject: from, object: to });
+        expect(first?.disabled).toBeUndefined();
+      }
+    }
+    expect(ids(remote, commit)).toEqual(["diff"]);
+    expect(ids(commit, remote)).toEqual(["diff"]);
+    expect(ids(remote, tag)).toEqual(["diff"]);
+    expect(ids(tag, remote)).toEqual(["diff", "moveTag"]);
+    expect(ids(remote, { kind: "remote", id: "origin/dev" })).toEqual(["diff"]);
+    expect(ids(feature, remote)).toEqual(["diff", "setUpstream", "rebase"]);
+    expect(ids(remote, feature)).toEqual(["diff", "merge", "setUpstream"]);
+  });
+
+  it("explains equal or missing endpoints without blocking other actions", () => {
+    expect(find(main, remote, "diff")?.disabled).toBe("Both point to the same commit.");
+    expect(find(main, remote, "setUpstream")?.disabled).toBeUndefined();
+    const missing = { kind: "tag", id: "tree" } as const;
+    expect(find(missing, commit, "diff")?.disabled).toBe("tree does not point to a commit.");
+    expect(find(commit, missing, "diff")?.disabled).toBe("tree does not point to a commit.");
+  });
+
+  it("offers nothing for a drop on itself or a rebase step", () => {
     expect(ids(feature, feature)).toEqual([]);
     expect(ids(commit, commit)).toEqual([]);
-    expect(ids(remote, { kind: "remote", id: "origin/dev" })).toEqual([]);
-    expect(ids(remote, commit)).toEqual([]);
-    expect(ids(commit, remote)).toEqual([]);
+    expect(ids({ kind: "step", id: "1" }, commit)).toEqual([]);
+    expect(ids(commit, { kind: "step", id: "1" })).toEqual([]);
   });
 
   it("names both sides in every title", () => {

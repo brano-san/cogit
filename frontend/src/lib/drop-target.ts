@@ -61,6 +61,7 @@ export interface DragPayload {
 }
 
 export type DropActionId =
+  | "diff"
   | "merge"
   | "rebase"
   | "squash"
@@ -81,7 +82,7 @@ export interface DropAction {
 
 export interface DropContext {
   head: string | null;
-  oidOf: (item: DragPayload) => string | undefined;
+  oidOf: (item: DragPayload, commitOnly?: boolean) => string | undefined;
   upstreamOf: (branch: string) => string | null;
 }
 
@@ -183,7 +184,24 @@ function setUpstream(branch: string, upstream: string, context: DropContext): Dr
 }
 
 export function dropActions(source: DragPayload, target: DragPayload, context: DropContext): DropAction[] {
+  if (source.kind === "step" || target.kind === "step") return [];
   if (source.kind === target.kind && source.id === target.id) return [];
+  const a = context.oidOf(source, true);
+  const b = context.oidOf(target, true);
+  const diff: DropAction = {
+    id: "diff",
+    title: `Diff between ${nameOf(source)} and ${nameOf(target)}`,
+    destructive: false,
+    subject: a ?? source.id,
+    object: b ?? target.id,
+    disabled: !a || !b
+      ? `${nameOf(!a ? source : target)} does not point to a commit.`
+      : a === b ? "Both point to the same commit." : undefined,
+  };
+  return [diff, ...refActions(source, target, context)];
+}
+
+function refActions(source: DragPayload, target: DragPayload, context: DropContext): DropAction[] {
   const { head } = context;
   const key = `${source.kind}>${target.kind}`;
   switch (key) {
