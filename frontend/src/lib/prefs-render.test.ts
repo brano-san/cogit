@@ -9,6 +9,7 @@ afterEach(() => {
 
 it.each([
   ["gitConfig", "Global Git defaults"],
+  ["network", "Proxy for Cogit"],
   ["auth", "Ask for the master password on startup"],
   ["advancedFiles", "Maximum text diff size"],
   ["commit", "Automatically stash before Rebase"],

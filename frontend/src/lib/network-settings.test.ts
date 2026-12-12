@@ -9,7 +9,7 @@ function field(key: string) {
 
 describe("network settings", () => {
   it("offers proxy, TLS checking and the CA file, in that order", () => {
-    expect(NETWORK_FIELDS.map((entry) => entry.key)).toEqual(["http.proxy", "http.sslVerify", "http.sslCAInfo"]);
+    expect(NETWORK_FIELDS.map((entry) => entry.key)).toEqual(["http.proxy", "http.sslVerify", "http.sslCAInfo", "http.sslCert", "http.sslKey"]);
     expect(field("http.sslCAInfo").control.kind).toBe("path");
   });
 
@@ -47,4 +47,11 @@ it("shares global Git fields and keeps explicit non-default switches", async () 
   const prune = GIT_FIELDS.find(f => f.key === "fetch.prune")!;
   expect(toWrite(prune, true)).toBe("true");
   expect(toWrite(prune, false)).toBeNull();
+});
+
+it("rejects bare addresses and inline passwords in Cogit settings", async () => {
+  const { validProxy } = await import("./network-settings");
+  expect(validProxy("http://proxy.example:8123")).toBe(true);
+  expect(validProxy("proxy.example")).toBe(false);
+  expect(validProxy("http://user:pw@proxy")).toBe(false);
 });

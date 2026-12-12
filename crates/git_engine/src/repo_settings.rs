@@ -28,6 +28,8 @@ pub const REPO_SETTING_KEYS: &[&str] = &[
     "http.proxy",
     "http.sslVerify",
     "http.sslCAInfo",
+    "http.sslCert",
+    "http.sslKey",
     "cogit.tagGroupSeparator",
     "cogit.tagGroupPatterns",
     "cogit.tagSinglePatterns",

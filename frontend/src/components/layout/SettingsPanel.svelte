@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errors } from "$stores/errors.svelte";
+  import { validProxy } from "$lib/network-settings";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
   import { tick, untrack } from "svelte";
@@ -705,6 +707,11 @@
                 {@render caption(field)}
                 <Select value={draft.emptyIndex} options={[["all","All including untracked"],["tracked","All tracked"],["ask","Ask"]] as const} label={field.label} onchange={(next) => set("emptyIndex", next)} />
               </div>
+            {:else if field.key === "appProxy"}
+              <div class="row">
+                {@render caption(field)}
+                <Select value={draft.appProxy} options={[["default","Application defaults"],["none","No proxy"],["system","System"],["custom","Custom"],["git","Global Git proxy"]] as const} label={field.label} onchange={(next) => set("appProxy", next)} />
+              </div>
             {:else if field.key === "commitComments"}
               <div class="row">
                 {@render caption(field)}
@@ -908,6 +915,23 @@
               <GraphField {field} value={draft} onset={set} {sliderReset} />
             {:else if field.key === "gitConfig"}
               <NetworkSettings gitConfig />
+            {:else if field.key === "proxyUrl"}
+              <div class="row">
+                {@render caption(field)}
+                <input class="text mono" aria-label={field.label} placeholder="http://proxy.example.org:8080" spellcheck="false"
+                  disabled={draft.appProxy !== "custom"} value={draft.proxyUrl}
+                  onchange={event => {
+                    const value = event.currentTarget.value.trim();
+                    if (validProxy(value) || !value) set("proxyUrl", value);
+                    else {
+                      event.currentTarget.value = draft.proxyUrl;
+                      errors.message("Use an HTTP proxy URL without credentials.", "Invalid proxy");
+                    }
+                  }} />
+                {#if draft.appProxy === "custom" && !validProxy(draft.proxyUrl)}
+                  <p role="alert">Set a valid URL to use the custom proxy.</p>
+                {/if}
+              </div>
             {:else if field.key === "network"}
               <NetworkSettings />
             {:else if field.key === "userCommands"}

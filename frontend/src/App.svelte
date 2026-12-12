@@ -207,6 +207,7 @@
     runMaintenance,
     addToExclude,
     ignoreRules,
+    checkUpdate,
     checkoutChangesModules,
     unportablePaths,
     abortOperation,
@@ -468,13 +469,10 @@
       if (!quiet()) notices.inform("Check for Updates", note);
       return;
     }
-    const [{ check }, { relaunch }] = await Promise.all([
-      import("@tauri-apps/plugin-updater"),
-      import("@tauri-apps/plugin-process"),
-    ]);
+    const { relaunch } = await import("@tauri-apps/plugin-process");
     lastUpdate = await checkForUpdates(
       {
-        check: () => check(),
+        check: checkUpdate,
         relaunch,
         confirm: (outcome) =>
           confirmation.ask({ title: "Check for Updates", message: message(outcome), confirm: "Install" }),

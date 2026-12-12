@@ -9,6 +9,8 @@ pub const NETWORK_CONFIG_KEYS: &[&str] = &[
     "http.proxy",
     "http.sslVerify",
     "http.sslCAInfo",
+    "http.sslCert",
+    "http.sslKey",
     "user.name",
     "user.email",
     "pull.rebase",

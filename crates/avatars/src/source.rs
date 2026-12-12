@@ -10,9 +10,15 @@ const SIZE: u32 = 64;
 /// A 64×64 PNG is a few kilobytes; anything larger is not an avatar.
 const MAX_BYTES: u64 = 512 * 1024;
 
-#[derive(Debug)]
 pub struct Gravatar {
-    agent: ureq::Agent,
+    proxy: fn() -> Option<String>,
+    agent: parking_lot::Mutex<Option<(Option<String>, ureq::Agent)>>,
+}
+
+impl std::fmt::Debug for Gravatar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Gravatar").finish_non_exhaustive()
+    }
 }
 
 impl Default for Gravatar {
@@ -23,19 +29,50 @@ impl Default for Gravatar {
 
 impl Gravatar {
     pub fn new() -> Self {
+        Self::with_proxy(|| None)
+    }
+
+    pub fn with_proxy(proxy: fn() -> Option<String>) -> Self {
+        Self {
+            proxy,
+            agent: parking_lot::Mutex::new(None),
+        }
+    }
+
+    fn agent(&self) -> Option<ureq::Agent> {
+        let target = (self.proxy)();
+        let mut cached = self.agent.lock();
+        if let Some((old, agent)) = cached.as_ref()
+            && old == &target
+        {
+            return Some(agent.clone());
+        }
+        let proxy = match target.as_deref() {
+            None => ureq::Proxy::try_from_env(),
+            Some("") => None,
+            Some(url) => Some(
+                ureq::Proxy::new(url)
+                    .inspect_err(|_| tracing::error!("invalid avatar proxy"))
+                    .ok()?,
+            ),
+        };
         let config = ureq::Agent::config_builder()
+            .proxy(proxy)
             .timeout_global(Some(TIMEOUT))
             .user_agent(concat!("cogit/", env!("CARGO_PKG_VERSION")))
             .build();
-        Self {
-            agent: ureq::Agent::new_with_config(config),
-        }
+        let agent = ureq::Agent::new_with_config(config);
+        *cached = Some((target, agent.clone()));
+        Some(agent)
     }
 }
 
 impl Source for Gravatar {
     fn get(&self, email: &str) -> Fetched {
-        match self.agent.get(&gravatar_url(email, SIZE)).call() {
+        let Some(agent) = self.agent() else {
+            return Fetched::Failed;
+        };
+        match agent.get(&gravatar_url(email, SIZE)).call() {
             Ok(mut response) => {
                 let status = response.status().as_u16();
                 let mut body = Vec::new();
@@ -52,8 +89,8 @@ impl Source for Gravatar {
             }
             Err(ureq::Error::StatusCode(status)) => outcome_for(status, Vec::new()),
             // The address is never logged; only that a lookup failed.
-            Err(error) => {
-                tracing::debug!(?error, "an avatar lookup did not complete");
+            Err(_) => {
+                tracing::debug!("an avatar lookup did not complete");
                 Fetched::Failed
             }
         }

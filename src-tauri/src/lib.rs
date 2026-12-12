@@ -146,6 +146,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             launch::take_launch_requests,
             commands::app_info,
+            commands::check_update,
             commands::probe_git,
             commands::find_git_candidates,
             commands::use_git,
@@ -635,6 +636,7 @@ pub fn run() -> anyhow::Result<()> {
             app_state::legacy_dirs::log_outcomes(&migrated);
             webview_memory::spawn(std::process::id());
             use_git_from_settings(&config_dir);
+            app_state::settings::set_network_preferences(&app_state::settings::read_document(&config_dir)["settings"]);
             sweep_merge_temp();
 
             tracing::info!(

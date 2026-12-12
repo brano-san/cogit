@@ -69,6 +69,14 @@ export const NETWORK_FIELDS: readonly SettingField[] = [
     fallback: "",
     hint: "Certificates to check the server against, for a company proxy or a self-signed server. Empty: the ones git comes with. With http.sslBackend=schannel git ignores it unless http.schannelUseSSLCAInfo is on.",
   },
+  {
+    key: "http.sslCert", tab: "network", label: "Client certificate",
+    control: { kind: "path", title: "Select Client Certificate" }, fallback: "",
+  },
+  {
+    key: "http.sslKey", tab: "network", label: "Client private key",
+    control: { kind: "path", title: "Select Client Key" }, fallback: "",
+  },
 ];
 
 export const FIELDS: readonly SettingField[] = [

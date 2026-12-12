@@ -382,7 +382,12 @@ impl AppState {
 
     /// Turning avatars on is what creates the cache directory; `off` never gets here.
     pub fn enable_avatars(&self, dir: std::path::PathBuf) -> Result<(), ::avatars::CacheError> {
-        self.enable_avatars_with(dir, std::sync::Arc::new(::avatars::Gravatar::new()))
+        self.enable_avatars_with(
+            dir,
+            std::sync::Arc::new(::avatars::Gravatar::with_proxy(|| {
+                settings::network_proxy(false)
+            })),
+        )
     }
 
     pub fn enable_avatars_with<S: ::avatars::Source>(

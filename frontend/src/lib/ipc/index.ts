@@ -1153,6 +1153,14 @@ export async function credentialStore() {
 }
 
 /** `false`: not the master password. */
+export async function checkUpdate() {
+  const found = unwrap(await commands.checkUpdate());
+  if (!found) return null;
+  const [rid, version, currentVersion, body] = found;
+  const { Update } = await import("@tauri-apps/plugin-updater");
+  return new Update({ rid, version, currentVersion, body: body ?? undefined, rawJson: {} });
+}
+
 export async function revealCredential(entry: import("./bindings").KnownCredential, password: string) {
   return unwrap(await commands.revealCredential(entry.host, entry.keyPath !== null, password));
 }

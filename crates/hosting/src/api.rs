@@ -124,7 +124,8 @@ pub fn http_config(
     connect: Option<Duration>,
 ) -> Result<ureq::config::Config, ApiError> {
     let local = RemoteRef::parse(url).is_some_and(|remote| is_loopback(&remote.host));
-    let proxy = match proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
+    let proxy = match proxy.map(str::trim) {
+        Some("") => None,
         _ if local => None,
         Some(proxy) => Some(ureq::Proxy::new(proxy).map_err(|_| ApiError::Proxy(redact(proxy)))?),
         None => ureq::Proxy::try_from_env(),

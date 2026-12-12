@@ -89,6 +89,52 @@ pub async fn app_info(
     .await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn check_update(
+    webview: tauri::Webview,
+) -> Result<Option<(u32, String, String, Option<String>)>, GitError> {
+    use tauri::Manager as _;
+    use tauri_plugin_updater::UpdaterExt as _;
+    if !self_updates(portable::layout().is_some()) {
+        return Ok(None);
+    }
+    let proxy = blocking("check_update", || {
+        Ok(app_state::settings::network_proxy(false))
+    })
+    .await?;
+    let builder = webview.updater_builder();
+    let builder = match proxy.as_deref() {
+        None => builder,
+        Some("") => builder.no_proxy(),
+        Some(url) => builder.proxy(
+            url.parse()
+                .map_err(|_| GitError::InvalidState("Invalid updater proxy URL.".into()))?,
+        ),
+    };
+    let failed = |err: tauri_plugin_updater::Error| GitError::Io(err.to_string());
+    let Some(update) = builder
+        .build()
+        .map_err(failed)?
+        .check()
+        .await
+        .map_err(failed)?
+    else {
+        return Ok(None);
+    };
+    let (version, current, body) = (
+        update.version.clone(),
+        update.current_version.clone(),
+        update.body.clone(),
+    );
+    Ok(Some((
+        webview.resources_table().add(update),
+        version,
+        current,
+        body,
+    )))
+}
+
 pub(crate) fn self_updates(portable: bool) -> bool {
     let signed_app_exe = if option_env!("COGIT_MACOS_UPDATER") == Some("true") {
         tauri::utils::platform::current_exe()
@@ -236,12 +282,16 @@ pub async fn write_setting(
 ) -> Result<(), GitError> {
     // Parsed here rather than stored raw: the same file is read back by the logger and
     // the menu, and a malformed value would take both down with it.
-    let parsed = serde_json::from_str(&value)
+    let parsed: serde_json::Value = serde_json::from_str(&value)
         .map_err(|err| GitError::Internal(format!("settings value is not JSON: {err}")))?;
     let dir = state.config_dir.clone();
     blocking("write_setting", move || {
-        app_state::settings::write_key(&dir, &key, parsed)
-            .map_err(|err| GitError::Io(format!("cannot write the settings: {err}")))
+        app_state::settings::write_key(&dir, &key, parsed.clone())
+            .map_err(|err| GitError::Io(format!("cannot write the settings: {err}")))?;
+        if key == "settings" {
+            app_state::settings::set_network_preferences(&parsed);
+        }
+        Ok(())
     })
     .await
 }

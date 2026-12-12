@@ -134,6 +134,8 @@ fn global_git_defaults_round_trip() {
     let dir = tempfile::TempDir::new().unwrap();
     own_global(dir.path());
     for (key, input) in [
+        ("http.sslCert", "client.pem"),
+        ("http.sslKey", "client.key"),
         ("user.email", "dev@example.org"),
         ("gpg.program", "gpg2"),
         ("push.recurseSubmodules", "check"),

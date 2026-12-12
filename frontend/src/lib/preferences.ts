@@ -185,12 +185,19 @@ export const CATEGORIES: Category[] = [
     parent: "commands",
     groups: [
       {
+        title: "Cogit requests",
+        fields: [
+          { key: "appProxy", label: "Proxy for Cogit", hint: "Updates, Gravatar and hosting API requests. Defaults use Git's proxy for hosting and system settings elsewhere. For authentication select Global Git proxy." },
+          { key: "proxyUrl", label: "Custom proxy URL", hint: "Enter an HTTP proxy with a host and port, without credentials." },
+        ],
+      },
+      {
         title: "Proxy and TLS",
         fields: [
           {
             key: "network",
             label: "Proxy, TLS certificate check and CA certificates",
-            keywords: ["proxy", "http.proxy", "ssl", "tls", "https", "certificate", "sslverify", "sslcainfo", "ca", "pem"],
+            keywords: ["proxy", "http.proxy", "ssl", "tls", "https", "certificate", "sslverify", "sslcainfo", "http.sslcert", "http.sslkey", "client certificate", "private key", "ca", "pem"],
           },
         ],
       },

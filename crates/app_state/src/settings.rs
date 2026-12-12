@@ -142,3 +142,50 @@ pub fn write_key(config_dir: &Path, key: &str, value: Value) -> std::io::Result<
     std::fs::write(&temporary, text)?;
     std::fs::rename(&temporary, file_in(config_dir))
 }
+
+static PROXY: parking_lot::RwLock<Value> = parking_lot::RwLock::new(Value::Null);
+
+pub fn set_network_preferences(settings: &Value) {
+    *PROXY.write() = serde_json::json!({"appProxy":settings.get("appProxy"), "proxyUrl": settings.get("proxyUrl")});
+}
+
+pub fn network_proxy(hosting: bool) -> Option<String> {
+    let settings = PROXY.read().clone();
+    proxy_value(&settings, hosting)
+}
+
+fn proxy_value(settings: &Value, hosting: bool) -> Option<String> {
+    match settings.get("appProxy").and_then(Value::as_str) {
+        Some("none") => Some(String::new()),
+        Some("system") => None,
+        Some("custom") => Some(
+            settings
+                .get("proxyUrl")
+                .and_then(Value::as_str)
+                .filter(|url| !url.is_empty() && !url.contains('@'))
+                .unwrap_or("invalid://")
+                .to_owned(),
+        ),
+        Some("git") => crate::hosting_accounts::git_proxy(),
+        _ if hosting => crate::hosting_accounts::git_proxy(),
+        _ => None,
+    }
+}
+
+#[test]
+fn explicit_proxy_modes_are_distinct() {
+    use serde_json::json;
+    assert_eq!(
+        proxy_value(&json!({"appProxy": "none"}), false),
+        Some(String::new())
+    );
+    assert_eq!(proxy_value(&json!({"appProxy": "system"}), true), None);
+    assert_eq!(
+        proxy_value(
+            &json!({"appProxy": "custom", "proxyUrl": "http://host:8123"}),
+            false
+        )
+        .as_deref(),
+        Some("http://host:8123")
+    );
+}

@@ -30,3 +30,13 @@ export function ticked(field: SettingField, value: string | null): boolean {
 export function changes(values: GlobalValues, key: string, next: string | null): boolean {
   return (values.get(key) ?? null) !== next;
 }
+
+export function validProxy(text: string): boolean {
+  try {
+    const url = new URL(text);
+    return /^https?:\/\//i.test(text) && !!url.hostname && !url.username && !url.password &&
+      !url.search && !url.hash && url.pathname === "/" && !text.includes("@");
+  } catch {
+    return false;
+  }
+}

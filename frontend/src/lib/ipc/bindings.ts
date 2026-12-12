@@ -12,6 +12,7 @@ export const commands = {
 	 *  the main thread that a plain command runs on.
 	 */
 	appInfo: () => typedError<AppInfo, GitError>(__TAURI_INVOKE("app_info")),
+	checkUpdate: () => typedError<[number, string, string, string | null] | null, GitError>(__TAURI_INVOKE("check_update")),
 	/**  Preferences ▸ Git executable: runs `<path> --version` with a timeout, off the main thread. */
 	probeGit: (path: string) => typedError<GitProbe, GitError>(__TAURI_INVOKE("probe_git", { path })),
 	/**  The usual places git lives that are not on PATH, each one that runs. */

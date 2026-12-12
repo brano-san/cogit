@@ -364,6 +364,7 @@ describe("network page (F-942)", () => {
 it.each([
   ["push.recurseSubmodules", "gitConfig"],
   ["gpg.program", "gitConfig"],
+  ["http.sslCert", "network"],
   ["selectionFile", "user-tools"],
   ["Applies to", "user-tools"],
   ["show password", "auth"],

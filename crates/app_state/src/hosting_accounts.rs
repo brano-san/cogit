@@ -97,6 +97,10 @@ fn new_id() -> String {
 }
 
 fn proxy() -> Option<String> {
+    crate::settings::network_proxy(true)
+}
+
+pub(crate) fn git_proxy() -> Option<String> {
     match git_engine::global_network_settings() {
         Ok(settings) => settings
             .into_iter()

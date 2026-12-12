@@ -102,6 +102,8 @@ export interface Settings {
   grammarRules: string;
   dictionaries: string[];
   askMaster: boolean;
+  appProxy: "default" | "none" | "system" | "custom" | "git";
+  proxyUrl: string;
   messageGuides: boolean;
   messageSubjectColumn: number;
   messageBodyColumn: number;
@@ -242,6 +244,8 @@ export const DEFAULT_SETTINGS: Settings = {
   grammarRules: "",
   dictionaries: [],
   askMaster: false,
+  appProxy: "default",
+  proxyUrl: "",
   messageGuides: false,
   messageSubjectColumn: SUBJECT_SOFT,
   messageBodyColumn: SUBJECT_HARD,
@@ -305,6 +309,7 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
   fileDoubleClick: ["open", "stage"],
   filterCase: ["ignore", "match", "smart"],
   emptyIndex: ["all","tracked","ask"],
+  appProxy: ["default","none","system","custom","git"],
   commitComments: ["keep", "strip"],
   dateFormat: ["smart", "relative", "both", "custom"],
   algorithm: ["histogram", "myers"],

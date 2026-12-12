@@ -47,6 +47,8 @@ const BACKEND_KEYS = [
   "http.proxy",
   "http.sslVerify",
   "http.sslCAInfo",
+  "http.sslCert",
+  "http.sslKey",
   "cogit.tagGroupSeparator",
   "cogit.tagGroupPatterns",
   "cogit.tagSinglePatterns",
