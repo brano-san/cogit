@@ -248,3 +248,47 @@ fn a_merge_is_matched_against_its_first_parent_for_paths() {
         "the merge brought dev.txt onto main, got {found:?}"
     );
 }
+
+#[test]
+fn graph_query_predicates_distinguish_filters_from_layout() {
+    for field in [
+        "author",
+        "message",
+        "oidPrefix",
+        "since",
+        "until",
+        "path",
+        "text",
+        "visibleRefs",
+        "view",
+        "longLinkRows",
+        "textIn",
+    ] {
+        let value = match field {
+            "since" | "until" | "longLinkRows" => serde_json::json!(1),
+            "view" => serde_json::json!({"firstParent":true}),
+            "visibleRefs" => serde_json::json!([]),
+            "textIn" => serde_json::to_value(CommitQuery::default().text_in).unwrap(),
+            _ => serde_json::json!("value"),
+        };
+        let query: CommitQuery =
+            serde_json::from_value(serde_json::json!({(field):value})).unwrap();
+        let predicate = CommitQuery {
+            visible_refs: None,
+            view: Default::default(),
+            long_link_rows: None,
+            text_in: Default::default(),
+            ..query.clone()
+        };
+        assert_eq!(
+            query.filters_rows(),
+            predicate != CommitQuery::default(),
+            "{field}"
+        );
+        assert_eq!(
+            query.is_empty(),
+            matches!(field, "longLinkRows" | "textIn"),
+            "{field}"
+        );
+    }
+}

@@ -292,6 +292,8 @@ fn a_divergence_past_the_bounded_walk_matches_git() {
 #[test]
 fn explicit_push_mapping_overrides_simple_tracking() {
     let f = test_fixtures::with_remote().unwrap();
+    f.git(&["branch", "--track", "another", "origin/main"])
+        .unwrap();
     f.git(&["config", "push.default", "simple"]).unwrap();
     f.git(&[
         "config",
@@ -302,4 +304,38 @@ fn explicit_push_mapping_overrides_simple_tracking() {
     let branch = head_branch(&open(&f));
     assert_eq!(branch.upstream.as_deref(), Some("origin/main"));
     assert_eq!(branch.push_target.as_deref(), Some("origin/other"));
+}
+
+#[test]
+fn simple_tracking_is_scoped_to_one_remote_and_listing() {
+    let f = test_fixtures::with_remote().unwrap();
+    f.git(&["branch", "--track", "another", "origin/main"])
+        .unwrap();
+    f.git(&["remote", "add", "mirror", "."]).unwrap();
+    f.git(&["update-ref", "refs/remotes/mirror/topic", "HEAD"])
+        .unwrap();
+    f.git(&["branch", "--track", "topic", "mirror/topic"])
+        .unwrap();
+    f.git(&[
+        "config",
+        "remote.mirror.push",
+        "refs/heads/topic:refs/heads/public",
+    ])
+    .unwrap();
+    f.git(&["config", "push.default", "simple"]).unwrap();
+    f.git(&["commit-graph", "write", "--reachable"]).unwrap();
+    let repo = open(&f);
+    let list = repo.branches().unwrap();
+    let branch = |name| list.iter().find(|b| b.name == name).unwrap();
+    assert_eq!(branch("main").push_target, None);
+    assert_eq!(branch("another").upstream.as_deref(), Some("origin/main"));
+    assert_eq!(
+        branch("topic").push_target.as_deref(),
+        Some("mirror/public")
+    );
+    assert_eq!((branch("main").ahead, branch("main").behind), (2, 1));
+    f.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .unwrap();
+    let refreshed = head_branch(&repo);
+    assert_eq!((refreshed.ahead, refreshed.behind), (0, 0));
 }
