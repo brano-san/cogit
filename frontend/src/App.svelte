@@ -181,7 +181,7 @@
   import { abortAction, bannerQuestion, stateBanner, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
   import { toolBlocked, commandProblem } from "$lib/user-commands";
-  import { chooseTool, comparison } from "$lib/file-tools";
+  import { chooseTool, comparisonRequest } from "$lib/file-tools";
   import { autostashDialog } from "$stores/autostash-dialog.svelte";
   import { networkDialog } from "$stores/network-dialog.svelte";
   import { trackedRemote } from "$lib/network-runs";
@@ -2268,7 +2268,7 @@ ${event.error}`,
 
   async function openComparison(id: number, path: string, requested: import("$lib/ipc").DiffSpec, external = false, oldPath: string | null = null) {
     const { diffRules, diffExternalTool, diffExternalToolArgs, compareWorking } = settings.current;
-    const spec = comparison(requested, compareWorking && !worktree.unstaged.some(f => f.path === path), headOid !== null);
+    const { spec, oldPath: renamed } = comparisonRequest(requested, path, worktree, compareWorking, headOid !== null);
     const rule = await chooseTool(diffRules, path);
     if (rule === null || repository.current?.repo !== id) return;
     try {
@@ -2277,7 +2277,7 @@ ${event.error}`,
       } else {
         const args = rule?.kind === "viewer" ? (rule.args.includes("{file}") ? rule.args : rule.args + " {file}") : rule?.args ?? diffExternalToolArgs;
         if (rule?.kind === "viewer" && !rule.program.trim()) throw new Error("Choose a viewer program in Preferences.");
-        await fileMenus.launchDiffTool(id, spec, path, oldPath ?? worktree.staged.find(f => f.path === path)?.oldPath ?? worktree.unstaged.find(f => f.path === path)?.oldPath ?? null, rule?.program ?? diffExternalTool, args);
+        await fileMenus.launchDiffTool(id, spec, path, oldPath ?? renamed, rule?.program ?? diffExternalTool, args);
       }
     } catch (err) {
       errors.report(err, "Could not open the comparison");

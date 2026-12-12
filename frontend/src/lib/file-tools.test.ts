@@ -13,3 +13,16 @@ it("only substitutes the working tree for staged comparisons", () => {
   expect(comparison({ kind: "indexVsHead" }, true, false)).toEqual({ kind: "indexVsHead" });
   expect(comparison({ kind: "workTreeVsIndex" }, true)).toEqual({ kind: "workTreeVsIndex" });
 });
+
+it("uses the working copy even for partially staged files and scopes rename paths", async () => {
+  const { comparisonRequest } = await import("./file-tools");
+  const files = {
+    staged: [{ path: "c", oldPath: "a" }],
+    unstaged: [{ path: "c", oldPath: "b" }],
+  };
+  expect(comparisonRequest({ kind: "indexVsHead" }, "c", files, true, true)).toEqual({
+    spec: { kind: "commitVsWorkTree", oid: "HEAD" }, oldPath: "a",
+  });
+  expect(comparisonRequest({ kind: "workTreeVsIndex" }, "c", files, true, true).oldPath).toBe("b");
+  expect(comparisonRequest({ kind: "commitVsParent", oid: "x" }, "c", files, true, true).oldPath).toBeNull();
+});

@@ -25,6 +25,18 @@ export function comparison(spec: DiffSpec, working: boolean, hasHead = true): Di
   return working && hasHead && spec.kind === "indexVsHead" ? { kind: "commitVsWorkTree", oid: "HEAD" } : spec;
 }
 
+type Rename = { path: string; oldPath?: string | null };
+
+export function comparisonRequest(
+  requested: DiffSpec, path: string, files: { staged: readonly Rename[]; unstaged: readonly Rename[] },
+  working: boolean, hasHead: boolean,
+) {
+  const spec = comparison(requested, working, hasHead);
+  const list = requested.kind === "indexVsHead" ? files.staged
+    : requested.kind === "workTreeVsIndex" ? files.unstaged : undefined;
+  return { spec, oldPath: list?.find(file => file.path === path)?.oldPath ?? null };
+}
+
 export async function chooseTool(rules: FileTool[], path: string): Promise<FileTool | null | undefined> {
   const found = matches(rules, path);
   if (found.length <= 1) return found[0];
