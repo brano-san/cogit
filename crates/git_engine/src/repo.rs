@@ -361,13 +361,28 @@ impl RepoHandle {
                     .is_none_or(|value| value.as_slice() == b"simple")
         });
         let mut uses_upstream = std::collections::HashMap::new();
-        let (local, _) = branches.split_at_mut(local_count);
+        let (local, remote) = branches.split_at_mut(local_count);
+        let tips = std::cell::LazyCell::new(|| {
+            remote
+                .iter()
+                .filter(|branch| !branch.full_name.contains(char::REPLACEMENT_CHARACTER))
+                .map(|branch| (branch.full_name.as_bytes(), branch.oid.as_bytes()))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
+        let known = |name: &gix::refs::FullName| {
+            if local_count < 2 {
+                return None;
+            }
+            let hex = tips.get::<[u8]>(name.as_bstr().as_ref())?;
+            gix::ObjectId::from_hex(hex).ok()
+        };
         for branch in local {
             self.fill_upstream(
                 branch,
                 reader.as_ref().zip(graph.as_mut()),
                 &|| *simple,
                 &mut uses_upstream,
+                &known,
             );
         }
 
@@ -428,6 +443,7 @@ impl RepoHandle {
         )>,
         simple: &dyn Fn() -> bool,
         uses_upstream: &mut std::collections::HashMap<Vec<u8>, bool>,
+        known: &dyn Fn(&gix::refs::FullName) -> Option<gix::ObjectId>,
     ) {
         let Ok(full) = <&gix::refs::FullNameRef>::try_from(branch.full_name.as_str()) else {
             return;
@@ -475,6 +491,11 @@ impl RepoHandle {
             return;
         };
         let tip_of = |name: &gix::refs::FullName| {
+            if let Some(id) = known(name)
+                && reader.level(&id).is_some()
+            {
+                return Some(id);
+            }
             let mut reference = self.repo.find_reference(name.as_ref()).ok()?;
             match reference.try_id() {
                 Some(id) if reader.level(&id.detach()).is_some() => Some(id.detach()),
