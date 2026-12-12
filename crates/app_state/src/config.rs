@@ -52,7 +52,11 @@ impl AppState {
             };
             return remote.ask(&request, None);
         }
-        git_engine::save_config(&self.config_target(repo, scope)?, text, crlf)
+        git_engine::save_config(&self.config_target(repo, scope)?, text, crlf)?;
+        if matches!(scope, git_engine::ConfigScope::User) {
+            self.handles.forget_all();
+        }
+        Ok(())
     }
 
     /// Preferences ▸ Network (F-942): this machine's global config, also for WSL repositories.
@@ -68,7 +72,9 @@ impl AppState {
         key: &str,
         value: Option<&str>,
     ) -> Result<(), git_engine::GitError> {
-        git_engine::set_global_setting(key, value, Some(&self.unowned_sink()))
+        git_engine::set_global_setting(key, value, Some(&self.unowned_sink()))?;
+        self.handles.forget_all();
+        Ok(())
     }
 
     pub(crate) fn local_remote_url(
@@ -90,4 +96,38 @@ impl AppState {
     pub(crate) fn local_trust_directory(&self, repo: RepoId) -> Result<(), git_engine::GitError> {
         self.handle(repo)?.trust_directory()
     }
+}
+
+#[test]
+fn review_first_global_write_updates_existing_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".gitconfig");
+    if std::env::var_os("COGIT_TEST_GLOBAL").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("COGIT_TEST_GLOBAL", &path)
+            .env("GIT_CONFIG_GLOBAL", &path)
+            .env("HOME", dir.path())
+            .env("USERPROFILE", dir.path())
+            .args([
+                "--exact",
+                "config::review_first_global_write_updates_existing_handles",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert_eq!(
+        std::env::var_os("GIT_CONFIG_GLOBAL"),
+        std::env::var_os("COGIT_TEST_GLOBAL")
+    );
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(1, ".gitmodules", "").unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    assert!(!state.checkout_changes_modules(repo, "HEAD~1").unwrap());
+    state
+        .set_global_network_setting("submodule.recurse", Some("true"))
+        .unwrap();
+    assert!(state.checkout_changes_modules(repo, "HEAD~1").unwrap());
 }

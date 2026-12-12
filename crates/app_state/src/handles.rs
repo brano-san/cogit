@@ -64,6 +64,12 @@ impl HandleCache {
         handle
     }
 
+    pub(crate) fn forget_all(&self) {
+        let mut map = self.held.lock();
+        self.forgets.fetch_add(1, Ordering::SeqCst);
+        map.clear();
+    }
+
     pub(crate) fn forget(&self, repo: RepoId) {
         let mut map = self.held.lock();
         self.forgets.fetch_add(1, Ordering::SeqCst);
