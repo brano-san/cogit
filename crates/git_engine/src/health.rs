@@ -311,7 +311,10 @@ fn reduced_trust_is_rechecked_against_protected_config() {
     let path = crate::slash_path(f.path());
     f.git(&["config", "safe.directory", &path]).unwrap();
     let open = || {
-        let opts = crate::repo::env_free().with_trust(gix::sec::Trust::Reduced);
+        let mut opts = crate::repo::env_free().with_trust(gix::sec::Trust::Reduced);
+        // `env_free` ignores GIT_CONFIG_NOSYSTEM; CI images trust `*` system-wide.
+        opts.permissions.config.system = false;
+        opts.permissions.config.git_binary = false;
         RepoHandle::from_repo(gix::open_opts(f.path(), opts).unwrap())
     };
     let refused = |handle: &RepoHandle| {
