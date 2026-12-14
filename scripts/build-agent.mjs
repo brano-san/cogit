@@ -44,10 +44,9 @@ if (linux) run('bash', ['-lc', build, 'build-agent', inside]);
 else run('wsl.exe', [...distro, '-e', 'bash', '-lc', build, 'build-agent', inside]);
 
 if (release) {
-  const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  run(npx, ['tauri', 'build', ...forTauri], {
+  const cli = path.join(root, 'node_modules/@tauri-apps/cli/tauri.js');
+  run(process.execPath, [cli, 'build', ...forTauri], {
     cwd: root,
-    shell: process.platform === 'win32',
     env: { ...process.env, COGIT_AGENT_BIN: embedded, COGIT_REQUIRE_AGENT: '1' },
   });
 }

@@ -24,6 +24,41 @@ function files() {
 
 const indent = (line) => line.length - line.trimStart().length;
 
+const release = fs.readFileSync(path.join(root, 'workflows/release.yml'), 'utf8');
+
+test('portable README explains where saved credentials travel', () => {
+  assert.match(release, /Cogit-data\\config\\passwords\.json/);
+  assert.match(release, /master password/);
+  assert.doesNotMatch(release, /Windows Credential Manager/);
+});
+
+test('release tags enter the validation shell only as data', () => {
+  const meta = release.slice(release.indexOf('  meta:'), release.indexOf('  ci:'));
+  assert.doesNotMatch(meta.slice(meta.indexOf('run: |')), /\$\{\{/);
+  assert.match(meta, /TAG: \$\{\{ inputs\.tag \|\| github\.ref_name \}\}/);
+  assert.match(meta, /tag="\$TAG"/);
+});
+
+test('checkout leaves no persisted credentials for subsequent scripts', () => {
+  for (const file of files()) {
+    const steps = fs.readFileSync(file, 'utf8').split(/^\s*- uses: actions\/checkout@/m).slice(1);
+    for (const step of steps) {
+      assert.match(step.split(/^\s*-/m)[0], /persist-credentials: false/);
+    }
+  }
+});
+
+test('only packaging and signing receive the updater key', () => {
+  const steps = release.split(/^      - /m).filter((step) => step.includes('TAURI_SIGNING_PRIVATE_KEY:'));
+  assert.equal(steps.length, 2);
+  for (const step of steps) {
+    assert.doesNotMatch(step, /\b(?:npm|npx|cargo)\b|tauri\.js build|--password/);
+    assert.match(step, /tauri\.js bundle/);
+  }
+  assert.match(release, /signer sign --app-version "\$VERSION" "\$deb"/);
+  assert.doesNotMatch(release.slice(release.indexOf('  publish:'), release.indexOf('      - name: Create or update')), /GH_TOKEN:/);
+});
+
 test('every remote action is pinned to a full commit SHA', () => {
   for (const file of files()) {
     for (const line of fs.readFileSync(file, 'utf8').split('\n')) {

@@ -7,8 +7,7 @@
 //   node scripts/oom/make-repo.mjs <path> [commits]
 
 import { spawn } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { lstat, mkdir, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const AUTHOR_NAME = "Cogit Fixture";
@@ -61,11 +60,10 @@ function commitBlock(i) {
 }
 
 async function main() {
-  if (existsSync(target)) {
-    console.log(`removing the previous ${target}`);
-    await rm(target, { recursive: true, force: true });
-  }
   await mkdir(target, { recursive: true });
+  if (!(await lstat(target)).isDirectory() || (await readdir(target)).length) {
+    throw new Error(`Choose a new or empty folder for the OOM repository: ${target}`);
+  }
 
   await git(["init", "--initial-branch=main", "--object-format=sha1", "--ref-format=files", "--quiet"], target);
   await git(["config", "user.name", AUTHOR_NAME], target);

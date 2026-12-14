@@ -34,10 +34,12 @@ jobs:
     steps:
       - id: m
         shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          tag="${{ inputs.tag || github.ref_name }}"
+          tag="$TAG"
           if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::'$tag' is not a release tag (v1.2.3, v1.2.3-rc.1)"; exit 1
+            echo "::error::Expected a release tag (v1.2.3, v1.2.3-rc.1)"; exit 1
           fi
           version="${tag#v}"
           pre=false; bundles=msi,nsis
@@ -67,6 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          persist-credentials: false
           ref: refs/tags/${{ needs.meta.outputs.tag }}
 
       - uses: ./.github/actions/musl
@@ -126,6 +129,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: refs/tags/${{ needs.meta.outputs.tag }}
 
       - uses: ./.github/actions/setup
@@ -237,11 +241,16 @@ jobs:
             'next to cogit.exe; nothing is written to %APPDATA% or %LOCALAPPDATA%.',
             'Keep the folder somewhere writable. To update, replace cogit.exe with the new one;',
             'the portable version does not update itself.',
-            'Git credentials entered over HTTP are stored in Windows Credential Manager.')
+            'Cogit stores saved sign-ins in Cogit-data\config\passwords.json.',
+            'Without a master password, anyone with a copy of that file can read the sign-ins.')
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path 'portable\Cogit' -DestinationPath "dist\Cogit_$($env:VERSION)_$($env:ARCH)_portable.zip" -Force
 
-      - name: Build installers and packages
+      - name: Build the installed executable
+        shell: bash
+        run: npm run tauri build -- --ci --no-bundle --config "$RELEASE_CONF"
+
+      - name: Bundle installers and packages
         if: runner.os != 'macOS'
         shell: bash
         env:
@@ -249,22 +258,17 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ matrix.name != 'macos-arm64' && secrets.TAURI_UPDATER_KEY_PASSWORD || '' }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            npm run tauri build -- --ci --bundles "$BUNDLES" --config "$RELEASE_CONF"
+            node node_modules/@tauri-apps/cli/tauri.js bundle --ci --bundles "$BUNDLES" --config "$RELEASE_CONF"
           else
-            npm run tauri build -- --ci --bundles deb --config "$RELEASE_CONF"
+            node node_modules/@tauri-apps/cli/tauri.js bundle --ci --bundles deb --config "$RELEASE_CONF"
             # The bundler signs no deb (only app, appimage, msi, nsis), but the updater installs it:
             # sign it here, the key comes from TAURI_SIGNING_PRIVATE_KEY.
             if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
               for deb in target/release/bundle/deb/*.deb; do
-                npx tauri signer sign --password "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" "$deb"
+                node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$VERSION" "$deb"
               done
             fi
           fi
-
-      - name: Build the macOS executable
-        if: runner.os == 'macOS'
-        shell: bash
-        run: npm run tauri build -- --ci --no-bundle --config "$RELEASE_CONF"
 
       - name: Bundle the unsigned disk image
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true'
@@ -359,7 +363,6 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.meta.outputs.tag }}
       VERSION: ${{ needs.meta.outputs.version }}
@@ -367,6 +370,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: refs/tags/${{ needs.meta.outputs.tag }}
           sparse-checkout: scripts/ci
 
@@ -387,6 +391,8 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
