@@ -33,19 +33,56 @@ pub fn throttled(
     every: std::time::Duration,
     mut send: impl FnMut(GraphProgress) -> bool,
 ) -> impl FnMut(GraphProgress) -> bool {
+    let mut due = progress_due(every);
+    move |progress| !due(progress.is_last) || send(progress)
+}
+
+pub(crate) fn progress_due(every: std::time::Duration) -> impl FnMut(bool) -> bool {
     let mut last: Option<std::time::Instant> = None;
-    move |progress| {
-        let due = progress.is_last || last.is_none_or(|at| at.elapsed() >= every);
-        if !due {
-            return true;
+    move |is_last| {
+        let due = is_last || last.is_none_or(|at| at.elapsed() >= every);
+        if due {
+            last = Some(std::time::Instant::now());
         }
-        last = Some(std::time::Instant::now());
-        send(progress)
+        due
     }
 }
 
+macro_rules! graph_progress {
+    ($(#[$attr:meta])* pub struct $name:ident { $($fields:tt)* }) => {
+        $(#[$attr])*
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        #[specta(collect = false)]
+        pub struct $name {
+            $($fields)*
+        }
+
+        #[derive(Debug, Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct GraphReport {
+            $($fields)*
+            #[serde(default, deserialize_with = "present_tree", skip_serializing_if = "Option::is_none")]
+            pub working_tree: Option<Option<GraphRow>>,
+        }
+
+        impl specta::Type for GraphReport {
+            fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+                $(#[$attr])*
+                #[serde(rename = "GraphProgress")]
+                struct ReportSchema {
+                    $($fields)*
+                    #[specta(optional)]
+                    pub working_tree: Option<GraphRow>,
+                }
+                ReportSchema::definition(types)
+            }
+        }
+    };
+}
+
+graph_progress! {
 /// How far the walk got. The rows themselves travel only when asked for, by window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphProgress {
     pub generation: u32,
@@ -56,6 +93,13 @@ pub struct GraphProgress {
     /// the blocks already fetched of them stay good (R-301).
     pub base: Option<u32>,
     pub kept: u32,
+}
+}
+
+fn present_tree<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<GraphRow>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -198,6 +242,15 @@ impl Laid {
     fn total(&self) -> u32 {
         u32::try_from(self.rows.len()).unwrap_or(u32::MAX)
     }
+
+    fn range(&self, start: u32, count: u32) -> std::ops::Range<usize> {
+        let len = self.rows.len();
+        let from = usize::try_from(start).unwrap_or(usize::MAX).min(len);
+        let to = from
+            .saturating_add(usize::try_from(count).unwrap_or(usize::MAX))
+            .min(len);
+        from..to
+    }
 }
 
 /// Subject and author by commit, through one mailmap (R-390). Shared by the graphs of a
@@ -231,10 +284,6 @@ impl Texts {
     /// `text` read by another reader takes this cache's copies of its names.
     fn insert(&mut self, oid: ObjectId, mut text: CommitText) {
         self.names.share(&mut text);
-        self.store(oid, text);
-    }
-
-    fn store(&mut self, oid: ObjectId, text: CommitText) {
         self.bytes += text_bytes(&text);
         if let Some(old) = self.by_oid.insert(oid, text) {
             self.bytes -= text_bytes(&old);
@@ -244,27 +293,47 @@ impl Texts {
     fn footprint(&self) -> usize {
         self.bytes + self.names.bytes()
     }
+}
 
-    /// `row` with its text, read now if nothing read it yet.
-    fn fill(&mut self, node: &Node, handle: Option<&RepoHandle>) -> CommitRow {
-        self.read_missing(node, handle);
-        node.row(self.by_oid.get(&node.id).cloned().unwrap_or_default())
-    }
+#[derive(Default)]
+struct TextReader {
+    names: git_engine::Names,
+    wanted: Vec<ObjectId>,
+    got: Vec<(ObjectId, CommitText)>,
+}
 
-    /// Reads the text of `node` if nothing read it yet; one that cannot be read stays out.
-    fn read_missing(&mut self, node: &Node, handle: Option<&RepoHandle>) {
-        if self.by_oid.contains_key(&node.id) {
-            return;
-        }
-        match handle.map(|handle| handle.commit_text_of(node.id, &self.mailmap, &mut self.names)) {
-            Some(Ok(text)) => {
-                self.store(node.id, text);
+impl TextReader {
+    fn read(
+        &mut self,
+        texts: &Mutex<Texts>,
+        commits: &[Node],
+        mut lookup: impl FnMut(ObjectId, &Mailmap, &mut git_engine::Names) -> Option<CommitText>,
+    ) -> usize {
+        let mailmap = {
+            let texts = texts.lock();
+            self.wanted.extend(
+                commits
+                    .iter()
+                    .map(|c| c.id)
+                    .filter(|oid| !texts.by_oid.contains_key(oid)),
+            );
+            if self.wanted.is_empty() {
+                return 0;
             }
-            Some(Err(err)) => {
-                tracing::error!(error = ?err, context = "graph window: commit text");
-            }
-            None => {}
+            Arc::clone(&texts.mailmap)
+        };
+        self.got.reserve(self.wanted.len().min(PREFILL_BATCH));
+        self.got.extend(
+            self.wanted
+                .drain(..)
+                .filter_map(|oid| lookup(oid, &mailmap, &mut self.names).map(|text| (oid, text))),
+        );
+        let read = self.got.len();
+        let mut texts = texts.lock();
+        for (oid, text) in self.got.drain(..) {
+            texts.insert(oid, text);
         }
+        read
     }
 }
 
@@ -489,9 +558,7 @@ impl Prefill {
         let mut from = 0;
         let mut read = 0;
         // This reader's own: the cache's lock is not held while it reads.
-        let mut names = git_engine::Names::default();
-        let mut wanted: Vec<ObjectId> = Vec::new();
-        let mut got: Vec<(ObjectId, CommitText)> = Vec::new();
+        let mut reader = TextReader::default();
         loop {
             if self.walks.load(Ordering::SeqCst) != self.since {
                 return Ok(read);
@@ -503,28 +570,12 @@ impl Prefill {
             if from >= to {
                 return Ok(read);
             }
-            let mailmap = {
-                let texts = texts.lock();
-                wanted.extend(
-                    laid.commits[from..to]
-                        .iter()
-                        .map(|c| c.id)
-                        .filter(|oid| !texts.by_oid.contains_key(oid)),
-                );
-                Arc::clone(&texts.mailmap)
-            };
-            got.extend(wanted.drain(..).filter_map(|oid| {
+            read += reader.read(&texts, &laid.commits[from..to], |oid, mailmap, names| {
                 handle
-                    .commit_text_of(oid, &mailmap, &mut names)
+                    .commit_text_of(oid, mailmap, names)
                     .inspect_err(|err| tracing::error!(error = ?err, context = "graph text"))
                     .ok()
-                    .map(|text| (oid, text))
-            }));
-            read += got.len();
-            let mut texts = texts.lock();
-            for (oid, text) in got.drain(..) {
-                texts.insert(oid, text);
-            }
+            });
             from = to;
         }
     }
@@ -968,39 +1019,33 @@ impl AppState {
         let cache = self.graph.read();
         let (shown, complete) = cache.view(repo, generation)?;
         let laid = &shown.laid;
-        let len = laid.rows.len();
-        let from = usize::try_from(start).unwrap_or(usize::MAX).min(len);
-        let to = from
-            .saturating_add(usize::try_from(count).unwrap_or(usize::MAX))
-            .min(len);
+        let range = laid.range(start, count);
         Some(WindowSlice {
             total: laid.total(),
-            commits: laid.commits[from..to].to_vec(),
-            carried: laid.texts.get(from..to).map(<[CommitText]>::to_vec),
-            rows: laid.rows[from..to].to_vec(),
+            commits: laid.commits[range.clone()].to_vec(),
+            carried: laid.texts.get(range.clone()).map(<[CommitText]>::to_vec),
+            rows: laid.rows[range].to_vec(),
             texts: shown.texts.clone(),
             complete,
         })
     }
 
-    fn window_handle(
-        &self,
-        repo: RepoId,
-        texts: &Mutex<Texts>,
-        commits: &[Node],
-    ) -> Option<RepoHandle> {
-        let missing = {
-            let cache = texts.lock();
-            commits
-                .iter()
-                .any(|node| !cache.by_oid.contains_key(&node.id))
-        };
-        if !missing {
-            return None;
-        }
-        self.handle(repo)
-            .inspect_err(|err| tracing::error!(error = ?err, context = "graph window"))
-            .ok()
+    fn read_window(&self, repo: RepoId, texts: &Mutex<Texts>, commits: &[Node]) {
+        let mut handle = None;
+        TextReader::default().read(texts, commits, |oid, mailmap, names| {
+            handle
+                .get_or_insert_with(|| {
+                    self.handle(repo)
+                        .inspect_err(|err| tracing::error!(error = ?err, context = "graph window"))
+                        .ok()
+                })
+                .as_ref()?
+                .commit_text_of(oid, mailmap, names)
+                .inspect_err(
+                    |err| tracing::error!(error = ?err, context = "graph window: commit text"),
+                )
+                .ok()
+        });
     }
 
     /// Rows `start..start + count` of graph `generation`, cut short at what is laid out;
@@ -1024,11 +1069,11 @@ impl AppState {
         } = self.window_slice(repo, generation, start, count)?;
         let commits = match (&texts, carried) {
             (Some(texts), _) => {
-                let handle = self.window_handle(repo, texts, &commits);
-                let mut texts = texts.lock();
+                self.read_window(repo, texts, &commits);
+                let texts = texts.lock();
                 commits
                     .iter()
-                    .map(|node| texts.fill(node, handle.as_ref()))
+                    .map(|node| node.row(texts.by_oid.get(&node.id).cloned().unwrap_or_default()))
                     .collect()
             }
             (None, Some(carried)) => commits
@@ -1087,6 +1132,42 @@ impl AppState {
         }
     }
 
+    fn cached_wire(
+        &self,
+        repo: RepoId,
+        generation: u32,
+        start: u32,
+        count: u32,
+    ) -> Option<Vec<u8>> {
+        let cache = self.graph.read();
+        let (shown, complete) = cache.view(repo, generation)?;
+        let laid = &shown.laid;
+        let range = laid.range(start, count);
+        if range.len() > crate::DEFAULT_CHUNK_SIZE {
+            return None;
+        }
+        let texts = match &shown.texts {
+            Some(texts) => Some(texts.try_lock()?),
+            None => None,
+        };
+        let mut wire = Vec::with_capacity(range.len());
+        for index in range.clone() {
+            let node = &laid.commits[index];
+            let text = match &texts {
+                Some(texts) => texts.by_oid.get(&node.id)?,
+                None => laid.texts.get(index)?,
+            };
+            wire.push(WireNode { node, text });
+        }
+        Some(crate::graph_wire::encode_rows(
+            start,
+            laid.total(),
+            complete,
+            &wire,
+            &laid.rows[range],
+        ))
+    }
+
     /// [`Self::local_graph_window`] encoded as it is read: no `CommitRow`, no hex string per
     /// id, no copy of a text the cache holds.
     fn local_graph_window_wire(
@@ -1096,6 +1177,9 @@ impl AppState {
         start: u32,
         count: u32,
     ) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.cached_wire(repo, generation, start, count) {
+            return Some(bytes);
+        }
         let WindowSlice {
             total,
             commits,
@@ -1110,13 +1194,8 @@ impl AppState {
         };
         Some(match (&texts, &carried) {
             (Some(texts), _) => {
-                let handle = self.window_handle(repo, texts, &commits);
-                let mut texts = texts.lock();
-                if let Some(handle) = &handle {
-                    for node in &commits {
-                        texts.read_missing(node, Some(handle));
-                    }
-                }
+                self.read_window(repo, texts, &commits);
+                let texts = texts.lock();
                 encode(
                     commits
                         .iter()
@@ -1286,14 +1365,23 @@ mod tests {
         let f = test_fixtures::linear(1).unwrap();
         let handle = git_engine::RepoHandle::open(f.path()).unwrap();
         let texts = super::Texts::new(handle.mailmap());
-        let mut texts = texts.lock();
         let id = super::ObjectId::from_hex(f.oid("HEAD").unwrap().as_bytes()).unwrap();
         let node = super::Node {
             id,
             time: 0,
             parents: Default::default(),
         };
-        texts.read_missing(&node, Some(&handle));
+        let mut reader = super::TextReader::default();
+        let nodes = [node];
+        assert_eq!(
+            reader.read(&texts, &nodes, |oid, mailmap, names| {
+                assert!(texts.try_lock().is_some());
+                Some(handle.commit_text_of(oid, mailmap, names).unwrap())
+            }),
+            1
+        );
+        assert_eq!(reader.read(&texts, &nodes, |_, _, _| panic!()), 0);
+        let mut texts = texts.lock();
         let text = texts.by_oid[&id].clone();
         let bytes = super::text_bytes(&text) + texts.names.bytes();
         assert_eq!(texts.footprint(), bytes);

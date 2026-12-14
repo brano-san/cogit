@@ -33,24 +33,28 @@ pub struct RepoOverview {
 pub(crate) struct RowCache {
     pub(crate) rows: HashMap<RepoId, RepoOverview>,
     /// Per repository: a change in one says nothing about a row of another.
-    forgotten: HashMap<RepoId, u64>,
+    reading: HashMap<RepoId, u64>,
+    next_read: u64,
 }
 
 impl RowCache {
     /// What `keep` needs to tell a read that raced a change of `repo`.
-    fn begin(&self, repo: RepoId) -> u64 {
-        self.forgotten.get(&repo).copied().unwrap_or(0)
+    fn begin(&mut self, repo: RepoId) -> u64 {
+        self.next_read = self.next_read.wrapping_add(1);
+        self.reading.insert(repo, self.next_read);
+        self.next_read
     }
 
     fn keep(&mut self, since: u64, row: RepoOverview) {
-        if self.begin(row.repo) == since {
+        if self.reading.get(&row.repo) == Some(&since) {
+            self.reading.remove(&row.repo);
             self.rows.insert(row.repo, row);
         }
     }
 
     pub(crate) fn forget(&mut self, repo: RepoId) {
         self.rows.remove(&repo);
-        *self.forgotten.entry(repo).or_default() += 1;
+        self.reading.remove(&repo);
     }
 }
 
@@ -58,30 +62,42 @@ impl AppState {
     /// Sorted by name so the tree does not reshuffle when a repository is reopened.
     #[must_use]
     pub fn overviews(&self) -> Vec<RepoOverview> {
-        let mut rows: Vec<RepoOverview> = self
-            .list()
-            .into_iter()
-            .filter(|open| open.listed)
-            .map(|open| self.row_for(&open))
-            .collect();
-        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut rows = Vec::new();
+        let mut missing = Vec::new();
+        {
+            let repos = self.repos.read();
+            let cache = self.cached_rows.read();
+            rows.reserve(repos.len());
+            for open in repos.values().filter(|open| open.listed) {
+                if let Some(row) = cache.rows.get(&open.id) {
+                    rows.push(row.clone());
+                } else {
+                    missing.push(open.clone());
+                }
+            }
+        }
+        missing.sort_unstable_by_key(|open| open.id);
+        rows.extend(missing.iter().filter_map(|open| self.row_for(open)));
+        rows.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.repo.cmp(&b.repo)));
         rows
     }
 
     /// Reading a row costs a `head`, a `branches` and a `status`; the panel asks for the
     /// whole tree on every refresh, and most rows have not moved since it last asked.
-    fn row_for(&self, open: &OpenRepo) -> RepoOverview {
+    fn row_for(&self, open: &OpenRepo) -> Option<RepoOverview> {
         let since = {
-            let cache = self.cached_rows.read();
+            let repos = self.repos.read();
+            repos.get(&open.id)?;
+            let mut cache = self.cached_rows.write();
             if let Some(row) = cache.rows.get(&open.id) {
-                return row.clone();
+                return Some(row.clone());
             }
             cache.begin(open.id)
         };
         let row = self.overview_of(open);
         self.rows_read.fetch_add(1, Ordering::Relaxed);
         self.cached_rows.write().keep(since, row.clone());
-        row
+        Some(row)
     }
 
     fn overview_of(&self, open: &OpenRepo) -> RepoOverview {
@@ -125,7 +141,7 @@ impl AppState {
         }
         (row.ahead, row.behind) = handle.head_divergence().unwrap_or_default();
         if let Ok(status) = self
-            .walked(open.id)
+            .walked_at(&handle)
             .map(|files| files.state.status)
             .inspect_err(logged("repository row: status"))
         {
@@ -190,6 +206,46 @@ mod tests {
         cache.forget(RepoId(2));
         cache.keep(since, row(1));
         assert!(cache.rows.contains_key(&RepoId(1)));
+    }
+
+    #[cfg(not(feature = "loopback"))]
+    #[test]
+    fn ten_open_show_close_cycles_release_tasks_and_row_state() {
+        let fixture = test_fixtures::linear(2).unwrap();
+        let state = AppState::new();
+        let readers = || std::sync::Arc::strong_count(&state.cached_rows);
+        let initial = readers();
+        for _ in 0..10 {
+            let repo = state.open_repository(fixture.path()).unwrap().repo;
+            state.show_repository(Some(repo));
+            assert!(readers() > initial);
+            assert_eq!(state.overviews().len(), 1);
+            state.forget_row(repo);
+            assert!(state.close_repository(repo));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while readers() != initial && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(readers(), initial);
+        assert!(state.watchers.read().is_empty());
+        assert!(state.silences.lock().is_empty());
+        assert_eq!(state.handles.held(), 0);
+        assert!(state.cached_rows.read().rows.is_empty());
+        assert!(state.cached_rows.read().reading.is_empty());
+    }
+
+    #[test]
+    fn an_older_row_read_cannot_complete_a_newer_read() {
+        let mut cache = RowCache::default();
+        let old = cache.begin(RepoId(1));
+        cache.forget(RepoId(1));
+        let current = cache.begin(RepoId(1));
+        cache.keep(old, row(1));
+        assert!(cache.rows.is_empty());
+        cache.keep(current, row(1));
+        assert_eq!(cache.rows.len(), 1);
+        assert!(cache.reading.is_empty());
     }
 
     #[test]

@@ -87,6 +87,15 @@ macro_rules! routed {
 }
 
 macro_rules! route {
+    (@munch [$call:ident $agent:ident] [compact] $name:ident $local:ident [$answer:ty] [] [] [] [] [] [None] [None]; $($rest:tt)*) => {
+        route!(@munch [$call $agent] [packed] $name $local [$answer] [] [#[serde(default)] compact: bool,] [compact: true,] [] [] [None] [None]; $($rest)*);
+    };
+    (@reply [packed] $call:ident $result:expr) => {
+        crate::agent_wire::reply($result, $call.compact)
+    };
+    (@reply [] $call:ident $result:expr) => {
+        answer($result)
+    };
     (@munch [$call:ident $agent:ident] [$($mode:ident)?] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];
         $n:ident: &NetworkStop $(, $($rest:tt)*)?) => {
         route!(@munch [$call $agent] [$($mode)?] $name $local [$answer] [$($p)* $n: &NetworkStop,] [$($f)*] [$($o)*] [$($l)* $agent.stop(),] [$($c)* $n,] [Some($n)] [$sink]; $($($rest)*)?);
@@ -145,30 +154,6 @@ macro_rules! route {
         route!(@munch [$call $agent] [$($mode)?] $name $local [$answer]
             [$($p)* $n: $t,] [$($f)* $(#[$attr])* $n: $t,] [$($o)* $n,] [$($l)* $call.$n,] [$($c)* $n,] [$stop] [$sink]; $($($rest)*)?);
     };
-    (@munch [$call:ident $agent:ident] [] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];) => {
-        call_fields!($name { $($f)* });
-
-        impl $name {
-            #[allow(unused_variables)]
-            fn run($call: Self, state: &AppState, $agent: &agent::Call) -> Result<agent::Json, agent::Json> {
-                answer(state.$local($call.repo, $($l)*))
-            }
-        }
-
-        impl AppState {
-            #[allow(clippy::too_many_arguments)]
-            pub fn $name(&self, repo: RepoId, $($p)*) -> $answer {
-                match self.remote(repo) {
-                    None => self.$local(repo, $($c)*),
-                    Some($agent) => $agent.call(
-                        &Request::Repo(RepoCall::$name($name { repo: $agent.id(), $($o)* })),
-                        $stop,
-                        $sink,
-                    ),
-                }
-            }
-        }
-    };
     (@munch [$call:ident $agent:ident] [quiet] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];) => {
         call_fields!($name { $($f)* });
 
@@ -194,6 +179,30 @@ macro_rules! route {
                             tracing::error!(error = ?err, context = stringify!($name));
                             Default::default()
                         }),
+                }
+            }
+        }
+    };
+    (@munch [$call:ident $agent:ident] [$($compact:ident)?] $name:ident $local:ident [$answer:ty] [$($p:tt)*] [$($f:tt)*] [$($o:tt)*] [$($l:tt)*] [$($c:tt)*] [$stop:expr] [$sink:expr];) => {
+        call_fields!($name { $($f)* });
+
+        impl $name {
+            #[allow(unused_variables)]
+            fn run($call: Self, state: &AppState, $agent: &agent::Call) -> Result<agent::Json, agent::Json> {
+                route!(@reply [$($compact)?] $call state.$local($call.repo, $($l)*))
+            }
+        }
+
+        impl AppState {
+            #[allow(clippy::too_many_arguments)]
+            pub fn $name(&self, repo: RepoId, $($p)*) -> $answer {
+                match self.remote(repo) {
+                    None => self.$local(repo, $($c)*),
+                    Some($agent) => $agent.call(
+                        &Request::Repo(RepoCall::$name($name { repo: $agent.id(), $($o)* })),
+                        $stop,
+                        $sink,
+                    ),
                 }
             }
         }
@@ -262,8 +271,8 @@ routed! {
     fn watcher_is_quiet() -> bool = local_watcher_is_quiet, quiet;
     fn repo_status() -> Result<git_engine::RepoStatus, GitError> = local_repo_status;
     fn message_context(subjects: usize) -> Result<git_engine::MessageContext, GitError> = local_message_context;
-    fn worktree_files(view: git_engine::WorktreeView) -> Result<std::sync::Arc<git_engine::WorktreeFiles>, GitError> = local_worktree_files;
-    fn repo_refs() -> Result<RepoRefs, GitError> = local_repo_refs;
+    fn worktree_files(view: git_engine::WorktreeView) -> Result<std::sync::Arc<git_engine::WorktreeFiles>, GitError> = local_worktree_files, compact;
+    fn repo_refs() -> Result<RepoRefs, GitError> = local_repo_refs, compact;
 fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_bisect_start;
     fn bisect_mark(mark: BisectMark, rev: Option<&str>) -> Result<(), GitError> = local_bisect_mark;
     fn bisect_reset() -> Result<(), GitError> = local_bisect_reset;
@@ -322,7 +331,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn flow_start(kind: git_engine::FlowKind, name: &str) -> Result<String, git_engine::GitError> = local_flow_start;
     fn flow_finish(kind: git_engine::FlowKind, name: &str, tag: Option<&str>) -> Result<(), git_engine::GitError> = local_flow_finish;
     fn commit_details(rev: &str) -> Result<git_engine::CommitDetails, git_engine::GitError> = local_commit_details;
-    fn commit_files(rev: &str) -> Result<Vec<git_engine::FileEntry>, git_engine::GitError> = local_commit_files;
+    fn commit_files(rev: &str) -> Result<Vec<git_engine::FileEntry>, git_engine::GitError> = local_commit_files, compact;
     fn tree_files(rev: &str) -> Result<Vec<String>, git_engine::GitError> = local_tree_files;
     fn file_count(rev: Option<&str>) -> Result<u32, git_engine::GitError> = local_file_count;
     fn find(query: &str, limit: u32) -> Result<Vec<git_engine::Found>, git_engine::GitError> = local_find;
@@ -358,10 +367,10 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn undo_rewrite_info() -> Result<Option<UndoRewrite>, GitError> = local_undo_rewrite_info;
     fn undo_rewrite() -> Result<(), GitError> = local_undo_rewrite;
     fn is_ancestor(ancestor: &str, descendant: &str) -> Result<bool, GitError> = local_is_ancestor;
-    fn compare_files(from: &str, to: &str) -> Result<Vec<git_engine::FileEntry>, GitError> = local_compare_files;
+    fn compare_files(from: &str, to: &str) -> Result<Vec<git_engine::FileEntry>, GitError> = local_compare_files, compact;
     fn review_base(branch: &str) -> Result<Option<String>, GitError> = local_review_base;
     fn branch_review(base: &str, branch: &str) -> Result<git_engine::BranchReview, GitError> = local_branch_review;
-    fn review_files(merge_base: &str, branch: &str, worktree: bool) -> Result<Vec<git_engine::FileEntry>, GitError> = local_review_files;
+    fn review_files(merge_base: &str, branch: &str, worktree: bool) -> Result<Vec<git_engine::FileEntry>, GitError> = local_review_files, compact;
     fn review_line_counts(spec: &git_engine::DiffSpec, files: &[crate::ReviewPath]) -> Result<Vec<crate::LineCounts>, GitError> = local_review_line_counts;
     fn tag_name_problem(name: &str) -> Result<Option<String>, GitError> = local_tag_name_problem;
     fn tag_message(name: &str) -> Result<Option<String>, GitError> = local_tag_message;

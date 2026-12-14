@@ -73,6 +73,28 @@ fn a_fetched_picture_comes_back_as_a_data_url() {
 }
 
 #[test]
+fn oversized_cached_pictures_leave_the_fallback_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new();
+    state
+        .enable_avatars_with(dir.path().to_path_buf(), Arc::new(Always(b"png".to_vec())))
+        .unwrap();
+    state.avatar_window(&["ada@example.com".to_string()]);
+    state.drain_avatars();
+    let file = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "png"))
+        .unwrap();
+    std::fs::write(&file, vec![0; 512 * 1024]).unwrap();
+    assert!(state.avatars(&authors())[0].image.is_some());
+    std::fs::write(&file, vec![0; 512 * 1024 + 1]).unwrap();
+    let rows = state.avatars(&authors());
+    assert!(rows[0].image.is_none());
+    assert_eq!(rows[0].initials, "AL");
+}
+
+#[test]
 fn the_fallback_is_served_alongside_the_picture() {
     let dir = tempfile::tempdir().unwrap();
     let state = AppState::new();

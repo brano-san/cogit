@@ -317,7 +317,7 @@ mod tests {
         let file = FileKey::new(dir.path(), &handle.common_dir().canonicalize().unwrap());
         let window = |enabled, view, head_only: bool| {
             let state = crate::AppState::new();
-            if enabled {
+            let id = if enabled {
                 assert!(
                     state
                         .topology
@@ -327,8 +327,10 @@ mod tests {
                         })
                         .is_ok()
                 );
-            }
-            let id = state.open_repository(fixture.path()).unwrap().repo;
+                state.register(fixture.path().to_path_buf(), "cached".into())
+            } else {
+                state.open_repository(fixture.path()).unwrap().repo
+            };
             let query = git_engine::CommitQuery {
                 visible_refs: Some(if head_only {
                     vec!["HEAD".to_owned()]

@@ -1,3 +1,4 @@
+use crate::desktop::DirectoryIdentity;
 use crate::{AppState, Recovery, RepoId, RepoSummary, Steps};
 
 const OTHER_COUNTS_FOR: std::time::Duration = std::time::Duration::from_secs(30);
@@ -63,6 +64,7 @@ impl AppState {
             let request = crate::backend::Request::OpenWorktree {
                 owner: remote.id(),
                 path: path.to_owned(),
+                compact: true,
             };
             return self.open_through(owner, &remote, &request);
         }
@@ -92,6 +94,7 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         check_target(path)?;
+        self.worktree_leftovers.lock().remove(&repo);
         self.handle(repo)?.add_worktree_with(path, branch)
     }
 
@@ -120,6 +123,7 @@ impl AppState {
         force: bool,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
+        self.worktree_leftovers.lock().remove(&repo);
         let handle = self.handle(repo)?;
         let name = std::path::Path::new(path).file_name().map_or_else(
             || path.to_owned(),
@@ -131,6 +135,10 @@ impl AppState {
             .worktree_heads()?
             .into_iter()
             .find(|entry| entry.path == wanted);
+        let original = entry
+            .as_ref()
+            .filter(|entry| !entry.is_main && !entry.is_current && !entry.missing)
+            .and_then(|_| DirectoryIdentity::read(path));
         let checkout = entry.map(|entry| entry.branch.unwrap_or(entry.head));
         let stashed = if force {
             handle
@@ -139,6 +147,18 @@ impl AppState {
             None
         };
         let removed = handle.remove_worktree(path, force);
+        if removed.is_err()
+            && let Some(original) = original
+            && DirectoryIdentity::read(path).as_ref() == Some(&original)
+            && handle.worktree_leftover(path)
+        {
+            let repos = self.repos.read();
+            if repos.contains_key(&repo) {
+                self.worktree_leftovers
+                    .lock()
+                    .insert(repo, (path.to_owned(), original));
+            }
+        }
         if removed.is_err()
             && let Some(stash) = &stashed
             && put_back(&handle, path, &wanted, stash)
@@ -164,7 +184,11 @@ impl AppState {
         repo: RepoId,
         path: &str,
     ) -> Result<bool, git_engine::GitError> {
-        Ok(self.handle(repo)?.worktree_leftover(path))
+        let handle = self.handle(repo)?;
+        let candidate = self.worktree_leftovers.lock().get(&repo).cloned();
+        Ok(candidate.is_some_and(|(saved, original)| {
+            saved == path && DirectoryIdentity::read(path).as_ref() == Some(&original)
+        }) && handle.worktree_leftover(path))
     }
 
     pub(crate) fn local_delete_worktree_leftover(
@@ -172,8 +196,17 @@ impl AppState {
         repo: RepoId,
         path: &str,
     ) -> Result<(), git_engine::GitError> {
+        let handle = self.handle(repo)?;
+        let candidate = self.worktree_leftovers.lock().remove(&repo);
+        if !candidate.is_some_and(|(saved, original)| {
+            saved == path && DirectoryIdentity::read(path).as_ref() == Some(&original)
+        }) {
+            return Err(git_engine::GitError::InvalidState(
+                "The folder does not match the failed worktree removal.".to_owned(),
+            ));
+        }
         let _quiet = self.quiet(repo);
-        self.handle(repo)?.delete_worktree_leftover(path)
+        handle.delete_worktree_leftover(path)
     }
 
     pub(crate) fn local_prune_worktrees(&self, repo: RepoId) -> Result<(), git_engine::GitError> {

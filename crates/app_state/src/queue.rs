@@ -10,7 +10,7 @@
 use crate::{AppEvent, RepoId};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::sync::oneshot;
@@ -92,6 +92,12 @@ struct Lane {
 }
 
 impl Lane {
+    fn turns(&self) -> impl Iterator<Item = &Turn> {
+        self.running
+            .iter()
+            .chain(self.waiting.iter().map(|(turn, _)| turn))
+    }
+
     /// The background fetch running here, made visible: it is in the way now.
     fn announce_background(&mut self) -> Option<Operation> {
         let running = self.running.as_mut()?;
@@ -186,11 +192,19 @@ impl Queue {
 
     /// Hands the lane to whoever is next in it. Returns what the footer must hear of
     /// background fetches: the one that ended, the one that starts with work behind it.
-    fn release(&self, key: &Path) -> Vec<Operation> {
+    fn release(&self, key: &Path, id: u32) -> Vec<Operation> {
         let mut lanes = self.lanes.lock();
         let Some(lane) = lanes.get_mut(key) else {
             return Vec::new();
         };
+        if lane
+            .running
+            .as_ref()
+            .is_none_or(|turn| turn.operation.id != id)
+        {
+            lane.waiting.retain(|(turn, _)| turn.operation.id != id);
+            return Vec::new();
+        }
         let mut heard = Vec::new();
         if let Some(ended) = lane.running.take()
             && ended.background
@@ -221,30 +235,33 @@ impl Queue {
     /// Everything in flight, running first: what a panel that just opened has missed.
     #[must_use]
     pub fn snapshot(&self) -> Vec<Operation> {
-        self.in_flight(false)
-    }
-
-    /// `snapshot` with the background fetches nobody has been told of: they write refs too.
-    pub(crate) fn in_flight(&self, unseen_too: bool) -> Vec<Operation> {
-        let lanes = self.lanes.lock();
-        let visible = |turn: &Turn| {
-            if unseen_too {
-                Some(turn.operation.clone())
-            } else {
-                turn.shown().cloned()
-            }
-        };
-        let mut out: Vec<Operation> = lanes
+        let mut out: Vec<_> = self
+            .lanes
+            .lock()
             .values()
-            .filter_map(|lane| lane.running.as_ref().and_then(visible))
+            .flat_map(Lane::turns)
+            .filter_map(Turn::shown)
+            .cloned()
             .collect();
-        out.extend(
-            lanes
-                .values()
-                .flat_map(|lane| lane.waiting.iter().filter_map(|(turn, _)| visible(turn))),
-        );
         out.sort_by_key(|operation| operation.id);
         out
+    }
+
+    pub(crate) fn busy_repos(&self) -> HashSet<RepoId> {
+        self.lanes
+            .lock()
+            .values()
+            .flat_map(Lane::turns)
+            .filter_map(|turn| turn.operation.repo)
+            .collect()
+    }
+
+    fn count(&self) -> usize {
+        self.lanes
+            .lock()
+            .values()
+            .map(|lane| usize::from(lane.running.is_some()) + lane.waiting.len())
+            .sum()
     }
 }
 
@@ -300,19 +317,18 @@ impl crate::AppState {
         }
         self.emit(AppEvent::Operation(operation.clone()));
 
-        let mut operation = operation;
-        if let Some(wait) = wait {
-            let _ = wait.await;
-            operation.phase = OperationPhase::Running;
-            self.emit(AppEvent::Operation(operation.clone()));
-        }
-
-        OperationPermit {
+        let mut permit = OperationPermit {
             state: self,
             operation,
             lane,
             settled: false,
+        };
+        if let Some(wait) = wait {
+            let _ = wait.await;
+            permit.operation.phase = OperationPhase::Running;
+            self.emit(AppEvent::Operation(permit.operation.clone()));
         }
+        permit
     }
 
     pub fn background_turn(&self, repo: RepoId) -> BackgroundTurn<'_> {
@@ -336,7 +352,7 @@ impl crate::AppState {
 
     #[must_use]
     pub fn session_end_blocker(&self) -> Option<String> {
-        match self.queue.in_flight(true).len() {
+        match self.queue.count() {
             0 => None,
             1 => Some("1 operation is still running".to_owned()),
             n => Some(format!("{n} operations are still running")),
@@ -349,7 +365,7 @@ impl crate::AppState {
         loop {
             let mut emptied = std::pin::pin!(self.queue.emptied.notified());
             emptied.as_mut().enable();
-            if self.queue.in_flight(true).is_empty() {
+            if self.queue.lanes.lock().is_empty() {
                 return;
             }
             emptied.await;
@@ -385,7 +401,7 @@ impl OperationPermit<'_> {
         self.operation.success = Some(success);
         // Released first: whoever hears `Done` asks the queue what is left, and the
         // session-end reason was kept for an operation already over (R-168).
-        let heard = self.state.queue.release(&self.lane);
+        let heard = self.state.queue.release(&self.lane, self.operation.id);
         self.state.emit(AppEvent::Operation(self.operation.clone()));
         for operation in heard {
             self.state.emit(AppEvent::Operation(operation));
@@ -410,7 +426,7 @@ pub struct BackgroundTurn<'a> {
 
 impl Drop for BackgroundTurn<'_> {
     fn drop(&mut self) {
-        for operation in self.state.queue.release(&self.lane) {
+        for operation in self.state.queue.release(&self.lane, self.operation) {
             self.state.emit(AppEvent::Operation(operation));
         }
     }

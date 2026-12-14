@@ -1,7 +1,7 @@
 //! The commit graph: the walk, windows of its rows and their paint, lookups over it (M4).
 
 use super::blocking;
-use app_state::{DEFAULT_CHUNK_SIZE, GraphProgress, PROGRESS_EVERY, RepoId, throttled};
+use app_state::{DEFAULT_CHUNK_SIZE, GraphReport, RepoId};
 use git_engine::{CommitQuery, CommitRow, Found, GitError};
 
 /// The walk and its layout stay in Rust; the channel only says how far it got and the
@@ -12,7 +12,7 @@ pub async fn load_commits(
     state: tauri::State<'_, crate::AppContext>,
     repo: RepoId,
     query: CommitQuery,
-    on_progress: tauri::ipc::Channel<GraphProgress>,
+    on_progress: tauri::ipc::Channel<GraphReport>,
 ) -> Result<Vec<git_engine::SkippedRef>, GitError> {
     let app_state = state.state.clone();
     let started = std::time::Instant::now();
@@ -20,14 +20,10 @@ pub async fn load_commits(
 
     let (sent, skipped) = blocking("load_commits", move || {
         let mut sent = 0;
-        let mut send = throttled(PROGRESS_EVERY, |progress| {
+        let result = app_state.stream_commits(repo, &query, generation, |progress| {
+            sent = progress.total;
             on_progress.send(progress).is_ok()
         });
-        let result =
-            app_state.build_graph(repo, &query, generation, DEFAULT_CHUNK_SIZE, |progress| {
-                sent = progress.total;
-                send(progress)
-            });
         result.map(|skipped| (sent, skipped))
     })
     .await?;

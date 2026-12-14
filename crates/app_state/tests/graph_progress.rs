@@ -37,6 +37,17 @@ fn the_first_and_the_last_report_go_and_those_between_wait_their_turn() {
 }
 
 #[test]
+fn legacy_graph_progress_does_not_invent_an_absent_tree() {
+    let legacy = serde_json::to_value(step(7, true)).unwrap();
+    let report: app_state::GraphReport = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(serde_json::to_value(report).unwrap(), legacy);
+    let mut current = legacy;
+    current["workingTree"] = serde_json::Value::Null;
+    let report: app_state::GraphReport = serde_json::from_value(current.clone()).unwrap();
+    assert_eq!(serde_json::to_value(report).unwrap(), current);
+}
+
+#[test]
 fn with_no_wait_every_report_goes() {
     let mut sent = Vec::new();
     {

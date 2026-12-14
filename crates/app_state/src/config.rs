@@ -126,10 +126,12 @@ fn review_first_global_write_updates_existing_handles() {
     let f = test_fixtures::linear(1).unwrap();
     f.commit_file(1, ".gitmodules", "").unwrap();
     let state = AppState::new();
-    let repo = state.open_repository(f.path()).unwrap().repo;
+    let repo = state.register(f.path().to_path_buf(), "local".into());
     assert!(!state.checkout_changes_modules(repo, "HEAD~1").unwrap());
+    assert_eq!(state.repositories_held(), 1);
     state
         .set_global_network_setting("submodule.recurse", Some("true"))
         .unwrap();
+    assert_eq!(state.repositories_held(), 0);
     assert!(state.checkout_changes_modules(repo, "HEAD~1").unwrap());
 }

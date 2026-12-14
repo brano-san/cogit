@@ -24,6 +24,18 @@ fn a_quiet_repository_is_read_once_however_often_the_panel_asks() {
 }
 
 #[test]
+fn cached_and_rebuilt_rows_with_matching_names_stay_in_open_order() {
+    let (state, first, _fixture) = opened();
+    let second = test_fixtures::linear(1).unwrap();
+    let id = state.register(second.path().to_path_buf(), "fixture".into());
+    for changed in [first, id, first] {
+        state.forget_row(changed);
+        let ids: Vec<_> = state.overviews().iter().map(|row| row.repo).collect();
+        assert_eq!(ids, [first, id]);
+    }
+}
+
+#[test]
 fn forgetting_a_row_makes_the_next_look_real() {
     let (state, repo, fixture) = opened();
     assert!(!state.overviews()[0].dirty);

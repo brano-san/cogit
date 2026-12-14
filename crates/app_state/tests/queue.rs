@@ -118,6 +118,42 @@ async fn a_permit_dropped_on_the_way_out_still_frees_the_lane() {
 }
 
 #[tokio::test]
+async fn canceling_either_side_of_a_handoff_preserves_the_next_turn() {
+    for handed_off in [false, true] {
+        let (state, repo) = opened();
+        let mut events = state.subscribe();
+        let first = state.enqueue(repo, OperationKind::Stage, "first").await;
+        let mut second = Box::pin(state.enqueue(repo, OperationKind::Stage, "second"));
+        let mut third = Box::pin(state.enqueue(repo, OperationKind::Stage, "third"));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(second.as_mut().poll(&mut context).is_pending());
+        assert!(third.as_mut().poll(&mut context).is_pending());
+        if handed_off {
+            first.finish(true);
+            drop(second);
+        } else {
+            drop(second);
+            assert!(third.as_mut().poll(&mut context).is_pending());
+            first.finish(true);
+        }
+        let std::task::Poll::Ready(next) = third.as_mut().poll(&mut context) else {
+            panic!("the abandoned operation kept the lane");
+        };
+        next.finish(true);
+        assert!(state.operations().is_empty());
+        let mut failures = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let AppEvent::Operation(op) = event
+                && op.success == Some(false)
+            {
+                failures.push(op.label);
+            }
+        }
+        assert_eq!(failures, ["second"]);
+    }
+}
+
+#[tokio::test]
 async fn the_queue_survives_the_panel_being_reopened() {
     let (state, repo) = opened();
     let held = state

@@ -7,6 +7,28 @@ use std::sync::atomic::Ordering;
 
 const PARKED_REACHABLE: usize = 4;
 
+#[derive(Debug, Default)]
+pub(crate) struct CloseHistory {
+    count: u64,
+    opening: usize,
+    last: std::collections::HashMap<PathBuf, u64>,
+}
+
+pub(crate) struct Opening<'a> {
+    history: &'a parking_lot::Mutex<CloseHistory>,
+    since: u64,
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        let mut history = self.history.lock();
+        history.opening -= 1;
+        if history.opening == 0 {
+            history.last.clear();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct OpenRepo {
     pub id: RepoId,
@@ -135,6 +157,7 @@ impl AppState {
             let request = crate::backend::Request::OpenSubmodule {
                 owner: remote.id(),
                 key: key.to_owned(),
+                compact: true,
             };
             return self.open_through(owner, &remote, &request);
         }
@@ -189,7 +212,7 @@ impl AppState {
         path: &Path,
         owner: Option<RepoId>,
         mut watch: Steps,
-        began: u64,
+        began: Opening<'_>,
         status_later: bool,
     ) -> Result<RepoSummary, git_engine::GitError> {
         // Timed step by step: the log of the three-monitor machine showed this command
@@ -321,7 +344,6 @@ impl AppState {
         watch.done("stop-watcher");
 
         self.newest_diff.write().remove(&repo);
-        self.forget_row(repo);
         self.merges.lock().remove(&repo);
         let reachable = self.reachable.lock().remove(&repo);
         match root {
@@ -339,19 +361,14 @@ impl AppState {
 
         // Not one with work in its lane: its push or commit must not lose its registration.
         // The one on screen goes too: the panels let go of it first (R-543).
-        let busy: Vec<Option<RepoId>> = self
-            .queue
-            .in_flight(true)
-            .iter()
-            .map(|op| op.repo)
-            .collect();
+        let busy = self.queue.busy_repos();
         let opened_from: Vec<RepoId> = self
             .repos
             .read()
             .values()
             .filter(|open| !open.listed && open.owner == Some(repo))
             .map(|open| open.id)
-            .filter(|id| !busy.contains(&Some(*id)))
+            .filter(|id| !busy.contains(id))
             .collect();
         for inner in opened_from {
             self.close_repository(inner);
@@ -370,11 +387,8 @@ impl AppState {
     #[must_use]
     /// Listed in Repositories: a worktree or submodule open only in the panels is not.
     pub fn find_by_root(&self, root: &Path) -> Option<RepoId> {
-        self.repos
-            .read()
-            .values()
-            .find(|r| r.listed && same_root(&r.root, root))
-            .map(|r| r.id)
+        let repos = self.repos.read();
+        matching_id(repos.values().filter(|r| r.listed), root)
     }
 
     pub fn register(&self, root: PathBuf, display_name: String) -> RepoId {
@@ -399,8 +413,13 @@ impl AppState {
     }
 
     /// How many closes there have been; an open takes it before its first read.
-    pub(crate) fn closes_so_far(&self) -> u64 {
-        self.closes.load(Ordering::SeqCst)
+    pub(crate) fn closes_so_far(&self) -> Opening<'_> {
+        let mut history = self.closes.lock();
+        history.opening += 1;
+        Opening {
+            history: &self.closes,
+            since: history.count,
+        }
     }
 
     /// Looked up and registered under one lock, so two opens of one path at once end up
@@ -412,7 +431,7 @@ impl AppState {
         display_name: String,
         owner: Option<RepoId>,
         lane: PathBuf,
-        began: u64,
+        began: Opening<'_>,
     ) -> Option<RepoId> {
         self.find_or_register(root, display_name, owner, lane, began)
     }
@@ -423,22 +442,25 @@ impl AppState {
         display_name: String,
         owner: Option<RepoId>,
         common_dir: PathBuf,
-        began: u64,
+        began: Opening<'_>,
     ) -> Option<RepoId> {
         let listed = owner.is_none();
         let mut repos = self.repos.write();
         let lane = owner
             .and_then(|owner| repos.get(&owner))
             .map_or(common_dir, |owner| owner.lane.clone());
-        if let Some(open) = repos.values_mut().find(|open| same_root(&open.root, &root)) {
+        if let Some(id) = matching_id(repos.values(), &root)
+            && let Some(open) = repos.get_mut(&id)
+        {
             open.listed |= listed;
             return Some(open.id);
         }
-        if self
-            .closed_at
+        if began
+            .history
             .lock()
+            .last
             .get(&root)
-            .is_some_and(|&at| at > began)
+            .is_some_and(|&at| at > began.since)
         {
             return None;
         }
@@ -484,13 +506,21 @@ impl AppState {
         let removed = {
             let mut repos = self.repos.write();
             let gone = repos.remove(&id);
-            if let Some(gone) = &gone {
-                let at = self.closes.fetch_add(1, Ordering::SeqCst) + 1;
-                self.closed_at.lock().insert(gone.root.clone(), at);
+            if let Some(gone) = gone {
+                let mut history = self.closes.lock();
+                history.count += 1;
+                let at = history.count;
+                if history.opening != 0 {
+                    history.last.insert(gone.root, at);
+                }
+                true
+            } else {
+                false
             }
-            gone.is_some()
         };
         self.handles.forget(id);
+        self.forget_row(id);
+        self.worktree_leftovers.lock().remove(&id);
         if removed {
             self.emit(AppEvent::RepoClosed { repo: id });
         }
@@ -565,6 +595,17 @@ impl Steps {
             "repository read"
         );
     }
+}
+
+fn matching_id<'a>(
+    mut repos: impl Iterator<Item = &'a OpenRepo> + Clone,
+    root: &Path,
+) -> Option<RepoId> {
+    repos
+        .clone()
+        .find(|open| open.root.as_os_str() == root.as_os_str())
+        .or_else(|| repos.find(|open| same_root(&open.root, root)))
+        .map(|open| open.id)
 }
 
 pub(crate) fn same_root(a: &Path, b: &Path) -> bool {
@@ -669,6 +710,29 @@ mod tests {
                 .find_or_register(root.clone(), "a".into(), None, root, now)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn closed_roots_survive_only_while_an_open_can_race_them() {
+        let state = AppState::new();
+        for n in 0..10 {
+            let id = state.register(PathBuf::from(format!("/r{n}")), n.to_string());
+            assert!(state.unregister(id));
+        }
+        assert!(state.closes.lock().last.is_empty());
+        let first = state.closes_so_far();
+        let other = state.closes_so_far();
+        let path = PathBuf::from("/other");
+        let id = state.register(path.clone(), "other".into());
+        assert!(state.unregister(id));
+        drop(first);
+        assert_eq!(state.closes.lock().last.len(), 1);
+        assert!(
+            state
+                .find_or_register(path.clone(), "other".into(), None, path, other)
+                .is_none()
+        );
+        assert!(state.closes.lock().last.is_empty());
     }
 
     #[test]

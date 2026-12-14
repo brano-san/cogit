@@ -22,6 +22,53 @@ fn linked(state: &AppState, repo: RepoId) -> git_engine::WorktreeEntry {
 }
 
 #[test]
+fn an_unrelated_folder_is_never_a_removal_leftover() {
+    let f = test_fixtures::with_worktree().unwrap();
+    let (state, owner) = open(&f);
+    let other = tempfile::tempdir().unwrap();
+    let marker = other.path().join("keep");
+    std::fs::write(&marker, "keep").unwrap();
+    let path = git_engine::slash_path(other.path());
+    assert!(!state.worktree_leftover(owner, &path).unwrap());
+    assert!(state.delete_worktree_leftover(owner, &path).is_err());
+    assert!(marker.is_file());
+}
+
+#[test]
+fn only_the_original_leftover_is_eligible_for_cleanup() {
+    for replace in [false, true] {
+        let f = test_fixtures::with_worktree().unwrap();
+        let (state, owner) = open(&f);
+        let path = linked(&state, owner).path;
+        let gitfile = std::path::Path::new(&path).join(".git");
+        let link = std::fs::read(&gitfile).unwrap();
+        let stuck = stick(&f, &path);
+        let removed = state.remove_worktree(owner, &path, true);
+        drop(stuck);
+        if cfg!(unix) && removed.is_ok() {
+            continue;
+        }
+        assert!(removed.is_err());
+        std::fs::write(&gitfile, link).unwrap();
+        assert!(state.worktree_leftover(owner, &path).unwrap());
+        if replace {
+            std::fs::rename(&path, format!("{path}-saved")).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            let marker = std::path::Path::new(&path).join("keep");
+            std::fs::write(&marker, "keep").unwrap();
+            assert!(!state.worktree_leftover(owner, &path).unwrap());
+            assert!(state.delete_worktree_leftover(owner, &path).is_err());
+            assert!(marker.is_file());
+        } else {
+            state.delete_worktree_leftover(owner, &path).unwrap();
+            assert!(!std::path::Path::new(&path).exists());
+            std::fs::create_dir(&path).unwrap();
+            assert!(state.delete_worktree_leftover(owner, &path).is_err());
+        }
+    }
+}
+
+#[test]
 fn closing_a_repository_closes_the_worktrees_opened_from_it() {
     let f = test_fixtures::with_worktree().unwrap();
     let (state, owner) = open(&f);

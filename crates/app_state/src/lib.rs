@@ -1,4 +1,5 @@
 mod agent_events;
+mod agent_wire;
 mod ai_commit;
 mod avatars;
 mod backend;
@@ -82,7 +83,7 @@ pub use credentials::{
     credential_host, credential_target, host_input, host_of, private_keys, ssh_host, ssh_keys,
 };
 pub use diffing::FileContent;
-pub use graph_cache::{GraphProgress, GraphWindow, PROGRESS_EVERY, throttled};
+pub use graph_cache::{GraphProgress, GraphReport, GraphWindow, PROGRESS_EVERY, throttled};
 pub use host_keys::HostKeyAsk;
 pub use hosting::{CiCheck, CiState, CiStatus};
 pub use hosting::{HostingAccount, HostingMatch, HostingProvider};
@@ -113,9 +114,8 @@ use registry::Steps;
 use rows::RowCache;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::sync::broadcast;
 
 const EVENT_CHANNEL_CAPACITY: usize = 4096;
@@ -248,8 +248,7 @@ pub struct AppState {
     next_repo_id: AtomicU32,
     /// Closes so far, and the count each root was closed at. Written under `repos`: an
     /// open begun before a close of its root must not register it again.
-    closes: AtomicU64,
-    closed_at: parking_lot::Mutex<HashMap<PathBuf, u64>>,
+    closes: parking_lot::Mutex<registry::CloseHistory>,
     events: broadcast::Sender<AppEvent>,
     watchers: Arc<RwLock<HashMap<RepoId, fs_watcher::RepoWatcher>>>,
     /// The one repository a watcher is allowed for (R-351). Locked after `watchers`.
@@ -295,6 +294,7 @@ pub struct AppState {
     agent_starts: parking_lot::Mutex<HashMap<backend::Host, Arc<parking_lot::Mutex<()>>>>,
     agent_failures: parking_lot::Mutex<HashMap<backend::Host, (std::time::Instant, String)>>,
     worktree_counts: parking_lot::Mutex<HashMap<String, worktrees::KeptCounts>>,
+    worktree_leftovers: parking_lot::Mutex<HashMap<RepoId, (String, desktop::DirectoryIdentity)>>,
     hosts_used: parking_lot::Mutex<host_memory::HostMemory>,
     command_tap: Arc<std::sync::OnceLock<journal::CommandTap>>,
     window: std::sync::OnceLock<agent::Events>,
@@ -324,8 +324,7 @@ impl AppState {
         Self {
             repos: RwLock::new(HashMap::new()),
             next_repo_id: AtomicU32::new(1),
-            closes: AtomicU64::new(0),
-            closed_at: parking_lot::Mutex::new(HashMap::new()),
+            closes: parking_lot::Mutex::default(),
             events,
             watchers: Arc::new(RwLock::new(HashMap::new())),
             shown: parking_lot::Mutex::new(None),
@@ -361,6 +360,7 @@ impl AppState {
             agent_starts: parking_lot::Mutex::new(HashMap::new()),
             agent_failures: parking_lot::Mutex::default(),
             worktree_counts: parking_lot::Mutex::new(HashMap::new()),
+            worktree_leftovers: parking_lot::Mutex::new(HashMap::new()),
             hosts_used: parking_lot::Mutex::default(),
             command_tap: Arc::default(),
             window: std::sync::OnceLock::new(),
@@ -511,7 +511,7 @@ mod tests {
     fn subscribers_receive_lifecycle_events() {
         let state = AppState::new();
         let mut rx = state.subscribe();
-        let id = state.register(PathBuf::from("/a"), "a".into());
+        let id = state.register(std::path::PathBuf::from("/a"), "a".into());
         match rx.try_recv() {
             Ok(AppEvent::RepoOpened { repo }) => assert_eq!(repo, id),
             other => panic!("expected RepoOpened, got {other:?}"),

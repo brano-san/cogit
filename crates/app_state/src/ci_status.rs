@@ -14,6 +14,7 @@ const WORKERS: usize = 4;
 const SOON: Duration = Duration::from_millis(500);
 const REFUSED_PAUSE: Duration = Duration::from_secs(30 * 60);
 const LIMIT_PAUSE: Duration = Duration::from_secs(60);
+const MAX_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
 const LOW_REMAINING: u64 = 10;
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -70,6 +71,17 @@ fn wait_for(error: &ApiError) -> Option<Duration> {
         ApiError::Refused(..) => Some(REFUSED_PAUSE),
         _ => None,
     }
+}
+
+fn pause_account(
+    cache: &mut hosting::CiCache,
+    account: &str,
+    now: Instant,
+    error: &ApiError,
+    wait: Duration,
+) {
+    let wait = wait.min(MAX_PAUSE);
+    cache.block(account, now + wait, pause_reason(error, wait.as_secs()));
 }
 
 fn missing(error: &ApiError) -> bool {
@@ -285,11 +297,7 @@ impl AppState {
                                 source.found.account.host(),
                                 Some(wait.as_secs()),
                             );
-                            cache.block(
-                                &source.account,
-                                now + wait,
-                                pause_reason(&error, wait.as_secs()),
-                            );
+                            pause_account(&mut cache, &source.account, now, &error, wait);
                         }
                         let state = hosting::aggregate(&report.checks);
                         let url = Some(hosting::commit_page(&source.found, &job.sha));
@@ -309,11 +317,7 @@ impl AppState {
                     Err(error) => {
                         if let Some(wait) = wait_for(&error) {
                             tracing::info!(%error, "CI status paused for an account");
-                            cache.block(
-                                &source.account,
-                                now + wait,
-                                pause_reason(&error, wait.as_secs()),
-                            );
+                            pause_account(&mut cache, &source.account, now, &error, wait);
                             cache.release(&source.key, &job.sha, now);
                         } else {
                             tracing::info!(%error, "CI status request failed");

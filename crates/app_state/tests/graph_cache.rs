@@ -371,13 +371,17 @@ fn a_graph_answered_from_the_cache_trims_the_cache_too() {
     let state = AppState::new();
     let ra = state.open_repository(a.path()).unwrap().repo;
     let rb = state.open_repository(b.path()).unwrap().repo;
-    build(&state, ra);
+    let query = CommitQuery {
+        visible_refs: Some(vec!["HEAD".to_owned()]),
+        ..CommitQuery::default()
+    };
+    build_with(&state, ra, &query);
     assert!(texts_reach(&state, ra, 300));
-    let (shown_b, _) = build(&state, rb);
+    let (shown_b, _) = build_with(&state, rb, &query);
     assert!(texts_reach(&state, rb, 300));
 
     state.set_graph_cache_budget(state.graph_footprint(ra) + state.graph_footprint(rb) - 1);
-    let (_, progress) = build(&state, ra);
+    let (_, progress) = build_with(&state, ra, &query);
 
     assert_eq!(totals(&progress), [300], "from the cache");
     assert!(state.graph_window(rb, shown_b, 0, 1).is_none());

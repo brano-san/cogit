@@ -28,6 +28,66 @@ fn changed() -> test_fixtures::Fixture {
 }
 
 #[test]
+fn compact_replies_are_opt_in_and_decode_as_the_same_dtos() {
+    use std::process::{Command, Stdio};
+    let f = changed();
+    f.git(&["tag", "release/1"]).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cogit-agent"))
+        .arg("serve")
+        .env("COGIT_INSIDE_AGENT", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let client =
+        agent::Client::connect(child.stdout.take().unwrap(), child.stdin.take().unwrap()).unwrap();
+    let call = |request| client.call(request, None).unwrap().unwrap();
+    let opened = |compact| {
+        let mut request = serde_json::json!({"Open":{"path":f.path()}});
+        if compact {
+            request["Open"]["compact"] = true.into();
+        }
+        let answer = call(request);
+        let value: Value = serde_json::from_str(answer.get()).unwrap();
+        let summary: app_state::RepoSummary =
+            serde_json::from_value(value["summary"].clone()).unwrap();
+        (answer.get().len(), summary)
+    };
+    let (plain, old) = opened(false);
+    let (packed, new) = opened(true);
+    assert_eq!(json(&old), json(&new));
+    assert!(packed < plain, "{packed} vs {plain}");
+    let repo = old.repo;
+    let compare = |mut request: Value, decode: fn(&str) -> Value| {
+        let old = call(request.clone());
+        let args = request["Repo"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        args["compact"] = true.into();
+        let new = call(request);
+        assert_eq!(decode(old.get()), decode(new.get()));
+        assert!(new.get().len() < old.get().len());
+    };
+    compare(
+        serde_json::json!({"Repo":{"repo_refs":{"repo":repo}}}),
+        |s| json(&serde_json::from_str::<app_state::RepoRefs>(s).unwrap()),
+    );
+    compare(
+        serde_json::json!({"Repo":{"commit_files":{"repo":repo,"rev":"HEAD"}}}),
+        |s| json(&serde_json::from_str::<Vec<git_engine::FileEntry>>(s).unwrap()),
+    );
+    compare(
+        serde_json::json!({"Repo":{"worktree_files":{"repo":repo,"view":{}}}}),
+        |s| json(&serde_json::from_str::<git_engine::WorktreeFiles>(s).unwrap()),
+    );
+    drop(client);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn a_repository_opened_through_the_agent_reads_as_the_local_one() {
     let f = changed();
     let (local, remote) = (AppState::new(), AppState::new());
@@ -197,7 +257,11 @@ const BY_HAND: [&str; 18] = [
     "save_config_file",
 ];
 
-const ON_WINDOWS: [(&str, &str); 22] = [
+const ON_WINDOWS: [(&str, &str); 23] = [
+    (
+        "stream_commits",
+        "paces IPC progress locally or requests paced progress from the agent",
+    ),
     (
         "refresh_repository",
         "rebinds the desktop ID and delegates the reread to its backend",
@@ -335,6 +399,40 @@ fn graph_of(state: &AppState, repo: app_state::RepoId) -> (Value, Vec<Value>) {
         ""
     );
     (json(&(skipped, window)), steps)
+}
+
+#[test]
+fn streamed_progress_carries_the_working_tree_locally_and_through_the_agent() {
+    for (f, merging) in [
+        (test_fixtures::conflicted().unwrap(), true),
+        (test_fixtures::linear(3).unwrap(), false),
+    ] {
+        for remote in [false, true] {
+            let state = AppState::new();
+            let repo = if remote {
+                state.open_repository_on(&loopback(), f.path())
+            } else {
+                state.open_repository(f.path())
+            }
+            .unwrap()
+            .repo;
+            for _ in 0..2 {
+                let generation = state.begin_graph();
+                let mut updates = Vec::new();
+                state
+                    .stream_commits(repo, &Default::default(), generation, |update| {
+                        updates.push(json(&update));
+                        true
+                    })
+                    .unwrap();
+                let last = updates.last().unwrap();
+                assert_eq!(last["isLast"], true);
+                let row = state.graph_working_tree(repo, generation);
+                assert_eq!(row.is_some(), merging);
+                assert_eq!(last.get("workingTree"), Some(&json(&row)));
+            }
+        }
+    }
 }
 
 #[test]

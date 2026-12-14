@@ -166,6 +166,15 @@ fn review_diff_tool_reads_the_declared_encoding() {
     let at = out.to_string_lossy().replace('\\', "/");
     let state = AppState::new();
     let repo = state.open_repository(f.path()).unwrap().repo;
+    let repo = if state.is_remote(repo) {
+        assert!(matches!(
+            state.start_diff_tool(repo, &DiffSpec::WorkTreeVsIndex, "file0.txt", None, "sh", ""),
+            Err(git_engine::GitError::InvalidState(reason)) if reason == app_state::external::WSL_REFUSAL
+        ));
+        state.register(f.path().to_path_buf(), "local".into())
+    } else {
+        repo
+    };
     state.start_diff_tool(repo, &DiffSpec::WorkTreeVsIndex, "file0.txt", None, "sh",
         &format!("-c \"echo $1 $2 > '{at}.tmp' && mv '{at}.tmp' '{at}'\" sh {{leftEncoding}} {{rightEncoding}}")).unwrap();
     let started = Instant::now();

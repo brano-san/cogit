@@ -171,6 +171,41 @@ fn a_rate_limit_stops_asking_and_says_why() {
 }
 
 #[test]
+fn extreme_rate_limit_headers_do_not_overflow_the_pause() {
+    for (status, headers) in [
+        (429, "Retry-After: 18446744073709551615\r\n"),
+        (
+            200,
+            "X-RateLimit-Remaining: 1\r\nX-RateLimit-Reset: 18446744073709551615\r\n",
+        ),
+    ] {
+        let (server, _seen) = serve(vec![
+            (200, "", r#"{"login":"ann"}"#.to_owned()),
+            (
+                status,
+                headers,
+                r#"{"state":"success","statuses":[{"context":"ci","state":"success"}]}"#.to_owned(),
+            ),
+            (200, "", r#"{"check_runs":[]}"#.to_owned()),
+        ]);
+        let (fixture, head) = repo_at(&server);
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new();
+        state.use_password_store(dir.path().join("passwords.json"));
+        state.create_credential_store(None).unwrap();
+        state.add_hosting_account(&account(&server)).unwrap();
+        let repo = open(&state, &fixture);
+        let batch = state.ci_statuses(repo, &target(&head)).unwrap();
+        assert!((60_000..=86_400_000).contains(&batch.retry_ms.unwrap()));
+        if status == 200 {
+            assert_eq!(batch.statuses[0].state, CiState::Success);
+        } else {
+            assert!(batch.statuses.is_empty());
+        }
+    }
+}
+
+#[test]
 fn a_locked_store_or_no_account_asks_nobody() {
     let (server, seen) = serve(vec![(200, "", r#"{"login":"ann"}"#.to_owned())]);
     let (f, head) = repo_at(&server);

@@ -836,14 +836,20 @@ impl Remote {
 pub(crate) enum Request {
     Open {
         path: String,
+        #[serde(default)]
+        compact: bool,
     },
     OpenSubmodule {
         owner: RepoId,
         key: String,
+        #[serde(default)]
+        compact: bool,
     },
     OpenWorktree {
         owner: RepoId,
         path: String,
+        #[serde(default)]
+        compact: bool,
     },
     GraphWindowWire {
         repo: RepoId,
@@ -853,6 +859,8 @@ pub(crate) enum Request {
     },
     Reread {
         repo: RepoId,
+        #[serde(default)]
+        compact: bool,
     },
     ConfigFile {
         repo: RepoId,
@@ -922,30 +930,41 @@ pub(crate) enum Request {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Opened {
+struct Opened<T = RepoSummary> {
     #[serde(default)]
     preferences: bool,
     #[serde(default)]
     graph_wire: Option<u32>,
-    summary: RepoSummary,
+    summary: T,
     lane: Option<String>,
 }
 
 fn opened(
     state: &AppState,
     result: Result<RepoSummary, GitError>,
+    compact: bool,
 ) -> Result<agent::Json, agent::Json> {
-    answer(result.map(|summary| {
-        Opened {
-            preferences: true,
-            graph_wire: Some(crate::graph_wire::WIRE_VERSION),
-            lane: state
-                .repos
-                .read()
-                .get(&summary.repo)
-                .map(|open| git_engine::slash_path(&open.lane)),
-            summary,
-        }
+    let summary = result.map_err(|error| to_raw(&error))?;
+    let lane = state
+        .repos
+        .read()
+        .get(&summary.repo)
+        .map(|open| git_engine::slash_path(&open.lane));
+    #[derive(Serialize)]
+    #[serde(untagged)]
+    enum Summary<'a> {
+        Named(&'a RepoSummary),
+        Compact(crate::agent_wire::Compact<&'a RepoSummary>),
+    }
+    Ok(to_raw(&Opened {
+        preferences: true,
+        graph_wire: Some(crate::graph_wire::WIRE_VERSION),
+        lane,
+        summary: if compact {
+            Summary::Compact(crate::agent_wire::Compact(&summary))
+        } else {
+            Summary::Named(&summary)
+        },
     }))
 }
 
@@ -960,16 +979,28 @@ pub fn serve_agent(
         )))
     })?;
     match request {
-        Request::Open { path } => opened(state, state.open_repository(Path::new(&path))),
-        Request::OpenSubmodule { owner, key } => opened(state, state.open_submodule(owner, &key)),
-        Request::OpenWorktree { owner, path } => opened(state, state.open_worktree(owner, &path)),
+        Request::Open { path, compact } => {
+            opened(state, state.open_repository(Path::new(&path)), compact)
+        }
+        Request::OpenSubmodule {
+            owner,
+            key,
+            compact,
+        } => opened(state, state.open_submodule(owner, &key), compact),
+        Request::OpenWorktree {
+            owner,
+            path,
+            compact,
+        } => opened(state, state.open_worktree(owner, &path), compact),
         Request::GraphWindowWire {
             repo,
             generation,
             start,
             count,
         } => answer(Ok(state.graph_window_wire(repo, generation, start, count))),
-        Request::Reread { repo } => answer(state.reread_repository(repo)),
+        Request::Reread { repo, compact } => {
+            crate::agent_wire::reply(state.reread_repository(repo), compact)
+        }
         Request::ConfigFile { repo, scope } => answer(state.config_file(Some(repo), scope)),
         Request::SaveConfigFile {
             repo,
@@ -1074,6 +1105,7 @@ impl AppState {
         let agent = self.connect_agent(host, sign_in, StartReason::Open)?;
         let request = Request::Open {
             path: host.agent_path(path),
+            compact: true,
         };
         self.adopt(&agent, &request, None, began)
     }
@@ -1099,7 +1131,13 @@ impl AppState {
         } else {
             remote
         };
-        let summary: RepoSummary = remote.ask(&Request::Reread { repo: remote.id }, None)?;
+        let summary: RepoSummary = remote.ask(
+            &Request::Reread {
+                repo: remote.id,
+                compact: true,
+            },
+            None,
+        )?;
         let root = remote.agent.host.local_path(&summary.root);
         Ok(RepoSummary {
             repo,
@@ -1129,9 +1167,10 @@ impl AppState {
             preferences,
             graph_wire,
             ..
-        } = agent.ask(
+        }: Opened = agent.ask(
             &Request::Open {
                 path: agent.host.agent_path(&root),
+                compact: true,
             },
             None,
         )?;
@@ -1167,14 +1206,14 @@ impl AppState {
         agent: &Arc<Agent>,
         request: &Request,
         owner: Option<RepoId>,
-        began: u64,
+        began: crate::registry::Opening<'_>,
     ) -> Result<RepoSummary, GitError> {
         let Opened {
             summary,
             lane,
             preferences,
             graph_wire,
-        } = agent.ask(request, None)?;
+        }: Opened = agent.ask(request, None)?;
         let root = agent.host.local_path(&summary.root);
         let lane = lane.map_or_else(|| root.clone(), |lane| agent.host.local_path(&lane));
         let Some(id) = self.register_remote(root.clone(), summary.name.clone(), owner, lane, began)

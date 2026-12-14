@@ -14,7 +14,7 @@ use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, IPersistFile, STGM_READ,
+    CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
@@ -84,11 +84,36 @@ fn ensure_shortcut(id: &str) -> windows::core::Result<()> {
     }
     // The main thread already has a COM apartment; this only makes sure.
     // SAFETY: no reserved pointer; a second call on the thread is harmless.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let _apartment = unsafe {
+        apartment(CoInitializeEx(None, COINIT_APARTMENTTHREADED), || {
+            CoUninitialize()
+        })
+    };
     if ours.exists() && shortcut_target(&ours)?.is_some_and(|target| target.exists()) {
         return Ok(());
     }
     write_shortcut(&ours, &exe, id)
+}
+
+fn apartment(status: windows::core::HRESULT, release: impl FnOnce()) -> impl Drop {
+    struct Release<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for Release<F> {
+        fn drop(&mut self) {
+            if let Some(release) = self.0.take() {
+                release();
+            }
+        }
+    }
+    Release(status.is_ok().then_some(release))
+}
+
+#[test]
+fn each_successful_com_initialization_is_released_once() {
+    for (status, expected) in [(0, 1), (1, 1), (-2147417850, 0)] {
+        let mut releases = 0;
+        drop(apartment(windows::core::HRESULT(status), || releases += 1));
+        assert_eq!(releases, expected);
+    }
 }
 
 #[allow(unsafe_code)]

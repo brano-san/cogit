@@ -212,19 +212,46 @@ fn text_that_is_no_patch_is_a_problem_not_an_error() {
 
 #[test]
 fn undo_takes_an_applied_diff_back_out_of_the_tree_and_the_index() {
-    let f = test_fixtures::linear(2).unwrap();
-    let (state, repo) = open(&f);
-    let patch = edit_patch(&f, &state, repo);
-
-    for mode in [PatchMode::WorkTree, PatchMode::Index] {
+    for (mode, expected) in [
+        (PatchMode::WorkTree, " M file1.txt\n"),
+        (PatchMode::Index, "M  file1.txt\n"),
+    ] {
+        let f = test_fixtures::linear(2).unwrap();
+        let (state, repo) = open(&f);
+        let patch = edit_patch(&f, &state, repo);
         state.apply_user_patch(repo, &patch, mode).unwrap();
-        assert_ne!(status(&f), "");
+        assert_eq!(status(&f), expected);
 
         state.undo_last(repo).unwrap();
 
         assert_eq!(status(&f), "", "{mode:?}");
         assert_eq!(text(&f, "file1.txt"), "content 1\n");
     }
+}
+
+#[test]
+fn applying_to_the_index_after_worktree_undo_starts_with_matching_contents() {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    let patch = edit_patch(&f, &state, repo);
+    state
+        .apply_user_patch(repo, &patch, PatchMode::WorkTree)
+        .unwrap();
+    assert_eq!(status(&f), " M file1.txt\n");
+    state.undo_last(repo).unwrap();
+    assert_eq!(status(&f), "");
+    let indexed = f.git(&["show", ":file1.txt"]).unwrap();
+    assert_eq!(indexed, "content 1\n");
+    assert_eq!(text(&f, "file1.txt"), indexed);
+
+    state
+        .apply_user_patch(repo, &patch, PatchMode::Index)
+        .unwrap();
+    assert_eq!(status(&f), "M  file1.txt\n");
+    assert_eq!(f.git(&["show", ":file1.txt"]).unwrap(), "patched 1\n");
+    state.undo_last(repo).unwrap();
+    assert_eq!(status(&f), "");
+    assert_eq!(text(&f, "file1.txt"), indexed);
 }
 
 /// Patches of the two newest commits, with the branch put back below them.

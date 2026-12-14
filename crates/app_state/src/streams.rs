@@ -1,5 +1,5 @@
 use crate::backend::{Remote, Request, answer, to_raw};
-use crate::graph_cache::GraphProgress;
+use crate::graph_cache::{GraphProgress, GraphReport, PROGRESS_EVERY, progress_due};
 use crate::{AppState, RepoId, WorktreeScanChunk};
 use git_engine::{CommitQuery, GitError, OriginQuery, OriginReport, SearchScope, SkippedRef};
 use serde::de::DeserializeOwned;
@@ -13,6 +13,8 @@ pub(crate) enum StreamCall {
         query: CommitQuery,
         generation: u32,
         chunk_size: usize,
+        #[serde(default)]
+        paced: bool,
     },
     SearchContents {
         repo: RepoId,
@@ -43,8 +45,18 @@ impl StreamCall {
                 query,
                 generation,
                 chunk_size,
+                paced,
             } => {
                 state.adopt_graph_generation(generation);
+                if paced {
+                    return answer(state.local_stream_commits(
+                        repo,
+                        &query,
+                        generation,
+                        stopped,
+                        |progress| call.chunk(to_raw(&progress)),
+                    ));
+                }
                 answer(
                     state.build_graph(repo, &query, generation, chunk_size, |progress| {
                         call.chunk(to_raw(&progress)) && !stopped()
@@ -94,6 +106,50 @@ fn each<T: DeserializeOwned>(mut take: impl FnMut(T)) -> impl FnMut(agent::Json)
 }
 
 impl AppState {
+    pub fn stream_commits(
+        &self,
+        repo: RepoId,
+        query: &CommitQuery,
+        generation: u32,
+        mut send: impl FnMut(GraphReport) -> bool,
+    ) -> Result<Vec<SkippedRef>, GitError> {
+        let Some(remote) = self.remote(repo) else {
+            return self.local_stream_commits(repo, query, generation, || false, send);
+        };
+        let mut due = progress_due(PROGRESS_EVERY);
+        self.stream_graph(
+            &remote,
+            query,
+            generation,
+            crate::DEFAULT_CHUNK_SIZE,
+            true,
+            &mut |p: GraphReport| (p.working_tree.is_none() && !due(p.is_last)) || send(p),
+        )
+    }
+
+    fn local_stream_commits(
+        &self,
+        repo: RepoId,
+        query: &CommitQuery,
+        generation: u32,
+        stopped: impl Fn() -> bool,
+        mut send: impl FnMut(GraphReport) -> bool,
+    ) -> Result<Vec<SkippedRef>, GitError> {
+        let mut due = progress_due(PROGRESS_EVERY);
+        self.build_graph(repo, query, generation, crate::DEFAULT_CHUNK_SIZE, |p| {
+            !stopped()
+                && (!due(p.is_last)
+                    || send(GraphReport {
+                        generation: p.generation,
+                        total: p.total,
+                        is_last: p.is_last,
+                        base: p.base,
+                        kept: p.kept,
+                        working_tree: Some(self.local_graph_working_tree(repo, generation)),
+                    }))
+        })
+    }
+
     pub(crate) fn graph_through(
         &self,
         remote: &Remote,
@@ -102,16 +158,29 @@ impl AppState {
         chunk_size: usize,
         on_progress: &mut dyn FnMut(GraphProgress) -> bool,
     ) -> Result<Vec<SkippedRef>, GitError> {
+        self.stream_graph(remote, query, generation, chunk_size, false, on_progress)
+    }
+
+    fn stream_graph<T: DeserializeOwned>(
+        &self,
+        remote: &Remote,
+        query: &CommitQuery,
+        generation: u32,
+        chunk_size: usize,
+        paced: bool,
+        on_progress: &mut dyn FnMut(T) -> bool,
+    ) -> Result<Vec<SkippedRef>, GitError> {
         let ended = Cell::new(false);
         let request = Request::Stream(StreamCall::BuildGraph {
             repo: remote.id(),
             query: query.clone(),
             generation,
             chunk_size,
+            paced,
         });
         remote.stream(
             &request,
-            &|| ended.get(),
+            &|| ended.get() || !self.is_current_graph(generation),
             &mut each(|progress| {
                 if ended.get() || !self.is_current_graph(generation) || !on_progress(progress) {
                     ended.set(true);

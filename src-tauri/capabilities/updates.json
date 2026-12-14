@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "updates",
+  "description": "Install application updates and restart from the main window.",
+  "windows": ["main"],
+  "permissions": ["updater:default", "process:allow-restart"]
+}

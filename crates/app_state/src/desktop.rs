@@ -4,6 +4,42 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DirectoryIdentity {
+    canonical: PathBuf,
+    #[cfg(unix)]
+    device_inode: (u64, u64),
+    #[cfg(not(unix))]
+    created: std::time::SystemTime,
+}
+
+impl DirectoryIdentity {
+    pub(crate) fn read(path: &str) -> Option<Self> {
+        let path = Path::new(path);
+        let metadata = path.symlink_metadata().ok()?;
+        if !path.is_absolute() || !metadata.is_dir() {
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                return None;
+            }
+        }
+        Some(Self {
+            canonical: path.canonicalize().ok()?,
+            #[cfg(unix)]
+            device_inode: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+            #[cfg(not(unix))]
+            created: metadata.created().ok()?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     Windows,

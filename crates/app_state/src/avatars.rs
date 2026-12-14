@@ -3,9 +3,24 @@
 
 use crate::AppEvent;
 use avatars::{Cache, Lookup, Queue, Source, fallback};
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::broadcast;
+
+const MAX_PICTURE_BYTES: usize = 512 * 1024;
+
+fn cached_picture(path: &std::path::Path) -> io::Result<Option<String>> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_PICTURE_BYTES as u64 {
+        return Ok(None);
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or_default() + 1);
+    std::fs::File::open(path)?
+        .take(MAX_PICTURE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() <= MAX_PICTURE_BYTES).then(|| diff_engine::data_url("image/png", &bytes)))
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -70,9 +85,10 @@ impl Avatars {
     fn row(&self, author: &Author) -> AvatarRow {
         let look = fallback(&author.name, &author.email);
         let image = match self.cache.lookup(&author.email) {
-            Lookup::Hit(path) => std::fs::read(path)
-                .ok()
-                .map(|bytes| diff_engine::data_url("image/png", &bytes)),
+            Lookup::Hit(path) => cached_picture(&path).unwrap_or_else(|err| {
+                tracing::error!(error = ?err, context = "reading a cached avatar");
+                None
+            }),
             _ => None,
         };
         AvatarRow {

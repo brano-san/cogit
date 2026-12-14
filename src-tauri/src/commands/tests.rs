@@ -493,6 +493,33 @@ fn the_parser_sees_every_command() {
 }
 
 #[test]
+fn only_the_main_window_can_install_updates_or_restart() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities");
+    let mut grants = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let capability: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for grant in capability["permissions"].as_array().unwrap() {
+            let id = grant
+                .as_str()
+                .or_else(|| grant["identifier"].as_str())
+                .unwrap();
+            if id.starts_with("updater:") || id == "process:allow-restart" {
+                assert_eq!(capability["windows"], serde_json::json!(["main"]));
+                assert!(capability.get("webviews").is_none());
+                grants.push(id.to_owned());
+            }
+        }
+    }
+    grants.sort();
+    assert_eq!(grants, ["process:allow-restart", "updater:default"]);
+}
+
+#[test]
 fn nothing_heavy_runs_on_the_main_thread() {
     let stragglers: Vec<String> = declared()
         .into_iter()
