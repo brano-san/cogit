@@ -90,3 +90,18 @@ fn a_branch_merged_into_a_merged_branch_folds_with_it() {
     assert_eq!(oids(&kept), ["m2", "m1", "m0"]);
     assert_eq!(view.take_folds(), [Fold { row: 0, hidden: 4 }]);
 }
+
+#[test]
+fn a_visible_claim_overrides_a_fold_and_cannot_be_hidden_again() {
+    let history: History = &[
+        ("top", &["left", "shared"]),
+        ("left", &["shared", "other"]),
+        ("other", &["shared"]),
+        ("shared", &["base"]),
+        ("base", &[]),
+    ];
+    let mut view = collapse(&["top"], &[]);
+    let kept = run(&mut view, history, 1);
+    assert_eq!(oids(&kept), ["top", "left", "shared", "base"]);
+    assert_eq!(view.take_folds(), [Fold { row: 1, hidden: 1 }]);
+}

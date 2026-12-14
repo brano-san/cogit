@@ -41,10 +41,6 @@ pub fn push_into<I: CommitId>(
         return;
     }
     for node in commits {
-        let row = cursor
-            .next_row
-            .saturating_add(u32::try_from(cursor.pending.len()).unwrap_or(u32::MAX));
-        cursor.ahead.insert(node.oid.clone(), row);
         cursor.pending.push_back(node);
         while cursor.pending.len() > cursor.lookahead {
             rows.extend(place_pending(cursor));
@@ -64,7 +60,10 @@ pub fn finish<I: CommitId>(cursor: &mut LayoutCursor<I>) -> Vec<GraphRow> {
 
 fn place_pending<I: CommitId>(cursor: &mut LayoutCursor<I>) -> Option<GraphRow> {
     let node = cursor.pending.pop_front()?;
-    cursor.ahead.remove(&node.oid);
+    if cursor.indexed > 0 {
+        cursor.ahead.remove(&node.oid);
+        cursor.indexed -= 1;
+    }
     Some(place(&node, cursor))
 }
 
@@ -83,6 +82,44 @@ fn waits_for<I: PartialEq>(lane: &Lane<I>, oid: &I) -> bool {
 fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> GraphRow {
     let row = cursor.next_row;
     cursor.next_row += 1;
+    if let [lane] = cursor.lanes.as_slice()
+        && lane.waits == node.oid
+        && let [parent] = node.parents.as_slice()
+        && node.hidden.is_empty()
+        && cursor.cut_into.is_empty()
+    {
+        let primary = lane.primary || cursor.mainline.as_ref() == Some(&node.oid);
+        let end = ends_of(cursor, parent);
+        if primary || !far(end, row, cursor.long_links) {
+            let lane = &mut cursor.lanes[0];
+            let top = Segment {
+                from: 0,
+                to: 0,
+                span: Span::Top,
+                color: lane.color,
+                primary: lane.primary,
+                arrow: false,
+            };
+            let bottom = Segment {
+                span: Span::Bottom,
+                primary,
+                ..top
+            };
+            lane.waits.clone_from(parent);
+            lane.ends = end;
+            lane.primary = primary;
+            return GraphRow {
+                row,
+                lane: 0,
+                color: lane.color,
+                kind: NodeKind::Normal,
+                primary,
+                width: 1,
+                segments: smallvec::smallvec![top, bottom],
+                links: Vec::new(),
+            };
+        }
+    }
     let mut above = std::mem::take(&mut cursor.above);
     let mut converging = std::mem::take(&mut cursor.converging);
     let mut leaving = std::mem::take(&mut cursor.leaving);
@@ -140,16 +177,10 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
     // soon as both exist: the right one turns into the left one in the gap under the node.
     let shown = |parent: &I| !node.hidden.contains(parent);
     // The main line is never cut: it is the one line the eye follows all the way down.
-    let cut_first = !on_main
-        && node
-            .parents
-            .first()
-            .is_some_and(|parent| shown(parent) && far(cursor, parent, row));
-    let first = node
-        .parents
-        .first()
-        .filter(|parent| shown(parent) && !cut_first)
-        .cloned();
+    let first = node.parents.first().filter(|parent| shown(parent));
+    let end = first.map_or(row, |parent| ends_of(cursor, parent));
+    let cut_first = !on_main && far(end, row, cursor.long_links);
+    let first = first.filter(|_| !cut_first).cloned();
     // The node's own line below it, and the line its first parent goes on in.
     let mut own_at = None;
     let mut first_into = None;
@@ -170,7 +201,6 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
                     cursor.lanes.remove(node_at);
                 }
                 other => {
-                    let ends = ends_of(cursor, &parent);
                     let mut primary = on_main;
                     if let Some(right) = other {
                         primary |= cursor.lanes[right].primary;
@@ -178,7 +208,7 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
                     }
                     let lane = &mut cursor.lanes[node_at];
                     lane.waits = parent;
-                    lane.ends = ends;
+                    lane.ends = end;
                     lane.primary = primary;
                     own_at = Some(node_at);
                     first_into = Some(node_id);
@@ -191,7 +221,7 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
     // The other parents join a line already waiting for them, else get a new one right of
     // the node, past the lines that end before theirs.
     let mut insert_at = own_at.map_or(node_at, |at| at + 1);
-    let mut cut_later = Vec::new();
+    let mut cut_later = smallvec::SmallVec::<[I; 2]>::new();
     for parent in node.parents.iter().skip(1).filter(|parent| shown(parent)) {
         if let Some(lane) = cursor.lanes.iter().find(|lane| waits_for(lane, parent)) {
             if !leaving.contains(&lane.id) {
@@ -200,8 +230,9 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
             continue;
         }
         // A line already on its way costs nothing more; only a new one is worth cutting.
-        if far(cursor, parent, row) {
-            cut_later.push(parent);
+        let ends = ends_of(cursor, parent);
+        if far(ends, row, cursor.long_links) {
+            cut_later.push(parent.clone());
             continue;
         }
         let lane = Lane {
@@ -209,7 +240,7 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
             waits: parent.clone(),
             color: cursor.take_color(),
             primary: false,
-            ends: ends_of(cursor, parent),
+            ends,
         };
         leaving.push(lane.id);
         insert_at = settle(cursor, insert_at, lane) + 1;
@@ -284,27 +315,15 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
     }
 
     // A cut link: a stub under the node towards the parent, one above it from the children.
-    let mut links = Vec::new();
-    let into = cursor
-        .cut_into
-        .remove(&node.oid)
-        .map(|mut children| {
-            children.reverse();
-            children
-        })
-        .unwrap_or_default();
-    let first_cut: Vec<I> = node
-        .parents
-        .first()
-        .filter(|_| cut_first)
-        .cloned()
-        .into_iter()
-        .collect();
-    let later_cut: Vec<I> = cut_later.iter().map(|parent| (*parent).clone()).collect();
+    let into = cursor.cut_into.remove(&node.oid);
+    let mut into = into.unwrap_or_default();
+    into.reverse();
+    let first_cut = &node.parents[..usize::from(cut_first)];
+    let mut links = Vec::with_capacity(first_cut.len() + cut_later.len() + into.len());
     for (lean, span, ends) in [
         (0, Span::Bottom, first_cut),
-        (1, Span::Bottom, later_cut),
-        (1, Span::Top, into),
+        (1, Span::Bottom, cut_later.as_slice()),
+        (1, Span::Top, into.as_slice()),
     ] {
         if ends.is_empty() {
             continue;
@@ -336,22 +355,7 @@ fn place<I: CommitId>(node: &CommitNode<I>, cursor: &mut LayoutCursor<I>) -> Gra
         }
     }
 
-    let width = segments
-        .iter()
-        .flat_map(|segment| {
-            [
-                segment.from,
-                if segment.arrow {
-                    segment.from
-                } else {
-                    segment.to
-                },
-            ]
-        })
-        .chain([column(node_at)])
-        .max()
-        .unwrap_or(0)
-        + 1;
+    let width = column(above.len().max(middle.len()).max(cursor.lanes.len()) - 1) + 1;
     cursor.above = above;
     cursor.converging = converging;
     cursor.leaving = leaving;
@@ -379,15 +383,25 @@ fn find_from<T>(items: &[T], from: usize, is: impl Fn(&T) -> bool) -> Option<usi
 }
 
 /// The row of a commit within the lookahead, else `u32::MAX`.
-fn ends_of<I: CommitId>(cursor: &LayoutCursor<I>, oid: &I) -> u32 {
+fn ends_of<I: CommitId>(cursor: &mut LayoutCursor<I>, oid: &I) -> u32 {
+    let Some(next) = cursor.pending.front() else {
+        return u32::MAX;
+    };
+    if next.oid == *oid {
+        return cursor.next_row;
+    }
+    for (index, node) in cursor.pending.iter().enumerate().skip(cursor.indexed) {
+        let row = cursor
+            .next_row
+            .saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
+        cursor.ahead.insert(node.oid.clone(), row);
+    }
+    cursor.indexed = cursor.pending.len();
     cursor.ahead.get(oid).copied().unwrap_or(u32::MAX)
 }
 
-fn far<I: CommitId>(cursor: &LayoutCursor<I>, parent: &I, row: u32) -> bool {
-    cursor.long_links > 0
-        && cursor.ahead.get(parent).is_none_or(|&at| {
-            usize::try_from(at.saturating_sub(row)).unwrap_or(usize::MAX) > cursor.long_links
-        })
+fn far(end: u32, row: u32, limit: usize) -> bool {
+    limit > 0 && (end == u32::MAX || end.saturating_sub(row) as usize > limit)
 }
 
 /// A commit nobody was waiting for. Its first parent already awaited: right beside that

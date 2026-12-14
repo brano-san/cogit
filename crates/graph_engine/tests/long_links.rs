@@ -301,3 +301,36 @@ fn cut_links_pair_up_and_leave_the_main_line_alone_on_random_histories() {
         }
     }
 }
+
+#[test]
+fn the_index_follows_the_window_across_linear_runs_and_clones() {
+    let nodes = commits(&[
+        ("a", &["b"]),
+        ("b", &["c"]),
+        ("c", &["d", "f"]),
+        ("d", &["e"]),
+        ("e", &["f"]),
+        ("f", &["g"]),
+        ("g", &["h", "i"]),
+        ("h", &["i"]),
+        ("i", &[]),
+    ]);
+    let mut cursor = LayoutCursor::with_mainline(Some("b".to_owned()))
+        .with_long_links(2)
+        .with_lookahead(4);
+    let mut rows = push(nodes[..7].to_vec(), &mut cursor);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(ends(&rows[2]), [(Span::Bottom, "f".to_owned())]);
+    assert!(!rows[1].segments[0].primary);
+    assert!(rows[1].primary);
+    let mut copy = cursor.clone();
+    let mut tail = push(nodes[7..].to_vec(), &mut copy);
+    tail.extend(finish(&mut copy));
+    for node in &nodes[7..] {
+        rows.extend(push(vec![node.clone()], &mut cursor));
+    }
+    rows.extend(finish(&mut cursor));
+    assert_eq!(&rows[3..], tail);
+    assert_eq!(ends(&rows[5]), [(Span::Top, "c".to_owned())]);
+    assert!(rows[6].links.is_empty());
+}

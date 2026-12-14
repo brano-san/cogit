@@ -12,14 +12,17 @@ pub struct Fold {
     pub hidden: u32,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Claim {
+    Visible,
+    Folded(u32),
+}
+
 /// Collapsed merges (#26); first parents only is the walk's own (R-341).
 #[derive(Debug, Clone)]
 pub struct ViewFilter<I = String> {
-    collapse: bool,
     expanded: HashSet<I>,
-    roots: HashSet<I>,
-    wanted: HashSet<I>,
-    folded: HashMap<I, u32>,
+    claims: HashMap<I, Claim>,
     hidden: HashMap<u32, u32>,
     grown: BTreeSet<u32>,
     rows: u32,
@@ -28,11 +31,8 @@ pub struct ViewFilter<I = String> {
 impl<I> Default for ViewFilter<I> {
     fn default() -> Self {
         Self {
-            collapse: false,
             expanded: HashSet::new(),
-            roots: HashSet::new(),
-            wanted: HashSet::new(),
-            folded: HashMap::new(),
+            claims: HashMap::new(),
             hidden: HashMap::new(),
             grown: BTreeSet::new(),
             rows: 0,
@@ -47,8 +47,7 @@ impl<I: Clone + Eq + Hash> ViewFilter<I> {
         expanded: impl IntoIterator<Item = I>,
     ) -> Self {
         Self {
-            collapse: true,
-            roots: roots.into_iter().collect(),
+            claims: roots.into_iter().map(|id| (id, Claim::Visible)).collect(),
             expanded: expanded.into_iter().collect(),
             ..Self::default()
         }
@@ -60,37 +59,35 @@ impl<I: Clone + Eq + Hash> ViewFilter<I> {
         I: Borrow<Q>,
         Q: ?Sized + Eq + Hash,
     {
-        let wanted = self.wanted.remove(oid);
-        let root = self.roots.remove(oid);
-        let fold = self.folded.remove(oid);
-        if !(root || wanted) {
-            if let Some(row) = fold {
+        match self.claims.remove(oid) {
+            None => return false,
+            Some(Claim::Folded(row)) => {
                 *self.hidden.entry(row).or_default() += 1;
                 self.grown.insert(row);
                 for parent in parents.iter() {
-                    if !self.wanted.contains::<I>(parent) && !self.folded.contains_key::<I>(parent)
-                    {
-                        self.folded.insert(parent.clone(), row);
-                    }
+                    self.claims
+                        .entry(parent.clone())
+                        .or_insert(Claim::Folded(row));
                 }
+                return false;
             }
-            return false;
+            Some(Claim::Visible) => {}
         }
         let row = self.rows;
         self.rows += 1;
-        let folds = self.collapse && !self.expanded.contains(oid);
-        if folds && parents.len() > 1 {
+        if parents.len() > 1 && !self.expanded.contains(oid) {
             let merged: crate::Parents<I> = parents.drain(1..).collect();
             for parent in merged {
                 // A line to a commit the graph shows anyway stays.
-                if self.roots.contains::<I>(&parent) || self.wanted.contains::<I>(&parent) {
+                if matches!(self.claims.get::<I>(&parent), Some(Claim::Visible)) {
                     parents.push(parent);
                 } else {
-                    self.folded.entry(parent).or_insert(row);
+                    self.claims.entry(parent).or_insert(Claim::Folded(row));
                 }
             }
         }
-        self.wanted.extend(parents.iter().cloned());
+        self.claims
+            .extend(parents.iter().cloned().map(|id| (id, Claim::Visible)));
         true
     }
 

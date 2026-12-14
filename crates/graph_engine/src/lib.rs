@@ -126,6 +126,7 @@ pub struct LayoutCursor<I = String> {
     /// The next `lookahead` commits, not placed yet, with the row each will get.
     pub(crate) pending: VecDeque<CommitNode<I>>,
     pub(crate) ahead: HashMap<I, u32>,
+    pub(crate) indexed: usize,
     /// A parent whose links were cut, and the children at their upper ends.
     pub(crate) cut_into: HashMap<I, Vec<I>>,
     /// A parent whose first-parent link was cut, and the colour of the child: the line goes
@@ -149,6 +150,7 @@ impl<I> Default for LayoutCursor<I> {
             lookahead: 0,
             pending: VecDeque::new(),
             ahead: HashMap::new(),
+            indexed: 0,
             cut_into: HashMap::new(),
             cut_colour: HashMap::new(),
         }

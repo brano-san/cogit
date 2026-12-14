@@ -72,7 +72,7 @@ struct Group {
 }
 
 #[derive(Debug, Default)]
-struct Trace {
+struct Trace<const STYLED: bool> {
     groups: Vec<Group>,
     joins: Vec<(u32, u32, bool)>,
     /// A merge line into a lane already bound for its parent: its own colour, not the lane's.
@@ -98,8 +98,11 @@ fn put(columns: &mut Vec<u32>, column: u16, group: u32) {
     columns[column] = group;
 }
 
-impl Trace {
+impl<const STYLED: bool> Trace<STYLED> {
     fn open(&mut self, lane: u32, child: u32, own: bool) -> u32 {
+        if !STYLED {
+            return lane;
+        }
         self.groups.push(Group {
             lane,
             child,
@@ -110,8 +113,10 @@ impl Trace {
     }
 
     fn finish(mut self, node_style: Vec<u8>, segment_style: Vec<u8>) -> Paint {
-        for group in &mut self.segment_group {
-            *group = self.groups.get(*group as usize).map_or(NONE, |g| g.lane);
+        if STYLED {
+            for group in &mut self.segment_group {
+                *group = self.groups.get(*group as usize).map_or(NONE, |g| g.lane);
+            }
         }
         Paint {
             node_lane: self.node_lane,
@@ -123,21 +128,36 @@ impl Trace {
     }
 
     fn lane_of(&self, group: u32) -> u32 {
-        self.groups.get(group as usize).map_or(NONE, |g| g.lane)
+        if STYLED {
+            self.groups.get(group as usize).map_or(NONE, |g| g.lane)
+        } else {
+            group
+        }
     }
 }
 
 /// Finds every line's lane by its columns (the three lists of `07-graph-rendering.md` §3);
 /// geometry it does not know becomes a lane of its own, never an error.
-fn trace(
+fn trace<const STYLED: bool>(
     rows: &[GraphRow],
     parents: &dyn ParentRows,
     row_of: &dyn Fn(&str) -> Option<u32>,
-) -> Trace {
+) -> Trace<STYLED> {
+    let mut segments = 0;
+    let mut groups = 0;
+    for row in rows {
+        segments += row.segments.len();
+        if STYLED {
+            groups += 1
+                + usize::from(row.kind == crate::NodeKind::Merge)
+                + usize::from(!row.links.is_empty());
+        }
+    }
     let mut trace = Trace {
+        groups: Vec::with_capacity(groups),
         node_lane: Vec::with_capacity(rows.len()),
         segment_first: Vec::with_capacity(rows.len() + 1),
-        segment_group: Vec::with_capacity(rows.iter().map(|row| row.segments.len()).sum()),
+        segment_group: Vec::with_capacity(segments),
         ..Trace::default()
     };
     // Lane of the stub under a cut link's child, by (child, parent), for the stub above.
@@ -185,7 +205,7 @@ fn trace(
                 continue;
             }
             if s.arrow {
-                let children: Vec<u32> = ends(i).collect();
+                let children: smallvec::SmallVec<[u32; 2]> = ends(i).collect();
                 let own = |c: u32| first_parent(parents, c) == Some(r);
                 let Some(&lead) = children.iter().find(|c| own(**c)).or(children.first()) else {
                     trace.segment_group[first + i] = trace.open(fresh(), NONE, false);
@@ -193,9 +213,11 @@ fn trace(
                 };
                 let lane = stubs.get(&(lead, r)).copied().unwrap_or_else(&mut fresh);
                 let group = trace.open(lane, lead, own(lead));
-                trace.groups[group as usize].end = r;
-                for &child in children.iter().filter(|c| **c != lead) {
-                    trace.joins.push((group, child, own(child)));
+                if STYLED {
+                    trace.groups[group as usize].end = r;
+                    for &child in children.iter().filter(|c| **c != lead) {
+                        trace.joins.push((group, child, own(child)));
+                    }
                 }
                 trace.segment_group[first + i] = group;
                 continue;
@@ -207,7 +229,11 @@ fn trace(
             trace.segment_group[first + i] = group;
             match s.span {
                 Span::Through => put(&mut below, s.to, group),
-                Span::Top if into_node(s) => trace.groups[group as usize].end = r,
+                Span::Top if into_node(s) => {
+                    if STYLED {
+                        trace.groups[group as usize].end = r;
+                    }
+                }
                 _ => put(&mut middle, s.to, group),
             }
         }
@@ -237,9 +263,8 @@ fn trace(
                 let group = trace.open(lane, r, own);
                 for parent in ends(i) {
                     stubs.insert((r, parent), lane);
-                    let end = &mut trace.groups[group as usize].end;
-                    if *end == NONE {
-                        *end = parent;
+                    if STYLED && trace.groups[group as usize].end == NONE {
+                        trace.groups[group as usize].end = parent;
                     }
                 }
                 group
@@ -259,10 +284,12 @@ fn trace(
                     group
                 } else {
                     // A first parent turning into the line below keeps that line's colour.
-                    if !own {
-                        trace.joins.push((joined, r, false));
+                    if STYLED {
+                        if !own {
+                            trace.joins.push((joined, r, false));
+                        }
+                        trace.join_segments.push((first + i, r, own));
                     }
-                    trace.join_segments.push((first + i, r, own));
                     joined
                 }
             };
@@ -436,11 +463,12 @@ pub fn paint(
     row_of: &dyn Fn(&str) -> Option<u32>,
     spec: &PaintSpec,
 ) -> Paint {
-    let trace = trace(rows, parents, row_of);
     if spec.tips.is_empty() && !spec.varying && !spec.mergeable && spec.ancestry_of.is_none() {
+        let trace = trace::<false>(rows, parents, row_of);
         let segments = trace.segment_group.len();
         return trace.finish(vec![0; rows.len()], vec![0; segments]);
     }
+    let trace = trace::<true>(rows, parents, row_of);
     let mut claimed = chains(rows, parents, &spec.tips);
     if spec.varying {
         varying(rows, parents, &mut claimed);
