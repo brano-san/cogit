@@ -248,3 +248,37 @@ fn one_insertion_is_the_end_of_one_move_only() {
     };
     assert_eq!(ids(true), ids(false), "{rows:?}");
 }
+
+#[test]
+fn the_last_of_equally_long_insertions_wins() {
+    let line = "repeated_call();\n";
+    let rows = rows(&line.repeat(4), &format!("  {line}").repeat(7));
+    let targets: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Insert {
+                new, moved: true, ..
+            } => Some(*new),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets, [4, 5, 6, 7]);
+}
+
+#[test]
+fn blanks_split_moves_even_between_identical_runs() {
+    let block = "call_alpha();\ncall_beta();\ncall_gamma();\n";
+    let old = format!("{block} \n{block}");
+    let new: String = old.lines().map(|line| format!("    {line}\n")).collect();
+    let rows = rows(&old, &new);
+    assert_eq!(moved(&rows), 12);
+    assert_eq!(ids(&rows), [0, 1]);
+}
+
+#[test]
+fn punctuation_can_lead_a_move_that_reaches_twenty_letters_late() {
+    let old = format!("{}abcdefghijklmnopqrst\n", "}\n".repeat(12));
+    let new = format!("{}  abcdefghijklmnopqrst\n", "  }\n".repeat(12));
+    assert_eq!(moved(&rows(&old, &new)), 26);
+    assert_eq!(moved(&rows(&old, &new.replace('t', "x"))), 0);
+}

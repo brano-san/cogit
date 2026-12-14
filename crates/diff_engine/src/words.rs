@@ -79,8 +79,21 @@ pub(crate) fn inline_spans_in<'a>(
     }
     tokenize_into(old, &mut tokens.old);
     tokenize_into(new, &mut tokens.new);
-    if tokens.old.len() == 1 && tokens.new.len() == 1 && old != new {
-        return (vec![(0, utf16_len(old))], vec![(0, utf16_len(new))]);
+    if tokens.old.len() == tokens.new.len()
+        && let Some(i) = tokens.old.iter().zip(&tokens.new).position(|(a, b)| a != b)
+        && (i == 0 || tokens.new[i - 1] != tokens.new[i])
+        && tokens.new.get(i + 1) != Some(&tokens.new[i])
+        && tokens.old[i + 1..] == tokens.new[i + 1..]
+    {
+        let bytes = tokens.old[..i]
+            .iter()
+            .map(|token| token.len())
+            .sum::<usize>();
+        let at = utf16_len(&old[..bytes]);
+        return (
+            vec![(at, at + utf16_len(tokens.old[i]))],
+            vec![(at, at + utf16_len(tokens.new[i]))],
+        );
     }
     let diff = TextDiff::from_slices(&tokens.old, &tokens.new);
 

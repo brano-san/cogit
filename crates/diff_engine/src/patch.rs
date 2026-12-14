@@ -89,7 +89,9 @@ struct Line<'a> {
 
 /// Split where the diff split, after CRLF and LF; a lone CR is refused.
 fn split_lines(bytes: &[u8]) -> Result<Vec<Line<'_>>, PatchError> {
-    let mut lines = Vec::new();
+    let capacity =
+        bytes.iter().filter(|&&b| b == b'\n').count() + usize::from(!bytes.ends_with(b"\n"));
+    let mut lines = Vec::with_capacity(capacity);
     let mut start = 0;
     for (at, &byte) in bytes.iter().enumerate() {
         if byte == b'\r' && bytes.get(at + 1) != Some(&b'\n') {
@@ -169,13 +171,13 @@ impl Walk<'_, '_> {
 }
 
 fn alike(a: &[u8], b: &[u8]) -> bool {
-    let squeezed = |bytes| {
-        String::from_utf8_lossy(bytes)
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect::<String>()
-    };
-    a == b || squeezed(a) == squeezed(b)
+    if a == b {
+        return true;
+    }
+    let a = String::from_utf8_lossy(a);
+    let b = String::from_utf8_lossy(b);
+    let visible = |c: &char| !c.is_whitespace();
+    a.chars().filter(visible).eq(b.chars().filter(visible))
 }
 
 /// Line `number` (from 1) of a side: its text and its ending.

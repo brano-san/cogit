@@ -557,3 +557,29 @@ fn a_rewritten_enormous_line_does_not_hang_the_word_diff() {
         "the word diff must give up in time, took {elapsed:?}"
     );
 }
+
+#[test]
+fn maximum_context_keeps_the_whole_file() {
+    let old = numbered(80);
+    let new = old
+        .replace("line 11\n", "first\n")
+        .replace("line 71\n", "second\n");
+    let with_context = |context_lines| {
+        diff_text(
+            &old,
+            &new,
+            &DiffOptions {
+                context_lines,
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(hunks(&with_context(3)).len(), 2);
+    let expected = serde_json::to_vec(&with_context(80)).unwrap();
+    for context in [u32::MAX, u32::MAX / 2, u32::MAX - 1] {
+        assert_eq!(
+            serde_json::to_vec(&with_context(context)).unwrap(),
+            expected
+        );
+    }
+}

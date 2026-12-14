@@ -36,7 +36,13 @@ pub fn line_counts(old: &[u8], new: &[u8]) -> Option<(u32, u32)> {
         return Some((count(new), count(old)));
     }
     let (old, new) = (unix_endings(old), unix_endings(new));
+    if old == new {
+        return Some((0, 0));
+    }
     let input = InternedInput::new(byte_lines(&old), byte_lines(&new));
+    if let Some(count) = crate::changes::aligned_replacements(&input) {
+        return Some((count, count));
+    }
     let diff = Diff::compute(Algorithm::Histogram, &input);
     Some((diff.count_additions(), diff.count_removals()))
 }

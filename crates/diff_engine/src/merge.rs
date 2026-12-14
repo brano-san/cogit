@@ -3,7 +3,7 @@
 //! and disagree, the region is handed to the user rather than guessed at.
 
 use crate::normalize_line_endings;
-use imara_diff::{Diff, InternedInput, sources::lines};
+use imara_diff::{InternedInput, sources::lines};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -63,17 +63,12 @@ fn split(text: &str) -> Vec<&str> {
 
 fn edits<'a>(base: &str, side: &str, after: &'a [&'a str]) -> Vec<Edit<'a>> {
     let input = InternedInput::new(lines(base), lines(side));
-    let mut diff = Diff::compute(imara_diff::Algorithm::Histogram, &input);
-    diff.postprocess_lines(&input);
-
     let within = |at: u32| (at as usize).min(after.len());
-    diff.hunks()
-        .map(|hunk| Edit {
-            base: hunk.before.start as usize..hunk.before.end as usize,
-            lines: &after
-                [within(hunk.after.start)..within(hunk.after.end).max(within(hunk.after.start))],
-        })
-        .collect()
+    crate::changes::changes(&input, imara_diff::Algorithm::Histogram, |hunk| Edit {
+        base: hunk.before.start as usize..hunk.before.end as usize,
+        lines: &after
+            [within(hunk.after.start)..within(hunk.after.end).max(within(hunk.after.start))],
+    })
 }
 
 /// One stretch of the file with what every side has there, for the Conflict Solver: it
@@ -199,6 +194,10 @@ pub fn merge3_with_syntax(
 fn applied<'a>(base: &'a [&'a str], edits: &[Edit<'a>], span: Range<usize>) -> Cow<'a, [&'a str]> {
     if edits.is_empty() {
         Cow::Borrowed(&base[span])
+    } else if let [edit] = edits
+        && edit.base == span
+    {
+        Cow::Borrowed(edit.lines)
     } else {
         Cow::Owned(apply(base, edits, span))
     }
@@ -225,7 +224,7 @@ fn merge_all<T>(
     let yours = theirs_lines
         .as_deref()
         .map_or_else(Vec::new, |lines| edits(&base, &theirs, lines));
-    let nodes = language.and_then(|name| crate::syntax::top_level_nodes(&base, name));
+    let mut nodes = None;
 
     let mut regions: Vec<T> = Vec::new();
     let mut at = 0usize;
@@ -266,11 +265,19 @@ fn merge_all<T>(
         }
 
         let span = next..end;
-        let base = &base_lines[span.clone()];
+        let original = &base_lines[span.clone()];
         let ours = applied(&base_lines, &mine[from_i..i], span.clone());
         let theirs = applied(&base_lines, &yours[from_j..j], span.clone());
 
-        let merged = resolve(base, &ours, &theirs, i > from_i, j > from_j).or_else(|| {
+        let merged = resolve(original, &ours, &theirs, i > from_i, j > from_j).or_else(|| {
+            let name = language?;
+            if let ([a], [b]) = (&mine[from_i..i], &yours[from_j..j])
+                && a.base.start < b.base.end
+                && b.base.start < a.base.end
+            {
+                return None;
+            }
+            let nodes = nodes.get_or_insert_with(|| crate::syntax::top_level_nodes(&base, name));
             crate::syntax::settle(
                 nodes.as_deref()?,
                 &base_lines,
@@ -281,7 +288,7 @@ fn merge_all<T>(
             .map(|lines| (Merged::Lines(lines), Origin::Syntactic))
         });
         regions.push(emit(Stretch {
-            base,
+            base: original,
             ours,
             theirs,
             merged,

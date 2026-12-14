@@ -62,10 +62,21 @@ pub fn detect_line_ending(text: &str) -> LineEnding {
 /// numbers must be the ones blame and `log -L` use.
 #[must_use]
 pub fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains("\r\n") {
+    if !text.contains('\r') {
         return std::borrow::Cow::Borrowed(text);
     }
-    std::borrow::Cow::Owned(text.replace("\r\n", "\n"))
+    let mut parts = text.split("\r\n");
+    let first = parts.next().unwrap_or_default();
+    if first.len() == text.len() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    out.push_str(first);
+    for part in parts {
+        out.push('\n');
+        out.push_str(part);
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 #[cfg(test)]

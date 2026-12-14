@@ -145,3 +145,45 @@ fn lone_tokens_keep_utf16_offsets() {
     assert_eq!(inline_spans("💻", "456"), (vec![(0, 2)], vec![(0, 3)]));
     assert_eq!(inline_spans("abc", "abc"), (vec![], vec![]));
 }
+
+#[test]
+fn one_word_between_repeated_tokens_uses_utf16_offsets() {
+    assert_eq!(
+        inline_spans("🙂 a a a", "🙂 a longer a"),
+        (vec![(5, 6)], vec![(5, 11)])
+    );
+    assert_eq!(inline_spans("a a b", "a b b"), (vec![(2, 3)], vec![(2, 3)]));
+}
+
+#[test]
+fn punctuation_substitutions_keep_similar_alignment() {
+    for bits in 0..64 {
+        let old: Vec<_> = (0..6)
+            .map(|i| if bits & (1 << i) == 0 { "(" } else { ")" })
+            .collect();
+        for at in 0..6 {
+            let mut new = old.clone();
+            new[at] = if old[at] == "(" { ")" } else { "(" };
+            let reference = similar::TextDiff::from_slices(&old, &new);
+            let mut spans = (Vec::new(), Vec::new());
+            for change in reference.iter_all_changes() {
+                match change.tag() {
+                    similar::ChangeTag::Equal => {}
+                    similar::ChangeTag::Delete => {
+                        let i = change.old_index().unwrap() as u32;
+                        spans.0.push((i, i + 1));
+                    }
+                    similar::ChangeTag::Insert => {
+                        let i = change.new_index().unwrap() as u32;
+                        spans.1.push((i, i + 1));
+                    }
+                }
+            }
+            assert_eq!(
+                inline_spans(&old.concat(), &new.concat()),
+                spans,
+                "{old:?} {new:?}"
+            );
+        }
+    }
+}

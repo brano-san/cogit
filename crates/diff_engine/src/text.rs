@@ -1,8 +1,8 @@
 use crate::{
     Algorithm, BinaryCause, BlobSide, Content, DiffOptions, DiffRow, EolInfo, FileDiff, Hunk,
-    LineEnding, Spans, Whitespace, block_is_comparable, detect_line_ending, normalize_line_endings,
+    LineEnding, Whitespace, block_is_comparable, detect_line_ending, normalize_line_endings,
 };
-use imara_diff::{Diff, InternedInput, Interner, Token, sources::lines};
+use imara_diff::{InternedInput, Interner, Token, sources::lines};
 use std::borrow::Cow;
 
 /// A side of this many bytes or more is shown as a summary: rendering it would cost more
@@ -174,8 +174,8 @@ fn diff_normalized(
         };
     }
 
-    let mut old_lines: Vec<&str> = lines(old_text).collect();
-    let mut new_lines: Vec<&str> = lines(new_text).collect();
+    let mut old_lines = split(old_text);
+    let mut new_lines = split(new_text);
 
     let open = OpenEnd {
         old: lacks_final_newline(old_text),
@@ -193,15 +193,25 @@ fn diff_normalized(
 
     let direct =
         options.ignore_whitespace == Whitespace::None && !phantom && !(open.old && open.new);
-    let mut old_keys: Vec<Cow<'_, str>> = if direct {
-        Vec::new()
+    let mut old_compact = String::new();
+    let mut new_compact = String::new();
+    let (mut old_keys, mut new_keys) = if direct {
+        (Vec::new(), Vec::new())
     } else {
-        keys(&old_lines, options)
-    };
-    let mut new_keys: Vec<Cow<'_, str>> = if direct {
-        Vec::new()
-    } else {
-        keys(&new_lines, options)
+        (
+            keys(
+                old_text,
+                &old_lines,
+                options.ignore_whitespace,
+                &mut old_compact,
+            ),
+            keys(
+                new_text,
+                &new_lines,
+                options.ignore_whitespace,
+                &mut new_compact,
+            ),
+        )
     };
     // A key never holds a newline (lines are split on it), so these match no real line.
     // The empty row standing for a newline only one side has is no blank line of the
@@ -249,10 +259,9 @@ fn diff_normalized(
         interner,
     };
 
-    let mut diff = Diff::compute(algorithm(options.algorithm), &input);
-    diff.postprocess_lines(&input);
-
-    let changes: Vec<imara_diff::Hunk> = diff.hunks().collect();
+    let changes =
+        crate::changes::changes(&input, algorithm(options.algorithm), std::convert::identity);
+    drop(input);
     if changes.is_empty() {
         return if options.ignore_whitespace == Whitespace::None {
             FileDiff::Unchanged
@@ -261,8 +270,7 @@ fn diff_normalized(
         };
     }
 
-    let context = options.context_lines as usize;
-    let hunks = group(&changes, context)
+    let hunks = group(&changes, options.context_lines)
         .map(|group| build(group, &old_lines, &new_lines, options, open))
         .collect();
 
@@ -297,23 +305,46 @@ struct OpenEnd {
     new: bool,
 }
 
-fn keys<'a>(lines: &[&'a str], options: &DiffOptions) -> Vec<Cow<'a, str>> {
-    lines.iter().map(|line| key(line, options)).collect()
+fn split(text: &str) -> Vec<&str> {
+    use imara_diff::TokenSource;
+    let lines = lines(text);
+    if text.len() < 4096 {
+        return lines.collect();
+    }
+    let mut out = Vec::with_capacity((lines.estimate_tokens() as usize).min(text.len() / 8));
+    out.extend(lines);
+    out
+}
+
+fn keys<'a>(
+    text: &str,
+    lines: &[&'a str],
+    mode: Whitespace,
+    compact: &'a mut String,
+) -> Vec<Cow<'a, str>> {
+    if mode == Whitespace::All {
+        // As `git diff -w`: whitespace does not count even where the other line has none.
+        compact.reserve(text.len());
+        compact.extend(text.chars().filter(|&ch| ch == '\n' || !ch.is_whitespace()));
+        let mut keys = Vec::with_capacity(lines.len());
+        keys.extend(compact.split('\n').take(lines.len()).map(Cow::Borrowed));
+        return keys;
+    }
+    lines
+        .iter()
+        .map(|line| {
+            let body = strip_newline(line);
+            Cow::Borrowed(if mode == Whitespace::Trailing {
+                body.trim_end()
+            } else {
+                body
+            })
+        })
+        .collect()
 }
 
 fn lacks_final_newline(text: &str) -> bool {
     !text.is_empty() && !text.ends_with('\n')
-}
-
-fn key<'a>(line: &'a str, options: &DiffOptions) -> Cow<'a, str> {
-    let body = strip_newline(line);
-    match options.ignore_whitespace {
-        Whitespace::None => Cow::Borrowed(body),
-        Whitespace::Trailing => Cow::Borrowed(body.trim_end()),
-        // As `git diff -w`: whitespace does not count even where the other line has none.
-        Whitespace::All if !body.contains(char::is_whitespace) => Cow::Borrowed(body),
-        Whitespace::All => Cow::Owned(body.split_whitespace().collect()),
-    }
 }
 
 fn strip_newline(line: &str) -> &str {
@@ -322,11 +353,8 @@ fn strip_newline(line: &str) -> &str {
 
 /// Two changes closer than twice the context share their context lines, so emitting them
 /// apart would print the same lines in both hunks; SHOWN_GAP more are not worth a fold.
-fn group(
-    changes: &[imara_diff::Hunk],
-    context: usize,
-) -> impl Iterator<Item = &[imara_diff::Hunk]> {
-    let gap = (context * 2) as u32 + SHOWN_GAP;
+fn group(changes: &[imara_diff::Hunk], context: u32) -> impl Iterator<Item = &[imara_diff::Hunk]> {
+    let gap = context.saturating_mul(2).saturating_add(SHOWN_GAP);
     changes.chunk_by(move |prev, change| change.before.start.saturating_sub(prev.before.end) <= gap)
 }
 
@@ -347,7 +375,7 @@ fn build(
         old_from = 0;
     }
     let old_len = old_lines.len() as u32;
-    let mut old_to = (last.before.end + context).min(old_len);
+    let mut old_to = last.before.end.saturating_add(context).min(old_len);
     if old_len - old_to <= SHOWN_GAP {
         old_to = old_len;
     }
@@ -374,35 +402,32 @@ fn build(
         }
         let deleted = change.before.clone().map(|i| line(old_lines, i));
         let inserted = change.after.clone().map(|i| line(new_lines, i));
-        let (old_words, new_words): (Vec<Spans>, Vec<Spans>) =
-            if options.word_diff && block_is_comparable(deleted.len(), inserted.len()) {
-                deleted
-                    .clone()
-                    .zip(inserted.clone())
-                    .map(|(old, new)| crate::words::inline_spans_in(old, new, &mut tokens))
-                    .unzip()
-            } else {
-                (Vec::new(), Vec::new())
-            };
-
-        let mut old_words = old_words.into_iter();
+        let compare = options.word_diff && block_is_comparable(deleted.len(), inserted.len());
+        let first_delete = rows.len();
         for (index, text) in change.before.clone().zip(deleted) {
             rows.push(DiffRow::Delete {
                 old: index + 1,
                 text: text.to_owned(),
-                inline: old_words.next().unwrap_or_default(),
+                inline: Vec::new(),
                 moved: false,
                 move_id: None,
                 move_scope: None,
                 no_newline: open.old && index as usize + 1 == old_lines.len(),
             });
         }
-        let mut new_words = new_words.into_iter();
-        for (index, text) in change.after.clone().zip(inserted) {
+        for (offset, (index, text)) in change.after.clone().zip(inserted).enumerate() {
+            let mut new_words = Vec::new();
+            if compare
+                && offset < change.before.len()
+                && let DiffRow::Delete { inline, .. } = &mut rows[first_delete + offset]
+            {
+                let old = line(old_lines, change.before.start + offset as u32);
+                (*inline, new_words) = crate::words::inline_spans_in(old, text, &mut tokens);
+            }
             rows.push(DiffRow::Insert {
                 new: index + 1,
                 text: text.to_owned(),
-                inline: new_words.next().unwrap_or_default(),
+                inline: new_words,
                 moved: false,
                 move_id: None,
                 move_scope: None,

@@ -15,98 +15,11 @@ pub fn detect_moves(diff: &mut FileDiff) {
     let FileDiff::Text { hunks, .. } = diff else {
         return;
     };
-    for (hunk, row, id, deletes) in within_file(hunks) {
-        if let Some(target) = hunks.get_mut(hunk).and_then(|h| h.rows.get_mut(row)) {
-            set(target, id, deletes, MoveScope::WithinFile);
-        }
+    let mut runs = Runs::default();
+    runs.collect(hunks, 0, false);
+    for pair in runs.pairs(0, false) {
+        mark(hunks, pair, MoveScope::WithinFile);
     }
-}
-
-/// `(hunk, row, move, deleted)` of each row that moved, read while the rows are borrowed.
-fn within_file(hunks: &[Hunk]) -> Vec<(usize, usize, u32, bool)> {
-    let mut deleted: Vec<(usize, usize, &str)> = Vec::new();
-    let mut inserted: Vec<(usize, usize, &str)> = Vec::new();
-    for (h, hunk) in hunks.iter().enumerate() {
-        for (r, row) in hunk.rows.iter().enumerate() {
-            match row {
-                DiffRow::Delete { text, .. } => deleted.push((h, r, normalize(text))),
-                DiffRow::Insert { text, .. } => inserted.push((h, r, normalize(text))),
-                DiffRow::Context { .. } => {}
-            }
-        }
-    }
-
-    if deleted.len() < MIN_MOVED_LINES || inserted.len() < MIN_MOVED_LINES {
-        return Vec::new();
-    }
-
-    let added_at: HashMap<&str, Vec<usize>> =
-        inserted
-            .iter()
-            .enumerate()
-            .fold(HashMap::new(), |mut map, (index, &(_, _, text))| {
-                if !text.is_empty() {
-                    map.entry(text).or_default().push(index);
-                }
-                map
-            });
-
-    let mut moved_deletes: Vec<Option<u32>> = vec![None; deleted.len()];
-    let mut moved_inserts: Vec<Option<u32>> = vec![None; inserted.len()];
-    let mut next_id: u32 = 0;
-
-    let mut start = 0;
-    while start < deleted.len() {
-        let Some(candidates) = added_at.get(deleted[start].2) else {
-            start += 1;
-            continue;
-        };
-
-        // An insertion already paired with an earlier deletion is the end of that move;
-        // offered again, a second copy of the block pointed at it too and the first move
-        // was left with nothing on the other side.
-        let best = candidates
-            .iter()
-            .map(|&begin| {
-                (
-                    begin,
-                    run_length(
-                        &deleted[start..],
-                        &inserted[begin..],
-                        &moved_inserts[begin..],
-                    ),
-                )
-            })
-            .max_by_key(|&(_, length)| length);
-
-        match best {
-            Some((begin, length))
-                if length >= MIN_MOVED_LINES
-                    && enough_text(deleted[start..start + length].iter().map(|row| row.2)) =>
-            {
-                let id = next_id;
-                next_id += 1;
-                for offset in 0..length {
-                    moved_deletes[start + offset] = Some(id);
-                    moved_inserts[begin + offset] = Some(id);
-                }
-                start += length;
-            }
-            _ => start += 1,
-        }
-    }
-
-    let mut moved = Vec::new();
-    let mut marks = |rows: &[(usize, usize, &str)], ids: &[Option<u32>], deletes: bool| {
-        moved.extend(
-            rows.iter()
-                .zip(ids)
-                .filter_map(move |(&(hunk, row, _), id)| id.map(|id| (hunk, row, id, deletes))),
-        );
-    };
-    marks(&deleted, &moved_deletes, true);
-    marks(&inserted, &moved_inserts, false);
-    moved
 }
 
 /// The second pass, over a whole batch: a block that left one file for another cannot be
@@ -120,90 +33,174 @@ pub fn link_moves_across_files(entries: &mut [FileDiffEntry]) {
     if entries.len() < 2 {
         return;
     }
-    for (delete, insert, id) in across_files(entries, next_id) {
-        mark(entries, delete, id, true);
-        mark(entries, insert, id, false);
-    }
-}
-
-/// Each pair of rows a move across files joins, with its number, read while the rows are
-/// borrowed.
-fn across_files(entries: &[FileDiffEntry], mut next_id: u32) -> Vec<(Address, Address, u32)> {
-    let mut deleted: Vec<Site<'_>> = Vec::new();
-    let mut inserted: Vec<Site<'_>> = Vec::new();
+    let mut runs = Runs::default();
     for (file, entry) in entries.iter().enumerate() {
-        collect_unmatched(&entry.diff, file, &mut deleted, &mut inserted);
-    }
-
-    if deleted.len() < MIN_MOVED_LINES || inserted.len() < MIN_MOVED_LINES {
-        return Vec::new();
-    }
-
-    let added_at: HashMap<&str, Vec<usize>> =
-        inserted
-            .iter()
-            .enumerate()
-            .fold(HashMap::new(), |mut map, (index, site)| {
-                if !site.text.is_empty() {
-                    map.entry(site.text).or_default().push(index);
-                }
-                map
-            });
-
-    let mut pairs: Vec<(Address, Address, u32)> = Vec::new();
-    let mut taken = vec![false; inserted.len()];
-    let mut start = 0;
-
-    while start < deleted.len() {
-        let Some(candidates) = added_at.get(deleted[start].text) else {
-            start += 1;
-            continue;
-        };
-
-        let best = candidates
-            .iter()
-            .filter(|&&begin| !taken[begin] && inserted[begin].file != deleted[start].file)
-            .map(|&begin| (begin, cross_run(&deleted, start, &inserted, begin, &taken)))
-            .max_by_key(|&(_, length)| length);
-
-        match best {
-            Some((begin, length))
-                if length >= MIN_MOVED_LINES
-                    && enough_text(deleted[start..start + length].iter().map(|site| site.text)) =>
-            {
-                let id = next_id;
-                next_id += 1;
-                for offset in 0..length {
-                    taken[begin + offset] = true;
-                    pairs.push((
-                        deleted[start + offset].address(),
-                        inserted[begin + offset].address(),
-                        id,
-                    ));
-                }
-                start += length;
-            }
-            _ => start += 1,
+        if let FileDiff::Text { hunks, .. } = &entry.diff {
+            runs.collect(hunks, file, true);
         }
     }
-    pairs
+    for pair in runs.pairs(next_id, true) {
+        if let FileDiff::Text { hunks, .. } = &mut entries[pair.file].diff {
+            mark(hunks, pair, MoveScope::AcrossFiles);
+        }
+    }
 }
 
-/// One row's address inside the batch: file, hunk, row.
-type Address = (usize, usize, usize);
-
-/// A row and its text, as moves compare it.
-#[derive(Debug, Clone, Copy)]
-struct Site<'a> {
+#[derive(Clone, Copy)]
+struct Block {
     file: usize,
     hunk: usize,
     row: usize,
-    text: &'a str,
+    len: usize,
+    id: u32,
+    deletes: bool,
 }
 
-impl Site<'_> {
-    fn address(&self) -> Address {
-        (self.file, self.hunk, self.row)
+fn mark(hunks: &mut [Hunk], block: Block, scope: MoveScope) {
+    for row in &mut hunks[block.hunk].rows[block.row..block.row + block.len] {
+        set(row, block.id, block.deletes, scope);
+    }
+}
+
+struct Run<'a> {
+    file: usize,
+    hunk: usize,
+    row: usize,
+    lines: Vec<&'a str>,
+}
+
+impl Run<'_> {
+    fn block(&self, offset: usize, len: usize, id: u32, deletes: bool) -> Block {
+        Block {
+            file: self.file,
+            hunk: self.hunk,
+            row: self.row + offset,
+            len,
+            id,
+            deletes,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Runs<'a> {
+    deleted: Vec<Run<'a>>,
+    inserted: Vec<Run<'a>>,
+}
+
+fn changed(row: &DiffRow, across: bool) -> Option<(bool, &str)> {
+    let (deletes, text) = match row {
+        DiffRow::Delete { text, move_id, .. } if !across || move_id.is_none() => (true, text),
+        DiffRow::Insert { text, move_id, .. } if !across || move_id.is_none() => (false, text),
+        _ => return None,
+    };
+    let text = normalize(text);
+    (!text.is_empty()).then_some((deletes, text))
+}
+
+impl<'a> Runs<'a> {
+    /// Equal rows in step on both sides. A run never spans a line that stayed: the rows of each
+    /// side must follow one another in one hunk, or three braces far apart pair up with three
+    /// together.
+    fn collect(&mut self, hunks: &'a [Hunk], file: usize, across: bool) {
+        for (hunk, h) in hunks.iter().enumerate() {
+            let mut row = 0;
+            while row < h.rows.len() {
+                let Some((deletes, _)) = changed(&h.rows[row], across) else {
+                    row += 1;
+                    continue;
+                };
+                let start = row;
+                row += 1;
+                while row < h.rows.len()
+                    && changed(&h.rows[row], across).is_some_and(|(d, _)| d == deletes)
+                {
+                    row += 1;
+                }
+                if row - start < MIN_MOVED_LINES {
+                    continue;
+                }
+                let lines = h.rows[start..row]
+                    .iter()
+                    .filter_map(|r| changed(r, across).map(|(_, text)| text));
+                if minimum_run(lines.clone()).is_none() {
+                    continue;
+                }
+                let runs = if deletes {
+                    &mut self.deleted
+                } else {
+                    &mut self.inserted
+                };
+                runs.push(Run {
+                    file,
+                    hunk,
+                    row: start,
+                    lines: lines.collect(),
+                });
+            }
+        }
+    }
+
+    fn pairs(mut self, mut id: u32, across: bool) -> Vec<Block> {
+        if self.deleted.is_empty() || self.inserted.is_empty() {
+            return Vec::new();
+        }
+        let count = self
+            .inserted
+            .iter()
+            .map(|run| run.lines.len() + 1 - MIN_MOVED_LINES)
+            .sum();
+        let mut heads = HashMap::new();
+        let mut candidates = Vec::with_capacity(count);
+        for (i, run) in self.inserted.iter().enumerate().rev() {
+            for at in (0..=run.lines.len() - MIN_MOVED_LINES).rev() {
+                let next = heads.insert(run.lines[at], candidates.len());
+                candidates.push((i, at, next));
+            }
+        }
+        let mut marks = Vec::new();
+        for old in self.deleted {
+            let mut start = 0;
+            while start + MIN_MOVED_LINES <= old.lines.len() {
+                let left = &old.lines[start..];
+                let mut candidate = heads.get(left[0]).copied();
+                let mut best = None;
+                let Some(mut minimum) = minimum_run(left.iter().copied()) else {
+                    break;
+                };
+                while let Some(index) = candidate {
+                    let (i, at, next) = candidates[index];
+                    candidate = next;
+                    let new = &self.inserted[i];
+                    if across && old.file == new.file {
+                        continue;
+                    }
+                    let right = &new.lines[at..];
+                    if right.len() < minimum || left[minimum - 1] != right[minimum - 1] {
+                        continue;
+                    }
+                    let len = left.iter().zip(right).take_while(|(a, b)| a == b).count();
+                    if len >= minimum {
+                        minimum = len;
+                        best = Some((i, at, len));
+                    }
+                }
+                if let Some((i, at, len)) = best {
+                    let new = &mut self.inserted[i];
+                    marks.push(old.block(start, len, id, true));
+                    marks.push(new.block(at, len, id, false));
+                    // An insertion already paired with an earlier deletion is the end of that move;
+                    // offered again, a second copy of the block pointed at it too and the first move
+                    // was left with nothing on the other side.
+                    new.lines[at..at + len].fill("");
+                    id += 1;
+                    start += len;
+                } else {
+                    start += 1;
+                }
+            }
+        }
+        marks
     }
 }
 
@@ -234,119 +231,19 @@ fn renumber(entries: &mut [FileDiffEntry]) -> u32 {
     next
 }
 
-fn collect_unmatched<'a>(
-    diff: &'a FileDiff,
-    file: usize,
-    deleted: &mut Vec<Site<'a>>,
-    inserted: &mut Vec<Site<'a>>,
-) {
-    let FileDiff::Text { hunks, .. } = diff else {
-        return;
-    };
-    for (h, hunk) in hunks.iter().enumerate() {
-        for (r, row) in hunk.rows.iter().enumerate() {
-            let site = |text: &'a str| Site {
-                file,
-                hunk: h,
-                row: r,
-                text: normalize(text),
-            };
-            match row {
-                DiffRow::Delete { text, move_id, .. } if move_id.is_none() => {
-                    deleted.push(site(text));
-                }
-                DiffRow::Insert { text, move_id, .. } if move_id.is_none() => {
-                    inserted.push(site(text));
-                }
-                _ => {}
-            }
+fn minimum_run<'a>(rows: impl Iterator<Item = &'a str>) -> Option<usize> {
+    let mut needed = MIN_MOVED_ALNUM;
+    for (i, text) in rows.enumerate() {
+        needed -= text
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(needed)
+            .count();
+        if needed == 0 {
+            return Some((i + 1).max(MIN_MOVED_LINES));
         }
     }
-}
-
-fn mark(entries: &mut [FileDiffEntry], (file, hunk, row): Address, id: u32, deletes: bool) {
-    let Some(entry) = entries.get_mut(file) else {
-        return;
-    };
-    let FileDiff::Text { hunks, .. } = &mut entry.diff else {
-        return;
-    };
-    let Some(target) = hunks.get_mut(hunk).and_then(|hunk| hunk.rows.get_mut(row)) else {
-        return;
-    };
-    set(target, id, deletes, MoveScope::AcrossFiles);
-}
-
-/// Equal rows in step on both sides. A run never spans a line that stayed: the rows of each
-/// side must follow one another in one hunk, or three braces far apart pair up with three
-/// together.
-fn run_length(
-    deleted: &[(usize, usize, &str)],
-    inserted: &[(usize, usize, &str)],
-    taken: &[Option<u32>],
-) -> usize {
-    let mut length = 0;
-    while let (Some(delete), Some(insert)) = (deleted.get(length), inserted.get(length)) {
-        if taken[length].is_some() || delete.2 != insert.2 || delete.2.is_empty() {
-            break;
-        }
-        if length > 0 {
-            let (before, after) = (&deleted[length - 1], &inserted[length - 1]);
-            if !follows((before.0, before.1), (delete.0, delete.1))
-                || !follows((after.0, after.1), (insert.0, insert.1))
-            {
-                break;
-            }
-        }
-        length += 1;
-    }
-    length
-}
-
-/// `(hunk, row)` of the row right after the other one.
-fn follows(previous: (usize, usize), next: (usize, usize)) -> bool {
-    previous.0 == next.0 && previous.1 + 1 == next.1
-}
-
-fn enough_text<'a>(rows: impl Iterator<Item = &'a str>) -> bool {
-    rows.flat_map(|text| text.chars())
-        .filter(|c| c.is_alphanumeric())
-        .take(MIN_MOVED_ALNUM)
-        .count()
-        >= MIN_MOVED_ALNUM
-}
-
-/// Like `run_length`, but a run may not cross a file boundary on either side, and may not
-/// reuse an insertion that an earlier run already claimed.
-fn cross_run(
-    deleted: &[Site<'_>],
-    start: usize,
-    inserted: &[Site<'_>],
-    begin: usize,
-    taken: &[bool],
-) -> usize {
-    let from = deleted[start].file;
-    let to = inserted[begin].file;
-    let mut length = 0;
-
-    while start + length < deleted.len() && begin + length < inserted.len() {
-        let delete = &deleted[start + length];
-        let insert = &inserted[begin + length];
-        let same = delete.text == insert.text && !delete.text.is_empty();
-        if !same || delete.file != from || insert.file != to || taken[begin + length] {
-            break;
-        }
-        if length > 0 {
-            let (before, after) = (&deleted[start + length - 1], &inserted[begin + length - 1]);
-            if !follows((before.hunk, before.row), (delete.hunk, delete.row))
-                || !follows((after.hunk, after.row), (insert.hunk, insert.row))
-            {
-                break;
-            }
-        }
-        length += 1;
-    }
-    length
+    None
 }
 
 fn set(row: &mut DiffRow, id: u32, deletes: bool, scope: MoveScope) {

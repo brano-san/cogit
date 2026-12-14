@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 mod batch;
 mod binary;
+mod changes;
 mod counts;
 mod eol;
 mod headers;
