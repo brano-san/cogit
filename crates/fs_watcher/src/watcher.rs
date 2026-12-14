@@ -147,35 +147,28 @@ impl RepoWatcher {
         // hold a folder open there, and Windows refuses to rename or move a folder with a
         // handle open anywhere below it (R-438). Without the root watch they are needed.
         let outside = |path: &Path| degraded.is_some() || !path.starts_with(watched_root);
-        if outside(git_dir) {
+        let extra_git = outside(git_dir).then_some(git_dir);
+        let extra_common = (common_dir != git_dir && outside(common_dir)).then_some(common_dir);
+        if let Some(git_dir) = extra_git {
             watch(&mut debouncer, git_dir, RecursiveMode::NonRecursive)?;
         }
-        let linked = common_dir != git_dir;
-        if linked && outside(common_dir) {
+        if let Some(common_dir) = extra_common {
             // packed-refs and config sit at the top of the common directory.
             watch(&mut debouncer, common_dir, RecursiveMode::NonRecursive)?;
         }
-        for name in crate::WATCHED_GIT_PATHS {
-            let mut places = vec![git_dir.join(name)];
-            if linked && matches!(*name, "refs" | "info") {
-                places.push(common_dir.join(name));
+        for name in crate::WATCHED_GIT_PATHS.iter().copied().chain(["hooks"]) {
+            let shared = extra_common.filter(|_| matches!(name, "refs" | "info" | "hooks"));
+            for dir in extra_git.into_iter().chain(shared) {
+                let path = dir.join(name);
+                let present = if name == "hooks" {
+                    path.is_dir()
+                } else {
+                    path.exists()
+                };
+                if present {
+                    watch(&mut debouncer, &path, RecursiveMode::Recursive)?;
+                }
             }
-            for path in places
-                .into_iter()
-                .filter(|path| path.exists() && outside(path))
-            {
-                watch(&mut debouncer, &path, RecursiveMode::Recursive)?;
-            }
-        }
-        let mut hooks = vec![git_dir.join("hooks")];
-        if linked {
-            hooks.push(common_dir.join("hooks"));
-        }
-        for path in hooks
-            .into_iter()
-            .filter(|path| path.is_dir() && outside(path))
-        {
-            watch(&mut debouncer, &path, RecursiveMode::Recursive)?;
         }
 
         std::thread::Builder::new()
