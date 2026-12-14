@@ -49,7 +49,8 @@ pub struct Lookup {
 
 #[derive(Debug)]
 pub struct CiCache {
-    entries: HashMap<(String, String), Entry>,
+    entries: HashMap<String, HashMap<String, Entry>>,
+    len: usize,
     blocks: HashMap<String, Block>,
     cap: usize,
 }
@@ -60,15 +61,12 @@ impl Default for CiCache {
     }
 }
 
-fn key(source: &str, sha: &str) -> (String, String) {
-    (source.to_owned(), sha.to_owned())
-}
-
 impl CiCache {
     #[must_use]
     pub fn with_cap(cap: usize) -> Self {
         Self {
             entries: HashMap::new(),
+            len: 0,
             blocks: HashMap::new(),
             cap: cap.max(1),
         }
@@ -76,7 +74,7 @@ impl CiCache {
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.len
     }
 
     #[must_use]
@@ -84,8 +82,26 @@ impl CiCache {
         self.entries.is_empty()
     }
 
+    fn get_mut(&mut self, source: &str, sha: &str) -> Option<&mut Entry> {
+        self.entries.get_mut(source)?.get_mut(sha)
+    }
+
+    fn entry(&mut self, source: &str, sha: &str, now: Instant) -> &mut Entry {
+        let group = self.entries.entry(source.to_owned()).or_default();
+        group.entry(sha.to_owned()).or_insert_with(|| {
+            self.len += 1;
+            Entry {
+                status: None,
+                due: now,
+                used: now,
+                round: 0,
+                failures: 0,
+            }
+        })
+    }
+
     pub fn lookup(&mut self, source: &str, sha: &str, now: Instant) -> Lookup {
-        match self.entries.get_mut(&key(source, sha)) {
+        match self.get_mut(source, sha) {
             Some(entry) => {
                 entry.used = now;
                 Lookup {
@@ -101,13 +117,7 @@ impl CiCache {
     }
 
     pub fn claim(&mut self, source: &str, sha: &str, now: Instant) -> bool {
-        let entry = self.entries.entry(key(source, sha)).or_insert(Entry {
-            status: None,
-            due: now,
-            used: now,
-            round: 0,
-            failures: 0,
-        });
+        let entry = self.entry(source, sha, now);
         if entry.due > now {
             return false;
         }
@@ -119,14 +129,7 @@ impl CiCache {
 
     pub fn store(&mut self, source: &str, status: CiStatus, now: Instant) {
         let state = status.state;
-        let sha = status.sha.clone();
-        let entry = self.entries.entry(key(source, &sha)).or_insert(Entry {
-            status: None,
-            due: now,
-            used: now,
-            round: 0,
-            failures: 0,
-        });
+        let entry = self.entry(source, &status.sha, now);
         let same = entry
             .status
             .as_ref()
@@ -155,20 +158,20 @@ impl CiCache {
             },
             now,
         );
-        if let Some(entry) = self.entries.get_mut(&key(source, sha)) {
+        if let Some(entry) = self.get_mut(source, sha) {
             entry.due = now + MISSING;
         }
     }
 
     pub fn failed(&mut self, source: &str, sha: &str, now: Instant) {
-        if let Some(entry) = self.entries.get_mut(&key(source, sha)) {
+        if let Some(entry) = self.get_mut(source, sha) {
             entry.due = now + doubled(FAILED_FIRST, FAILED_MAX, entry.failures);
             entry.failures = entry.failures.saturating_add(1);
         }
     }
 
     pub fn release(&mut self, source: &str, sha: &str, now: Instant) {
-        if let Some(entry) = self.entries.get_mut(&key(source, sha)) {
+        if let Some(entry) = self.get_mut(source, sha) {
             entry.due = now;
         }
     }
@@ -196,7 +199,7 @@ impl CiCache {
 
     #[must_use]
     pub fn due_in(&self, source: &str, sha: &str, now: Instant) -> Option<Duration> {
-        let entry = self.entries.get(&key(source, sha))?;
+        let entry = self.entries.get(source)?.get(sha)?;
         let unfinished = entry
             .status
             .as_ref()
@@ -206,22 +209,32 @@ impl CiCache {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.len = 0;
         self.blocks.clear();
     }
 
     fn trim(&mut self) {
-        if self.entries.len() <= self.cap {
+        if self.len <= self.cap {
             return;
         }
-        let mut ages: Vec<((String, String), Instant)> = self
+        let oldest = self
             .entries
             .iter()
-            .map(|(key, entry)| (key.clone(), entry.used))
-            .collect();
-        ages.sort_by_key(|(_, used)| *used);
-        let extra = self.entries.len() - self.cap;
-        for (key, _) in ages.into_iter().take(extra) {
-            self.entries.remove(&key);
+            .flat_map(|(source, group)| {
+                group
+                    .iter()
+                    .map(move |(sha, entry)| (source, sha, entry.used))
+            })
+            .min_by_key(|(_, _, used)| *used)
+            .map(|(source, sha, _)| (source.clone(), sha.clone()));
+        if let Some((source, sha)) = oldest
+            && let Some(group) = self.entries.get_mut(&source)
+        {
+            group.remove(&sha);
+            self.len -= 1;
+            if group.is_empty() {
+                self.entries.remove(&source);
+            }
         }
     }
 }

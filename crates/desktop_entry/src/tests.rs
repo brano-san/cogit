@@ -21,6 +21,36 @@ fn flags_are_recognized_anywhere() {
 }
 
 #[test]
+fn paths_after_the_separator_cannot_trigger_maintenance() {
+    for path in ["--add-to-path", "--uninstall-desktop-entry", "--help"] {
+        assert_eq!(parse_args(os(&["--", path])), Action::Run);
+    }
+}
+
+#[test]
+fn installation_rejects_line_breaks_before_writing_any_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for (exe, comment) in [
+        ("/opt/line\nbreak", "Cogit"),
+        ("/opt/cogit", "first\rsecond"),
+    ] {
+        let err = install(dir.path(), Path::new(exe), comment).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn installation_rejects_a_lossy_executable_path() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = Path::new(std::ffi::OsStr::from_bytes(b"/opt/invalid-\xff"));
+    let err = install(dir.path(), exe, "Cogit").unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
 fn exec_quoting_follows_the_spec() {
     assert_eq!(exec_arg("/opt/cogit/cogit"), "/opt/cogit/cogit");
     assert_eq!(exec_arg("/my apps/cogit"), "\"/my apps/cogit\"");

@@ -70,6 +70,59 @@ fn an_openai_error_chunk_is_shown_raw() {
 }
 
 #[test]
+fn incomplete_streams_stop_reading_even_without_line_breaks() {
+    let mut input = std::io::repeat(b'x').take(12 * 1024 * 1024);
+    let result = read_stream(
+        BufReader::new(&mut input),
+        AiProvider::OpenAi,
+        "api.example",
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert!(matches!(result, Err(AiError::Reply(..))));
+    assert!(input.limit() > 0);
+}
+
+#[test]
+fn oversized_error_replies_keep_the_status_and_discard_the_body() {
+    let (base, _seen) = serve(
+        500,
+        "text/plain",
+        vec!["x".repeat(2 * 1024 * 1024)],
+        Duration::ZERO,
+    );
+    let result = generate(
+        &config(AiProvider::OpenAi, &base),
+        Some(KEY),
+        &prompt(),
+        None,
+        &|| false,
+        &mut |_| {},
+    );
+    assert!(
+        matches!(result, Err(AiError::Status(_, 500, body)) if body.len() < 1024 && body.contains("MiB"))
+    );
+}
+
+#[test]
+fn a_stop_reason_cannot_echo_the_key() {
+    let body = format!(
+        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"Fix\"}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"{KEY}\"}}]}}\n\ndata: [DONE]\n\n"
+    );
+    let (base, _seen) = serve(200, "text/event-stream", vec![body], Duration::ZERO);
+    let outcome = generate(
+        &config(AiProvider::OpenAi, &base),
+        Some(KEY),
+        &prompt(),
+        None,
+        &|| false,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcome.stop_reason.as_deref(), Some("<redacted>"));
+}
+
+#[test]
 fn a_stream_cut_short_is_an_error_not_a_message() {
     let text = sample("anthropic.sse");
     let cut = &text[..text

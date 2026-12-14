@@ -234,6 +234,25 @@ fn a_block_holds_until_its_time() {
 }
 
 #[test]
+fn cache_capacity_and_recency_are_shared_across_sources() {
+    let start = Instant::now();
+    let mut cache = CiCache::with_cap(2);
+    for (i, source) in ["a", "b", "c"].into_iter().enumerate() {
+        let now = start + Duration::from_secs(i as u64);
+        assert!(cache.claim(source, "same", now));
+        assert!(!cache.claim(source, "same", now));
+        cache.store(source, status("same", CiState::Pending), now);
+    }
+    assert_eq!(cache.len(), 2);
+    assert!(cache.lookup("a", "same", start).status.is_none());
+    assert!(cache.due_in("a", "same", start).is_none());
+    assert!(cache.lookup("b", "same", start).status.is_some());
+    assert!(cache.lookup("c", "same", start).status.is_some());
+    cache.clear();
+    assert!(cache.is_empty());
+}
+
+#[test]
 fn the_least_recently_used_entries_go_past_the_cap() {
     let start = Instant::now();
     let mut cache = CiCache::with_cap(2);

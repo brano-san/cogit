@@ -9,30 +9,36 @@ pub fn output_within(mut command: Command, limit: Duration) -> std::io::Result<V
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| Error::other("no standard output"))?;
+    let cleanup = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let mut stdout = child.stdout.take().ok_or_else(|| {
+        cleanup(&mut child);
+        Error::other("no standard output")
+    })?;
     // Read on the side: a child that fills the pipe would otherwise never exit.
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stdout.read_to_end(&mut out).map(|_| out)
-    });
+    let reader = std::thread::Builder::new()
+        .spawn(move || {
+            let mut out = Vec::new();
+            stdout.read_to_end(&mut out).map(|_| out)
+        })
+        .inspect_err(|_| cleanup(&mut child))?;
 
-    let deadline = Instant::now() + limit;
+    let start = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = child.try_wait().inspect_err(|_| cleanup(&mut child))? {
             break status;
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+        let remaining = limit.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            cleanup(&mut child);
             return Err(Error::new(
                 ErrorKind::TimedOut,
                 format!("gave up after {} s", limit.as_secs()),
             ));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50).min(remaining));
     };
 
     let out = reader

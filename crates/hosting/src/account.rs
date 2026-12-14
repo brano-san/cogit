@@ -124,6 +124,7 @@ pub fn normalize_server(
     let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) else {
         return Ok(None);
     };
+    let text = text.split(['?', '#']).next().unwrap_or_default();
     let text = if text.contains("://") {
         text.to_owned()
     } else {
@@ -145,11 +146,7 @@ pub fn normalize_server(
         "http" if is_loopback(&host) => {}
         _ => return Err(AccountError::Scheme),
     }
-    let path = path
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("")
-        .trim_matches('/');
+    let path = path.trim_matches('/');
     let url = if path.is_empty() {
         format!("{scheme}://{authority}")
     } else {

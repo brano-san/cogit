@@ -23,6 +23,20 @@ fn chosen(accounts: &[HostingAccount], url: &str) -> Option<(String, String)> {
 }
 
 #[test]
+fn a_query_or_fragment_cannot_choose_the_account() {
+    let accounts = [account("gh", HostingProvider::Github, None, "ann")];
+    for separator in ["?", "#"] {
+        let url = format!("https://unrelated.example{separator}@github.com/acme/app.git");
+        assert_eq!(chosen(&accounts, &url), None);
+        assert_eq!(RemoteRef::parse(&url).unwrap().host, "unrelated.example");
+        assert_eq!(
+            hosting::normalize_server(HostingProvider::Github, Some(&url)).unwrap(),
+            Some("https://unrelated.example".to_owned())
+        );
+    }
+}
+
+#[test]
 fn every_remote_form_reaches_the_same_repository() {
     let accounts = [account("gh", HostingProvider::Github, None, "ann")];
     for url in [

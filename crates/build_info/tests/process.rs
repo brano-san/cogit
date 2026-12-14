@@ -18,6 +18,14 @@ fn a_command_that_finishes_hands_back_its_output() {
 }
 
 #[test]
+fn a_large_limit_does_not_overflow_the_clock() {
+    let mut command = cargo();
+    command.arg("--version");
+    let out = output_within(command, Duration::MAX).unwrap();
+    assert!(out.starts_with(b"cargo "));
+}
+
+#[test]
 fn a_command_that_fails_is_an_error() {
     let mut command = cargo();
     command.arg("no-such-subcommand-anywhere");

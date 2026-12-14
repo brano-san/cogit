@@ -519,10 +519,10 @@ fn run_git_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String> {
         .stderr(Stdio::piped())
         .spawn()?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(input.as_bytes())?;
-    }
-
+    let written = child
+        .stdin
+        .take()
+        .map(|mut stdin| stdin.write_all(input.as_bytes()));
     let output = child.wait_with_output()?;
     if !output.status.success() {
         return Err(FixtureError::Git {
@@ -531,6 +531,7 @@ fn run_git_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String> {
             stderr: String::from_utf8_lossy_owned(output.stderr),
         });
     }
+    written.transpose()?;
     Ok(String::from_utf8_lossy_owned(output.stdout))
 }
 
@@ -866,6 +867,19 @@ fn allow_local_submodules(f: &Fixture) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejected_stdin_command_returns_its_git_error() {
+        let dir = tempdir().unwrap();
+        let result = run_git_stdin(
+            dir.path(),
+            &["invalid-fixture-command"],
+            &"x".repeat(4 * 1024 * 1024),
+        );
+        assert!(
+            matches!(result, Err(FixtureError::Git { status: Some(_), stderr, .. }) if stderr.contains("invalid-fixture-command"))
+        );
+    }
 
     #[test]
     fn init_creates_a_repository() {

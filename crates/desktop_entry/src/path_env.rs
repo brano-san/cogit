@@ -12,7 +12,7 @@ fn same_entry(entry: &str, dir: &str) -> bool {
 }
 
 pub fn with_entry(value: &str, dir: &str) -> Option<String> {
-    if value.split(';').any(|entry| same_entry(entry, dir)) {
+    if dir.contains(';') || value.split(';').any(|entry| same_entry(entry, dir)) {
         return None;
     }
     Some(if value.is_empty() || value.ends_with(';') {
@@ -34,6 +34,12 @@ pub fn without_entry(value: &str, dir: &str) -> Option<String> {
 #[cfg(windows)]
 pub fn change_user_path(dir: &str, add: bool) -> std::io::Result<bool> {
     use windows_registry::{CURRENT_USER, Type};
+    if dir.contains(';') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "A folder containing a semicolon cannot be a single PATH entry.",
+        ));
+    }
     let key = CURRENT_USER
         .create("Environment")
         .map_err(std::io::Error::other)?;

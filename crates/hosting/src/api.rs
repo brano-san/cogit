@@ -59,7 +59,22 @@ pub struct Reply {
     pub limit: Limit,
 }
 
-pub struct Auth(String);
+pub struct Auth {
+    header: String,
+    basic_token: Option<String>,
+}
+
+impl Auth {
+    fn error_detail(&self, mut body: String) -> String {
+        let payload = self.header.split_once(' ').map(|(_, value)| value);
+        for secret in payload.into_iter().chain(self.basic_token.as_deref()) {
+            if body.contains(secret) {
+                body = body.replace(secret, "<redacted>");
+            }
+        }
+        body.chars().take(300).collect()
+    }
+}
 
 impl std::fmt::Debug for Auth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -99,16 +114,19 @@ pub fn auth_for(
         return Err(AccountError::NoToken);
     }
     match provider {
-        HostingProvider::Github | HostingProvider::Gitlab => Ok(Auth(format!("Bearer {token}"))),
+        HostingProvider::Github | HostingProvider::Gitlab => Ok(Auth {
+            header: format!("Bearer {token}"),
+            basic_token: None,
+        }),
         HostingProvider::Bitbucket => {
             let user = username
                 .map(str::trim)
                 .filter(|user| !user.is_empty())
                 .ok_or(AccountError::NoUsername)?;
-            Ok(Auth(format!(
-                "Basic {}",
-                base64(format!("{user}:{token}").as_bytes())
-            )))
+            Ok(Auth {
+                header: format!("Basic {}", base64(format!("{user}:{token}").as_bytes())),
+                basic_token: Some(token.to_owned()),
+            })
         }
     }
 }
@@ -210,7 +228,7 @@ pub fn get_reply(
     let started = std::time::Instant::now();
     let mut request = agent_for(url, proxy)?
         .get(url)
-        .header("Authorization", &auth.0);
+        .header("Authorization", &auth.header);
     if !headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("accept"))
@@ -247,11 +265,7 @@ pub fn get_reply(
         429 => Err(ApiError::RateLimited(site, limit.wait_secs(epoch_now()))),
         403 if limit.exhausted() => Err(ApiError::RateLimited(site, limit.wait_secs(epoch_now()))),
         401 | 403 => Err(ApiError::Refused(site, status)),
-        _ => Err(ApiError::Status(
-            site,
-            status,
-            body.chars().take(300).collect(),
-        )),
+        _ => Err(ApiError::Status(site, status, auth.error_detail(body))),
     }
 }
 

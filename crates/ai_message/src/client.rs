@@ -13,6 +13,8 @@ use ureq::unversioned::transport::{Connector, DefaultConnector};
 
 const CONNECT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(100);
+const MAX_ERROR_BYTES: u64 = 1024 * 1024;
+const MAX_STREAM_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -147,6 +149,7 @@ fn send_prompt(
                         let _ = send.send(Message::Text(held));
                     }
                     outcome.text = redact_key(&outcome.text, key);
+                    outcome.stop_reason = outcome.stop_reason.map(|reason| redact_key(&reason, key));
                     outcome
                 }).map_err(|err| err.redacted(key));
                 let _ = send.send(Message::End(result));
@@ -208,8 +211,16 @@ fn run(request: &mut Request<'_>) -> Result<Outcome, AiError> {
         let failure = response
             .body_mut()
             .as_reader()
+            .take(MAX_ERROR_BYTES + 1)
             .read_to_end(&mut bytes)
             .err();
+        if bytes.len() as u64 > MAX_ERROR_BYTES {
+            return Err(AiError::Status(
+                host,
+                status,
+                "The error response exceeds 1 MiB.".into(),
+            ));
+        }
         let mut body = String::from_utf8_lossy(&bytes).into_owned();
         if let Some(err) = failure {
             use std::fmt::Write as _;
@@ -228,12 +239,13 @@ fn run(request: &mut Request<'_>) -> Result<Outcome, AiError> {
 }
 
 pub fn read_stream(
-    mut reader: impl BufRead,
+    reader: impl BufRead,
     provider: AiProvider,
     host: &str,
     quit: &AtomicBool,
     on_text: &mut dyn FnMut(&str),
 ) -> Result<Outcome, AiError> {
+    let mut reader = reader.take(MAX_STREAM_BYTES + 1);
     let mut events = SseReader::default();
     let mut text = String::new();
     let mut stop_reason = None;
@@ -247,6 +259,12 @@ pub fn read_stream(
         let read = reader
             .read_line(&mut line)
             .map_err(|err| AiError::Network(host.to_owned(), err.to_string()))?;
+        if reader.limit() == 0 {
+            return Err(AiError::Reply(
+                host.to_owned(),
+                "The response exceeds 8 MiB.".into(),
+            ));
+        }
         let event = if read == 0 {
             events.finish()
         } else {

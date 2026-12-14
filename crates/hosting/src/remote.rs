@@ -21,9 +21,11 @@ const SCHEMES: &[(&str, bool)] = &[
 impl RemoteRef {
     #[must_use]
     pub fn parse(url: &str) -> Option<Self> {
-        let url = url.trim();
-        let lower = url.to_lowercase();
-        let scheme = SCHEMES.iter().find(|(scheme, _)| lower.starts_with(scheme));
+        let url = url.trim().split(['?', '#']).next()?;
+        let scheme = SCHEMES.iter().find(|(scheme, _)| {
+            url.get(..scheme.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+        });
         let (authority, path, https) = match scheme {
             Some((scheme, https)) => {
                 let rest = &url[scheme.len()..];
@@ -56,11 +58,7 @@ impl RemoteRef {
         if host.is_empty() {
             return None;
         }
-        let path = path
-            .split(['?', '#'])
-            .next()
-            .unwrap_or("")
-            .trim_matches('/');
+        let path = path.trim_matches('/');
         let path = path
             .strip_suffix(".git")
             .unwrap_or(path)

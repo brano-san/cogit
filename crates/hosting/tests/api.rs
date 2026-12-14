@@ -111,6 +111,31 @@ fn a_refused_token_says_so_without_the_token() {
 }
 
 #[test]
+fn server_errors_cannot_echo_credentials_into_the_journal() {
+    for (provider, token, body) in [
+        (
+            HostingProvider::Github,
+            "ghp_secret",
+            "Rejected Bearer ghp_secret",
+        ),
+        (
+            HostingProvider::Bitbucket,
+            "tok",
+            "Rejected Basic Y0B4LmlvOnRvaw== (tok)",
+        ),
+    ] {
+        let (base, _seen) = serve(500, body);
+        let error = check_at(&base, provider, Some("c@x.io"), token, None).unwrap_err();
+        let ApiError::Status(_, 500, detail) = error else {
+            panic!("{error:?}")
+        };
+        assert!(detail.starts_with("Rejected"));
+        assert!(!detail.contains(token));
+        assert!(!detail.contains("Y0B4LmlvOnRvaw=="));
+    }
+}
+
+#[test]
 fn an_unexpected_reply_is_an_error() {
     let (base, _seen) = serve(200, r#"{"id":1}"#);
     let error = check(&account(HostingProvider::Gitlab, &base), "t", None).unwrap_err();

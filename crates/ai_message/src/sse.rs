@@ -9,7 +9,7 @@ pub struct SseEvent {
 #[derive(Debug, Default)]
 pub struct SseReader {
     event: String,
-    data: Vec<String>,
+    data: Option<String>,
 }
 
 impl SseReader {
@@ -26,22 +26,24 @@ impl SseReader {
         let value = value.strip_prefix(' ').unwrap_or(value);
         match field {
             "event" => value.clone_into(&mut self.event),
-            "data" => self.data.push(value.to_owned()),
+            "data" => match &mut self.data {
+                Some(data) => {
+                    data.push('\n');
+                    data.push_str(value);
+                }
+                None => self.data = Some(value.to_owned()),
+            },
             _ => {}
         }
         None
     }
 
     pub fn finish(&mut self) -> Option<SseEvent> {
-        if self.data.is_empty() {
-            self.event.clear();
-            return None;
-        }
-        let event = SseEvent {
-            event: std::mem::take(&mut self.event),
-            data: std::mem::take(&mut self.data).join("\n"),
-        };
-        Some(event)
+        let event = std::mem::take(&mut self.event);
+        Some(SseEvent {
+            event,
+            data: self.data.take()?,
+        })
     }
 }
 
@@ -138,6 +140,15 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn empty_data_is_distinct_from_an_event_with_no_data() {
+        let found = events("event: ignored\n\ndata:\ndata: a\ndata:\n\ndata:\n\n");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].event, "");
+        assert_eq!(found[0].data, "\na\n");
+        assert_eq!(found[1].data, "");
     }
 
     #[test]

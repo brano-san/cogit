@@ -116,6 +116,37 @@ fn a_symlinked_executable_resolves_to_the_real_folder() {
 }
 
 #[test]
+fn a_preexisting_probe_is_never_truncated_or_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::in_folder(dir.path());
+    std::fs::create_dir(layout.root()).unwrap();
+    let probe = layout
+        .root()
+        .join(format!(".write-test-{}", std::process::id()));
+    let marker = dir.path().join("marker");
+    std::fs::write(&marker, "keep").unwrap();
+    std::fs::hard_link(&marker, &probe).unwrap();
+    layout.ensure().unwrap();
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+    assert!(probe.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_directories_cannot_redirect_writes_outside_the_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::in_folder(dir.path());
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), layout.root()).unwrap();
+    assert!(layout.ensure().is_err());
+    assert!(!outside.path().join("config").exists());
+    std::fs::remove_file(layout.root()).unwrap();
+    std::fs::create_dir(layout.root()).unwrap();
+    std::os::unix::fs::symlink(outside.path(), layout.config()).unwrap();
+    assert!(layout.ensure().is_err());
+}
+
+#[test]
 fn ensure_creates_every_folder_and_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let layout = Layout::in_folder(dir.path());

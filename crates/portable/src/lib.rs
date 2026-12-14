@@ -75,22 +75,28 @@ impl Layout {
     /// Creates what is missing and proves the folder takes a file: a read-only medium
     /// must stop the start, never push the writes somewhere else.
     pub fn ensure(&self) -> Result<(), Error> {
-        for folder in self.folders() {
-            std::fs::create_dir_all(&folder).map_err(|source| Error::NotWritable {
+        for folder in std::iter::once(self.root.clone()).chain(self.folders()) {
+            ensure_directory(&folder).map_err(|source| Error::NotWritable {
                 path: folder,
                 source,
             })?;
         }
-        let probe = self
-            .root
-            .join(format!(".write-test-{}", std::process::id()));
-        std::fs::write(&probe, b"").map_err(|source| Error::NotWritable {
-            path: self.root.clone(),
-            source,
-        })?;
-        let _ = std::fs::remove_file(&probe);
-        Ok(())
+        tempfile::NamedTempFile::new_in(&self.root)
+            .and_then(tempfile::NamedTempFile::close)
+            .map_err(|source| Error::NotWritable {
+                path: self.root.clone(),
+                source,
+            })
     }
+}
+
+fn ensure_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || Platform::redirected(&metadata) {
+        return Err(std::io::Error::other("Expected a regular directory."));
+    }
+    Ok(())
 }
 
 /// Where the portable build lives. A running AppImage executes from a read-only squashfs
@@ -142,6 +148,18 @@ pub enum Platform {
 }
 
 impl Platform {
+    #[cfg(windows)]
+    fn redirected(metadata: &std::fs::Metadata) -> bool {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+
+    #[cfg(not(windows))]
+    fn redirected(metadata: &std::fs::Metadata) -> bool {
+        metadata.is_symlink()
+    }
+
     #[must_use]
     pub const fn current() -> Self {
         if cfg!(windows) {
@@ -345,11 +363,21 @@ fn write_fontconfig_bridge(layout: &Layout) {
     };
     let dir = layout.config().join("fontconfig");
     let file = dir.join("fonts.conf");
-    if std::fs::read_to_string(&file).is_ok_and(|old| old == text) {
+    if ensure_directory(&dir).is_err() {
+        return;
+    }
+    if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file())
+        && std::fs::read_to_string(&file).is_ok_and(|old| old == text)
+    {
         return;
     }
     // No logger yet at this point of the start-up, hence no report.
-    let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, text));
+    let _ = tempfile::NamedTempFile::new_in(dir).and_then(|mut temp| {
+        use std::io::Write as _;
+        temp.write_all(text.as_bytes())?;
+        temp.persist(file)?;
+        Ok(())
+    });
 }
 
 #[allow(unsafe_code)]

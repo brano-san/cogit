@@ -1,5 +1,10 @@
 use super::*;
 
+#[test]
+fn a_folder_with_a_path_separator_is_refused_before_registry_access() {
+    assert_eq!(with_entry("", r"C:\Programs;Other\Cogit"), None);
+}
+
 const DIR: &str = r"C:\Users\me\AppData\Local\Cogit";
 
 #[test]

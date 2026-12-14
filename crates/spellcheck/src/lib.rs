@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use spellbook::Dictionary;
+use std::borrow::Cow;
 use std::sync::OnceLock;
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 const MAX_SUGGESTIONS: usize = 8;
 
@@ -22,14 +23,12 @@ pub enum SpellLanguage {
 
 impl SpellLanguage {
     fn covers(self, word: &str) -> bool {
-        let letters = word.chars().filter(|ch| ch.is_alphabetic());
-        match self {
-            Self::EnUs => {
-                letters.clone().count() > 0
-                    && letters.into_iter().all(|ch| ch.is_ascii_alphabetic())
-            }
-            Self::RuRu => letters.clone().count() > 0 && letters.into_iter().all(is_cyrillic),
-        }
+        let mut letters = word.chars().filter(|ch| ch.is_alphabetic()).peekable();
+        letters.peek().is_some()
+            && letters.all(|ch| match self {
+                Self::EnUs => ch.is_ascii_alphabetic(),
+                Self::RuRu => is_cyrillic(ch),
+            })
     }
 
     fn dictionary(self) -> Option<&'static Dictionary> {
@@ -75,16 +74,22 @@ fn is_cyrillic(ch: char) -> bool {
     matches!(ch, '\u{0400}'..='\u{04FF}')
 }
 
+fn normalized(word: &str) -> Cow<'_, str> {
+    if word.is_ascii() || is_nfc_quick(word.chars()) == IsNormalized::Yes {
+        Cow::Borrowed(word)
+    } else {
+        Cow::Owned(word.nfc().collect())
+    }
+}
+
 fn covering<'a>(
-    languages: &[SpellLanguage],
-    word: &str,
-) -> impl Iterator<Item = &'a Dictionary> + use<'a> {
+    languages: &'a [SpellLanguage],
+    word: &'a str,
+) -> impl Iterator<Item = &'a Dictionary> {
     languages
         .iter()
-        .filter(|language| language.covers(word))
+        .filter(move |language| language.covers(word))
         .filter_map(|language| -> Option<&'a Dictionary> { language.dictionary() })
-        .collect::<Vec<_>>()
-        .into_iter()
 }
 
 #[must_use]
@@ -100,7 +105,7 @@ pub fn check_with(
     words
         .iter()
         .filter(|word| {
-            let word: String = word.nfc().collect();
+            let word = normalized(word);
             let mut dictionaries = covering(languages, &word).chain(custom).peekable();
             dictionaries.peek().is_some() && !dictionaries.any(|dictionary| dictionary.check(&word))
         })
@@ -114,7 +119,7 @@ pub fn suggestions(languages: &[SpellLanguage], word: &str) -> Vec<String> {
 }
 
 pub fn suggest_with(languages: &[SpellLanguage], word: &str, custom: &[Dictionary]) -> Vec<String> {
-    let word: String = word.nfc().collect();
+    let word = normalized(word);
     let mut out = Vec::new();
     for dictionary in covering(languages, &word).chain(custom) {
         let mut found = Vec::new();

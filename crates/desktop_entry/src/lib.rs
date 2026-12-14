@@ -60,6 +60,7 @@ pub enum Action {
 pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Action {
     for arg in args {
         match arg.to_str() {
+            Some("--") => break,
             Some("--install-desktop-entry") => return Action::Install,
             Some("--uninstall-desktop-entry") => return Action::Uninstall,
             Some("--help" | "-h") => return Action::Help,
@@ -153,6 +154,16 @@ fn icon_path(dir: &str, ext: &str) -> PathBuf {
 }
 
 pub fn install(data_home: &Path, exe: &Path, comment: &str) -> io::Result<Vec<PathBuf>> {
+    if exe
+        .to_str()
+        .is_none_or(|path| path.contains(['\n', '\r', '\0']))
+        || comment.contains(['\n', '\r', '\0'])
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The launcher path and description must each be a single line of UTF-8 text.",
+        ));
+    }
     let mut written = Vec::new();
     for (rel, bytes) in payload(exe, comment) {
         let path = data_home.join(rel);

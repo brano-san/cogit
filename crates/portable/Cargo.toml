@@ -10,8 +10,6 @@ description = "Portable build: the data folder next to the binary and the enviro
 
 [dependencies]
 thiserror.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
 
 [lints]

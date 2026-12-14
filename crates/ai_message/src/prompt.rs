@@ -88,7 +88,8 @@ pub fn build_with_budget(
     }
     user.push_str("\nStaged files:\n");
     for change in &staged.changes {
-        let _ = writeln!(user, "- {}", file_line(change));
+        file_line(&mut user, change);
+        user.push('\n');
     }
     if shortened {
         let _ = write!(
@@ -110,8 +111,9 @@ pub fn build_with_budget(
     }
 }
 
-fn file_line(change: &Change) -> String {
-    let mut line = change.path.clone();
+fn file_line(line: &mut String, change: &Change) {
+    line.push_str("- ");
+    line.push_str(&change.path);
     if let Some(old) = &change.old_path {
         let _ = write!(line, " (renamed from {old})");
     }
@@ -119,13 +121,12 @@ fn file_line(change: &Change) -> String {
         let _ = write!(line, " +{added} -{deleted}");
     }
     let why = match change.skipped {
-        None => return line,
+        None => return,
         Some(Skipped::Binary) => "binary",
         Some(Skipped::Lockfile) => "lockfile",
         Some(Skipped::OverBudget) => "over the size limit of the request",
     };
     let _ = write!(line, " ({why}, contents not shown)");
-    line
 }
 
 struct FileDiff<'a> {
@@ -142,32 +143,31 @@ fn split_files(diff: &str) -> Vec<FileDiff<'_>> {
         }
         at += line.len();
     }
-    starts.dedup();
-    let mut files = Vec::new();
+    let mut files = Vec::with_capacity(starts.len());
     for (index, &start) in starts.iter().enumerate() {
         let end = starts.get(index + 1).copied().unwrap_or(diff.len());
         let text = &diff[start..end];
         if text.is_empty() {
             continue;
         }
-        let mut hunk_starts = Vec::new();
+        let mut hunks = Vec::with_capacity(1);
+        let mut header = text;
+        let mut previous = None;
         let mut offset = 0;
         for line in text.split_inclusive('\n') {
             if line.starts_with("@@") {
-                hunk_starts.push(offset);
+                if let Some(start) = previous.replace(offset) {
+                    hunks.push(&text[start..offset]);
+                } else {
+                    header = &text[..offset];
+                }
             }
             offset += line.len();
         }
-        let header_end = hunk_starts.first().copied().unwrap_or(text.len());
-        let hunks = hunk_starts
-            .iter()
-            .enumerate()
-            .map(|(i, &s)| &text[s..hunk_starts.get(i + 1).copied().unwrap_or(text.len())])
-            .collect();
-        files.push(FileDiff {
-            header: &text[..header_end],
-            hunks,
-        });
+        if let Some(last) = previous {
+            hunks.push(&text[last..]);
+        }
+        files.push(FileDiff { header, hunks });
     }
     files
 }
@@ -185,11 +185,12 @@ fn cut_lines(text: &str, room: usize) -> &str {
 
 #[must_use]
 pub fn shorten(diff: &str, budget: usize) -> (String, usize, usize) {
-    let files = split_files(diff);
-    let total: usize = files.iter().map(|file| file.hunks.len()).sum();
     if diff.len() <= budget {
+        let total = diff.lines().filter(|line| line.starts_with("@@")).count();
         return (diff.to_owned(), total, total);
     }
+    let files = split_files(diff);
+    let total: usize = files.iter().map(|file| file.hunks.len()).sum();
     let mut room = budget;
     let headers: Vec<&str> = files
         .iter()
@@ -268,6 +269,23 @@ mod tests {
             text.push_str(each);
         }
         text
+    }
+
+    #[test]
+    fn file_list_and_complete_hunks_keep_their_order() {
+        let diff = [file("one", &[hunk(1, 2)]), file("two", &[hunk(7, 3)])].concat();
+        let mut renamed = change("one", Some(Skipped::Binary));
+        renamed.old_path = Some("old".into());
+        let prompt = build(
+            &staged(diff.clone(), vec![renamed, change("two", None)]),
+            None,
+            "",
+        );
+        assert!(prompt.user.contains(
+            "- one (renamed from old) +1 -0 (binary, contents not shown)\n- two +1 -0\n"
+        ));
+        assert_eq!(shorten(&diff, diff.len()), (diff.clone(), 2, 2));
+        assert_eq!(shorten(&diff, 0), (String::new(), 0, 2));
     }
 
     #[test]
