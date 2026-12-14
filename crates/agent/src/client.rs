@@ -208,11 +208,13 @@ impl Client {
     }
 
     fn send(&self, frame: &impl serde::Serialize) -> Result<(), AgentError> {
-        write_frame(&mut *self.output.lock(), frame).map_err(|err| {
-            let reason = err.to_string();
-            fail_all(&self.waiting, &reason);
-            AgentError::Gone(reason)
-        })
+        let body = serde_json::to_vec(frame).map_err(std::io::Error::from);
+        body.and_then(|body| crate::frame::write_parts(&mut *self.output.lock(), &[&body]))
+            .map_err(|err| {
+                let reason = err.to_string();
+                fail_all(&self.waiting, &reason);
+                AgentError::Gone(reason)
+            })
     }
 
     fn gone(&self) -> AgentError {

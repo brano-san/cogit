@@ -66,7 +66,7 @@ pub fn write_frame<W: Write + ?Sized>(output: &mut W, frame: &impl Serialize) ->
     write_parts(output, &[&body])
 }
 
-fn write_parts(output: &mut (impl Write + ?Sized), parts: &[&[u8]]) -> io::Result<()> {
+pub(crate) fn write_parts(output: &mut (impl Write + ?Sized), parts: &[&[u8]]) -> io::Result<()> {
     let size: usize = parts.iter().map(|part| part.len()).sum();
     let length = u32::try_from(size)
         .ok()

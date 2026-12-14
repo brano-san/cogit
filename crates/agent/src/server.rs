@@ -13,10 +13,15 @@ use std::time::Duration;
 
 type Outbox = Arc<Mutex<dyn Write + Send>>;
 
-#[derive(Default)]
 struct Asks {
     next: AtomicU64,
-    waiting: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+    waiting: Mutex<Option<HashMap<u64, mpsc::Sender<Value>>>>,
+}
+
+impl Asks {
+    fn remove(&self, id: u64) -> Option<mpsc::Sender<Value>> {
+        self.waiting.lock().as_mut()?.remove(&id)
+    }
 }
 
 #[derive(Clone)]
@@ -54,7 +59,7 @@ impl Events {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
-        self.1.waiting.lock().remove(&id);
+        self.1.remove(id);
         if let Err(err) = send(&self.0, &FromAgent::WithdrawAsk { id }) {
             tracing::error!(error = ?err, id, context = "withdrawing an agent question");
         }
@@ -64,10 +69,10 @@ impl Events {
     fn start_ask(&self, question: Value) -> Option<(u64, mpsc::Receiver<Value>)> {
         let id = self.1.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = mpsc::channel();
-        self.1.waiting.lock().insert(id, answer);
+        self.1.waiting.lock().as_mut()?.insert(id, answer);
         if let Err(err) = send(&self.0, &FromAgent::Ask { id, question }) {
             tracing::error!(error = ?err, id, context = "agent ask");
-            self.1.waiting.lock().remove(&id);
+            self.1.remove(id);
             return None;
         }
         Some((id, answered))
@@ -117,7 +122,10 @@ where
         return Ok(());
     }
     tracing::info!(version, "client connected");
-    let asks = Arc::new(Asks::default());
+    let asks = Arc::new(Asks {
+        next: AtomicU64::default(),
+        waiting: Mutex::new(Some(HashMap::new())),
+    });
     on_start(Events(outbox.clone(), asks.clone()));
     let running: Mutex<HashMap<u64, NetworkStop>> = Mutex::default();
     std::thread::scope(|scope| {
@@ -149,12 +157,12 @@ where
                 }
             },
             |id, answer| {
-                if let Some(waiting) = asks.waiting.lock().remove(&id) {
+                if let Some(waiting) = asks.remove(id) {
                     waiting.send(answer).ok();
                 }
             },
         );
-        asks.waiting.lock().clear();
+        asks.waiting.lock().take();
         for stop in running.lock().values() {
             stop.stop();
         }

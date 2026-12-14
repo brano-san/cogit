@@ -72,6 +72,42 @@ fn a_withdrawn_question_round_trips_with_its_id() {
 }
 
 #[test]
+fn serializing_one_request_does_not_block_another_call() {
+    struct Paused(mpsc::Sender<()>, mpsc::Receiver<()>);
+    impl serde::Serialize for Paused {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            self.0.send(()).unwrap();
+            self.1.recv().unwrap();
+            serializer.serialize_str("first")
+        }
+    }
+
+    let (client, server) = pair(Box::new(|request, _| Ok(request)));
+    let (started, ready) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let (done, response) = mpsc::channel();
+    thread::scope(|scope| {
+        let client = &client;
+        scope.spawn(move || {
+            let first = client
+                .call_streaming(Paused(started, wait), &|| false, &mut |_| {})
+                .unwrap();
+            assert_eq!(plain(first), Ok(json!("first")));
+        });
+        ready.recv().unwrap();
+        scope.spawn(|| {
+            let second = client.call(json!("second"), None).unwrap();
+            let _ = done.send(plain(second));
+        });
+        let second = response.recv_timeout(std::time::Duration::from_secs(3));
+        resume.send(()).unwrap();
+        assert_eq!(second, Ok(Ok(json!("second"))));
+    });
+    drop(client);
+    server.join().unwrap().unwrap();
+}
+
+#[test]
 fn ten_parallel_calls_get_their_own_answers() {
     let all_in = Arc::new(Barrier::new(10));
     let (client, _server) = pair(Box::new(move |request, _| {
@@ -163,6 +199,38 @@ fn closing_the_pipe_stops_the_running_calls_and_ends_the_agent() {
     started.recv().unwrap();
     drop(out);
     server.join().unwrap().unwrap();
+    drop(wires.client_in);
+}
+
+#[test]
+fn a_question_started_after_input_closes_cannot_wait_for_an_answer() {
+    let mut wires = wires();
+    let (send, receive) = mpsc::channel();
+    let server = thread::spawn(move || {
+        serve(
+            wires.agent_in,
+            wires.agent_out,
+            |events| send.send(events).unwrap(),
+            values(|request, _| Ok(request)),
+        )
+    });
+    write_frame(
+        &mut wires.client_out,
+        &ToAgent::Hello {
+            protocol: PROTOCOL,
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let events = receive.recv().unwrap();
+    drop(wires.client_out);
+    server.join().unwrap().unwrap();
+    let (done, answered) = mpsc::channel();
+    thread::spawn(move || done.send(events.ask(json!("ready?"))).ok());
+    assert_eq!(
+        answered.recv_timeout(std::time::Duration::from_secs(2)),
+        Ok(None)
+    );
     drop(wires.client_in);
 }
 
