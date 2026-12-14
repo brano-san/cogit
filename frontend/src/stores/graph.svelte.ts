@@ -309,6 +309,10 @@ class GraphStore {
       if (load === this.#loads && !fresh.complete && !(await this.#settle(fresh, load)) && retry) {
         return await this.#load(repo, query, false, reveal);
       }
+      if (load === this.#loads && fresh.complete) {
+        this.#find(fresh);
+        void this.#askTree(fresh);
+      }
     } catch (err) {
       if (load === this.#loads) {
         this.#next = null;

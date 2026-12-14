@@ -11,6 +11,7 @@ let generations = 0;
 const streams: { channel: Channel; generation: number; finish: (outcome: unknown) => void }[] = [];
 
 const commands = {
+  graphWorkingTree: vi.fn(async () => ({ status: "ok", data: null as { lane: number; row: number } | null })),
   loadCommits: vi.fn(
     (_repo: number, _query: unknown, channel: Channel) =>
       new Promise((resolve) => {
@@ -118,6 +119,28 @@ beforeEach(() => {
 const ids = (count: number, prefix: string) => Array.from({ length: count }, (_, i) => `${prefix}${i}`);
 
 describe("graph counter", () => {
+  it.each(["window", "settlement"])("recovers a pending merge layout from %s completion", async via => {
+    graph.show(0, 200);
+    const done = graph.load(A);
+    const stream = last();
+    const { channel, generation } = streams.at(-1)!;
+    const tree = { row: 300, lane: 3 };
+    commands.graphWorkingTree.mockClear().mockResolvedValueOnce({ status: "ok", data: tree });
+    const total = stream.walk(ids(200, "a"), false);
+    if (via === "window") stream.walk(ids(200, "b"), true);
+    channel.onmessage?.({ generation, total, isLast: false, workingTree: null });
+    await settle();
+    expect(commands.graphWorkingTree).not.toHaveBeenCalled();
+    if (via === "settlement") stream.walk(ids(200, "b"), true);
+    stream.finish();
+    await done;
+    await settle();
+    expect(graph.total).toBe(400);
+    expect(graph.complete).toBe(true);
+    expect(graph.workingTreeRow).toEqual(tree);
+    expect(commands.graphWorkingTree).toHaveBeenCalledTimes(1);
+  });
+
   it("settles on the newest walk after reloads restarted in a row", async () => {
     await loaded(A, ["a", "b", "c"]);
 
@@ -700,6 +723,27 @@ describe("another filter", () => {
 // A commit picked among a filter's matches is where the whole history opens once the filter
 // is cleared: already on screen, with its rows, not first the top and then a jump.
 describe("clearing the filter with a commit selected", () => {
+  it("retries an early miss after a lost final progress message", async () => {
+    const search = graph.load(A, { ...EMPTY_QUERY, author: "x" });
+    await last().send(["a300"], true);
+    last().finish();
+    await search;
+    graph.show(0, 20);
+    commands.graphRowOf.mockClear();
+    const done = graph.load(A, EMPTY_QUERY, "a300");
+    const stream = last();
+    await stream.send(ids(200, "a"));
+    expect(commands.graphRowOf).toHaveBeenCalledTimes(1);
+    stream.walk(ids(200, "b").map((_, i) => `a${200 + i}`), true);
+    stream.finish();
+    await done;
+    await settle();
+    expect(graph.total).toBe(400);
+    expect(graph.rowAt(300)?.commit.oid).toBe("a300");
+    expect(graph.reveal?.oid).toBe("a300");
+    expect(commands.graphRowOf).toHaveBeenCalledTimes(2);
+  });
+
   it("retries a lookup that missed the last batch while its answer was in flight", async () => {
     await loaded(A, ["a520"]);
     void graph.load(A, EMPTY_QUERY, "a520");
