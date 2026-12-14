@@ -92,6 +92,42 @@ enum Scan {
 }
 
 impl RepoHandle {
+    fn mark_ancestors(
+        &self,
+        target: ObjectId,
+        tips: &[ObjectId],
+        cache: &mut MergeCache,
+        cancelled: &dyn Fn() -> bool,
+    ) {
+        const MIN_TIPS: usize = 8;
+        if tips.len() < MIN_TIPS {
+            return;
+        }
+        let mut wanted: gix::hashtable::HashSet<_> = tips
+            .iter()
+            .copied()
+            .filter(|tip| !cache.kinds.contains_key(&(*tip, target)))
+            .collect();
+        if wanted.len() < MIN_TIPS || cancelled() || !self.allows_topology() {
+            return;
+        }
+        let reader = crate::graph_walk::CommitReader::new(&self.repo);
+        let walk =
+            crate::graph_walk::ByTime::new([target], |id| reader.read(id), false, Vec::new());
+        let budget = wanted.len().saturating_mul(256).min(512_000);
+        for (index, (id, _, _)) in walk.take(budget).enumerate() {
+            if index % 256 == 0 && cancelled() {
+                break;
+            }
+            if wanted.remove(&id) {
+                cache.kinds.insert((id, target), MergeKind::Merged);
+                if wanted.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
     /// HEAD's verdict on every local branch but its own, merged ones only. Branches still
     /// unjudged when `cancelled` turns true are left out.
     pub fn branch_merges(
@@ -149,7 +185,21 @@ impl RepoHandle {
         cache: &mut MergeCache,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<Option<MergeKind>>> {
+        let result = self.collect_merge_kinds(target, tips, cap, cache, cancelled);
+        cache.trim();
+        result
+    }
+
+    fn collect_merge_kinds(
+        &self,
+        target: ObjectId,
+        tips: &[ObjectId],
+        cap: usize,
+        cache: &mut MergeCache,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<Option<MergeKind>>> {
         let mut kinds = vec![None; tips.len()];
+        self.mark_ancestors(target, tips, cache, cancelled);
         let mut pending = Vec::new();
         let mut target_sides = HashMap::new();
         for (at, &tip) in tips.iter().enumerate() {
@@ -225,7 +275,6 @@ impl RepoHandle {
             cache.kinds.insert((tip, target), kind);
             kinds[at] = Some(kind);
         }
-        cache.trim();
         Ok(kinds)
     }
 
@@ -367,6 +416,26 @@ mod tests {
 
     fn id(n: u8) -> ObjectId {
         ObjectId::from_bytes_or_panic(&[n; 20])
+    }
+
+    #[test]
+    fn direct_ancestry_answers_also_bound_the_cache() {
+        let fixture = test_fixtures::linear(1).unwrap();
+        let repo = RepoHandle::open(fixture.path()).unwrap();
+        let mut cache = MergeCache::default();
+        for i in 0..KINDS_KEPT {
+            let mut bytes = [0; 20];
+            bytes[..size_of::<usize>()].copy_from_slice(&i.to_le_bytes());
+            cache.kinds.insert(
+                (ObjectId::from_bytes_or_panic(&bytes), id(1)),
+                MergeKind::Merged,
+            );
+        }
+        let kinds = repo
+            .merge_kinds(id(2), &[id(2)], MERGE_SCAN_CAP, &mut cache, &|| false)
+            .unwrap();
+        assert_eq!(kinds, [Some(MergeKind::Merged)]);
+        assert!(cache.kinds.len() <= KINDS_KEPT);
     }
 
     #[test]

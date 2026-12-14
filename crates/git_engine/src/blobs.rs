@@ -127,16 +127,12 @@ impl RepoHandle {
 
     /// `None` when the path is absent from that tree: an addition, not an empty file.
     pub fn blob_at(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        let id = crate::repo::rev_id(&self.repo, rev)
-            .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
         let tree = self
-            .repo
-            .find_commit(id.detach())
-            .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))?
+            .commit_at(rev)?
             .tree()
             .map_err(|err| GitError::Internal(format!("cannot read the tree of {rev}: {err}")))?;
 
-        self.blob_in(&tree, path)
+        self.blob_data(Self::blob_id_in(&tree, path)?, path)
     }
 
     /// The commit a gitlink points at on each side, or `None` when `path` is no submodule.
@@ -279,14 +275,14 @@ impl RepoHandle {
         let (old, new, renames) = match spec {
             DiffSpec::CommitVsParent { oid } => {
                 let commit = self.commit_at(oid)?;
-                let new = Side::Tree(tree_of(commit.tree(), oid)?);
+                let new = Side::tree(tree_of(commit.tree(), oid)?);
                 match commit.parent_ids().next() {
                     Some(parent) => {
                         let commit = self.repo.find_commit(parent.detach()).map_err(|err| {
                             GitError::InvalidState(format!("{parent} is not a commit: {err}"))
                         })?;
                         (
-                            Side::Tree(tree_of(commit.tree(), parent)?),
+                            Side::tree(tree_of(commit.tree(), parent)?),
                             new,
                             Renames::Trees,
                         )
@@ -295,20 +291,20 @@ impl RepoHandle {
                 }
             }
             DiffSpec::CommitVsCommit { a, b } => (
-                Side::Tree(self.tree_at(a)?),
-                Side::Tree(self.tree_at(b)?),
+                Side::tree(self.tree_at(a)?),
+                Side::tree(self.tree_at(b)?),
                 Renames::Trees,
             ),
             DiffSpec::WorkTreeVsIndex => (Side::Index, Side::WorkTree, Renames::Worktree),
             DiffSpec::IndexVsHead => {
                 let old = match self.head()? {
                     crate::Head::Unborn { .. } => Side::Absent,
-                    _ => Side::Tree(self.tree_at("HEAD")?),
+                    _ => Side::tree(self.tree_at("HEAD")?),
                 };
                 (old, Side::Index, Renames::Staged)
             }
             DiffSpec::CommitVsWorkTree { oid } => (
-                Side::Tree(self.tree_at(oid)?),
+                Side::tree(self.tree_at(oid)?),
                 Side::WorkTree,
                 Renames::None,
             ),
@@ -438,13 +434,7 @@ impl RepoHandle {
     }
 
     fn blob_id_in(tree: &gix::Tree<'_>, path: &str) -> Result<Option<gix::ObjectId>> {
-        let Some(entry) = tree
-            .lookup_entry_by_path(path)
-            .map_err(|err| GitError::Internal(format!("cannot look up {path}: {err}")))?
-        else {
-            return Ok(None);
-        };
-        Ok(entry.mode().is_blob_or_symlink().then(|| entry.object_id()))
+        Ok(tree_lookup(tree, path)?.blob)
     }
 
     fn size_in_index(&self, index: &gix::index::State, path: &str) -> Result<Option<u64>> {
@@ -567,19 +557,11 @@ impl RepoHandle {
         Ok(commit.parent_ids().next().map(|id| id.to_string()))
     }
 
-    fn blob_in(&self, tree: &gix::Tree<'_>, path: &str) -> Result<Option<Vec<u8>>> {
-        let Some(entry) = tree
-            .lookup_entry_by_path(path)
-            .map_err(|err| GitError::Internal(format!("cannot look up {path}: {err}")))?
-        else {
-            return Ok(None);
-        };
-        if !entry.mode().is_blob_or_symlink() {
-            return Ok(None);
-        }
-
-        let object = entry
-            .object()
+    fn blob_data(&self, id: Option<gix::ObjectId>, path: &str) -> Result<Option<Vec<u8>>> {
+        let Some(id) = id else { return Ok(None) };
+        let object = self
+            .repo
+            .find_object(id)
             .map_err(|err| GitError::Internal(format!("cannot read {path}: {err}")))?;
         Ok(Some(object.into_blob().take_data()))
     }
@@ -609,10 +591,55 @@ impl std::fmt::Debug for DiffSnapshot<'_> {
 }
 
 enum Side<'repo> {
-    Tree(gix::Tree<'repo>),
+    Tree(SnapshotTree<'repo>),
     Absent,
     Index,
     WorkTree,
+}
+
+impl<'repo> Side<'repo> {
+    fn tree(tree: gix::Tree<'repo>) -> Self {
+        Self::Tree(SnapshotTree {
+            tree,
+            last: std::cell::RefCell::default(),
+        })
+    }
+}
+
+struct SnapshotTree<'repo> {
+    tree: gix::Tree<'repo>,
+    last: std::cell::RefCell<(String, TreeLookup)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct TreeLookup {
+    exists: bool,
+    blob: Option<gix::ObjectId>,
+}
+
+fn tree_lookup(tree: &gix::Tree<'_>, path: &str) -> Result<TreeLookup> {
+    let entry = tree
+        .lookup_entry_by_path(path)
+        .map_err(|err| GitError::Internal(format!("cannot look up {path}: {err}")))?;
+    Ok(TreeLookup {
+        exists: entry.is_some(),
+        blob: entry
+            .filter(|entry| entry.mode().is_blob_or_symlink())
+            .map(|entry| entry.object_id()),
+    })
+}
+
+impl SnapshotTree<'_> {
+    fn lookup(&self, path: &str) -> Result<TreeLookup> {
+        let mut last = self.last.borrow_mut();
+        if path.is_empty() || last.0 != path {
+            let value = tree_lookup(&self.tree, path)?;
+            last.0.clear();
+            last.0.push_str(path);
+            last.1 = value;
+        }
+        Ok(last.1)
+    }
 }
 
 /// Where the old side of a renamed file is looked for; only these read it at the old path.
@@ -629,7 +656,7 @@ impl<'repo> DiffSnapshot<'repo> {
     pub fn rename_source(&self, path: &str) -> Result<Option<&str>> {
         let found = match (&self.old, &self.renames, self.index.as_ref()) {
             (_, Renames::None, _) => false,
-            (Side::Tree(old), _, _) => matches!(old.lookup_entry_by_path(path), Ok(None)),
+            (Side::Tree(old), _, _) => old.lookup(path).is_ok_and(|entry| !entry.exists),
             (Side::Index, Renames::Worktree, Some(index)) => {
                 index.entry_by_path(path.into()).is_none()
                     && std::fs::symlink_metadata(self.handle.root().join(path)).is_ok()
@@ -641,9 +668,11 @@ impl<'repo> DiffSnapshot<'repo> {
         }
         if self.sources.get().is_none() {
             let found = match (&self.old, &self.new, &self.index) {
-                (Side::Tree(old), Side::Tree(new), _) => self.handle.renames_between(old, new)?,
+                (Side::Tree(old), Side::Tree(new), _) => {
+                    self.handle.renames_between(&old.tree, &new.tree)?
+                }
                 (Side::Tree(old), Side::Index, Some(index)) => {
-                    self.handle.staged_renames(old, index)?
+                    self.handle.staged_renames(&old.tree, index)?
                 }
                 (Side::Index, Side::WorkTree, _) => self
                     .handle
@@ -713,7 +742,7 @@ impl<'repo> DiffSnapshot<'repo> {
 
     fn read(&self, side: &Side<'_>, path: &str) -> Result<Option<Vec<u8>>> {
         match self.source(side, path) {
-            Source::Tree(tree) => self.handle.blob_in(tree, path),
+            Source::Tree(tree) => self.handle.blob_data(tree.lookup(path)?.blob, path),
             Source::Index(index) => self.handle.blob_in_state(index, path),
             Source::Disk => self.handle.blob_on_disk(path),
             Source::Absent => Ok(None),
@@ -722,7 +751,9 @@ impl<'repo> DiffSnapshot<'repo> {
 
     fn size(&self, side: &Side<'_>, path: &str) -> Result<Option<u64>> {
         match self.source(side, path) {
-            Source::Tree(tree) => RepoHandle::blob_id_in(tree, path)?
+            Source::Tree(tree) => tree
+                .lookup(path)?
+                .blob
                 .map(|id| self.handle.blob_size(id, path))
                 .transpose(),
             Source::Index(index) => self.handle.size_in_index(index, path),
@@ -733,7 +764,7 @@ impl<'repo> DiffSnapshot<'repo> {
 
     fn id(&self, side: &Side<'_>, path: &str) -> Result<Option<String>> {
         match self.source(side, path) {
-            Source::Tree(tree) => Ok(RepoHandle::blob_id_in(tree, path)?.map(|id| id.to_string())),
+            Source::Tree(tree) => Ok(tree.lookup(path)?.blob.map(|id| id.to_string())),
             Source::Index(index) => Ok(RepoHandle::id_in_index(index, path)),
             Source::Disk => self.handle.id_on_disk(path),
             Source::Absent => Ok(None),
@@ -742,7 +773,7 @@ impl<'repo> DiffSnapshot<'repo> {
 }
 
 enum Source<'s, 'repo> {
-    Tree(&'s gix::Tree<'repo>),
+    Tree(&'s SnapshotTree<'repo>),
     Index(&'s gix::index::State),
     Disk,
     Absent,

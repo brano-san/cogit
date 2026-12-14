@@ -231,58 +231,51 @@ impl RepoHandle {
         mailmap: &crate::Mailmap,
         names: &mut Names,
     ) -> Result<CommitText> {
-        Ok(self.read_text(id, mailmap, names)?.0)
+        inspect_commit(&self.repo, id, self.commit_encoding(), mailmap, |view| {
+            view.into_text(mailmap, names)
+        })
     }
+}
 
-    pub(crate) fn read_text(
-        &self,
-        id: gix::ObjectId,
-        mailmap: &crate::Mailmap,
-        names: &mut Names,
-    ) -> Result<(CommitText, i64)> {
-        let commit = self
-            .repo
-            .find_commit(id)
-            .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
-
-        let (author, committer) = header_signatures(&commit)?;
-        let message = history_message(self.commit_encoding(), &commit);
-        let message = gix::objs::commit::MessageRef::from_bytes(&message);
-        let time = committer
-            .time()
-            .map_err(|err| GitError::Internal(format!("cannot read commit time: {err}")))?;
-
-        let (name, email) = (
-            crate::search::lossy(author.name),
-            crate::search::lossy(author.email),
-        );
-        let (author_name, author_email) = mailmap.canonical(&name, &email);
-        let committer_identity = if author.name == committer.name && author.email == committer.email
-        {
-            None
-        } else {
-            let name = crate::search::lossy(committer.name);
-            let email = crate::search::lossy(committer.email);
-            distinct_committer(
-                (author_name, author_email),
-                mailmap.canonical(&name, &email),
-            )
-            .map(|identity| names.intern(&identity))
-        };
-
-        let text = CommitText {
-            summary: match message.summary() {
-                std::borrow::Cow::Borrowed(summary) => crate::search::lossy(summary).into_owned(),
-                std::borrow::Cow::Owned(summary) => String::from_utf8(summary.into())
-                    .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
-            },
-            author_name: names.intern(author_name),
-            author_email: names.intern(author_email),
-            committer_identity,
-            tz_offset_minutes: time.offset / SECONDS_PER_MINUTE,
-        };
-        Ok((text, time.seconds))
-    }
+pub(crate) fn inspect_commit<T>(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    encoding: Option<&str>,
+    mailmap: &crate::Mailmap,
+    inspect: impl FnOnce(crate::search::CommitView<'_>) -> T,
+) -> Result<T> {
+    let commit = repo
+        .find_commit(id)
+        .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
+    let (author, committer) = header_signatures(&commit)?;
+    let time = committer
+        .time()
+        .map_err(|err| GitError::Internal(format!("cannot read commit time: {err}")))?;
+    let raw = history_message(encoding, &commit);
+    let summary = gix::objs::commit::MessageRef::from_bytes(&raw).summary();
+    let summary = match summary {
+        std::borrow::Cow::Borrowed(summary) => crate::search::lossy(summary),
+        std::borrow::Cow::Owned(summary) => std::borrow::Cow::Owned(
+            String::from_utf8(summary.into())
+                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
+        ),
+    };
+    let (name, email) = (
+        crate::search::lossy(author.name),
+        crate::search::lossy(author.email),
+    );
+    let (author_name, author_email) = mailmap.canonical(&name, &email);
+    Ok(inspect(crate::search::CommitView {
+        object: &commit,
+        time: time.seconds,
+        tz_offset_minutes: time.offset / SECONDS_PER_MINUTE,
+        summary,
+        message: &raw,
+        author_name,
+        author_email,
+        committer,
+        same_author: author.name == committer.name && author.email == committer.email,
+    }))
 }
 
 pub(crate) fn history_message<'a>(

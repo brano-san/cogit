@@ -210,7 +210,7 @@ impl RepoHandle {
             let refs = platform
                 .prefixed(prefix)
                 .map_err(|err| GitError::Internal(format!("cannot list references: {err}")))?;
-            for reference in refs.flatten() {
+            for reference in self.loose_or(prefix.trim_end_matches('/'), refs).flatten() {
                 let Some(id) = reference.try_id().map(gix::Id::detach) else {
                     continue;
                 };

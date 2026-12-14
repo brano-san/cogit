@@ -27,15 +27,12 @@ impl RepoHandle {
     /// be a branch than a path that happens to contain it.
     pub fn find(&self, query: &str, limit: usize) -> Result<Vec<Found>> {
         let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
+        if needle.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
 
         let mut found = Vec::new();
         for branch in self.named_branches()? {
-            if found.len() == limit {
-                break;
-            }
             if contains_lowered(&branch.name, &needle) {
                 found.push(Found {
                     kind: FoundKind::Branch,
@@ -43,26 +40,27 @@ impl RepoHandle {
                     detail: branch.full_name,
                     oid: branch.oid,
                 });
+                if found.len() == limit {
+                    return Ok(found);
+                }
             }
         }
-        for tag in self.tags()? {
+        for tag in self.tags_matching(|name| contains_lowered(name, &needle))? {
+            found.push(Found {
+                kind: FoundKind::Tag,
+                label: tag.name,
+                detail: tag.full_name,
+                oid: tag.oid,
+            });
             if found.len() == limit {
-                break;
-            }
-            if contains_lowered(&tag.name, &needle) {
-                found.push(Found {
-                    kind: FoundKind::Tag,
-                    label: tag.name,
-                    detail: tag.full_name,
-                    oid: tag.oid,
-                });
+                return Ok(found);
             }
         }
 
         // "added" or "cafe" is a word as often as a hash: both are looked for.
         let looks_like_hash = needle.len() >= 4 && needle.chars().all(|c| c.is_ascii_hexdigit());
         let by_prefix = if looks_like_hash {
-            self.commits_by_prefix(&needle, limit)
+            self.commits_by_prefix(&needle, limit - found.len())
         } else {
             Vec::new()
         };
@@ -70,9 +68,8 @@ impl RepoHandle {
             .iter()
             .filter_map(|item| gix::ObjectId::from_hex(item.oid.as_bytes()).ok())
             .collect();
-        let mut commits = by_prefix.len();
         found.extend(by_prefix);
-        if commits < limit {
+        if found.len() < limit {
             // Newest first, and streamed: the graph's order reads the whole walk before
             // the first row, and the limit stopped nothing.
             let search = CommitQuery {
@@ -89,7 +86,7 @@ impl RepoHandle {
                 text: true,
                 cut: None,
             };
-            self.graph_commits(&search, 50, rows, |chunk| {
+            self.graph_commits(&search, 50.min(limit - found.len()), rows, |chunk| {
                 for row in chunk {
                     if !listed.insert(row.id) {
                         continue;
@@ -100,17 +97,18 @@ impl RepoHandle {
                         detail: row.text.author_name.to_string(),
                         oid: row.id.to_string(),
                     });
-                    commits += 1;
+                    if found.len() == limit {
+                        return false;
+                    }
                 }
-                commits < limit
+                true
             })?;
         }
 
-        if found.len() >= limit {
-            found.truncate(limit);
+        if found.len() == limit {
             return Ok(found);
         }
-        for path in self.head_paths(&needle, limit)? {
+        for path in self.head_paths(&needle, limit - found.len())? {
             found.push(Found {
                 kind: FoundKind::File,
                 label: path,
@@ -119,7 +117,6 @@ impl RepoHandle {
             });
         }
 
-        found.truncate(limit);
         Ok(found)
     }
 

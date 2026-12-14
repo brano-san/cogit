@@ -318,14 +318,21 @@ impl RepoHandle {
         let Ok(index) = self.current_index() else {
             return Vec::new();
         };
-        let paths: Vec<String> = index
-            .entries()
-            .iter()
-            .map(|entry| entry.path(&index).to_string())
-            .collect();
+        let mut unicode = Vec::new();
+        let mut uses_lfs = false;
+        for entry in index.entries() {
+            let path = entry.path(&index);
+            if !path.is_ascii() {
+                unicode.push(path.to_string());
+            }
+            if !uses_lfs && (path == ".gitattributes" || path.ends_with(b"/.gitattributes")) {
+                uses_lfs = std::fs::read_to_string(self.root().join(path.to_string()))
+                    .is_ok_and(|text| text.contains("filter=lfs"));
+            }
+        }
         let mut issues = Vec::new();
 
-        let twins = normalization_twins(paths.iter().map(String::as_str));
+        let twins = normalization_twins(unicode.iter().map(String::as_str));
         if !twins.is_empty() {
             issues.push(HealthIssue::NormalizationTwins {
                 paths: twins.into_iter().take(SAMPLE).collect(),
@@ -337,30 +344,25 @@ impl RepoHandle {
                 .config_snapshot()
                 .boolean("core.precomposeUnicode")
                 == Some(false)
-            && paths.iter().any(|path| !path.is_ascii())
+            && !unicode.is_empty()
         {
             issues.push(HealthIssue::PrecomposeUnicodeOff);
         }
 
-        let uses_lfs = paths
-            .iter()
-            .filter(|path| path.rsplit('/').next() == Some(".gitattributes"))
-            .any(|path| {
-                std::fs::read_to_string(self.root().join(path))
-                    .is_ok_and(|text| text.contains("filter=lfs"))
-            });
         if uses_lfs {
             let mut attributes = self.diff_attributes();
-            let pointers: Vec<&String> = paths
+            let mut pointers = index
+                .entries()
                 .iter()
+                .map(|entry| entry.path(&index).to_string())
                 .filter(|path| attributes.value(path, "filter").as_deref() == Some("lfs"))
-                .filter(|path| self.is_lfs_pointer_on_disk(path))
-                .collect();
-            if !pointers.is_empty() {
+                .filter(|path| self.is_lfs_pointer_on_disk(path));
+            let sample: Vec<_> = pointers.by_ref().take(SAMPLE).collect();
+            if !sample.is_empty() {
                 issues.push(HealthIssue::LfsPointers {
-                    count: u32::try_from(pointers.len()).unwrap_or(u32::MAX),
+                    count: u32::try_from(sample.len() + pointers.count()).unwrap_or(u32::MAX),
                     installed: crate::lfs_version().is_some(),
-                    sample: pointers.into_iter().take(SAMPLE).cloned().collect(),
+                    sample,
                 });
             }
         }

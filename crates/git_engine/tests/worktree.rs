@@ -242,6 +242,21 @@ fn renaming_a_directory_lists_one_change_per_file() {
 }
 
 #[test]
+fn counters_include_the_staged_source_of_an_unstaged_rename() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("file0.txt", "edited before the move\n")
+        .unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    std::fs::rename(f.path().join("file0.txt"), f.path().join("after.txt")).unwrap();
+    f.write_file("other.txt", "unrelated\n").unwrap();
+    let repo = open(&f);
+    let files = repo.worktree_files().unwrap();
+    assert_eq!(files.change_counts(), (2, 1));
+    assert_eq!(files.change_counts(), repo.change_counts().unwrap());
+    assert_eq!(files.state, repo.working_state().unwrap());
+}
+
+#[test]
 fn a_rename_can_be_diffed_staged_and_discarded_by_its_new_name() {
     let f = test_fixtures::linear(1).unwrap();
     let source = "file0.txt";

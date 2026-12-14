@@ -70,15 +70,31 @@ const HIDDEN: &str = "***";
 /// a header it echoed, an environment dump from a hook.
 #[must_use]
 pub fn redact_secrets(text: &str) -> String {
-    text.split_inclusive('\n').map(redact_line).collect()
-}
-
-fn redact_line(line: &str) -> String {
-    let line = redact_urls(line);
-    if let Some(cut) = header_value_at(&line) {
-        return format!("{}{HIDDEN}{}", &line[..cut.0], &line[cut.1..]);
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let safe;
+        let line = if line.contains("://") {
+            safe = redact_urls(line);
+            &safe
+        } else {
+            line
+        };
+        if let Some((start, end)) = header_value_at(line) {
+            out.push_str(&line[..start]);
+            out.push_str(HIDDEN);
+            out.push_str(&line[end..]);
+        } else if let Some(name) = secret_assignment(line) {
+            out.push_str(name);
+            out.push('=');
+            out.push_str(HIDDEN);
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
     }
-    redact_assignment(&line)
+    out
 }
 
 /// Whether the scheme (or what ends in it, `url=https`) is HTTP, where a user alone before
@@ -130,6 +146,9 @@ const HEADER_LEADS: &[&str] = &["remote:", ">", "<", "header:", "extraheader="];
 
 /// The byte range of the value after an `Authorization:` or `Proxy-Authorization:` header.
 fn header_value_at(line: &str) -> Option<(usize, usize)> {
+    if !line.contains(':') || !line.contains(['z', 'Z']) {
+        return None;
+    }
     let lower = line.to_ascii_lowercase();
     let (at, _) = lower.match_indices("authorization:").find(|(at, _)| {
         let name = lower[..*at].strip_suffix("proxy-").unwrap_or(&lower[..*at]);
@@ -156,10 +175,8 @@ const SECRET_WORDS: &[&str] = &[
 
 /// `NAME=value` in an environment or config dump, where the name says the value is a
 /// secret. A name with spaces or a `/` is a sentence or a URL, not a variable.
-fn redact_assignment(line: &str) -> String {
-    let Some((name, _)) = line.split_once('=') else {
-        return line.to_owned();
-    };
+fn secret_assignment(line: &str) -> Option<&str> {
+    let (name, _) = line.split_once('=')?;
     let bare = name.trim_start();
     let bare = bare.strip_prefix("remote:").unwrap_or(bare).trim_start();
     let bare = ["export ", "declare -x "]
@@ -170,13 +187,14 @@ fn redact_assignment(line: &str) -> String {
         && bare
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
-    let lower = bare.to_ascii_lowercase();
-    if !is_variable || !SECRET_WORDS.iter().any(|word| lower.contains(word)) {
-        return line.to_owned();
+    if !is_variable {
+        return None;
     }
-
-    let ending = if line.ends_with('\n') { "\n" } else { "" };
-    format!("{name}={HIDDEN}{ending}")
+    let lower = bare.to_ascii_lowercase();
+    SECRET_WORDS
+        .iter()
+        .any(|word| lower.contains(word))
+        .then_some(name)
 }
 
 /// Colour off, redraws collapsed, credentials hidden. Everything else untouched.
@@ -185,7 +203,10 @@ pub fn normalise(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
-    redact_secrets(&collapse_progress(&strip_ansi(text)))
+    let plain = text.contains('\u{1b}').then(|| strip_ansi(text));
+    let text = plain.as_deref().unwrap_or(text);
+    let last = text.contains('\r').then(|| collapse_progress(text));
+    redact_secrets(last.as_deref().unwrap_or(text))
 }
 
 /// What a renderer may be handed. A test log of a hundred thousand lines is a real thing
@@ -200,9 +221,13 @@ const TAIL_LINES: usize = 5_000;
 /// Both limits, in that order. Text under either one comes back byte for byte.
 #[must_use]
 pub fn trim(text: &str) -> String {
+    shortened(text).unwrap_or_else(|| text.to_owned())
+}
+
+pub(crate) fn shortened(text: &str) -> Option<String> {
     match by_lines(text) {
-        Some(short) => by_bytes(&short).unwrap_or(short),
-        None => by_bytes(text).unwrap_or_else(|| text.to_owned()),
+        Some(short) => Some(by_bytes(&short).unwrap_or(short)),
+        None => by_bytes(text),
     }
 }
 
@@ -219,12 +244,10 @@ fn by_lines(text: &str) -> Option<String> {
         out.push_str(line);
     }
 
-    let rest: Vec<&str> = lines.collect();
-    let tail = rest.len().saturating_sub(TAIL_LINES);
+    let tail = total - HEAD_LINES - TAIL_LINES;
     out.push_str(&format!("… {tail} lines omitted, see log …\n"));
-    for line in &rest[tail..] {
-        out.push_str(line);
-    }
+    let bytes = lines.rev().take(TAIL_LINES).map(str::len).sum::<usize>();
+    out.push_str(&text[text.len() - bytes..]);
     Some(out)
 }
 

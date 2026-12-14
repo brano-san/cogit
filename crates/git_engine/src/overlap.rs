@@ -13,20 +13,7 @@ impl RepoHandle {
 
 /// Free-standing for rayon: `gix::Repository` is deliberately not `Sync`.
 fn changed_paths_in(repo: &gix::Repository, rev: &str) -> Result<Vec<String>> {
-    let commit = commit_at(repo, rev)?;
-    let tree = commit
-        .tree()
-        .map_err(|err| GitError::Internal(format!("cannot read commit tree: {err}")))?;
-
-    let parent_tree = match commit.parent_ids().next() {
-        Some(id) => repo
-            .find_commit(id.detach())
-            .map_err(|err| GitError::Internal(format!("cannot read parent commit: {err}")))?
-            .tree()
-            .map_err(|err| GitError::Internal(format!("cannot read parent tree: {err}")))?,
-        None => repo.empty_tree(),
-    };
-
+    let (parent_tree, tree) = crate::commit::commit_trees(repo, rev)?;
     let mut paths = Vec::new();
     parent_tree
         .changes()
@@ -39,24 +26,20 @@ fn changed_paths_in(repo: &gix::Repository, rev: &str) -> Result<Vec<String>> {
         .for_each_to_obtain_tree(&tree, |change| {
             // `-r` in git recurses and reports blobs; a tree entry is not a path.
             if !change.entry_mode().is_tree() {
-                paths.push(change.location().to_string().replace('\\', "/"));
+                let path = change.location().to_string();
+                paths.push(if path.contains('\\') {
+                    path.replace('\\', "/")
+                } else {
+                    path
+                });
             }
             Ok::<_, gix::Error>(ControlFlow::Continue(()))
         })
         .map_err(|err| GitError::Internal(format!("tree diff failed: {err}")))?;
 
-    paths.sort();
+    paths.sort_unstable();
     paths.dedup();
     Ok(paths)
-}
-
-fn commit_at<'r>(repo: &'r gix::Repository, rev: &str) -> Result<gix::Commit<'r>> {
-    let id = crate::repo::rev_id(repo, rev)
-        .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
-    id.object()
-        .map_err(|err| GitError::Internal(format!("cannot read {rev}: {err}")))?
-        .try_into_commit()
-        .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))
 }
 
 /// The table in doc/modules/M13-commit-overlap.md, so the two cannot drift.
@@ -120,32 +103,46 @@ impl RepoHandle {
         let base_paths = self.changed_paths(base)?;
         // Built once for the whole window: a linear scan per row turned this into
         // millions of string comparisons on a commit that touches many files.
-        let base_set: HashSet<&str> = base_paths.iter().map(String::as_str).collect();
+        let base_set = std::sync::LazyLock::new(|| {
+            base_paths
+                .iter()
+                .map(String::as_str)
+                .collect::<HashSet<_>>()
+        });
         let shared_repo = self.repo.clone().into_sync();
 
         Ok(window
             .par_iter()
-            .map(|oid| {
-                // One unreadable commit must not cost the whole column.
-                let paths =
-                    changed_paths_in(&shared_repo.to_thread_local(), oid).unwrap_or_default();
-                let shared: Vec<String> = paths
-                    .iter()
-                    .filter(|path| base_set.contains(path.as_str()))
-                    .cloned()
-                    .collect();
-                OverlapRow {
-                    oid: oid.clone(),
-                    overlap: if oid == base {
-                        Overlap::Same
+            .map_init(
+                || shared_repo.to_thread_local(),
+                |repo, oid| {
+                    let is_base = oid == base;
+                    let (overlap, shared_total, shared) = if is_base {
+                        (
+                            Overlap::Same,
+                            base_paths.len(),
+                            base_paths.iter().take(TOOLTIP_PATHS).cloned().collect(),
+                        )
                     } else {
-                        classify(shared.len(), base_paths.len(), paths.len())
-                    },
-                    is_base: oid == base,
-                    shared_total: u32::try_from(shared.len()).unwrap_or(u32::MAX),
-                    shared: shared.into_iter().take(TOOLTIP_PATHS).collect(),
-                }
-            })
+                        // One unreadable commit must not cost the whole column.
+                        let paths = changed_paths_in(repo, oid).unwrap_or_default();
+                        let other_len = paths.len();
+                        let mut matches = paths
+                            .into_iter()
+                            .filter(|path| base_set.contains(path.as_str()));
+                        let shared: Vec<_> = matches.by_ref().take(TOOLTIP_PATHS).collect();
+                        let total = shared.len() + matches.count();
+                        (classify(total, base_paths.len(), other_len), total, shared)
+                    };
+                    OverlapRow {
+                        oid: oid.clone(),
+                        is_base,
+                        overlap,
+                        shared_total: u32::try_from(shared_total).unwrap_or(u32::MAX),
+                        shared,
+                    }
+                },
+            )
             .collect())
     }
 }

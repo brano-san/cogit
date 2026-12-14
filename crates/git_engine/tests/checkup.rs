@@ -74,6 +74,29 @@ fn an_lfs_pointer_on_disk_is_reported() {
 }
 
 #[test]
+fn nested_attributes_keep_the_first_five_pointer_paths_and_full_count() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("assets/.gitattributes", "*.bin filter=lfs -text\n")
+        .unwrap();
+    let paths: Vec<_> = (0..7).map(|i| format!("assets/{i}.bin")).collect();
+    for path in &paths {
+        f.write_file(
+            path,
+            "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n",
+        )
+        .unwrap();
+    }
+    f.git(&["-c", "filter.lfs.required=false", "add", "."])
+        .unwrap();
+    f.commit_staged(5, "nested pointers").unwrap();
+    let found = issues(&open(&f));
+    assert!(found.iter().any(|issue| matches!(
+        issue,
+        HealthIssue::LfsPointers { count: 7, sample, .. } if sample == &paths[..5]
+    )));
+}
+
+#[test]
 fn exclude_ignores_locally_and_check_ignore_names_the_rule() {
     let f = test_fixtures::linear(1).unwrap();
     f.write_file("scratch.log", "x\n").unwrap();

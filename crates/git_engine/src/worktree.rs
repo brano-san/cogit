@@ -251,6 +251,29 @@ impl RepoHandle {
         Ok(())
     }
 
+    pub(crate) fn rename_candidates(
+        &self,
+        removed: Vec<gix::bstr::BString>,
+        untracked: Vec<gix::bstr::BString>,
+        conflicted: &[String],
+    ) -> Vec<FileEntry> {
+        let mut rows = Vec::with_capacity(removed.len() + untracked.len());
+        rows.extend(
+            removed
+                .into_iter()
+                .map(|path| entry(path_string(path), FileStatus::Deleted)),
+        );
+        rows.extend(
+            untracked
+                .into_iter()
+                .map(path_string)
+                .filter(|path| conflicted.binary_search(path).is_err())
+                .map(|path| entry(path, FileStatus::Untracked)),
+        );
+        join_renames(&mut rows, self.worktree_renames());
+        rows
+    }
+
     /// Only needed when the normal walk found both sides of a possible rename. With
     /// rewrites enabled gix opens every untracked file, even when there are no deletions.
     fn worktree_renames(&self) -> Vec<FileEntry> {

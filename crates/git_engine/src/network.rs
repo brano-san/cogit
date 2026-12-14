@@ -678,27 +678,30 @@ fn watch(
 #[derive(Default)]
 struct Progress {
     all: Vec<u8>,
-    pending: Vec<u8>,
+    start: usize,
 }
 
 impl Progress {
     fn feed(&mut self, chunk: &[u8], on_line: &mut impl FnMut(&str)) {
+        let offset = self.all.len();
         self.all.extend_from_slice(chunk);
-        self.pending.extend_from_slice(chunk);
-        while let Some(at) = self.pending.iter().position(|b| matches!(b, b'\r' | b'\n')) {
-            let line = crate::output_text::decode(&self.pending[..at])
-                .trim_end()
-                .to_owned();
-            self.pending.drain(..=at);
+        for (i, byte) in chunk.iter().enumerate() {
+            if !matches!(byte, b'\r' | b'\n') {
+                continue;
+            }
+            let at = offset + i;
+            let decoded = crate::output_text::decode(&self.all[self.start..at]);
+            let line = decoded.trim_end();
+            self.start = at + 1;
             if !line.is_empty() {
-                on_line(&crate::output_text::normalise(&line));
+                on_line(&crate::output_text::normalise(line));
             }
         }
     }
 
     /// The last unterminated line, and everything as one text.
     fn finish(self, on_line: &mut impl FnMut(&str)) -> String {
-        let rest = crate::output_text::decode(&self.pending);
+        let rest = crate::output_text::decode(&self.all[self.start..]);
         if !rest.trim().is_empty() {
             on_line(&crate::output_text::normalise(rest.trim_end()));
         }
@@ -725,6 +728,21 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn progress_preserves_split_lines_and_the_complete_stream() {
+        let raw = "  update  \r\ncafé\rnext\n\nlast  ";
+        for size in 1..=raw.len() {
+            let mut seen = Vec::new();
+            let mut collect = |line: &str| seen.push(line.to_owned());
+            let mut progress = Progress::default();
+            for chunk in raw.as_bytes().chunks(size) {
+                progress.feed(chunk, &mut collect);
+            }
+            assert_eq!(progress.finish(&mut collect), raw);
+            assert_eq!(seen, ["  update", "café", "next", "last"]);
+        }
+    }
 
     // A hook may echo the remote URL; the live line goes to the page, which the journal's
     // redaction does not reach (GR-07).

@@ -25,6 +25,14 @@ fn stage(f: &test_fixtures::Fixture, name: &str, contents: &str) {
 }
 
 #[test]
+fn a_revision_must_not_turn_into_a_blame_option() {
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = open(&f);
+    let result = repo.blame_origins("file0.txt", Some("--first-parent"), false);
+    assert!(matches!(result, Err(git_engine::GitError::InvalidState(_))));
+}
+
+#[test]
 fn every_line_names_its_commit_text_and_number_in_file_order() {
     let f = test_fixtures::linear(1).unwrap();
     stage(&f, "story.txt", "one\ntwo\n");

@@ -242,6 +242,30 @@ fn the_base_commit_is_reported_as_itself_rather_than_as_an_overlap() {
 }
 
 #[test]
+fn shared_paths_keep_the_sorted_tooltip_prefix_and_full_count() {
+    let f = test_fixtures::linear(1).unwrap();
+    let paths: Vec<_> = (0..15).map(|i| format!("p{i:02}")).collect();
+    for (time, contents) in [(2, "one"), (3, "two")] {
+        for path in paths.iter().rev() {
+            std::fs::write(f.path().join(path), contents).unwrap();
+        }
+        f.git(&["add", "-A"]).unwrap();
+        f.commit_staged(time, contents).unwrap();
+    }
+    let base = f.oid("HEAD").unwrap();
+    let window = [base.clone(), f.oid("HEAD~1").unwrap(), base.clone()];
+    let rows = open(&f).overlap_window(&base, &window).unwrap();
+    assert_eq!(rows.len(), 3);
+    for (row, id) in rows.iter().zip(window) {
+        assert_eq!(row.is_base, id == base);
+        assert_eq!(row.oid, id);
+        assert_eq!(row.shared, paths[..10]);
+        assert_eq!(row.shared_total, 15);
+        assert_eq!(row.overlap, Overlap::Same);
+    }
+}
+
+#[test]
 fn a_window_with_an_unreadable_commit_still_answers_for_the_others() {
     let f = test_fixtures::linear(3).unwrap();
     let base = f.oid("HEAD").unwrap();

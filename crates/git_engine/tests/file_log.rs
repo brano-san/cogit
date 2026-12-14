@@ -54,6 +54,19 @@ fn story() -> Story {
 }
 
 #[test]
+fn a_revision_named_like_a_log_option_starts_at_the_tag() {
+    let s = story();
+    s.fixture
+        .git(&["update-ref", "refs/tags/--all", &s.wrote])
+        .unwrap();
+    let rows = open(&s.fixture)
+        .file_log("story.txt", Some("--all"), false, 10)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].oid, s.wrote);
+}
+
+#[test]
 fn lists_the_commits_that_changed_the_file_newest_first_across_a_rename() {
     let s = story();
 

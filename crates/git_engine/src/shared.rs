@@ -156,11 +156,13 @@ impl RepoHandle {
     pub(crate) fn status_platform(
         &self,
     ) -> Result<gix::status::Platform<'_, gix::progress::Discard>> {
-        Ok(self
-            .repo
+        Ok(self.start_status()?.index(self.current_index()?))
+    }
+
+    pub(crate) fn start_status(&self) -> Result<gix::status::Platform<'_, gix::progress::Discard>> {
+        self.repo
             .status(gix::progress::Discard)
-            .map_err(|err| GitError::Internal(format!("cannot start status: {err}")))?
-            .index(self.current_index()?))
+            .map_err(|err| GitError::Internal(format!("cannot start status: {err}")))
     }
 }
 

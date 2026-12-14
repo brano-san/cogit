@@ -156,7 +156,6 @@ impl<F> ByTime<F>
 where
     F: FnMut(ObjectId) -> Option<(i64, Parents)>,
 {
-    #[cfg(test)]
     pub(crate) fn new(
         tips: impl IntoIterator<Item = ObjectId>,
         read: F,

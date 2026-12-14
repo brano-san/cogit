@@ -2125,6 +2125,7 @@ export type GraphProgress = {
 	 */
 	base: number | null,
 	kept: number,
+	workingTree?: GraphRow | null,
 };
 
 export type GraphRow = {

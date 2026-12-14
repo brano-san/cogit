@@ -134,17 +134,16 @@ impl RepoHandle {
             // The walk is what adds files no commit has ever seen; `UntrackedFiles::Files`
             // is what keeps it from collapsing a new directory into one entry.
             let iter = self
-                .status_platform()?
+                .start_status()?
+                .index(index)
                 .untracked_files(gix::status::UntrackedFiles::Files)
-                .into_iter(None::<gix::bstr::BString>)
+                .into_index_worktree_iter(None::<gix::bstr::BString>)
                 .map_err(|err| GitError::Internal(format!("cannot read status: {err}")))?;
 
             for item in iter {
                 let item =
                     item.map_err(|err| GitError::Internal(format!("status failed: {err}")))?;
-                if let gix::status::Item::IndexWorktree(worktree) = item {
-                    paths.push(worktree.rela_path().to_string());
-                }
+                paths.push(item.rela_path().to_string());
             }
         }
 

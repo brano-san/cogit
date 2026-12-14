@@ -29,6 +29,50 @@ fn an_unregistered_folder_is_reported_and_deleted() {
 }
 
 #[test]
+fn an_unrelated_folder_and_another_repositorys_worktree_are_kept() {
+    let (_f, repo, _) = orphaned();
+    let ordinary = tempfile::tempdir().unwrap();
+    let marker = ordinary.path().join("keep.txt");
+    std::fs::write(&marker, "mine").unwrap();
+    let other = test_fixtures::with_worktree().unwrap();
+    let linked = RepoHandle::open(other.path())
+        .unwrap()
+        .worktrees()
+        .unwrap()
+        .pop()
+        .unwrap();
+    for path in [ordinary.path().to_str().unwrap(), &linked.path] {
+        assert!(!repo.worktree_leftover(path));
+        assert!(repo.delete_worktree_leftover(path).is_err());
+    }
+    assert!(marker.exists());
+    assert!(std::path::Path::new(&linked.path).join(".git").exists());
+}
+
+#[test]
+fn deletion_rechecks_an_orphans_gitfile() {
+    let (_f, repo, path) = orphaned();
+    assert!(repo.worktree_leftover(&path));
+    std::fs::write(format!("{path}/.git"), "gitdir: ../elsewhere\n").unwrap();
+    assert!(repo.delete_worktree_leftover(&path).is_err());
+    assert!(std::path::Path::new(&path).join("kept.txt").exists());
+}
+
+#[test]
+fn only_a_verified_failed_removal_can_have_lost_its_gitfile() {
+    let (_f, repo, path) = orphaned();
+    std::fs::remove_file(format!("{path}/.git")).unwrap();
+    assert!(!repo.worktree_leftover(&path));
+    assert!(repo.delete_worktree_leftover(&path).is_err());
+    assert!(repo.worktree_leftover_after_failure(&path));
+    std::fs::write(format!("{path}/.git"), "gitdir: ../elsewhere\n").unwrap();
+    assert!(repo.delete_worktree_leftover_after_failure(&path).is_err());
+    std::fs::remove_file(format!("{path}/.git")).unwrap();
+    repo.delete_worktree_leftover_after_failure(&path).unwrap();
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+#[test]
 fn a_registered_worktree_is_not_a_leftover() {
     let f = test_fixtures::with_worktree().unwrap();
     let repo = RepoHandle::open(f.path()).unwrap();

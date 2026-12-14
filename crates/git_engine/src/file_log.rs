@@ -65,7 +65,11 @@ impl RepoHandle {
         if follow {
             args.push("--follow");
         }
-        args.push(rev.unwrap_or("HEAD"));
+        let rev = rev.unwrap_or("HEAD");
+        if rev.starts_with('-') {
+            args.push("--end-of-options");
+        }
+        args.push(rev);
         args.extend(["--", path]);
 
         Ok(parse_file_log(&self.read_git_literal(&args)?))

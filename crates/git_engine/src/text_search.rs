@@ -56,13 +56,8 @@ struct TreeWalk<'a> {
 fn entries<'o>(
     object: &'o Option<gix::Object<'_>>,
     kind: gix::hash::Kind,
-) -> Result<Vec<gix::objs::tree::EntryRef<'o>>, String> {
-    match object {
-        Some(object) => gix::objs::TreeRef::from_bytes(&object.data, kind)
-            .map(|tree| tree.entries)
-            .map_err(|err| err.to_string()),
-        None => Ok(Vec::new()),
-    }
+) -> gix::objs::TreeRefIter<'o> {
+    gix::objs::TreeRefIter::from_bytes(object.as_ref().map_or(&[], |obj| obj.data.as_slice()), kind)
 }
 
 impl TreeWalk<'_> {
@@ -77,28 +72,15 @@ impl TreeWalk<'_> {
         };
         let (old, new) = (read(before)?, read(after)?);
         let kind = self.repo.object_hash();
-        let (old, new) = (entries(&old, kind)?, entries(&new, kind)?);
-        let (mut i, mut j) = (0, 0);
-        while i < old.len() || j < new.len() {
-            let order = match (old.get(i), new.get(j)) {
-                (Some(a), Some(b)) => a.cmp(b),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                _ => std::cmp::Ordering::Greater,
-            };
-            let stop = match order {
-                std::cmp::Ordering::Less => {
-                    i += 1;
-                    self.side(&old[i - 1], true)?
-                }
-                std::cmp::Ordering::Greater => {
-                    j += 1;
-                    self.side(&new[j - 1], false)?
-                }
-                std::cmp::Ordering::Equal => {
-                    let (a, b) = (&old[i], &new[j]);
-                    i += 1;
-                    j += 1;
-                    if a.oid == b.oid && a.mode == b.mode {
+        let (mut old, mut new) = (entries(&old, kind), entries(&new, kind));
+        let mut a = old.next().transpose().map_err(|err| err.to_string())?;
+        let mut b = new.next().transpose().map_err(|err| err.to_string())?;
+        loop {
+            let (stop, order) = match (&a, &b) {
+                (None, None) => return Ok(false),
+                (Some(a), Some(b)) if a < b => (self.side(a, true)?, std::cmp::Ordering::Less),
+                (Some(a), Some(b)) if a.cmp(b).is_eq() => {
+                    let matched = if a.oid == b.oid && a.mode == b.mode {
                         false
                     } else if a.mode.is_tree() {
                         self.descend(a.filename, Some(a.oid.to_owned()), Some(b.oid.to_owned()))?
@@ -107,14 +89,25 @@ impl TreeWalk<'_> {
                             e.mode.is_blob().then(|| e.oid.to_owned())
                         };
                         self.changed(a.filename, blob(a), blob(b))
-                    }
+                    };
+                    (matched, std::cmp::Ordering::Equal)
                 }
+                (_, Some(b)) => (self.side(b, false)?, std::cmp::Ordering::Greater),
+                (Some(a), None) => (self.side(a, true)?, std::cmp::Ordering::Less),
             };
             if stop {
+                for entry in old.chain(new) {
+                    entry.map_err(|err| err.to_string())?;
+                }
                 return Ok(true);
             }
+            if !order.is_gt() {
+                a = old.next().transpose().map_err(|err| err.to_string())?;
+            }
+            if !order.is_lt() {
+                b = new.next().transpose().map_err(|err| err.to_string())?;
+            }
         }
-        Ok(false)
     }
 
     /// An entry only one side has: a tree is all added or all deleted.
@@ -181,10 +174,9 @@ const BINARY_PROBE: usize = 8000;
 /// A filter's text, read once per walk with the ref names it may match.
 #[derive(Debug)]
 pub(crate) struct TextMatch {
-    encoding: Option<String>,
     needle: String,
     fields: TextFields,
-    refs: HashMap<gix::ObjectId, Vec<String>>,
+    refs: gix::hashtable::HashSet<gix::ObjectId>,
     notes: HashMap<gix::ObjectId, Vec<gix::ObjectId>>,
 }
 
@@ -220,9 +212,9 @@ impl RepoHandle {
             return None;
         }
         let refs = if query.text_in.refs {
-            self.ref_names_by_commit()
+            self.matching_ref_tips(&needle)
         } else {
-            HashMap::new()
+            gix::hashtable::HashSet::default()
         };
         let notes = if query.text_in.notes {
             self.note_blobs()
@@ -230,7 +222,6 @@ impl RepoHandle {
             HashMap::new()
         };
         Some(TextMatch {
-            encoding: self.commit_encoding().map(str::to_owned),
             needle,
             fields: query.text_in,
             refs,
@@ -238,25 +229,25 @@ impl RepoHandle {
         })
     }
 
-    /// Branch, remote branch and tag names by the commit they peel to, in lower case.
-    fn ref_names_by_commit(&self) -> HashMap<gix::ObjectId, Vec<String>> {
-        let mut names: HashMap<gix::ObjectId, Vec<String>> = HashMap::new();
+    fn matching_ref_tips(&self, needle: &str) -> gix::hashtable::HashSet<gix::ObjectId> {
+        let mut tips = gix::hashtable::HashSet::default();
         let Ok(platform) = self.repo.references() else {
-            return names;
+            return tips;
         };
-        let reader = crate::graph_walk::CommitReader::new(&self.repo);
+        let reader = std::cell::LazyCell::new(|| crate::graph_walk::CommitReader::new(&self.repo));
         for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
             let Ok(refs) = platform.prefixed(prefix) else {
                 continue;
             };
-            for reference in refs.flatten() {
-                let short = lower(&crate::search::lossy(reference.name().shorten()));
-                if let Some(id) = crate::published::commit_tip(&self.repo, &reader, reference) {
-                    names.entry(id).or_default().push(short);
+            for reference in self.loose_or(prefix.trim_end_matches('/'), refs).flatten() {
+                if contains_lowered(&lossy(reference.name().shorten()), needle)
+                    && let Some(id) = crate::published::commit_tip(&self.repo, &reader, reference)
+                {
+                    tips.insert(id);
                 }
             }
         }
-        names
+        tips
     }
 }
 
@@ -269,23 +260,18 @@ impl TextMatch {
     pub(crate) fn matches(
         &self,
         repo: &gix::Repository,
-        commit: CommitView<'_>,
+        commit: &CommitView<'_>,
         mailmap: &Mailmap,
     ) -> bool {
-        let id = commit.id;
+        let id = commit.object.id;
         let needle = self.needle.as_str();
         let has = |text: &str| contains_lowered(text, needle);
         let fields = self.fields;
         let mut hex = [0_u8; 64];
-        if fields.id && commit.id.hex_to_buf(&mut hex).starts_with(needle) {
+        if fields.id && id.hex_to_buf(&mut hex).starts_with(needle) {
             return true;
         }
-        if fields.refs
-            && self
-                .refs
-                .get(&id)
-                .is_some_and(|names| names.iter().any(|name| name.contains(needle)))
-        {
+        if self.refs.contains(&id) {
             return true;
         }
         if fields.notes
@@ -301,36 +287,22 @@ impl TextMatch {
         if fields.author && (has(commit.author_name) || has(commit.author_email)) {
             return true;
         }
-        if (fields.committer || fields.message)
-            && let Ok(commit) = repo.find_commit(id)
-        {
-            if fields.message
-                && has(
-                    &crate::history::history_message(self.encoding.as_deref(), &commit)
-                        .to_str_lossy(),
-                )
-            {
+        if fields.message && has(&commit.message.to_str_lossy()) {
+            return true;
+        }
+        if fields.committer {
+            let (name, email) = (lossy(commit.committer.name), lossy(commit.committer.email));
+            let (name, email) = mailmap.canonical(&name, &email);
+            if has(name) || has(email) {
                 return true;
             }
-            if fields.committer
-                && let Ok(committer) = commit.committer()
-            {
-                let (name, email) = (lossy(committer.name), lossy(committer.email));
-                let (name, email) = mailmap.canonical(&name, &email);
-                if has(name) || has(email) {
-                    return true;
-                }
-            }
         }
-        (fields.name || fields.content) && self.matches_changes(repo, id)
+        (fields.name || fields.content) && self.matches_changes(repo, commit.object)
     }
 
     /// A blob the commit changed against its first parent, by name or by a changed line.
     /// Walks the two trees by hand: gix's tree diff costs five times as much (R-625).
-    fn matches_changes(&self, repo: &gix::Repository, id: gix::ObjectId) -> bool {
-        let Ok(commit) = repo.find_commit(id) else {
-            return false;
-        };
+    fn matches_changes(&self, repo: &gix::Repository, commit: &gix::Commit<'_>) -> bool {
         let Ok(after) = commit.tree_id() else {
             return false;
         };
@@ -354,7 +326,7 @@ impl TextMatch {
             |name: &[u8], path: &[u8], old: Option<gix::ObjectId>, new: Option<gix::ObjectId>| {
                 if self.fields.name {
                     let shown = if path_wide { path } else { name };
-                    found = lower(&shown.to_str_lossy()).contains(self.needle.as_str());
+                    found = contains_lowered(&shown.to_str_lossy(), &self.needle);
                 }
                 if !found && self.fields.content {
                     found = self.changes_line(repo, old, new);
@@ -369,6 +341,7 @@ impl TextMatch {
         };
         if let Err(err) = walk.diff(before, Some(after.detach())) {
             tracing::error!(error = ?err, context = "text search: tree diff");
+            return false;
         }
         found
     }
@@ -469,14 +442,15 @@ impl TextMatch {
     ) -> bool {
         let needle = self.needle.as_bytes();
         let lines = |blob: Option<gix::ObjectId>| -> Vec<Vec<u8>> {
-            let Some(data) = blob.and_then(|id| repo.find_blob(id).ok()) else {
+            let Some(mut data) = blob.and_then(|id| repo.find_blob(id).ok()) else {
                 return Vec::new();
             };
-            let data = &data.data;
+            let data = &mut data.data;
             if data[..data.len().min(BINARY_PROBE)].contains(&0) {
                 return Vec::new();
             }
-            let folded = data.to_ascii_lowercase();
+            data.make_ascii_lowercase();
+            let folded = data;
             if folded.find(needle).is_none() {
                 return Vec::new();
             }
@@ -589,18 +563,18 @@ mod tests {
             for needle in needles {
                 for (name, content) in [(true, false), (false, true), (true, true)] {
                     let text = TextMatch {
-                        encoding: None,
                         needle: needle.to_owned(),
                         fields: TextFields {
                             name,
                             content,
                             ..TextFields::default()
                         },
-                        refs: HashMap::new(),
+                        refs: gix::hashtable::HashSet::default(),
                         notes: HashMap::new(),
                     };
                     for id in &ids {
-                        let fast = text.matches_changes(&repo.repo, *id);
+                        let fast =
+                            text.matches_changes(&repo.repo, &repo.repo.find_commit(*id).unwrap());
                         hits += usize::from(fast);
                         assert_eq!(
                             fast,

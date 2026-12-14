@@ -363,45 +363,88 @@ impl RepoHandle {
     }
 
     /// Why this folder must not be deleted as a worktree's leftover, if it must not.
-    fn leftover_blocker(&self, path: &str) -> Result<Option<String>> {
+    fn leftover_blocker(&self, path: &str, verified_failure: bool) -> Result<Option<String>> {
         let folder = std::path::Path::new(path);
-        if !folder.is_dir() {
+        if !folder.is_absolute() || !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
             return Ok(Some(format!("{path} is not a folder")));
         }
         let wanted = normalise(folder);
         if self
             .worktree_heads()?
             .iter()
-            .any(|entry| entry.path == wanted)
+            .any(|entry| std::path::Path::new(&entry.path).starts_with(&wanted))
         {
             return Ok(Some(format!(
                 "{path} is still a worktree of this repository"
             )));
         }
-        if folder.join(".git").is_dir() {
-            return Ok(Some(format!("{path} holds a Git repository")));
+        let gitfile = folder.join(".git");
+        let verified_without_gitfile = verified_failure
+            && std::fs::symlink_metadata(&gitfile)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            && !folder.join("HEAD").try_exists()?;
+        if !verified_without_gitfile && !self.orphaned_gitfile(&gitfile) {
+            return Ok(Some(format!(
+                "{path} cannot be verified as a removed worktree of this repository"
+            )));
         }
-        let real =
-            |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let target = real(folder);
+        let target = std::fs::canonicalize(folder)?;
         let guarded = [
             self.root().to_path_buf(),
             self.main_root(),
             self.repo.common_dir().to_path_buf(),
         ];
-        if guarded.iter().any(|guard| real(guard).starts_with(&target)) {
-            return Ok(Some(format!("{path} is, or contains, this repository")));
+        for guard in guarded {
+            if std::fs::canonicalize(guard)?.starts_with(&target) {
+                return Ok(Some(format!("{path} is, or contains, this repository")));
+            }
         }
         Ok(None)
     }
 
+    fn orphaned_gitfile(&self, gitfile: &std::path::Path) -> bool {
+        if !std::fs::symlink_metadata(gitfile).is_ok_and(|m| m.is_file()) {
+            return false;
+        }
+        let Ok(record) = gix::discover::path::from_gitdir_file(gitfile) else {
+            return false;
+        };
+        let Some(admin) = record.parent() else {
+            return false;
+        };
+        let Some(common) = admin.parent() else {
+            return false;
+        };
+        let (Ok(actual), Ok(own)) = (common.canonicalize(), self.common_dir().canonicalize())
+        else {
+            return false;
+        };
+        actual == own
+            && admin.file_name().is_some_and(|name| name == "worktrees")
+            && record.file_name().is_some()
+            && std::fs::symlink_metadata(record)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    }
+
     /// A folder git could not finish deleting after it dropped the worktree's record.
     pub fn worktree_leftover(&self, path: &str) -> bool {
-        matches!(self.leftover_blocker(path), Ok(None))
+        matches!(self.leftover_blocker(path, false), Ok(None))
+    }
+
+    pub fn worktree_leftover_after_failure(&self, path: &str) -> bool {
+        matches!(self.leftover_blocker(path, true), Ok(None))
     }
 
     pub fn delete_worktree_leftover(&self, path: &str) -> Result<()> {
-        if let Some(reason) = self.leftover_blocker(path)? {
+        self.delete_leftover(path, false)
+    }
+
+    pub fn delete_worktree_leftover_after_failure(&self, path: &str) -> Result<()> {
+        self.delete_leftover(path, true)
+    }
+
+    fn delete_leftover(&self, path: &str, verified_failure: bool) -> Result<()> {
+        if let Some(reason) = self.leftover_blocker(path, verified_failure)? {
             return Err(GitError::InvalidState(reason));
         }
         std::fs::remove_dir_all(path)

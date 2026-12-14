@@ -47,48 +47,7 @@ impl RepoHandle {
     }
 
     fn working_state_reading(&self, skip_submodules: bool) -> Result<WorkingState> {
-        let mut status = RepoStatus::default();
-        let mut conflicted = Vec::new();
-        let mut missing = false;
-        for item in self.status_items(skip_submodules)? {
-            let item = item.map_err(|err| GitError::Internal(format!("status failed: {err}")))?;
-            status.dirty_submodules += u32::from(crate::worktree::changed_submodule(&item));
-            if crate::worktree::inert(&item) {
-                continue;
-            }
-            match item {
-                Item::TreeIndex(_) => status.staged += 1,
-                Item::IndexWorktree(WorktreeItem::Modification {
-                    status: entry,
-                    rela_path,
-                    ..
-                }) => match entry {
-                    EntryStatus::Conflict { .. } => {
-                        status.conflicted += 1;
-                        conflicted.push(rela_path.to_string());
-                    }
-                    EntryStatus::Change(change) => {
-                        status.unstaged += 1;
-                        missing |= matches!(change, WorktreeChange::Removed);
-                    }
-                    EntryStatus::IntentToAdd => status.unstaged += 1,
-                    EntryStatus::NeedsUpdate(_) => {}
-                },
-                Item::IndexWorktree(WorktreeItem::DirectoryContents { entry, .. }) => {
-                    if matches!(entry.status, gix::dir::entry::Status::Untracked) {
-                        status.untracked += 1;
-                    }
-                }
-                Item::IndexWorktree(_) => {}
-            }
-        }
-        if missing && status.untracked > 0 {
-            return self
-                .files_with(crate::WorktreeView::default(), skip_submodules)
-                .map(|files| files.state);
-        }
-        conflicted.sort();
-        conflicted.dedup();
+        let (status, conflicted) = self.count_changes(skip_submodules, None)?;
         Ok(WorkingState {
             status,
             conflicted,
@@ -164,42 +123,86 @@ impl RepoHandle {
 
     fn change_counts_reading(&self, skip_submodules: bool) -> Result<(u32, u32)> {
         let mut changed = std::collections::HashSet::new();
-        let mut untracked = 0;
-        let mut missing = false;
+        let (status, _) = self.count_changes(skip_submodules, Some(&mut changed))?;
+        Ok((
+            u32::try_from(changed.len()).unwrap_or(u32::MAX),
+            status.untracked,
+        ))
+    }
+
+    fn count_changes(
+        &self,
+        skip_submodules: bool,
+        mut changed: Option<&mut std::collections::HashSet<gix::bstr::BString>>,
+    ) -> Result<(RepoStatus, Vec<String>)> {
+        let mut status = RepoStatus::default();
+        let mut conflicted = Vec::new();
+        let mut removed = Vec::new();
+        let mut untracked = Vec::new();
         for item in self.status_items(skip_submodules)? {
             let item = item.map_err(|err| GitError::Internal(format!("status failed: {err}")))?;
+            status.dirty_submodules += u32::from(crate::worktree::changed_submodule(&item));
             if crate::worktree::inert(&item) {
                 continue;
             }
             // By value: the paths are owned already, so the set takes them without a copy.
             match item {
-                Item::IndexWorktree(WorktreeItem::Modification {
-                    status: EntryStatus::NeedsUpdate(_),
-                    ..
-                }) => {}
                 Item::TreeIndex(change) => {
-                    changed.insert(staged_location(change));
+                    status.staged += 1;
+                    if let Some(paths) = changed.as_deref_mut() {
+                        paths.insert(staged_location(change));
+                    }
                 }
                 Item::IndexWorktree(WorktreeItem::Modification {
-                    rela_path, status, ..
+                    status: entry,
+                    rela_path,
+                    ..
                 }) => {
-                    missing |= matches!(status, EntryStatus::Change(WorktreeChange::Removed));
-                    changed.insert(rela_path);
+                    match entry {
+                        EntryStatus::Conflict { .. } => {
+                            status.conflicted += 1;
+                            conflicted.push(rela_path.to_string());
+                        }
+                        EntryStatus::Change(WorktreeChange::Removed) => {
+                            removed.push(rela_path);
+                            continue;
+                        }
+                        EntryStatus::Change(_) | EntryStatus::IntentToAdd => status.unstaged += 1,
+                        EntryStatus::NeedsUpdate(_) => continue,
+                    }
+                    if let Some(paths) = changed.as_deref_mut() {
+                        paths.insert(rela_path);
+                    }
                 }
                 Item::IndexWorktree(WorktreeItem::DirectoryContents { entry, .. })
                     if matches!(entry.status, gix::dir::entry::Status::Untracked) =>
                 {
-                    untracked += 1;
+                    untracked.push(entry.rela_path)
                 }
                 Item::IndexWorktree(_) => {}
             }
         }
-        if missing && untracked > 0 && !self.repo.is_bare() {
-            return self
-                .files_with(crate::WorktreeView::default(), skip_submodules)
-                .map(|files| files.change_counts());
+        conflicted.sort();
+        conflicted.dedup();
+        if removed.is_empty() || untracked.is_empty() || self.repo.is_bare() {
+            status.unstaged += u32::try_from(removed.len()).unwrap_or(u32::MAX);
+            status.untracked = u32::try_from(untracked.len()).unwrap_or(u32::MAX);
+            if let Some(paths) = changed {
+                paths.extend(removed);
+            }
+        } else {
+            for file in self.rename_candidates(removed, untracked, &conflicted) {
+                if file.status == crate::FileStatus::Untracked {
+                    status.untracked += 1;
+                } else {
+                    status.unstaged += 1;
+                    if let Some(paths) = changed.as_deref_mut() {
+                        paths.insert(file.path.into());
+                    }
+                }
+            }
         }
-        Ok((u32::try_from(changed.len()).unwrap_or(u32::MAX), untracked))
+        Ok((status, conflicted))
     }
 
     /// Untracked files are listed individually, like the Files list.

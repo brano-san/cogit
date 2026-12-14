@@ -448,21 +448,7 @@ impl RepoHandle {
 
     /// `similarity` is the rename threshold in percent, as `git diff -M<n>%`.
     pub fn commit_files_with(&self, rev: &str, similarity: u32) -> Result<Vec<FileEntry>> {
-        let commit = self.find_commit(rev)?;
-        let tree = commit
-            .tree()
-            .map_err(|err| GitError::Internal(format!("cannot read commit tree: {err}")))?;
-
-        let parent_tree = match commit.parent_ids().next() {
-            Some(id) => self
-                .repo
-                .find_commit(id.detach())
-                .map_err(|err| GitError::Internal(format!("cannot read parent commit: {err}")))?
-                .tree()
-                .map_err(|err| GitError::Internal(format!("cannot read parent tree: {err}")))?,
-            None => self.repo.empty_tree(),
-        };
-
+        let (parent_tree, tree) = commit_trees(&self.repo, rev)?;
         self.files_between_trees(&parent_tree, &tree, similarity)
     }
 
@@ -529,13 +515,38 @@ impl RepoHandle {
     }
 
     pub(crate) fn find_commit(&self, rev: &str) -> Result<gix::Commit<'_>> {
-        let id = crate::repo::rev_id(&self.repo, rev)
-            .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
-        id.object()
-            .map_err(|err| GitError::Internal(format!("cannot read {rev}: {err}")))?
-            .try_into_commit()
-            .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))
+        commit_at(&self.repo, rev)
     }
+}
+
+fn commit_at<'r>(repo: &'r gix::Repository, rev: &str) -> Result<gix::Commit<'r>> {
+    let id = crate::repo::rev_id(repo, rev)
+        .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?;
+    id.object()
+        .map_err(|err| GitError::Internal(format!("cannot read {rev}: {err}")))?
+        .try_into_commit()
+        .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))
+}
+
+pub(crate) fn commit_trees<'r>(
+    repo: &'r gix::Repository,
+    rev: &str,
+) -> Result<(gix::Tree<'r>, gix::Tree<'r>)> {
+    let commit = commit_at(repo, rev)?;
+    let tree = commit
+        .tree()
+        .map_err(|err| GitError::Internal(format!("cannot read commit tree: {err}")))?;
+
+    let parent_tree = match commit.parent_ids().next() {
+        Some(id) => repo
+            .find_commit(id.detach())
+            .map_err(|err| GitError::Internal(format!("cannot read parent commit: {err}")))?
+            .tree()
+            .map_err(|err| GitError::Internal(format!("cannot read parent tree: {err}")))?,
+        None => repo.empty_tree(),
+    };
+
+    Ok((parent_tree, tree))
 }
 
 pub(crate) fn signature(sig: gix::actor::SignatureRef<'_>, mailmap: &crate::Mailmap) -> Signature {

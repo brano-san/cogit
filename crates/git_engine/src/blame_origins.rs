@@ -98,8 +98,18 @@ impl RepoHandle {
         if ignore_whitespace {
             args.push("-w");
         }
+        let resolved;
         if let Some(rev) = rev {
-            args.push(rev);
+            if rev.starts_with('-') {
+                resolved = crate::repo::rev_id(&self.repo, rev)
+                    .map_err(|err| {
+                        crate::GitError::InvalidState(format!("cannot resolve {rev}: {err}"))
+                    })?
+                    .to_string();
+                args.push(&resolved);
+            } else {
+                args.push(rev);
+            }
         }
         args.extend(["--", path]);
 

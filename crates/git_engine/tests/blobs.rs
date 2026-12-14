@@ -12,6 +12,38 @@ fn text(blob: Option<Vec<u8>>) -> String {
 }
 
 #[test]
+fn snapshot_reads_follow_each_path_and_keep_the_disk_side_live() {
+    let f = test_fixtures::linear(2).unwrap();
+    let repo = open(&f);
+    let snapshot = repo
+        .diff_snapshot(&DiffSpec::CommitVsWorkTree {
+            oid: f.oid("HEAD").unwrap(),
+        })
+        .unwrap();
+    for path in ["file0.txt", "absent.txt", "file1.txt", "file0.txt"] {
+        let expected = repo.blob_at("HEAD", path).unwrap();
+        let size = expected
+            .as_ref()
+            .map(|bytes| u64::try_from(bytes.len()).unwrap());
+        assert_eq!(snapshot.sizes(path, path).unwrap(), (size, size));
+        assert_eq!(
+            snapshot.ids(path, path).unwrap().0.is_some(),
+            expected.is_some()
+        );
+        assert_eq!(
+            snapshot.sides(path, path).unwrap(),
+            (expected.clone(), expected)
+        );
+    }
+    f.write_file("file0.txt", "new").unwrap();
+    assert_eq!(snapshot.sizes("file0.txt", "file0.txt").unwrap().1, Some(3));
+    assert_eq!(
+        text(snapshot.sides("file0.txt", "file0.txt").unwrap().1),
+        "new"
+    );
+}
+
+#[test]
 fn reads_a_file_as_it_was_in_a_commit() {
     let f = test_fixtures::linear(3).unwrap();
     let repo = open(&f);

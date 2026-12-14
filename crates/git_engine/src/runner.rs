@@ -81,9 +81,11 @@ impl GitOutput {
     ) -> Self {
         let full_stdout = crate::output_text::normalise(stdout);
         let full_stderr = crate::output_text::normalise(stderr);
-        let stdout = crate::output_text::trim(&full_stdout);
-        let stderr = crate::output_text::trim(&full_stderr);
-        let summary = crate::outcome::summarise(&stderr, &stdout);
+        let short_out = crate::output_text::shortened(&full_stdout);
+        let short_err = crate::output_text::shortened(&full_stderr);
+        let stdout = short_out.as_deref().unwrap_or(&full_stdout);
+        let stderr = short_err.as_deref().unwrap_or(&full_stderr);
+        let summary = crate::outcome::summarise(stderr, stdout);
         let trimmed = stdout.len() != full_stdout.len() || stderr.len() != full_stderr.len();
         log_finish(
             &command,
@@ -97,13 +99,11 @@ impl GitOutput {
             id: next_output_id(),
             repo: repo.display().to_string(),
             operation: crate::outcome::operation_label(&command),
-            severity: crate::outcome::severity_of(exit_code, &stderr),
+            severity: crate::outcome::severity_of(exit_code, stderr),
             summary,
             started_at_ms: started_at_ms(),
             command,
             exit_code,
-            stdout,
-            stderr,
             duration_ms,
             stopped_on_conflicts: false,
             expected: None,
@@ -116,6 +116,8 @@ impl GitOutput {
 {full_stdout}"
                 ))
             },
+            stdout: short_out.unwrap_or(full_stdout),
+            stderr: short_err.unwrap_or(full_stderr),
         }
     }
 
@@ -207,7 +209,7 @@ impl RepoHandle {
             result.summary = "Canceled by the user".to_owned();
             result.severity = crate::Severity::Warning;
         }
-        self.journal_entry(result.clone());
+        self.journal_entry_over(|| result.clone(), false);
         if output.status.success() {
             Ok(result)
         } else if stopped {
@@ -285,18 +287,19 @@ impl RepoHandle {
         started: std::time::Instant,
     ) -> GitError {
         let result = GitOutput::from_process(self.root(), command, output, started);
-        self.journal_entry(result.clone());
+        self.journal_entry_over(|| result.clone(), false);
         result.into()
     }
 
     pub(crate) fn journal_entry(&self, entry: GitOutput) {
-        self.journal_entry_over(entry, false);
+        self.journal_entry_over(|| entry, false);
     }
 
     /// `conflicted_before`: the index held unmerged entries before the command ran, so
     /// they are not its stop. `stash apply` refuses over them with the same exit 1.
-    fn journal_entry_over(&self, mut entry: GitOutput, conflicted_before: bool) {
+    fn journal_entry_over(&self, entry: impl FnOnce() -> GitOutput, conflicted_before: bool) {
         if let Some(sink) = self.journal() {
+            let mut entry = entry();
             entry.stopped_on_conflicts = !conflicted_before && self.stopped_on_conflicts(&entry);
             if let Some((expected, summary)) = self.expected_failure(&entry) {
                 entry.expected = Some(expected);
@@ -425,7 +428,7 @@ impl RepoHandle {
         result.answered =
             !output.status.success() && asked.is_some_and(|asked| asked(&result.stderr));
 
-        self.journal_entry_over(result.clone(), conflicted_before);
+        self.journal_entry_over(|| result.clone(), conflicted_before);
 
         if output.status.success() {
             return Ok(result);

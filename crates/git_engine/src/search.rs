@@ -104,9 +104,9 @@ impl RowFilter {
         }
     }
 
-    fn matches(&self, commit: CommitView<'_>) -> bool {
+    fn matches(&self, commit: &CommitView<'_>) -> bool {
         if let Some(message) = &self.message
-            && !contains_lowered(commit.summary, message)
+            && !contains_lowered(&commit.summary, message)
         {
             return false;
         }
@@ -118,7 +118,12 @@ impl RowFilter {
         }
         if let Some(prefix) = &self.oid_prefix {
             let mut hex = [0_u8; 64];
-            if !commit.id.hex_to_buf(&mut hex).starts_with(prefix.as_str()) {
+            if !commit
+                .object
+                .id
+                .hex_to_buf(&mut hex)
+                .starts_with(prefix.as_str())
+            {
                 return false;
             }
         }
@@ -132,15 +137,39 @@ impl RowFilter {
     }
 }
 
-/// What a filter reads of a commit, borrowed from wherever it was read: a walked row, or
-/// the commit object itself when only the answer is wanted (`ShownBy`).
-#[derive(Debug, Clone, Copy)]
 pub(crate) struct CommitView<'a> {
-    pub(crate) id: gix::ObjectId,
+    pub(crate) object: &'a gix::Commit<'a>,
     pub(crate) time: i64,
-    pub(crate) summary: &'a str,
+    pub(crate) tz_offset_minutes: i32,
+    pub(crate) summary: std::borrow::Cow<'a, str>,
+    pub(crate) message: &'a [u8],
     pub(crate) author_name: &'a str,
     pub(crate) author_email: &'a str,
+    pub(crate) committer: gix::actor::SignatureRef<'a>,
+    pub(crate) same_author: bool,
+}
+
+impl CommitView<'_> {
+    pub(crate) fn into_text(self, mailmap: &Mailmap, names: &mut crate::Names) -> CommitText {
+        let committer_identity = if self.same_author {
+            None
+        } else {
+            let name = lossy(self.committer.name);
+            let email = lossy(self.committer.email);
+            crate::history::distinct_committer(
+                (self.author_name, self.author_email),
+                mailmap.canonical(&name, &email),
+            )
+            .map(|identity| names.intern(&identity))
+        };
+        CommitText {
+            summary: self.summary.into_owned(),
+            author_name: names.intern(self.author_name),
+            author_email: names.intern(self.author_email),
+            committer_identity,
+            tz_offset_minutes: self.tz_offset_minutes,
+        }
+    }
 }
 
 /// A walked commit as the graph takes it: ids, not hex; `text` stays empty unless read.
@@ -154,16 +183,6 @@ pub struct GraphCommit {
 }
 
 impl GraphCommit {
-    pub(crate) fn view(&self) -> CommitView<'_> {
-        CommitView {
-            id: self.id,
-            time: self.time,
-            summary: &self.text.summary,
-            author_name: &self.text.author_name,
-            author_email: &self.text.author_email,
-        }
-    }
-
     /// The row search and history hand out: hex at the IPC edge.
     #[must_use]
     pub fn into_row(self) -> CommitRow {
@@ -430,32 +449,40 @@ impl RepoHandle {
             std::sync::Arc::default()
         };
         let filter = RowFilter::of(query);
-        let mut names = crate::Names::default();
         let text = self.text_match(query);
-        let heavy = text.as_ref().is_some_and(TextMatch::is_heavy);
-        let passes = |repo: &gix::Repository, commit: &GraphCommit| {
-            filter.matches(commit.view())
-                && text
-                    .as_ref()
-                    .is_none_or(|text| text.matches(repo, commit.view(), &mailmap))
-        };
-        let mut emit = |commit: GraphCommit, hit: bool| {
-            // The path last, because it costs two tree lookups per candidate.
-            let shown = hit
-                && query
-                    .path
-                    .as_ref()
-                    .is_none_or(|path| self.touches(&commit.id, path));
-            if !shown {
+        let encoding = rows.text.then(|| self.commit_encoding()).flatten();
+        let read =
+            |repo: &gix::Repository, id, names: &mut crate::Names, last: &mut Option<PathEntry>| {
+                crate::history::inspect_commit(repo, id, encoding, &mailmap, |view| {
+                    // The path last, because it costs two tree lookups per candidate.
+                    (filter.matches(&view)
+                        && text
+                            .as_ref()
+                            .is_none_or(|text| text.matches(repo, &view, &mailmap))
+                        && query
+                            .path
+                            .as_deref()
+                            .is_none_or(|path| Self::touches(repo, view.object, path, last)))
+                    .then(|| (view.time, view.into_text(&mailmap, names)))
+                })
+            };
+        let mut emit = |id, parents: crate::Parents, matched: Option<(i64, CommitText)>| {
+            let Some((time, text)) = matched else {
                 if let Some(passed) = rows.passed {
                     passed.0.borrow_mut().push(Passed {
                         before: chunk.len(),
-                        oid: commit.id,
-                        first_parent: commit.parents.first().copied(),
+                        oid: id,
+                        first_parent: parents.first().copied(),
                     });
                 }
                 return true;
-            }
+            };
+            let commit = GraphCommit {
+                id,
+                parents,
+                time,
+                text,
+            };
 
             if let Some(record) = rows.record.as_deref_mut() {
                 record.push(commit.id, commit.time, &commit.parents);
@@ -469,56 +496,42 @@ impl RepoHandle {
             }
             true
         };
-        if heavy {
+        if text.as_ref().is_some_and(TextMatch::is_heavy) {
             let shared = self.repo.clone().into_sync();
             let mut walk = walk;
-            let mut read: Vec<GraphCommit> = Vec::new();
-            let mut hits: Vec<bool> = Vec::new();
-
+            let mut batch = Vec::new();
+            let mut hits = Vec::new();
             loop {
                 // Diffing trees costs far more than walking, so a batch of those is tested at
                 // once on every core; the rows still leave in walk order.
-                let mut failure = None;
-                for (id, parents, time) in walk.by_ref().take(SCAN_BATCH) {
-                    match self.graph_commit(id, parents, time, rows.text, &mailmap, &mut names) {
-                        Ok(commit) => read.push(commit),
-                        Err(err) => {
-                            failure = Some(err);
-                            break;
-                        }
-                    }
-                }
-                if read.is_empty() && failure.is_none() {
+                batch.extend(walk.by_ref().take(SCAN_BATCH));
+                if batch.is_empty() {
                     break;
                 }
-                hits.resize(read.len(), false);
-                if read.len() == 1 {
-                    hits[0] = passes(&self.repo, &read[0]);
-                } else {
-                    read.par_chunks(SCAN_CHUNK)
-                        .zip(hits.par_chunks_mut(SCAN_CHUNK))
-                        .for_each(|(part, flags)| {
-                            let repo = shared.to_thread_local();
-                            for (commit, hit) in part.iter().zip(flags) {
-                                *hit = passes(&repo, commit);
-                            }
-                        });
-                }
-                for (commit, &hit) in read.drain(..).zip(&hits) {
-                    if !emit(commit, hit) {
+                batch
+                    .par_iter()
+                    .with_min_len(SCAN_CHUNK)
+                    .map_init(
+                        || (shared.to_thread_local(), crate::Names::default(), None),
+                        |(repo, names, last), (id, _, _)| read(repo, *id, names, last),
+                    )
+                    .collect_into_vec(&mut hits);
+                for ((id, parents, _), hit) in batch.drain(..).zip(hits.drain(..)) {
+                    if !emit(id, parents, hit?) {
                         return Ok(());
                     }
                 }
-                if let Some(err) = failure {
-                    return Err(err);
-                }
             }
         } else {
+            let mut names = crate::Names::default();
+            let mut last = None;
             for (id, parents, time) in walk {
-                let commit =
-                    self.graph_commit(id, parents, time, rows.text, &mailmap, &mut names)?;
-                let hit = passes(&self.repo, &commit);
-                if !emit(commit, hit) {
+                let hit = if rows.text {
+                    read(&self.repo, id, &mut names, &mut last)?
+                } else {
+                    Some((time, CommitText::default()))
+                };
+                if !emit(id, parents, hit) {
                     return Ok(());
                 }
             }
@@ -528,34 +541,6 @@ impl RepoHandle {
             on_chunk(chunk);
         }
         Ok(())
-    }
-
-    /// The walk's commit with its text when `text`; the time is the object's then, as the
-    /// row of a search has always had it.
-    fn graph_commit(
-        &self,
-        id: gix::ObjectId,
-        parents: crate::Parents,
-        time: i64,
-        text: bool,
-        mailmap: &Mailmap,
-        names: &mut crate::Names,
-    ) -> Result<GraphCommit> {
-        if !text {
-            return Ok(GraphCommit {
-                id,
-                parents,
-                time,
-                text: CommitText::default(),
-            });
-        }
-        let (text, time) = self.read_text(id, mailmap, names)?;
-        Ok(GraphCommit {
-            id,
-            parents,
-            time,
-            text,
-        })
     }
 
     /// Whether the list for `query` holds this commit: a match streams by before its
@@ -576,28 +561,30 @@ impl RepoHandle {
     }
 
     /// Against the first parent, as `git log -- path` does before following renames.
-    fn touches(&self, oid: &gix::ObjectId, path: &str) -> bool {
-        let Ok(commit) = self.repo.find_commit(*oid) else {
-            return false;
+    fn touches(
+        repo: &gix::Repository,
+        commit: &gix::Commit<'_>,
+        path: &str,
+        last: &mut Option<PathEntry>,
+    ) -> bool {
+        let current = match last.take() {
+            Some(entry) if entry.id == commit.id => entry.value,
+            _ => Self::entry_of(commit, path),
         };
-        let current = self.entry_of(&commit, path);
-
-        match commit.parent_ids().next() {
-            None => current.is_some(),
-            Some(parent) => {
-                let before = self
-                    .repo
-                    .find_commit(parent.detach())
-                    .ok()
-                    .and_then(|parent| self.entry_of(&parent, path));
-                current != before
-            }
-        }
+        let Some(parent) = commit.parent_ids().next() else {
+            return current.is_some();
+        };
+        let id = parent.detach();
+        let before = repo
+            .find_commit(id)
+            .ok()
+            .and_then(|parent| Self::entry_of(&parent, path));
+        *last = Some(PathEntry { id, value: before });
+        current != before
     }
 
     /// Mode and id: `git log -- path` counts a commit that only makes a file executable.
     fn entry_of(
-        &self,
         commit: &gix::Commit<'_>,
         path: &str,
     ) -> Option<(gix::object::tree::EntryMode, gix::ObjectId)> {
@@ -609,6 +596,11 @@ impl RepoHandle {
             .flatten()
             .map(|entry| (entry.mode(), entry.id().detach()))
     }
+}
+
+struct PathEntry {
+    id: gix::ObjectId,
+    value: Option<(gix::object::tree::EntryMode, gix::ObjectId)>,
 }
 
 /// Whether commits are in the list for one query (`RepoHandle::shown_filter`).
@@ -634,37 +626,23 @@ impl ShownBy<'_> {
     #[must_use]
     pub fn shows_id(&self, handle: &RepoHandle, id: gix::ObjectId) -> bool {
         // Matched where it lies in the object: nothing is copied for a yes or a no.
-        let Ok(commit) = handle.repo.find_commit(id) else {
-            return false;
-        };
-        let Ok((author, committer)) = crate::history::header_signatures(&commit) else {
-            return false;
-        };
-        let Ok(time) = committer.time() else {
-            return false;
-        };
-        let message = crate::history::history_message(handle.commit_encoding(), &commit);
-        let summary = gix::objs::commit::MessageRef::from_bytes(&message).summary();
-        let summary = lossy(&summary);
-        let (name, email) = (lossy(author.name), lossy(author.email));
-        let (author_name, author_email) = self.mailmap.canonical(&name, &email);
-        let commit = CommitView {
+        crate::history::inspect_commit(
+            &handle.repo,
             id,
-            time: time.seconds,
-            summary: &summary,
-            author_name,
-            author_email,
-        };
-        self.filter.matches(commit)
-            && self
-                .text
-                .as_ref()
-                .is_none_or(|text| text.matches(&handle.repo, commit, &self.mailmap))
-            && self
-                .query
-                .path
-                .as_deref()
-                .is_none_or(|path| handle.touches(&id, path))
+            handle.commit_encoding(),
+            &self.mailmap,
+            |commit| {
+                self.filter.matches(&commit)
+                    && self
+                        .text
+                        .as_ref()
+                        .is_none_or(|text| text.matches(&handle.repo, &commit, &self.mailmap))
+                    && self.query.path.as_deref().is_none_or(|path| {
+                        RepoHandle::touches(&handle.repo, commit.object, path, &mut None)
+                    })
+            },
+        )
+        .unwrap_or(false)
     }
 }
 

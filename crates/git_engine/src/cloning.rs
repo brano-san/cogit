@@ -139,8 +139,6 @@ fn listing(text: &str) -> RemoteBranches {
     found
 }
 
-/// A process tree ended from outside cleans up nothing, so a cancelled clone's folder is
-/// removed here as git removes it after its own failures: whole, or emptied if it was empty.
 pub fn clone_repository(
     request: &CloneRequest,
     credential: Option<&Credential>,
@@ -188,17 +186,19 @@ pub fn clone_repository(
     process.envs(ssh_env);
     process.args(&args);
 
+    let started = std::cell::Cell::new(false);
     let to = Streamed {
         root: &target,
         stop: Some(stop),
         journal: &|entry: GitOutput| {
+            started.set(entry.stderr.is_empty() || entry.stderr.starts_with("Cloning into "));
             if let Some(sink) = journal {
                 sink(entry);
             }
         },
     };
     let result = to.run(process, &args, on_line, SILENCE);
-    if matches!(result, Err(GitError::Cancelled(_))) {
+    if started.get() && matches!(result, Err(GitError::Cancelled(_))) {
         remove_leftovers(&target, before);
     }
     result.map(|()| target)
@@ -260,29 +260,41 @@ fn own_ssh_command() -> bool {
 }
 
 fn remove_leftovers(target: &Path, before: CloneDestination) {
-    let removed = match before {
-        CloneDestination::Missing if target.exists() => std::fs::remove_dir_all(target),
-        CloneDestination::Empty => empty_folder(target),
-        _ => return,
+    if !matches!(before, CloneDestination::Missing | CloneDestination::Empty) {
+        return;
+    }
+    let cleanup = || -> std::io::Result<bool> {
+        if !std::fs::symlink_metadata(target)?.is_dir() {
+            return Ok(false);
+        }
+        let mut entries = std::fs::read_dir(target)?;
+        if let Some(entry) = entries.next().transpose()? {
+            if entry.file_name() != ".git"
+                || !entry.file_type()?.is_dir()
+                || entries.next().is_some()
+                || entry.path().join("index").try_exists()?
+            {
+                return Ok(false);
+            }
+            std::fs::remove_dir_all(entry.path())?;
+        }
+        drop(entries);
+        if before == CloneDestination::Missing {
+            std::fs::remove_dir(target)?;
+        }
+        Ok(true)
     };
-    match removed {
-        Ok(()) => tracing::info!(target = %target.display(), "removed what a cancelled clone left"),
+    match cleanup() {
+        Ok(true) => {
+            tracing::info!(target = %target.display(), "removed what a cancelled clone left")
+        }
+        Ok(false) => {
+            tracing::warn!(target = %target.display(), "kept a cancelled clone with unexpected contents")
+        }
         Err(err) => {
             tracing::error!(error = ?err, target = %target.display(), context = "removing what a cancelled clone left")
         }
     }
-}
-
-fn empty_folder(folder: &Path) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            std::fs::remove_dir_all(entry.path())?;
-        } else {
-            std::fs::remove_file(entry.path())?;
-        }
-    }
-    Ok(())
 }
 
 /// Hosts whose repositories live at `owner/name`: a bare link to one is a repository URL.

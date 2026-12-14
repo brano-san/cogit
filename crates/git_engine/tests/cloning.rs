@@ -288,6 +288,10 @@ fn silent_server() -> String {
 
 /// Cancels once git has made the folder, and gives back what the clone returned.
 fn cancelled_clone(target: &Path) -> Result<PathBuf, GitError> {
+    cancel_after(target, || {})
+}
+
+fn cancel_after(target: &Path, ready: impl FnOnce()) -> Result<PathBuf, GitError> {
     let stop = NetworkStop::default();
     let (done, finished) = std::sync::mpsc::channel();
     {
@@ -305,10 +309,22 @@ fn cancelled_clone(target: &Path) -> Result<PathBuf, GitError> {
         std::thread::sleep(Duration::from_millis(20));
     }
 
+    ready();
     assert!(stop.stop());
     finished
         .recv_timeout(Duration::from_secs(20))
         .expect("the clone was still running 20 s after it was cancelled")
+}
+
+#[test]
+fn a_cancelled_clone_preserves_concurrent_files() {
+    let parent = tempfile::tempdir().unwrap();
+    let target = parent.path().join("app");
+    std::fs::create_dir(&target).unwrap();
+    let marker = target.join("keep.txt");
+    let result = cancel_after(&target, || std::fs::write(&marker, "mine").unwrap());
+    assert!(matches!(result, Err(GitError::Cancelled(_))), "{result:?}");
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "mine");
 }
 
 #[test]

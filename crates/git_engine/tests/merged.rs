@@ -265,6 +265,44 @@ fn several_branches_are_judged_in_one_pass_and_the_cache_spares_git_the_second_t
 }
 
 #[test]
+fn bulk_ancestry_preserves_side_branches_duplicates_and_cancellation() {
+    let f = test_fixtures::branched().unwrap();
+    let dev = id(&f, "dev");
+    let mut tips = vec![dev];
+    for n in 10..30 {
+        tips.push(id(&f, "HEAD"));
+        f.commit_file(n, "chain.txt", &format!("{n}\n")).unwrap();
+    }
+    tips.push(tips[4]);
+    let head = id(&f, "HEAD");
+    for graph in [false, true] {
+        if graph {
+            f.git(&["commit-graph", "write", "--reachable"]).unwrap();
+        }
+        let repo = open(&f);
+        let mut cache = git_engine::MergeCache::default();
+        let stopped = repo
+            .merge_kinds(head, &tips, 1, &mut cache, &|| true)
+            .unwrap();
+        assert_eq!(stopped, vec![None; tips.len()]);
+        let found = repo
+            .merge_kinds(head, &tips, 1, &mut cache, &|| false)
+            .unwrap();
+        assert_eq!(found[0], Some(MergeKind::NotChecked));
+        assert!(
+            found[1..]
+                .iter()
+                .all(|kind| *kind == Some(MergeKind::Merged))
+        );
+        assert_eq!(
+            repo.merge_kinds(head, &tips, 1, &mut cache, &|| true)
+                .unwrap(),
+            found
+        );
+    }
+}
+
+#[test]
 fn a_cancelled_scan_leaves_the_rest_unjudged() {
     let f = test_fixtures::branched().unwrap();
     let mut cache = git_engine::MergeCache::default();

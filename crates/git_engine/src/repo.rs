@@ -594,6 +594,10 @@ impl RepoHandle {
     }
 
     pub fn tags(&self) -> Result<Vec<Tag>> {
+        self.tags_matching(|_| true)
+    }
+
+    pub(crate) fn tags_matching(&self, matches: impl Fn(&str) -> bool) -> Result<Vec<Tag>> {
         let platform = self
             .repo
             .references()
@@ -617,8 +621,12 @@ impl RepoHandle {
         let groups = patterns("cogit.tagGroupPatterns");
         let mut tags = Vec::new();
         for reference in self.loose_or("refs/tags", refs).flatten() {
+            let name = crate::search::lossy(reference.name().shorten());
+            if !matches(&name) {
+                continue;
+            }
+            let name = name.into_owned();
             let full_name = reference.name().as_bstr().to_string();
-            let name = reference.name().shorten().to_string();
             let direct = reference.try_id().map(|id| id.detach());
             let direct_kind = direct.and_then(|id| {
                 self.repo

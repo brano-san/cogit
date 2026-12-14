@@ -33,6 +33,54 @@ fn an_empty_query_returns_the_whole_history() {
 }
 
 #[test]
+fn rejected_rows_keep_their_chunk_offsets_and_parent_links() {
+    let f = test_fixtures::linear(5).unwrap();
+    let repo = open(&f);
+    let rows = search(&repo, &CommitQuery::default());
+    let passed = git_engine::PassedCommits::default();
+    for heavy in [false, true] {
+        let query = CommitQuery {
+            text: Some("commit 2".into()),
+            text_in: git_engine::TextFields {
+                name: heavy,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut hits = Vec::new();
+        repo.graph_commits_passing(
+            &query,
+            2,
+            git_engine::GraphRows {
+                reuse: None,
+                record: None,
+                text: false,
+                cut: None,
+            },
+            Some(&passed),
+            None,
+            |chunk| {
+                hits.extend(chunk.into_iter().map(git_engine::GraphCommit::into_row));
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(hits, rows[2..3]);
+        let skipped = passed.take();
+        assert_eq!(skipped.len(), 4);
+        for (miss, i) in skipped.iter().zip([0, 1, 3, 4]) {
+            assert_eq!(miss.before, usize::from(i > 2));
+            assert_eq!(miss.oid.to_string(), rows[i].oid);
+            assert_eq!(
+                miss.first_parent.map(|id| id.to_string()),
+                rows[i].parents.first().cloned()
+            );
+            assert!(!repo.shown_by(&query, &rows[i].oid));
+        }
+    }
+}
+
+#[test]
 fn filters_by_message_substring() {
     let f = test_fixtures::linear(5).unwrap();
     let repo = open(&f);
