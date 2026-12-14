@@ -1,3 +1,12 @@
+import type { RepoSummary } from "./ipc";
+
+type GraphRefs = Pick<RepoSummary, "head" | "branches" | "tags" | "state">;
+
+export function sameGraphRefs(before: GraphRefs, now: GraphRefs): boolean {
+  return sameData(before.head, now.head) && sameData(before.branches, now.branches)
+    && sameData(before.tags, now.tags) && sameData(before.state, now.state);
+}
+
 export function sameData(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;

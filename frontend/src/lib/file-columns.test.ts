@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "$lib/ipc";
-import { groupByDirectory } from "./file-view";
+import { changesFirst, DEFAULT_VIEW, groupByDirectory } from "./file-view";
 import {
   onceForList,
+  fileOrderKey,
   DEFAULT_COLUMNS,
   DEFAULT_SORT,
   columnItems,
@@ -25,6 +26,16 @@ function entry(path: string, status: FileEntry["status"] = "modified", mode: Fil
 const paths = (files: readonly FileEntry[]) => files.map((file) => file.path);
 
 describe("sorting the rows", () => {
+  it("distinguishes all-file search from the Unchanged switch for the same tree", () => {
+    const list = [entry("a", "unchanged"), entry("z")];
+    const view = { ...DEFAULT_VIEW, unchanged: true };
+    const order = (search: boolean) => onceForList(list, fileOrderKey(view, DEFAULT_SORT, search),
+      () => search ? changesFirst(list) : list);
+    expect(paths(order(true))).toEqual(["z", "a"]);
+    expect(paths(order(false))).toEqual(["a", "z"]);
+    expect(fileOrderKey(view, { key: "lfs", descending: false }, false)).toBeNull();
+  });
+
   const files = [
     entry("src/zeta.rs", "added"),
     entry("docs/alpha.md", "deleted"),
@@ -55,6 +66,31 @@ describe("sorting the rows", () => {
       "docs/alpha.md",
       "src/lib/alpha.rs",
     ]);
+  });
+
+  it("uses the default locale for names and full path ties in either direction", () => {
+    const mixed = ["b/É", "a/E\u0301", "α", "d/z2", "d/z10", "中", "a/É", "А", "src/a", "A", "🪴"];
+    const collator = new Intl.Collator();
+    const name = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+    for (const descending of [false, true]) {
+      const expected = mixed.toSorted((a, b) => (descending ? -1 : 1) *
+        (collator.compare(name(a), name(b)) || collator.compare(a, b)));
+      expect(paths(sortRows(mixed.map(path => entry(path)), { key: "name", descending }, false))).toEqual(expected);
+    }
+  });
+
+  it("keeps repeated names in path order, even with equivalent Unicode spellings", () => {
+    const compare = new Intl.Collator().compare;
+    for (const names of [["a", "z", "中"], ["É", "E\u0301", "α"]]) {
+      const input = Array.from({ length: 6000 }, (_, i) => entry(`d${i % 101}/${names[i % names.length]}`));
+      for (const descending of [false, true]) {
+        const name = (file: FileEntry) => file.path.split("/")[1]!;
+        const expected = input.toSorted((a, b) => (descending ? -1 : 1) *
+          (compare(name(a), name(b)) || compare(a.path, b.path)));
+        const actual = sortRows(input, { key: "name", descending }, false);
+        expect(actual.every((file, i) => file === expected[i])).toBe(true);
+      }
+    }
   });
 
   it("keeps folders in path order in the tree and sorts inside each", () => {

@@ -2,7 +2,7 @@
   import Checkbox from "$components/common/Checkbox.svelte";
   import Dialog from "$components/common/Dialog.svelte";
   import VirtualList from "$components/common/VirtualList.svelte";
-  import DiffView from "$components/diff/DiffView.svelte";
+  import DeferredDiff from "$components/diff/DeferredDiff.svelte";
   import { untrack } from "svelte";
   import { shortOid } from "$lib/format";
   import type { FileDiff, SplitFile, SplitPart } from "$lib/ipc";
@@ -156,7 +156,7 @@
     </div>
     <div class="preview">
       {#if file && preview}
-        <DiffView diff={preview} path={file.path} active={false} hunkButtons={false} />
+        <DeferredDiff diff={preview} path={file.path} active={false} hunkButtons={false} />
       {/if}
     </div>
   </div>

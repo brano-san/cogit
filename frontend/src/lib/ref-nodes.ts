@@ -141,9 +141,14 @@ function nest(rows: RefNode[], leaves: readonly RefNode[], depth: number, how: N
   const root: Level = { folders: new Map(), leaves: [] };
   for (const leaf of leaves) {
     const group = leaf.tag?.group;
-    const parts = group == null ? segments(leaf.label, how.separator) : group ? [group, leaf.label] : [leaf.label];
+    if (group === "" || (group == null && (!how.separator || !leaf.label.includes(how.separator)))) {
+      root.leaves.push(leaf);
+      continue;
+    }
+    const parts = group == null ? segments(leaf.label, how.separator) : [group, leaf.label];
     let level = root;
-    for (const part of parts.slice(0, -1)) {
+    for (let i = 0; i < parts.length - 1; i++) {
+      const part = parts[i]!;
       let next = level.folders.get(part);
       if (!next) {
         next = { folders: new Map(), leaves: [] };
@@ -151,7 +156,8 @@ function nest(rows: RefNode[], leaves: readonly RefNode[], depth: number, how: N
       }
       level = next;
     }
-    level.leaves.push({ ...leaf, label: parts.at(-1) ?? leaf.label });
+    leaf.label = parts.at(-1) ?? leaf.label;
+    level.leaves.push(leaf);
   }
   emit(rows, root, [], depth, how);
 }
@@ -184,10 +190,16 @@ function emit(rows: RefNode[], level: Level, prefix: string[], depth: number, ho
       node, name: node.label, date: node.rev === undefined ? undefined : how.dates?.get(node.rev),
     }));
     dated.sort((a, b) => compareDated(a, b, how.sort));
-    for (const { node } of dated) rows.push({ ...node, depth });
+    for (const { node } of dated) {
+      node.depth = depth;
+      rows.push(node);
+    }
   } else {
     level.leaves.sort((a, b) => compareNames(a.label, b.label, how.sort.names));
-    for (const leaf of level.leaves) rows.push({ ...leaf, depth });
+    for (const leaf of level.leaves) {
+      leaf.depth = depth;
+      rows.push(leaf);
+    }
   }
 }
 
@@ -433,11 +445,17 @@ const UNCHECKED: TickState = Object.freeze({ state: "off", tickable: true });
 const DISABLED: TickState = Object.freeze({ state: "off", tickable: false });
 const MIXED: TickState = Object.freeze({ state: "mixed", tickable: true });
 
+export function rowTick(node: RefNode, visible: ReadonlySet<string>, headings: ReadonlyMap<string, TickState>): TickState {
+  if (node.kind === "group" || node.kind === "folder") return headings.get(node.id) ?? DISABLED;
+  return node.disabled ? DISABLED : visible.has(node.id) ? CHECKED : UNCHECKED;
+}
+
 /** Every row's box, as `checkState` and `leavesUnder` give it, in one pass: asked row by
     row, each box searched the whole tree again. */
 export function tickStates(
   nodes: readonly RefNode[],
   visible: ReadonlySet<string>,
+  includeLeaves = true,
 ): Map<string, TickState> {
   const states = new Map<string, TickState>();
   const open: { id: string; depth: number; leaves: number; ticked: number }[] = [];
@@ -455,12 +473,12 @@ export function tickStates(
       open.push({ id: node.id, depth: node.depth, leaves: 0, ticked: 0 });
       continue;
     }
-    const ticked = !node.disabled && visible.has(node.id);
-    states.set(node.id, node.disabled ? DISABLED : ticked ? CHECKED : UNCHECKED);
+    const state = rowTick(node, visible, states);
+    if (includeLeaves) states.set(node.id, state);
     if (node.rev === undefined || node.disabled) continue;
     for (const heading of open) {
       heading.leaves += 1;
-      if (ticked) heading.ticked += 1;
+      if (state === CHECKED) heading.ticked += 1;
     }
   }
   close(-1);

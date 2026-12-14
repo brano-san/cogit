@@ -6,7 +6,8 @@
   import { worktrees } from "$stores/worktrees.svelte";
 
   interface Props {
-    input: RefTreeInput;
+    input: Omit<RefTreeInput, "filter" | "collapsed">;
+    filter: string;
     /** Ticking a box changes which tips the graph walks, so the caller rebuilds it. */
     onvisible: () => void;
     onselect: (node: RefNode) => void;
@@ -17,11 +18,13 @@
     ondrop: (source: string, target: string, x: number, y: number) => void;
   }
 
-  let { input, onvisible, onselect, onactivate, oncontext, ongroupcontext, onhover, ondrop }: Props =
+  let { input, filter, onvisible, onselect, onactivate, oncontext, ongroupcontext, onhover, ondrop }: Props =
     $props();
 
   const sorted = $derived({
     ...input,
+    filter,
+    get collapsed() { return refs.collapsed; },
     sort: refs.sort,
     dates: refs.dates,
     worktrees: worktrees.entries,

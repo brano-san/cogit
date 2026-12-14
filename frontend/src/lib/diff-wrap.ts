@@ -116,8 +116,9 @@ export function wrapCount(text: string, width: number, advance: Advance, tabSize
   const tab = tabSize * advance(32);
   let rows = 1;
   let x = 0;
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.codePointAt(i)!;
+    if (code > 0xffff) i++;
     let w = code === 9 ? (tab > 0 ? tab - (x % tab) : 0) : advance(code);
     if (x > 0 && w > 0 && x + w > width + SLACK) {
       rows += 1;
@@ -148,6 +149,7 @@ export function advanceTable(measure: (text: string) => number): Advance {
 }
 
 const MAX_TEXTS = 200_000;
+const MAX_TEXT_UNITS = 16_000_000;
 
 /** Estimates for one font: the whole advance of a text (any width), then its wrapped count
     at a width. A few widths are kept: the two panes, and the next one while a divider moves. */
@@ -156,6 +158,7 @@ export class WrapEstimate {
   readonly #tabSize: number;
   readonly #widths = new Map<number, Map<string, number>>();
   readonly #totals = new Map<string, number>();
+  #textUnits = 0;
 
   constructor(advance: Advance, tabSize = TAB_SIZE) {
     this.#advance = advance;
@@ -164,20 +167,24 @@ export class WrapEstimate {
 
   rows(text: string, width: number): number {
     if (text.length === 0 || width <= 0) return 1;
+    if (text.length > MAX_TEXT_UNITS) return wrapCount(text, width, this.#advance, this.#tabSize);
     let total = this.#totals.get(text);
     if (total === undefined) {
       // One estimate serves every diff of the page: past a few big files it starts over.
-      if (this.#totals.size >= MAX_TEXTS) {
+      if (this.#totals.size >= MAX_TEXTS || this.#textUnits + text.length > MAX_TEXT_UNITS) {
         this.#totals.clear();
         this.#widths.clear();
+        this.#textUnits = 0;
       }
       total = 0;
       // A tab counted whole: never less than it takes, so "fits" stays true.
-      for (const char of text) {
-        const code = char.codePointAt(0)!;
+      for (let i = 0; i < text.length; i++) {
+        const code = text.codePointAt(i)!;
+        if (code > 0xffff) i++;
         total += code === 9 ? this.#tabSize * this.#advance(32) : this.#advance(code);
       }
       this.#totals.set(text, total);
+      this.#textUnits += text.length;
     }
     if (total <= width + SLACK) return 1;
     let at = this.#widths.get(width);

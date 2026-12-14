@@ -154,6 +154,7 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
   let runHunk = 0;
 
   const flushRun = () => {
+    if (!run.length) return;
     for (const seg of run) {
       const moved = seg.key !== "plain";
       const moveId = moved ? (seg.dels[0]?.moveId ?? seg.inss[0]?.moveId ?? null) : null;
@@ -180,14 +181,16 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
       for (const row of seg.dels) {
         const key = `d:${row.old}`;
         b.keys.deletes.push(key);
-        left.push({ ...common(row), line: row.old, key });
-        unified.push({ ...common(row), type: "delete", old: row.old, new: null, key });
+        const fields = common(row);
+        left.push({ ...fields, line: row.old, key });
+        unified.push({ ...fields, type: "delete", old: row.old, new: null, key });
       }
       for (const row of seg.inss) {
         const key = `i:${row.new}`;
         b.keys.inserts.push(key);
-        right.push({ ...common(row), line: row.new, key });
-        unified.push({ ...common(row), type: "insert", old: null, new: row.new, key });
+        const fields = common(row);
+        right.push({ ...fields, line: row.new, key });
+        unified.push({ ...fields, type: "insert", old: null, new: row.new, key });
       }
       b.leftLen = seg.dels.length;
       b.rightLen = seg.inss.length;
@@ -240,9 +243,10 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
       const b = open("equal", runHunk);
       b.gap = g;
       b.leftLen = b.rightLen = g.hidden;
-      left.push({ kind: "gap", gap: g, block: b.id });
-      right.push({ kind: "gap", gap: g, block: b.id });
-      unified.push({ kind: "gap", gap: g, block: b.id });
+      const gap: PaneGap = { kind: "gap", gap: g, block: b.id };
+      left.push(gap);
+      right.push(gap);
+      unified.push(gap);
       close(b);
       leftNext = g.oldFrom + g.hidden;
       rightNext = g.newFrom + g.hidden;
@@ -264,8 +268,9 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
         key: null,
         inline: NO_WORDS,
       };
-      left.push({ kind: "line", line: row.old, text: row.text, ...common });
-      right.push({ kind: "line", line: row.new, text: row.text, ...common });
+      const line: PaneLine = { kind: "line", line: row.old, text: row.text, ...common };
+      left.push(line);
+      right.push(row.old === row.new ? line : { ...line, line: row.new });
       unified.push({ kind: "line", type: "context", old: row.old, new: row.new, text: row.text, ...common });
       equal.leftLen++;
       equal.rightLen++;

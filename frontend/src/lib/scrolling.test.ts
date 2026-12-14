@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { Segment } from "$lib/ipc";
 import { GRAPH, segmentCurve, visibleRange } from "./graph-geometry";
 import { budget } from "./perf-budget";
+import { revealInList } from "./list-keys";
+
+it("includes the keyboard target in the next render before the scroll event arrives", () => {
+  const list = { scrollTop: 0, clientHeight: 379 };
+  const end = revealInList(list, 59999 * 19, 19, false);
+  expect(visibleRange(end, list.clientHeight, 19, 60000, 10).end).toBe(60000);
+  expect(revealInList(list, 0, 19, false)).toBe(0);
+  expect(revealInList(list, 400, 600, true)).toBe(400);
+});
 
 /** Per-frame cost only: it must not grow with history size. Real FPS is not measured.
     Segments belong to their row, so a frame touches the rows on screen and nothing else. */

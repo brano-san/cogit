@@ -1,7 +1,31 @@
 import { expect, it, vi } from "vitest";
-import { groupByDirectory } from "./file-view";
+import { directoryRows, indexDirectories } from "./file-view";
 import { groupKeys } from "./files-panel";
 import { rowKey, shownMarks } from "./multi-select";
+import { filesView } from "$stores/files-view.svelte";
+import { sortRows } from "./file-columns";
+
+it("replaces file sort and view settings without proxying the hot loop", () => {
+  const sort = { key: "path" as const, descending: true };
+  const view = { ...filesView.current, directories: true };
+  const previous = filesView.sort;
+  const current = filesView.current;
+  const files = ["a", "z"].map(path => ({ path, mode: "plain" as const, status: "added" as const }));
+  const first = $derived(sortRows(files, filesView.sort, filesView.current.directories)[0]!.path);
+  const read = () => first;
+  try {
+    expect(read()).toBe("a");
+    filesView.setSort(sort);
+    filesView.set(view);
+    expect(read()).toBe("z");
+    expect(filesView.sort).toBe(sort);
+    expect(filesView.current).toBe(view);
+    expect(structuredClone(filesView.commit)).toEqual(filesView.commit);
+  } finally {
+    filesView.setSort(previous);
+    filesView.set(current);
+  }
+});
 
 it("keeps the filtered paths and marks when a folder closes", () => {
   const files = Array.from({ length: 60000 }, (_, i) => ({
@@ -16,18 +40,21 @@ it("keeps the filtered paths and marks when a folder closes", () => {
     const paths = filtered.map(file => file.path);
     return [{ files: filtered, keys: paths.map(path => rowKey(0, path)) }];
   });
-  const panels = $derived(groups.map(group => groupByDirectory(group.files, true, collapsed)));
+  const directories = $derived(groups.map(group => indexDirectories(group.files)));
+  const panels = $derived(directories.map(index => directoryRows(index, collapsed)));
   const orderSet = $derived(groupKeys(groups));
-  const current = () => ({ groups, panels, orderSet });
+  const current = () => ({ groups, panels, orderSet, directories });
   const key = rowKey(0, files[0]!.path);
   const marked = { paths: new Set([key]), anchor: key };
   expect(current().panels[0]!.length).toBe(60600);
   const flat = vi.spyOn(current().groups, "flatMap");
   const kept = current().orderSet;
+  const indexed = current().directories;
   const copies = flat.mock.results.reduce((n, r) => n + r.value.length, 0);
   flat.mockRestore();
   collapsed = new Set(["src/0/"]);
   expect(current().panels[0]!.length).toBe(60500);
+  expect(current().directories).toBe(indexed);
   expect(shownMarks(marked, current().orderSet)).toBe(marked);
   expect([calls, copies, current().orderSet === kept]).toEqual([60000, 0, true]);
   filter = "src/1/";

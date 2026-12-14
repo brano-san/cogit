@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { buildRefTree, tickStates, toggleNode, type RefTreeInput } from "./ref-nodes";
+import { buildRefTree, rowTick, tickStates, toggleNode, type RefTreeInput } from "./ref-nodes";
 import { worktreeMarks } from "./worktree-list";
 import { flatten, subtree } from "./tree";
 
@@ -8,6 +8,18 @@ const branches = Array.from({ length: 500 }, (_, i) => ({
   upstream: "origin/topic/" + i, ahead: 1, behind: 0, pushRemote: null, pushTarget: null, isHead: false,
 }));
 const input: RefTreeInput = { head: null, branches, tags: [], stashes: [], lost: [], remoteUrls: {}, filter: "", collapsed: new Set() };
+
+it("keeps flat tag names whole and never rewrites the source tags", () => {
+  const tags = Array.from({ length: 20000 }, (_, i) => Object.freeze({
+    name: "v" + i, fullName: "refs/tags/v" + i, oid: String(i), pointsToCommit: true, isAnnotated: false,
+  }));
+  const split = vi.spyOn(String.prototype, "split");
+  const nodes = buildRefTree({ ...input, branches: [], tags });
+  const calls = split.mock.calls.length;
+  split.mockRestore();
+  expect(calls).toBe(0);
+  expect(nodes.at(-1)).toMatchObject({ label: "v19999", depth: 1, tag: tags.at(-1) });
+});
 
 it("looks up each tip date once, skips absent marks and avoids splitting upstream paths", () => {
   const dates = new Map(branches.map((b, i) => [b.fullName, (i*53)%500]));
@@ -32,6 +44,16 @@ it("shares check states and locates a toggled folder once", () => {
   const find = vi.spyOn(nodes, "findIndex");
   expect(toggleNode(nodes, "group:local", new Set()).size).toBe(500);
   expect([new Set(states.values()).size, find.mock.calls.length]).toEqual([1, 1]);
+});
+
+it("keeps all descendant counts with only heading states in the windowed tree", () => {
+  const nodes = buildRefTree(input);
+  const visible = new Set(["HEAD", "local:feature/1"]);
+  const full = tickStates(nodes, visible);
+  const headings = tickStates(nodes, visible, false);
+  expect(headings.size).toBe(2);
+  expect(headings.get("group:local")?.state).toBe("mixed");
+  expect(nodes.map(node => rowTick(node, visible, headings))).toEqual(nodes.map(node => full.get(node.id)));
 });
 
 it("flattens without copying leaves or slicing the tail to visit one group", () => {

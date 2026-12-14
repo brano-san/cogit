@@ -55,6 +55,40 @@ it("shares simultaneous lookups only until they settle", async () => {
   expect(commands.graphRowOf).toHaveBeenCalledTimes(2);
 });
 
+it.each([null, { lane: 2, row: 0 }])("uses a streamed Working Tree result %j without polling", async tree => {
+  graph.clear();
+  graph.show(0, 200);
+  vi.clearAllMocks();
+  commands.loadCommits.mockImplementationOnce(async (_repo, _query, channel) => {
+    for (let i = 1; i <= 10; i++) {
+      channel.onmessage({ generation: 1, total: total * i / 10, isLast: i === 10, workingTree: i === 10 ? tree : null });
+    }
+    return ok([]);
+  });
+  await repository.open("repo");
+  await graph.load(id);
+  expect(graph.workingTreeRow).toEqual(tree);
+  expect(commands.graphWorkingTree).not.toHaveBeenCalled();
+  expect(Object.values(commands).reduce((n, c) => n + c.mock.calls.length, 0)).toBe(8);
+});
+
+it("ignores an older Working Tree reply after a streamed row takes over", async () => {
+  graph.clear();
+  const tree = { lane: 3, row: 0 };
+  const pending = Promise.withResolvers<ReturnType<typeof ok>>();
+  commands.graphWorkingTree.mockReturnValueOnce(pending.promise);
+  commands.loadCommits.mockImplementationOnce(async (_repo, _query, channel) => {
+    channel.onmessage({ generation: 2, total: 128, isLast: false });
+    channel.onmessage({ generation: 2, total, isLast: true, workingTree: tree });
+    return ok([]);
+  });
+  await repository.open("repo");
+  await graph.load(id);
+  pending.resolve(ok({ lane: 1, row: 0 }));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(graph.workingTreeRow).toEqual(tree);
+});
+
 it("keeps unchanged unpushed markers stable", async () => {
   await unpushed.refresh(id);
   let runs = 0;

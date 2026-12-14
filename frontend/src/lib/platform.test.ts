@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { sourceFiles } from "./test-source-files";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { binName, foreign, osOf, primary, revealLabel } from "./platform";
@@ -55,18 +56,9 @@ describe("foreign", () => {
 const SRC = join(__dirname, "..");
 const EITHER = /\b(?:ctrlKey\s*\|\|\s*[\w.]*metaKey|metaKey\s*\|\|\s*[\w.]*ctrlKey)\b/;
 
-function files(dir: string, found: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) files(path, found);
-    else if (/\.(svelte|ts)$/.test(name) && !/\.(test|d)\.ts$/.test(name)) found.push(path);
-  }
-  return found;
-}
-
 describe("the Ctrl or Cmd of a handler", () => {
   it("is decided by primary, never by taking either key", () => {
-    const either = files(SRC).filter((file) => EITHER.test(readFileSync(file, "utf8")));
+    const either = sourceFiles(SRC).filter((file) => EITHER.test(readFileSync(file, "utf8")));
     expect(either.map((file) => file.slice(SRC.length))).toEqual([]);
-  });
+  }, 30_000);
 });

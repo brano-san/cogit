@@ -16,6 +16,15 @@ describe("tokenize", () => {
 });
 
 describe("blockInline", () => {
+  it("resets tokenization after either budget is exhausted and keeps empty lines", () => {
+    expect(blockInline(["old"], ["=".repeat(60000)])).toBeNull();
+    expect(tokenize("after")).toEqual([{ line: 0, start: 0, text: "after" }]);
+    expect(blockInline([""], ["=".repeat(1501)])).toBeNull();
+    expect(blockInline(["", "a b", ""], ["", "a c", ""])).toEqual({
+      left: [[], [[2, 3]], []],
+      right: [[], [[2, 3]], []],
+    });
+  });
   it("compares the whole block, so a moved word is found across lines", () => {
     const r = blockInline(["foo(a,", "    b)"], ["foo(a,", "    b, c)"])!;
     expect(r.left).toEqual([[], []]);

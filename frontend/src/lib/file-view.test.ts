@@ -4,6 +4,7 @@ import {
   DEFAULT_VIEW,
   backendView,
   foldersOf,
+  fileCounts,
   groupByDirectory,
   hiddenFiles,
   untrackedCount,
@@ -20,6 +21,23 @@ const file = (path: string, status: FileEntry["status"], oldPath: string | null 
   ({ path, status, oldPath, modeChange: null, similarity: null }) as FileEntry;
 
 const view = (over: Partial<FileView> = {}): FileView => ({ ...DEFAULT_VIEW, ...over });
+
+it("skips path sets only for one strictly ordered source without generated rename rows", () => {
+  const a = file("a", "modified");
+  const b = file("b", "untracked");
+  const c = file("c", "renamed", "a");
+  const list = [a, b, c];
+  expect(fileCounts([[], list], true)).toEqual({ distinct: true, untracked: 1 });
+  expect(fileCounts([list], false)).toEqual({ distinct: true, untracked: 0 });
+  for (const input of [[[b, b]], [[b, a]], [[b], [b]]]) {
+    expect(fileCounts(input, true)).toEqual({ distinct: false, untracked: 1 });
+  }
+  for (const renameSources of [false, true]) {
+    const groups = [{ files: visibleFiles(list, view({ renameSources })) }];
+    const counts = fileCounts([list], true);
+    expect(hiddenFiles(10, counts.untracked, groups, true, counts.distinct && !renameSources)).toBe(8);
+  }
+});
 
 // Show Directories, Missing and the rest read the whole status again, though R-43 says only
 // the four backend switches go to the backend.

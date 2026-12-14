@@ -17,6 +17,16 @@ const rows = Array.from({ length: n }, (_, i) => ({ kind: "insert" as const, new
 const context = rows.map((row, i) => ({ kind: "context" as const, old: i+1, new: i+1, text: row.text }));
 const entries = (rows: DiffRow[]): FoldEntry[] => rows.map(row => ({ kind: "row", block: 0, row }));
 
+it("shares unchanged pane rows without losing shifted line numbers", () => {
+  const model = buildBlocks(entries(context));
+  expect(new Set([...model.left, ...model.right]).size).toBe(n);
+  expect(alignModel(model)).toBe(model);
+  const shifted = buildBlocks(entries([rows[0]!, { ...context[0]!, new: 2 }]));
+  expect(shifted.left[0]).toMatchObject({ line: 1 });
+  expect(shifted.right[1]).toMatchObject({ line: 2 });
+  expect(alignModel(shifted).left[0]?.kind).toBe("filler");
+});
+
 it("navigates ordered starts and rejects a partial file without scanning to the end", () => {
   let reads = 0;
   const starts = new Proxy(Array.from({ length: n }, (_, i) => i*2), {

@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { sourceFiles } from "./test-source-files";
 import { join, relative } from "node:path";
 import { parse } from "svelte/compiler";
 import { describe, expect, it } from "vitest";
@@ -7,15 +8,6 @@ import { GLYPHS, type Glyph } from "./icons";
 const SRC = join(__dirname, "..");
 
 const TEXT_ICONS = /[✕✖✗✓✔⋯▲▼▶◀‹›↑↓🔒]/u;
-
-function svelteFiles(dir: string, found: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) svelteFiles(path, found);
-    else if (name.endsWith(".svelte")) found.push(path);
-  }
-  return found;
-}
 
 function markupTexts(source: string): string[] {
   const texts: string[] = [];
@@ -63,7 +55,7 @@ describe("icons", () => {
 
   it("keeps symbols out of the markup text: icons come from the glyph map", () => {
     const found: string[] = [];
-    for (const file of svelteFiles(SRC)) {
+    for (const file of sourceFiles(SRC, name => name.endsWith(".svelte"))) {
       for (const text of markupTexts(readFileSync(file, "utf8"))) {
         if (TEXT_ICONS.test(text)) found.push(`${relative(SRC, file)}: ${text.trim().slice(0, 60)}`);
       }

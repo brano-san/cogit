@@ -1,8 +1,23 @@
+import { visibleRange } from "./graph-geometry";
+
 export interface TreeNode {
   id: string;
   depth: number;
   /** Set on a node that owns rows below it; a leaf leaves it out. */
   children?: boolean;
+}
+
+export function treeWindow(top: number, height: number, row: number, count: number, focus: number): number[] {
+  const clamped = Math.min(top, Math.max(0, count * row - height));
+  const { start, end } = visibleRange(clamped, height, row, count, 10);
+  const indices = Array.from({ length: end - start }, (_, i) => start + i);
+  if (focus >= 0 && focus < count) {
+    for (let i = Math.min(focus + 1, start - 1); i >= Math.max(0, focus - 1); i--) indices.unshift(i);
+    for (let i = Math.max(end, focus - 1); i <= Math.min(count - 1, focus + 1); i++) indices.push(i);
+  }
+  if (indices[0] !== 0 && count) indices.unshift(0);
+  if (indices.at(-1) !== count - 1 && count) indices.push(count - 1);
+  return indices;
 }
 
 export type Flattened<T extends TreeNode> = T & { open?: boolean };

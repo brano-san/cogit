@@ -6,8 +6,25 @@ import {
   toggle,
   toggleFilterFold,
   treeKey,
+  treeWindow,
   type TreeNode,
 } from "./tree";
+
+describe("treeWindow", () => {
+  it("keeps a bounded slice and the focused row with both tab neighbors", () => {
+    const indices = treeWindow(180000, 360, 18, 23005, 2);
+    expect(indices.length).toBe(45);
+    expect(indices.slice(0, 5)).toEqual([0, 1, 2, 3, 9990]);
+    expect(indices.slice(-2)).toEqual([10029, 23004]);
+    expect(treeWindow(0, 360, 18, 23005, 23004).slice(-2)).toEqual([23003, 23004]);
+  });
+
+  it("clamps to the new end after filtering and avoids duplicate focus rows", () => {
+    expect(treeWindow(180000, 360, 18, 3, 2)).toEqual([0, 1, 2]);
+    expect(treeWindow(100, 360, 18, 0, -1)).toEqual([]);
+    expect(treeWindow(0, 360, 18, 200, 30)).toEqual([...Array.from({ length: 32 }, (_, i) => i), 199]);
+  });
+});
 
 interface Row extends TreeNode {
   label: string;

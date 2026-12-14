@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { sourceFiles } from "./test-source-files";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SCHEMA, SYNTAX_COLORS, cssName } from "./theme";
@@ -6,15 +7,6 @@ import { SCHEMA, SYNTAX_COLORS, cssName } from "./theme";
 /** A misspelt token is not an error anywhere: the declaration is dropped and the element
     quietly loses its spacing or its colour. Two dialogs shipped that way (R-152). */
 const SRC = join(__dirname, "..");
-
-function files(dir: string, found: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) files(path, found);
-    else if (name.endsWith(".svelte") || name.endsWith(".css")) found.push(path);
-  }
-  return found;
-}
 
 function declared(text: string): Set<string> {
   return new Set([...text.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((match) => match[1]!));
@@ -31,7 +23,7 @@ describe("design tokens", () => {
 
   it("uses no custom property that is declared nowhere", () => {
     const missing: string[] = [];
-    for (const file of files(SRC)) {
+    for (const file of sourceFiles(SRC, name => name.endsWith(".svelte") || name.endsWith(".css"))) {
       const text = readFileSync(file, "utf8");
       const local = declared(text);
       // `style:--name={…}` sets a property inline, which is a declaration too.
@@ -54,7 +46,7 @@ describe("design tokens", () => {
   // another in Repository Settings (F-278).
   it("gives every link one colour", () => {
     const astray: string[] = [];
-    for (const file of files(SRC)) {
+    for (const file of sourceFiles(SRC, name => name.endsWith(".svelte") || name.endsWith(".css"))) {
       const text = readFileSync(file, "utf8");
       for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         const link = /\.link\b/.test(selector!) || /text-decoration:\s*underline/.test(body!);

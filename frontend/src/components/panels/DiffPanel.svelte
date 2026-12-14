@@ -2,7 +2,7 @@
   import Button from "$components/common/Button.svelte";
   import ConflictView from "$components/diff/ConflictView.svelte";
   import MergeView from "$components/diff/MergeView.svelte";
-  import DiffView from "$components/diff/DiffView.svelte";
+  import DeferredDiff, { requestDiffView } from "$components/diff/DeferredDiff.svelte";
   import { editOffer } from "$lib/diff-edit";
   import { showsWholeFile, statusFor } from "$lib/file-content";
   import { commit } from "$stores/commit.svelte";
@@ -58,6 +58,10 @@
     ),
   );
   const offer = $derived(diff.diff && diff.shownSpec && !whole ? editOffer(diff.shownSpec, diff.diff) : null);
+
+  $effect(() => {
+    if (diff.loading) void Promise.resolve(requestDiffView()).catch(() => {});
+  });
 
   // Another file asks before it is shown (`diff.load`); a diff gone for other reasons (another
   // repository, the panel cleared) takes the editor with it, its edits saved or dropped.
@@ -127,7 +131,7 @@
     mime={diff.diff.mime}
   />
 {:else if diff.diff && diff.shownPath}
-  <DiffView
+  <DeferredDiff
     edit={offer}
     {whole}
     diff={diff.diff}

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { RepoId } from "$lib/ipc";
+import { sameGraphRefs } from "$lib/same-data";
 
 const id = 1 as RepoId;
 const root = "repo";
@@ -23,6 +24,49 @@ vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("$lib/ipc/bindings", () => ({ commands, events: {} }));
 const { repository } = await import("./repository.svelte");
 const { commit } = await import("./commit.svelte");
+const { commitDetails } = await import("$lib/ipc");
+
+it("shares the selection and menu detail read only for the same repository and commit", async () => {
+  const oid = "a".repeat(40);
+  commit.clear();
+  commands.commitDetails.mockClear();
+  let menu: Promise<unknown> | undefined;
+  const stop = $effect.root(() => {
+    $effect(() => {
+      if (commit.oid) menu = commitDetails(id, commit.oid);
+    });
+  });
+  try {
+    flushSync();
+    const selection = commit.select(id, oid);
+    flushSync();
+    await Promise.all([selection, menu, commitDetails(2 as RepoId, oid)]);
+    expect(commands.commitDetails).toHaveBeenCalledTimes(2);
+    await commitDetails(id, oid);
+    await Promise.all([commitDetails(id, "HEAD"), commitDetails(id, "HEAD")]);
+    expect(commands.commitDetails).toHaveBeenCalledTimes(5);
+  } finally {
+    stop();
+    commit.clear();
+  }
+});
+
+it("compares restored refs without walking retained arrays or skipping content changes", async () => {
+  await repository.open(root);
+  const before = repository.current!;
+  await repository.refreshRefs();
+  const now = repository.current!;
+  const visit = vi.spyOn(JSON, "stringify");
+  try {
+    const same = sameGraphRefs(before, now);
+    expect([same, visit.mock.calls.length, now.branches === before.branches]).toEqual([true, 0, true]);
+  } finally {
+    visit.mockRestore();
+  }
+  expect(sameGraphRefs(before, structuredClone(now))).toBe(true);
+  expect(sameGraphRefs(before, { ...now, branches: now.branches.slice(1) })).toBe(false);
+  expect(sameGraphRefs(before, { ...now, branches: [...now.branches].reverse() })).toBe(false);
+});
 
 it("keeps unchanged watcher snapshots quiet and partitions branches once", async () => {
   await repository.open(root);

@@ -26,6 +26,19 @@ const RH = 18;
 const mono = (code: number) => (code >= 0x2e80 ? 20 : 10);
 const estimate = () => new WrapEstimate(mono);
 
+it("wraps a surrogate pair once and preserves lone surrogates and tab stops", () => {
+  const text = "a😀\tb\ud800";
+  const calls: number[] = [];
+  const est = new WrapEstimate(code => {
+    calls.push(code);
+    return mono(code);
+  }, 4);
+  expect(est.rows(text, 100)).toBe(1);
+  expect(calls).toEqual([97, 0x1f600, 32, 98, 0xd800]);
+  expect(est.rows(text, 40)).toBe(2);
+  expect(wrapCount(text, 40, mono, 4)).toBe(2);
+});
+
 const ctx = (n: number, text = `c${n}`): FoldEntry => ({ kind: "row", row: { kind: "context", old: n, new: n, text }, block: 0 });
 const del = (old: number, text: string): FoldEntry => ({ kind: "row", row: { kind: "delete", old, text, inline: [] } as DiffRow, block: 0 });
 const ins = (n: number, text: string): FoldEntry => ({ kind: "row", row: { kind: "insert", new: n, text, inline: [] } as DiffRow, block: 0 });

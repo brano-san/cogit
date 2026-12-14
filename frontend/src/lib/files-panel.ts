@@ -1,6 +1,17 @@
 import type { StateSide } from "./file-state";
 import type { ListFile } from "./file-view";
 import type { FileEntry } from "./ipc/bindings";
+import { rowKey } from "./multi-select";
+
+export function fileGroup(files: ListFile[], index: number, side: StateSide, title?: string) {
+  let paths: string[] | undefined;
+  let keys: string[] | undefined;
+  return {
+    files, index, side, title,
+    get paths() { return paths ??= files.map(file => file.path); },
+    get keys() { return keys ??= files.map(file => rowKey(index, file.path)); },
+  };
+}
 
 export interface FilesPanelInput {
   /** A repository is open and the panel has something behind it. */

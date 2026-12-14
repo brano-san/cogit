@@ -48,7 +48,7 @@ interface Walk {
   /** A merge in progress: the Working Tree row the walk laid out; asked for until found. */
   tree: GraphRow | null;
   treeDone: boolean;
-  treePending: boolean;
+  treePending: Promise<GraphRow | null> | null;
   locating?: Map<string, { total: number; request: Promise<number | null> }>;
 }
 
@@ -65,7 +65,7 @@ const walk = (repo: RepoId, query: CommitQuery = EMPTY_QUERY, reveal?: string): 
   asking: new Map(),
   tree: null,
   treeDone: false,
-  treePending: false,
+  treePending: null,
 });
 
 const asError = (err: unknown) =>
@@ -146,11 +146,12 @@ class GraphStore {
 
   async #askTree(of: Walk): Promise<void> {
     if (of.treeDone || of.treePending || of.generation === null) return;
-    of.treePending = true;
     const total = of.total;
     const last = of.complete;
-    const row = await graphWorkingTree(of.repo, of.generation).catch(() => null);
-    of.treePending = false;
+    const request = of.treePending = graphWorkingTree(of.repo, of.generation).catch(() => null);
+    const row = await request;
+    if (of.treePending !== request) return;
+    of.treePending = null;
     of.tree = row;
     of.treeDone = row !== null || last;
     if (row !== null && of === this.#shown) this.#publish();
@@ -291,10 +292,16 @@ class GraphStore {
           fresh.generation = progress.generation;
           fresh.total = progress.total;
           fresh.complete = progress.isLast;
+          const { workingTree } = progress as typeof progress & { workingTree?: GraphRow | null };
+          if (workingTree !== undefined) {
+            fresh.treePending = null;
+            fresh.tree = workingTree;
+            fresh.treeDone = workingTree !== null || progress.isLast;
+          }
           if (fresh === this.#shown) this.#publish();
           this.#find(fresh);
           this.#ask(fresh);
-          void this.#askTree(fresh);
+          if (workingTree === undefined) void this.#askTree(fresh);
         },
         { ...query, visibleRefs: this.visibleRefs, view: walkedView(this.view, query), longLinkRows: this.longLinkRows },
       );
@@ -398,12 +405,14 @@ class GraphStore {
     graphRowOf(of.repo, of.generation, reveal.oid).then(
       (row) => {
         reveal.looking = false;
+        if (of !== this.#shown && of !== this.#next) return;
         if (row !== null) reveal.row = row;
-        else if (of.complete) of.reveal = null;
         else if (of.total > total) return this.#find(of);
+        else if (of.complete) of.reveal = null;
         this.#ask(of);
       },
       () => {
+        if (of !== this.#shown && of !== this.#next) return;
         of.reveal = null;
         this.#ask(of);
       },

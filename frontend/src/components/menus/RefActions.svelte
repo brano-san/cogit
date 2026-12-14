@@ -211,6 +211,7 @@
   });
 
   let hovered: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(hovered));
 
   /** `id` is the repository `oid` was read from; asked only while it is still the one open. */
   export function prefetch(id: RepoId, oid: string | null | undefined, ondetails?: (details: CommitDetails) => void) {

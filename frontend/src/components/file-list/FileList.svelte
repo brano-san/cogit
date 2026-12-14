@@ -3,7 +3,7 @@
   import { keyLetter } from "$lib/key-letter";
   import { modals } from "$lib/modal-stack";
   import { foreign, ON_MAC, primary } from "$lib/platform";
-  import { groupKeys, sameLists, sameShapes, selectAllKeys, type SectionShape } from "$lib/files-panel";
+  import { fileGroup, groupKeys, sameLists, sameShapes, selectAllKeys, type SectionShape } from "$lib/files-panel";
   import { registerSelectAll } from "$lib/select-all";
   import { untrack } from "svelte";
   import FilesToolbar from "./FilesToolbar.svelte";
@@ -11,7 +11,7 @@
   import { compile } from "$lib/file-search";
   import type { ListContext } from "$lib/file-switches";
   import Caret from "$components/common/Caret.svelte";
-  import { COLUMN_LABELS, DEFAULT_COLUMN_WIDTHS, gridColumns, nextSort, tableWidth, shownColumns, onceForList, sortRows, trackColumnResize, type ColumnKey } from "$lib/file-columns";
+  import { COLUMN_LABELS, DEFAULT_COLUMN_WIDTHS, fileOrderKey, gridColumns, nextSort, tableWidth, shownColumns, onceForList, sortRows, trackColumnResize, type ColumnKey } from "$lib/file-columns";
   import { settings } from "$stores/settings.svelte";
   import { filesView } from "$stores/files-view.svelte";
   import { remoteOps } from "$stores/remote-ops.svelte";
@@ -19,10 +19,10 @@
   import {
     changesFirst,
     DEFAULT_VIEW,
-    foldersOf,
-    groupByDirectory,
+    directoryRows,
+    indexDirectories,
     hiddenFiles,
-    untrackedCount,
+    fileCounts,
     paneLayout,
     shownSections,
     visibleFiles,
@@ -247,7 +247,7 @@
       so it always sorts afresh. */
   function sortedOnce(files: readonly FileEntry[]) {
     const sort = filesView.sort;
-    const key = sort.key === "lfs" ? null : JSON.stringify([gates, sort, active.directories]);
+    const key = fileOrderKey(gates, sort, unchanged);
     return onceForList(files, key, () => {
       const sorted = sortRows(visibleFiles(files, gates), sort, active.directories, (path) => remoteOps.lfsState(path));
       return { sorted: unchanged ? changesFirst(sorted) : sorted };
@@ -257,29 +257,23 @@
   const groups = $derived(
     prepared.map(({ title, side, index, sorted }) => {
       const files = pattern.test === null && hits === null ? sorted : sorted.filter((file) => keepFile(file, pattern, hits, side));
-      const paths = files.map((file) => file.path);
-      return {
-        title,
-        side,
-        index,
-        files,
-        paths,
-        keys: paths.map((path) => rowKey(index, path)),
-      };
+      return fileGroup(files, index, side, title);
     }),
   );
-  const panels = $derived(groups.map(group => groupByDirectory(group.files, active.directories, filesView.collapsed)));
+  const directories = $derived(active.directories ? groups.map(group => indexDirectories(group.files)) : null);
+  const panels = $derived(directories?.map(index => directoryRows(index, filesView.collapsed)));
   type Group = (typeof groups)[number];
 
   // What Collapse All in the toolbar folds: every folder these lists draw, once.
   $effect(() => {
-    const folders = active.directories ? [...new Set(panels.flatMap(foldersOf))] : [];
+    const folders = directories ? [...new Set(directories.flatMap(index => [...index.keys()]))] : [];
     if (visible) untrack(() => filesView.setFolders(folders));
   });
 
   $effect(() => {
+    if (!visible || !untrack(() => onshown)) return;
     const shown = shapes.map((_, index) => groups.find((group) => group.index === index)?.paths ?? []);
-    if (visible) untrack(() => onshown?.(shown));
+    untrack(() => onshown?.(shown));
   });
   // Gone, it shows nothing: the Commit panel stays, and a commit of what it last showed
   // would leave out what was staged since.
@@ -304,10 +298,12 @@
   const total = $derived(files.reduce((n, list) => n + list.length, 0));
   const shownCount = $derived(groups.reduce((n, group) => n + group.files.length, 0));
   const orderSet = $derived(groupKeys(groups));
-  const untracked = $derived(context === "worktree" ? untrackedCount(files) : 0);
+  const counts = $derived(fileCounts(files, context === "worktree"));
   /** The rows the filter kept, so counting the hidden ones does not filter a second time. */
   const hidden = $derived(
-    disabled || revisionFiles === null ? null : hiddenFiles(revisionFiles, untracked, groups, context === "worktree"),
+    disabled || revisionFiles === null ? null : hiddenFiles(
+      revisionFiles, counts.untracked, groups, context === "worktree", counts.distinct && !gates.renameSources,
+    ),
   );
   /** `orderSet` is built only once something is ticked. */
   const visibleMarks = $derived(marked.paths.size === 0 ? marked : shownMarks(marked, orderSet));
@@ -456,7 +452,7 @@
               onfocusin={() => (touched = group.index)}
             >
               <FilePane
-                rows={panels[index] ?? []}
+                rows={panels?.[index] ?? group.files}
                 title={group.title}
                 {columns}
                 nested={active.directories}
@@ -477,7 +473,7 @@
             {#if group.files.length > 0}
               <div class="slot grow" onfocusin={() => (touched = group.index)}>
                 <FilePane
-                  rows={panels[index] ?? []}
+                  rows={panels?.[index] ?? group.files}
                   title={layout.titled ? group.title : undefined}
                   {columns}
                   nested={active.directories}

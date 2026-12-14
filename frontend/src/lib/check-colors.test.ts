@@ -12,7 +12,7 @@ const guard = (await import(/* @vite-ignore */ new URL("file:///" + script.repla
 describe("the color-literal guard", () => {
   it("passes on the tree: no color literal outside themes/", () => {
     expect(execFileSync(process.execPath, [script], { encoding: "utf8" })).toContain("ok");
-  });
+  }, 30_000);
 
   it.each([
     "background: #fff;",

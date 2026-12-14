@@ -508,8 +508,17 @@ export async function fileCount(repo: RepoId, rev: string | null) {
   return unwrap(await commands.fileCount(repo, rev));
 }
 
+const detailReads = new Map<string, Promise<import("./bindings").CommitDetails>>();
+
 export async function commitDetails(repo: RepoId, rev: string) {
-  return unwrap(await commands.commitDetails(repo, rev));
+  if (!/^[0-9a-f]{40}$/.test(rev)) return unwrap(await commands.commitDetails(repo, rev));
+  const key = `${repo}:${rev}`;
+  const shared = detailReads.get(key);
+  if (shared) return shared;
+  const request = commands.commitDetails(repo, rev).then(unwrap);
+  if (!detailReads.size) queueMicrotask(() => detailReads.clear());
+  detailReads.set(key, request);
+  return request;
 }
 
 export async function commitFiles(repo: RepoId, rev: string) {

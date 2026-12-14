@@ -10,17 +10,17 @@
   import { copiedText } from "$lib/file-actions";
   import { desktop } from "$stores/desktop.svelte";
   import { remoteOps } from "$stores/remote-ops.svelte";
-  import type { ViewRow } from "$lib/file-view";
+  import { fileNavigation, type FilePaneRow } from "$lib/file-view";
   import { striped } from "$lib/graph-geometry";
   import { uiMetricsStore } from "$stores/ui-metrics.svelte";
   import { repository } from "$stores/repository.svelte";
   import { filesView } from "$stores/files-view.svelte";
-  import { TypeAhead, findTyped, listKey, pageRows, pressOf, typedChar } from "$lib/list-keys";
+  import { TypeAhead, findTypedIndex, listKey, pageRows, pressOf, typedChar } from "$lib/list-keys";
   import { ON_MAC } from "$lib/platform";
   import { settings } from "$stores/settings.svelte";
 
   interface Props {
-    rows: readonly ViewRow[];
+    rows: readonly FilePaneRow[];
     title?: string;
     selected?: string | null;
     marked: ReadonlySet<string>;
@@ -69,9 +69,7 @@
   let cursor = $state<string | null>(null);
   const typing = new TypeAhead();
 
-  const files = $derived(
-    rows.flatMap((entry, index) => (entry.kind === "dir" ? [] : [{ path: entry.file.path, index }])),
-  );
+  const files = $derived(fileNavigation(rows, nested));
 
   /** Not state: set once the selected file was scrolled to, so the rows moving later (a
       reload, folders turned on) do not pull the view back to it. */
@@ -83,10 +81,10 @@
     const path = selected;
     if (path === null) revealedFor = null;
     if (path === null || path === revealedFor) return;
-    const at = files.find((file) => file.path === path)?.index;
-    if (at === undefined) return;
+    const at = files.indexOf(path);
+    if (at < 0) return;
     revealedFor = path;
-    reveal = at;
+    reveal = files.row(at);
   });
 
   /** Folded from one of its files: the keyboard stays on the folder row, as in a tree. */
@@ -96,13 +94,13 @@
   }
 
   async function goTo(to: number, extend: boolean) {
-    const target = files[to];
-    if (!target) return;
-    cursor = target.path;
-    onclick(target.path, { ctrlKey: false, metaKey: false, shiftKey: extend });
-    reveal = target.index;
+    const path = files.path(to);
+    if (path === undefined) return;
+    cursor = path;
+    onclick(path, { ctrlKey: false, metaKey: false, shiftKey: extend });
+    reveal = files.row(to);
     await tick();
-    pane?.querySelector<HTMLElement>(`[data-path="${CSS.escape(target.path)}"]`)?.focus();
+    pane?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus();
   }
 
   /** Enter is the focused row's double click (its own handler). Left and Right fold the
@@ -111,12 +109,13 @@
   function onkeydown(event: KeyboardEvent) {
     const press = pressOf(event, ON_MAC);
     const folderRow = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-folder]");
-    const from = cursor !== null && files.some((file) => file.path === cursor) ? cursor : selected;
-    const found = files.findIndex((file) => file.path === from);
+    const current = files.indexOf(cursor);
+    const from = current < 0 ? selected : cursor;
+    const found = current < 0 ? files.indexOf(selected) : current;
     const at = found === -1 ? null : found;
     const char = typedChar(press);
     if (char !== null) {
-      const to = findTyped(files.map((file) => fileName(file.path)), at, typing.type(char, event.timeStamp));
+      const to = findTypedIndex(files.length, at, typing.type(char, event.timeStamp), i => fileName(files.path(i)!));
       if (to === null) return;
       event.preventDefault();
       void goTo(to, false);
@@ -142,7 +141,7 @@
 
   <VirtualList items={rows} label={title ?? "Files"} {reveal}>
     {#snippet row(entry, at)}
-        {#if entry.kind === "dir"}
+        {#if "kind" in entry && entry.kind === "dir"}
           {@const group = entry}
           <div
             class="folder"
@@ -166,7 +165,7 @@
             <span class="count">{group.count}</span>
           </div>
         {:else}
-          {@const file = entry.file}
+          {@const file = "kind" in entry ? entry.file : entry}
           <button
             type="button"
             class="row {file.status}"

@@ -700,6 +700,31 @@ describe("another filter", () => {
 // A commit picked among a filter's matches is where the whole history opens once the filter
 // is cleared: already on screen, with its rows, not first the top and then a jump.
 describe("clearing the filter with a commit selected", () => {
+  it("retries a lookup that missed the last batch while its answer was in flight", async () => {
+    await loaded(A, ["a520"]);
+    void graph.load(A, EMPTY_QUERY, "a520");
+    const stream = last();
+    stream.push(ids(20, "a"));
+    await stream.send(["a520"], true);
+    await settle();
+    expect(graph.reveal?.oid).toBe("a520");
+    expect(graph.rowAt(20)?.commit.oid).toBe("a520");
+  });
+
+  it("does not fetch another window or lookup for a discarded reveal", async () => {
+    await loaded(A, ["a520"]);
+    void graph.load(A, EMPTY_QUERY, "a520");
+    const stream = last();
+    stream.push(ids(20, "a"));
+    stream.push(["a520"]);
+    graph.clear();
+    commands.graphRowOf.mockClear();
+    commands.graphWindow.mockClear();
+    await settle();
+    expect(commands.graphRowOf).not.toHaveBeenCalled();
+    expect(commands.graphWindow).not.toHaveBeenCalled();
+  });
+
 
   it("opens the history at that commit, its rows loaded before the list switches", async () => {
     await loaded(A, ids(100, "a"));

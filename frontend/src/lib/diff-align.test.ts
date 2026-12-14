@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CELLS, SIMILARITY_THRESHOLD, alignLines, similarity } from "./diff-align";
+import { MAX_CELLS, MAX_TOKENS, SIMILARITY_THRESHOLD, alignLines, similarity } from "./diff-align";
 import { budget } from "./perf-budget";
 
 const rows = (pairs: ReturnType<typeof alignLines>) => pairs.map(([l, r]) => `${l ?? "-"}:${r ?? "-"}`).join(" ");
 
 describe("similarity", () => {
+  it("resets token scanning across capped lines and keeps counting after a shared word", () => {
+    const long = "arg ".repeat(MAX_TOKENS);
+    expect(similarity(long + "a", long + "b")).toBe(1);
+    expect(similarity("same a a b", "same a a c")).toBe(0.75);
+  });
+
   it("is 1 for equal lines and for two blank ones, 0 for a blank against text", () => {
     expect(similarity("a = b;", "a  =  b;")).toBe(1);
     expect(similarity("", "   ")).toBe(1);

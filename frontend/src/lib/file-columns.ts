@@ -1,5 +1,6 @@
 import type { FileEntry, FileStatus } from "$lib/ipc";
 import { fileName } from "$lib/files";
+import type { FileView } from "./file-view";
 
 /** The columns of the Files table (#33), in their order on screen. */
 export type ColumnKey = "name" | "extension" | "change" | "lfs" | "path";
@@ -64,6 +65,28 @@ export function directoryOf(path: string): string {
   return path.slice(0, path.lastIndexOf("/") + 1);
 }
 
+function repeatedNames<F extends FileEntry>(files: readonly F[], sign: number): F[] | null {
+  const groups = new Map<string, F[]>();
+  for (const file of files) {
+    const name = fileName(file.path);
+    const group = groups.get(name);
+    if (group) group.push(file);
+    else if (groups.size === 256) return null;
+    else groups.set(name, [file]);
+  }
+  const compare = collator.compare;
+  const names = [...groups.keys()].sort((a, b) => sign * compare(a, b));
+  const ordered: F[] = [];
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]!;
+    if (i && compare(names[i - 1]!, name) === 0) return null;
+    const group = groups.get(name)!;
+    group.sort((a, b) => sign * compare(a.path, b.path));
+    for (const file of group) ordered.push(file);
+  }
+  return ordered;
+}
+
 /** The order of the list. In the tree the folders stay in path order and the sort works
     inside each of them, so the rows are grouped the way they are listed. */
 export function sortRows<F extends FileEntry>(
@@ -71,6 +94,19 @@ export function sortRows<F extends FileEntry>(
   sort: FileSort,
   directories: boolean,
   lfs: (path: string) => LfsState | undefined = () => undefined,
+): F[] {
+  if (!directories && sort.key === "name" && files.length >= 4096) {
+    const ordered = repeatedNames(files, sort.descending ? -1 : 1);
+    if (ordered) return ordered;
+  }
+  return sortColumns(files, sort, directories, lfs);
+}
+
+function sortColumns<F extends FileEntry>(
+  files: readonly F[],
+  sort: FileSort,
+  directories: boolean,
+  lfs: (path: string) => LfsState | undefined,
 ): F[] {
   if (sort.key === "path" && !directories) {
     const compare = collator.compare;
@@ -88,15 +124,17 @@ export function sortRows<F extends FileEntry>(
     return { file, name, rank, text, folder };
   });
   const sign = sort.descending ? -1 : 1;
+  const compare = collator.compare;
+  const key = sort.key;
   keyed.sort((a, b) => {
-    if (directories) {
-      const folder = collator.compare(a.folder, b.folder);
+    if (directories && a.folder !== b.folder) {
+      const folder = compare(a.folder, b.folder);
       if (folder !== 0) return folder;
     }
     let order = a.rank - b.rank;
-    if (order === 0 && (sort.key === "extension" || sort.key === "lfs")) order = collator.compare(a.text, b.text);
-    if (order === 0 && sort.key !== "path") order = collator.compare(a.name, b.name);
-    if (order === 0) order = collator.compare(a.file.path, b.file.path);
+    if (order === 0 && (key === "extension" || key === "lfs")) order = compare(a.text, b.text);
+    if (order === 0 && key !== "path") order = compare(a.name, b.name);
+    if (order === 0) order = compare(a.file.path, b.file.path);
     return sign * order;
   });
   return keyed.map((entry) => entry.file);
@@ -205,6 +243,11 @@ export function mergeTable(stored: unknown): { columns: FileColumns; sort: FileS
 }
 
 const listMemo = new WeakMap<object, Map<string, unknown>>();
+
+export function fileOrderKey(view: FileView, sort: FileSort, changesFirst: boolean): string | null {
+  return sort.key === "lfs" ? null : JSON.stringify([view, sort, changesFirst]);
+}
+
 /** Keys kept per list: a search switching the unchanged files on and off flips between two. */
 const KEYS_PER_LIST = 4;
 

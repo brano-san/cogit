@@ -1,6 +1,6 @@
 <script lang="ts" generics="T">
-  import { moveVirtualFocus } from "$lib/list-keys";
-  import { scrollRowIntoView, visibleRange } from "$lib/graph-geometry";
+  import { moveVirtualFocus, revealInList } from "$lib/list-keys";
+  import { visibleRange } from "$lib/graph-geometry";
   import { anchoredTop, visibleRows, type RowGeometry } from "$lib/diff-wrap";
   import { wheelGlide } from "$lib/wheel-glide";
   import { uiMetricsStore } from "$stores/ui-metrics.svelte";
@@ -69,11 +69,7 @@
     const list = scroller;
     if (!list) return;
     void moveVirtualFocus(list, event, items.length, rowHeight, async (at) => {
-      const top = scrollRowIntoView(at, list.scrollTop, list.clientHeight, rowHeight);
-      if (top !== null) {
-        list.scrollTop = top;
-        scrollTop = list.scrollTop;
-      }
+      scrollTop = revealInList(list, at * rowHeight, rowHeight, false);
       await tick();
     });
   }
@@ -108,12 +104,7 @@
     const at = untrack(() => geometry);
     const top = at ? at.top(reveal) : reveal * rowHeight;
     const tall = at ? at.height(reveal) : rowHeight;
-    const shown = scroller.scrollTop;
-    const height = scroller.clientHeight;
-    if (top < shown || (at !== null && tall > height)) scroller.scrollTop = top;
-    else if (top + tall > shown + height) {
-      scroller.scrollTop = top + tall - height;
-    }
+    scrollTop = revealInList(scroller, top, tall, at !== null);
   });
 </script>
 

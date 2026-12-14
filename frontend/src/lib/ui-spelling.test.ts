@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { sourceFiles } from "./test-source-files";
 import { join, relative } from "node:path";
 import { parse } from "svelte/compiler";
 import ts from "typescript";
@@ -40,15 +41,6 @@ const NAMES = new Set(["class", "id", "for", "name", "type", "role", "style", "h
 function quiet(attribute: string): boolean {
   if (WORDS_FOR_THE_USER.has(attribute)) return false;
   return NAMES.has(attribute) || attribute.startsWith("aria-") || attribute.startsWith("data-");
-}
-
-function files(dir: string, found: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) files(path, found);
-    else if (/\.(svelte|ts)$/.test(name) && !/\.(test|d)\.ts$/.test(name)) found.push(path);
-  }
-  return found;
 }
 
 function svelteTexts(source: string): string[] {
@@ -104,7 +96,7 @@ function britishWords(text: string): string[] {
 describe("spelling in the window", () => {
   it("uses American spelling and platform-aware shortcuts in every string the user reads", () => {
     const found: string[] = [];
-    for (const file of files(SRC)) {
+    for (const file of sourceFiles(SRC)) {
       const source = readFileSync(file, "utf8");
       const texts = file.endsWith(".svelte") ? svelteTexts(source) : scriptTexts(source, file);
       for (const text of texts) {

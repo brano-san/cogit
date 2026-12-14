@@ -52,12 +52,15 @@ export class TypeAhead {
 /** The row a typed prefix lands on. A longer prefix keeps the current row while it still
     matches; a single letter moves on to the next match, round the end. */
 export function findTyped(labels: readonly string[], at: number | null, text: string): number | null {
+  return findTypedIndex(labels.length, at, text, i => labels[i]);
+}
+
+export function findTypedIndex(count: number, at: number | null, text: string, label: (i: number) => string | undefined): number | null {
   const wanted = text.toLowerCase();
-  const count = labels.length;
   const first = at === null ? 0 : at + (text.length === 1 ? 1 : 0);
   for (let step = 0; step < count; step++) {
     const index = (((first + step) % count) + count) % count;
-    if (labels[index]?.toLowerCase().startsWith(wanted)) return index;
+    if (label(index)?.toLowerCase().startsWith(wanted)) return index;
   }
   return null;
 }
@@ -66,6 +69,14 @@ export function findTyped(labels: readonly string[], at: number | null, text: st
 export function pageRows(element: Element | null | undefined, rowHeight: number): number {
   const height = element?.clientHeight ?? 0;
   return Math.max(Math.floor(height / Math.max(rowHeight, 1)) - 1, 1);
+}
+
+export function revealInList(list: Pick<HTMLElement, "scrollTop" | "clientHeight">, top: number, height: number, variable: boolean): number {
+  const shown = list.scrollTop;
+  const viewport = list.clientHeight;
+  if (top < shown || (variable && height > viewport)) list.scrollTop = top;
+  else if (top + height > shown + viewport) list.scrollTop = top + height - viewport;
+  return list.scrollTop;
 }
 
 /** For a list whose rows are focusable elements marked `data-key-row`, their text in

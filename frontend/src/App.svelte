@@ -335,7 +335,7 @@
   import { refs } from "$stores/refs.svelte";
   import { stashView } from "$stores/stash-view.svelte";
   import { buildRefTree, visibleTips, type RefNode, type RefTreeInput } from "$lib/ref-nodes";
-  import { keptIfSameFields } from "$lib/same-data";
+  import { keptIfSameFields, sameGraphRefs } from "$lib/same-data";
   import { withTracked } from "$lib/selected-refs";
 
   const measure = measurer((label, ms, detail) => void reportTiming(label, ms, detail));
@@ -2443,11 +2443,10 @@ ${event.error}`,
       const graphShown = reloadGraph();
       await tick();
       const files = worktree.load(opened.repo);
-      const before = refsPrint(opened);
       await repository.refreshRefs();
       if (repository.epoch !== epoch) return;
       const now = repository.current;
-      if (now && refsPrint(now) !== before) void reloadGraph();
+      if (now && !sameGraphRefs(opened, now)) void reloadGraph();
       const state = await files;
       if (repository.epoch !== epoch) return;
       await afterMutation([], state, true, graphShown);
@@ -2455,9 +2454,6 @@ ${event.error}`,
     watch.stop(`${repository.current?.branches.length ?? 0} refs`);
     trace(story, "switch: done");
   }
-
-  const refsPrint = (summary: import("$lib/ipc").RepoSummary) =>
-    JSON.stringify([summary.head, summary.branches, summary.tags, summary.state]);
 
   /** Restores a past version into the working tree; HEAD stays where it is. */
   async function rollbackFiles(paths: string[]) {
@@ -4704,7 +4700,8 @@ ${event.error}`,
             {/if}
           {/snippet}
           <ReferencesPanel
-            input={refTreeInput}
+            input={refTreeBase}
+            filter={refFilter}
             onvisible={() => void reloadGraph()}
             onselect={selectRef}
             onactivate={activateRef}

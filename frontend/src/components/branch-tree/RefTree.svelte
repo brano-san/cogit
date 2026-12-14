@@ -8,27 +8,31 @@
     foldedWhileFiltering,
     foldsWhileFiltering,
     tickStates,
+    rowTick,
     toggleNode,
     type RefNode,
     type RefTreeInput,
   } from "$lib/ref-nodes";
-  import { striped } from "$lib/graph-geometry";
+  import { scrollRowIntoView, striped } from "$lib/graph-geometry";
+  import { uiMetricsStore } from "$stores/ui-metrics.svelte";
   import { pointerDrag, refAt, refElement } from "$lib/pointer-drag";
   import { nodeDrag } from "$lib/drop-target";
   import { dragOver } from "$stores/drag-over.svelte";
   import { refActivation } from "$lib/ref-checkout";
-  import { TypeAhead, findTyped, listKey, pageRows, pressOf, typedChar } from "$lib/list-keys";
+  import { TypeAhead, findTypedIndex, listKey, pageRows, pressOf, typedChar } from "$lib/list-keys";
   import { ON_MAC, primary } from "$lib/platform";
-  import { NO_FILTER_FOLDS, flatten, toggleFilterFold } from "$lib/tree";
+  import { NO_FILTER_FOLDS, flatten, toggleFilterFold, treeWindow } from "$lib/tree";
   import { NO_ITEMS, clickItem, extendItems, keepShown, rightClickItem, selectEvery, single } from "$lib/item-selection";
   import { selectedNodes, toggleSelected } from "$lib/ref-selection";
   import { registerSelectAll } from "$lib/select-all";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { triState } from "$lib/tri-state-box";
   import { worktreeMarkTooltip } from "$lib/worktree-list";
   import { settings } from "$stores/settings.svelte";
   import { commitDetails, type CommitDetails } from "$lib/ipc";
   import { refTip } from "$lib/ref-tip";
+  import { prefetchMap } from "$lib/prefetch";
+  import { SvelteMap } from "svelte/reactivity";
   import { repository } from "$stores/repository.svelte";
   import CiBadge from "$components/common/CiBadge.svelte";
   import { branchTargets, shown } from "$lib/ci-status";
@@ -76,7 +80,7 @@
       on screen, so folding a group cannot take its ticks away (R-158). */
   const tree = $derived(buildRefTree(input));
   const nodes = $derived(flatten(tree, foldedWhileFiltering(input.collapsed, input.filter, filterFolds)));
-  const ticks = $derived(tickStates(tree, visible));
+  const ticks = $derived(tickStates(tree, visible, false));
   /** One switch for every list's banding, the graph's (#41). */
   const stripes = $derived(settings.current.graphStripes);
 
@@ -99,9 +103,10 @@
 
   // A filter, a fold or a reload takes rows away; they leave the selection with them.
   $effect(() => {
-    const shown = order;
+    void nodes;
     untrack(() => {
-      const kept = keepShown(sel, shown);
+      if (!sel.ids.size) return;
+      const kept = keepShown(sel, order);
       if (kept !== sel) sel = kept;
     });
   });
@@ -151,6 +156,26 @@
 
   let treeEl: HTMLDivElement | undefined = $state();
   const typing = new TypeAhead();
+  const rowHeight = $derived(uiMetricsStore.current.denseRow);
+  let scrollTop = $state(0);
+  let height = $state(0);
+  let focused = $state<string | null>(null);
+  const focusIndex = $derived(focused === null ? -1 : order.indexOf(focused));
+  const drawn = $derived(treeWindow(scrollTop, height, rowHeight, nodes.length, focusIndex));
+
+  $effect(() => {
+    const panel = treeEl?.parentElement;
+    if (!panel) return;
+    const scroll = () => { scrollTop = panel.scrollTop; };
+    const resize = new ResizeObserver(() => { height = panel.clientHeight; });
+    resize.observe(panel);
+    panel.addEventListener("scroll", scroll);
+    scroll();
+    return () => {
+      resize.disconnect();
+      panel.removeEventListener("scroll", scroll);
+    };
+  });
 
   /** A double click (item 40): a folder or a group folds, every other row has its action. */
   function activate(node: RefNode) {
@@ -158,11 +183,20 @@
     else onactivate?.(node);
   }
 
-  function goTo(index: number, extend = false) {
+  async function goTo(index: number, extend = false) {
     const node = nodes[index];
     if (!node) return;
     if (extend) sel = extendItems(sel, order, index - (active === null ? index : order.indexOf(active)));
     else pick(node);
+    const panel = treeEl?.parentElement;
+    if (panel) {
+      const top = scrollRowIntoView(index, panel.scrollTop, panel.clientHeight, rowHeight);
+      if (top !== null) {
+        panel.scrollTop = top;
+        scrollTop = panel.scrollTop;
+        await tick();
+      }
+    }
     treeEl?.querySelector<HTMLElement>(`[data-node="${CSS.escape(node.id)}"]`)?.focus();
   }
 
@@ -175,8 +209,12 @@
     }
     // ← on a leaf, or on a folded heading, goes up to the heading it is under.
     if (open) return;
-    const parent = nodes.slice(0, at).findLastIndex((above) => above.depth < node.depth);
-    if (parent >= 0) goTo(parent);
+    for (let i = at - 1; i >= 0; i--) {
+      if (nodes[i]!.depth < node.depth) {
+        goTo(i);
+        return;
+      }
+    }
   }
 
   /** 11 §10. The fold triangle and the tick box keep their own Enter and Space. */
@@ -187,7 +225,7 @@
     const at = found === -1 ? null : found;
     const char = typedChar(press);
     if (char !== null) {
-      const to = findTyped(nodes.map((node) => node.label), at, typing.type(char, event.timeStamp));
+      const to = findTypedIndex(nodes.length, at, typing.type(char, event.timeStamp), i => nodes[i]?.label);
       if (to === null) return;
       event.preventDefault();
       goTo(to);
@@ -219,25 +257,20 @@
     return () => untrack(() => ciStatus.dropWindow("branches"));
   });
 
-  let tips = $state.raw<ReadonlyMap<string, CommitDetails>>(new Map());
-  let tipsFor: unknown = null;
+  const tipRepo = $derived(repository.current?.repo);
+  const tips = $derived({ repo: tipRepo, cache: prefetchMap<CommitDetails>(new SvelteMap()) });
 
-  async function readTip(node: RefNode) {
-    const repo = repository.current?.repo;
-    if (!repo || !node.oid || refTip(node, null) === null) return;
-    if (tipsFor !== repo) {
-      tipsFor = repo;
-      tips = new Map();
-    }
-    if (tips.has(node.oid)) return;
-    const details = await commitDetails(repo, node.oid).catch(() => null);
-    if (details && tipsFor === repo) tips = new Map(tips).set(node.oid, details);
+  function readTip(node: RefNode) {
+    const { repo, cache } = tips;
+    const { oid } = node;
+    if (!repo || !oid || refTip(node, null) === null) return;
+    void cache.get(oid, () => commitDetails(repo, oid)).catch(() => {});
   }
 
   function titleOf(node: RefNode): string | undefined {
     if (node.kind === "folder") return undefined;
     return (
-      refTip(node, node.oid ? (tips.get(node.oid) ?? null) : null) ??
+      refTip(node, node.oid ? (tips.cache.peek(node.oid) ?? null) : null) ??
       node.branch?.name ??
       node.tag?.name ??
       node.detail ??
@@ -255,10 +288,15 @@
   aria-label="References"
   bind:this={treeEl}
   use:pointerDrag={branchDrag}
+  onfocusin={(event) => focused = (event.target as Element).closest<HTMLElement>("[data-node]")?.dataset.node ?? null}
+  onfocusout={() => focused = null}
   {onkeydown}
 >
-  {#each nodes as node, at (node.id)}
-    {@const tick = ticks.get(node.id)}
+  {#each drawn as at, i (nodes[at]!.id)}
+    {@const node = nodes[at]!}
+    {@const skipped = at - (drawn[i - 1] ?? -1) - 1}
+    {#if skipped > 0}<div aria-hidden="true" style:height="{skipped * rowHeight}px"></div>{/if}
+    {@const tick = rowTick(node, visible, ticks)}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="row {node.kind}"
@@ -267,6 +305,8 @@
       class:over={dragOver.target !== null && dragOver.target === nodeDrag(node)}
       style:padding-left="calc(var(--tree-base) + {node.depth} * var(--tree-step))"
       role="treeitem"
+      aria-posinset={at + 1}
+      aria-setsize={nodes.length}
       aria-selected={sel.ids.has(node.id)}
       aria-expanded={foldable(node) ? node.open === true : undefined}
       tabindex="-1"
@@ -296,8 +336,8 @@
       <input
         type="checkbox"
         class="tick-box"
-        use:triState={{ state: tick?.state ?? "off", toggle: () => toggle(node.id) }}
-        disabled={!tick?.tickable}
+        use:triState={{ state: tick.state, toggle: () => toggle(node.id) }}
+        disabled={!tick.tickable}
         title={node.disabled}
         aria-label="Show {node.label} in the graph"
       />
@@ -342,6 +382,7 @@
     --tick-box-size: var(--ref-box);
     --tree-next: var(--ref-box);
     padding: var(--sp-3) 0;
+    overflow-anchor: none;
   }
 
   .row {

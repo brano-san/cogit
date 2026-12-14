@@ -49,8 +49,12 @@ function tokens(lines: readonly string[], budget: number): Token[] | null {
       if (out.length >= budget) return null;
       out.push({ text: "\n", start: -1, line: i });
     }
-    for (const match of lines[i]!.matchAll(TOKEN)) {
-      if (out.length >= budget) return null;
+    let match;
+    while ((match = TOKEN.exec(lines[i]!))) {
+      if (out.length >= budget) {
+        TOKEN.lastIndex = 0;
+        return null;
+      }
       out.push({ text: match[0], start: match.index, line: i });
     }
   }
@@ -130,16 +134,14 @@ interface LineMarks {
 }
 
 function lineRanges(toks: readonly Token[], changed: Uint8Array, lines: number, indent: boolean): LineMarks[] {
-  const out: LineMarks[] = Array.from({ length: lines }, () => ({ ranges: [], over: false, words: 0 }));
+  const out: LineMarks[] = [];
   let i = 0;
-  while (i < toks.length) {
-    const line = toks[i]!.line;
-    let end = i;
-    while (end < toks.length && toks[end]!.line === line && (end === i || toks[end]!.start >= 0)) end++;
+  for (let line = 0; line < lines; line++) {
     // `toks[i]` may be the line break that opens the line: it belongs to none.
-    const from = toks[i]!.start < 0 ? i + 1 : i;
-    if (from < end) out[line] = oneLine(toks, changed, from, end, indent);
-    i = end;
+    if (line > 0) i++;
+    const from = i;
+    while (i < toks.length && toks[i]!.start >= 0) i++;
+    out.push(from < i ? oneLine(toks, changed, from, i, indent) : { ranges: [], over: false, words: 0 });
   }
   return out;
 }
@@ -184,11 +186,13 @@ export function blockInline(
   const lt = tokens(left, INLINE_MAX_TOKENS);
   if (!lt) return null;
   const rt = tokens(right, INLINE_MAX_TOKENS - lt.length);
-  if (!rt) return null;
+  if (!rt || Math.abs(lt.length - rt.length) > MAX_EDITS) return null;
   const ids = new Map<string, number>();
   const id = (t: Token) => ids.get(t.text) ?? (ids.set(t.text, ids.size), ids.size - 1);
-  const a = Int32Array.from(lt, id);
-  const b = Int32Array.from(rt, id);
+  const a = new Int32Array(lt.length);
+  const b = new Int32Array(rt.length);
+  for (let i = 0; i < a.length; i++) a[i] = id(lt[i]!);
+  for (let i = 0; i < b.length; i++) b[i] = id(rt[i]!);
   const diff = myers(a, b);
   if (!diff) return null;
   const { da, db, pair } = diff;

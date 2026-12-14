@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeBase64Window, decodeWindow } from "./graph-wire";
 
 /** Written by `crates/app_state/tests/graph_wire.rs` from the window described there. */
@@ -10,6 +10,18 @@ function golden(): ArrayBuffer {
 }
 
 describe("graph window format", () => {
+  it("reuses the decoded id column for reads following a lookup", () => {
+    const block = decodeWindow(golden())!;
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      expect(block.find("b".repeat(40))).toBe(1);
+      expect(block.oid(0)).toBe("a".repeat(40));
+      expect(block.oid(1)).toBe("b".repeat(40));
+      expect(decode).toHaveBeenCalledOnce();
+    } finally {
+      decode.mockRestore();
+    }
+  });
   it("reads the window the Rust side wrote", () => {
     const block = decodeWindow(golden())!;
 

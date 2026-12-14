@@ -24,6 +24,8 @@ const VERSION = 3;
 const KINDS: readonly GraphRow["kind"][] = ["normal", "merge", "root", "workingTree"];
 const SPANS: readonly Segment["span"][] = ["top", "bottom", "through"];
 const utf8 = new TextDecoder();
+const NO_LINKS: GraphRow["links"] = [];
+Object.freeze(NO_LINKS);
 
 type View<T> = new (buffer: ArrayBuffer, offset: number, length: number) => T;
 
@@ -73,10 +75,14 @@ export function decodeWindow(buffer: ArrayBuffer): GraphBlock | null {
 
   const field = (row: number, which: number) =>
     utf8.decode(text.subarray(textAt[row * fields + which], textAt[row * fields + which + 1]));
-  const oid = (row: number) => utf8.decode(oids.subarray(row * oidBytes!, (row + 1) * oidBytes!));
   const decoded: GraphEntry[] = [];
   // Hex ids are ASCII: one decode of the whole column, sliced at fixed width.
   let column: string | null = null;
+  const oid = (row: number) => {
+    const start = row * oidBytes!;
+    column ??= utf8.decode(oids);
+    return column.slice(start, start + oidBytes!);
+  };
 
   return {
     start: start!,
@@ -107,7 +113,7 @@ export function decodeWindow(buffer: ArrayBuffer): GraphBlock | null {
           arrow: (bits & 8) !== 0,
         });
       }
-      const far: GraphRow["links"] = [];
+      const far: GraphRow["links"] = firstLink[row] === firstLink[row + 1] ? NO_LINKS : [];
       for (let l = firstLink[row]!; l < firstLink[row + 1]!; l++) {
         far.push({ segment: linkSegment[l]!, oid: utf8.decode(linkOids.subarray(l * oidBytes!, (l + 1) * oidBytes!)) });
       }

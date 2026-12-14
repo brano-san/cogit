@@ -26,9 +26,13 @@ const TOKEN = /[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu;
 function bag(text: string): { counts: Map<string, number>; size: number } {
   const counts = new Map<string, number>();
   let size = 0;
-  for (const m of text.matchAll(TOKEN)) {
+  let m;
+  while ((m = TOKEN.exec(text))) {
     counts.set(m[0], (counts.get(m[0]) ?? 0) + 1);
-    if (++size === MAX_TOKENS) break;
+    if (++size === MAX_TOKENS) {
+      TOKEN.lastIndex = 0;
+      break;
+    }
   }
   return { counts, size };
 }
@@ -43,15 +47,17 @@ export function similarity(a: string, b: string): number {
 function ratio(a: ReturnType<typeof bag>, b: ReturnType<typeof bag>): number {
   if (a.size === 0 && b.size === 0) return 1;
   if (a.size === 0 || b.size === 0) return 0;
-  const [small, large] = a.counts.size <= b.counts.size ? [a.counts, b.counts] : [b.counts, a.counts];
+  const leftSmaller = a.counts.size <= b.counts.size;
+  const small = leftSmaller ? a.counts : b.counts;
+  const large = leftSmaller ? b.counts : a.counts;
   let common = 0;
-  let words = 0;
+  let word = false;
   for (const [token, n] of small) {
     const shared = Math.min(n, large.get(token) ?? 0);
     common += shared;
-    if (shared > 0 && WORD.test(token)) words += shared;
+    if (!word && shared > 0 && WORD.test(token)) word = true;
   }
-  if (words === 0 && common !== a.size) return 0;
+  if (!word && common !== a.size) return 0;
   return (2 * common) / (a.size + b.size);
 }
 

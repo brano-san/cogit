@@ -2,6 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 import { prefetcher } from "./prefetch";
 
 describe("prefetcher", () => {
+  it("limits the answers held by a long-lived scope and ignores evicted responses", async () => {
+    const cache = prefetcher<number>();
+    const scope = {};
+    let reject!: () => void;
+    const pending = cache.get(scope, "a", () => new Promise<number>((_, fail) => reject = fail));
+    const keys = Array.from({ length: 2000 }, (_, i) => String(i));
+    for (const key of keys) await cache.get(scope, key, () => Promise.resolve(7));
+    expect(keys.filter(key => cache.peek(scope, key) !== undefined)).toHaveLength(128);
+    await cache.get(scope, "a", () => Promise.resolve(8));
+    reject();
+    await pending.catch(() => {});
+    expect(cache.peek(scope, "a")).toBe(8);
+  });
+
   it("serves a prefetched answer synchronously, loading once", async () => {
     const cache = prefetcher<number>();
     const scope = {};

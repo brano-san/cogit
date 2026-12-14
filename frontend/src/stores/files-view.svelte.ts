@@ -28,11 +28,11 @@ function remember(key: string, value: unknown): void {
 const table = mergeTable(stored(TABLE_STORAGE_KEY));
 
 class FilesViewStore {
-  current = $state<FileView>(mergeView(stored(STORAGE_KEY)));
+  current = $state.raw<FileView>(mergeView(stored(STORAGE_KEY)));
   /** A commit's or a stash's list: only the switches that mean something there. */
-  commit = $state<FileView>(commitView(stored(COMMIT_STORAGE_KEY)));
+  commit = $state.raw<FileView>(commitView(stored(COMMIT_STORAGE_KEY)));
   columns = $state<FileColumns>(table.columns);
-  sort = $state<FileSort>(table.sort);
+  sort = $state.raw<FileSort>(table.sort);
   widths = $state<ColumnWidths>(table.widths);
 
   set(view: FileView): void {

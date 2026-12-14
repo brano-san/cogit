@@ -1,5 +1,10 @@
 import { alignLines, MAX_CELLS } from "./diff-align";
-import type { BlockModel, PaneFiller, PaneLine, PaneRow } from "./diff-blocks";
+import type { Block, BlockModel, PaneFiller, PaneLine, PaneRow } from "./diff-blocks";
+
+function needsPairing(b: Block): boolean {
+  const cells = b.leftRows * b.rightRows;
+  return b.kind === "changed" && cells > 1 && cells <= MAX_CELLS;
+}
 
 /**
  * The Aligned layout (08 §12.2): the same blocks as the compact model, arranged so that the
@@ -15,6 +20,7 @@ import type { BlockModel, PaneFiller, PaneLine, PaneRow } from "./diff-blocks";
  * Unified rows, keys and inline ranges are shared with the compact model, not rebuilt.
  */
 export function alignModel(model: BlockModel): BlockModel {
+  if (model.blocks.every(b => b.leftRows === b.rightRows && !needsPairing(b))) return model;
   const left: PaneRow[] = [];
   const right: PaneRow[] = [];
 
@@ -27,7 +33,7 @@ export function alignModel(model: BlockModel): BlockModel {
       right.push(y ?? filler());
     };
 
-    if (b.kind === "changed" && b.leftRows * b.rightRows > 1 && b.leftRows * b.rightRows <= MAX_CELLS) {
+    if (needsPairing(b)) {
       const l = model.left.slice(b.leftRow, b.leftRow + b.leftRows);
       const r = model.right.slice(b.rightRow, b.rightRow + b.rightRows);
       const text = (x: PaneRow) => (x as PaneLine).text;

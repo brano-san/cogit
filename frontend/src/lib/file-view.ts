@@ -89,6 +89,24 @@ export function untrackedCount(lists: readonly (readonly FileEntry[])[]): number
   return paths.size;
 }
 
+export function fileCounts(lists: readonly (readonly FileEntry[])[], worktree: boolean) {
+  const general = () => ({ distinct: false, untracked: worktree ? untrackedCount(lists) : 0 });
+  let single: readonly FileEntry[] | undefined;
+  for (const list of lists) {
+    if (!list.length) continue;
+    if (single) return general();
+    single = list;
+  }
+  let previous: string | undefined;
+  let untracked = 0;
+  for (const file of single ?? []) {
+    if (previous !== undefined && previous >= file.path) return general();
+    previous = file.path;
+    if (worktree && file.status === "untracked") untracked++;
+  }
+  return { distinct: true, untracked };
+}
+
 /** "N files hidden" (R-871): the files of the revision less the ones the list shows.
     `total` is a commit's tree, or the working tree's index, to which its untracked files
     are added. A shown row of a file outside them (ignored; deleted by a commit) does not
@@ -98,14 +116,24 @@ export function hiddenFiles(
   untracked: number,
   groups: readonly { files: readonly FileEntry[] }[],
   worktree: boolean,
+  distinct = false,
 ): number {
+  if (distinct) {
+    let shown = 0;
+    for (const group of groups) {
+      for (const file of group.files) if (inRevision(file, worktree)) shown++;
+    }
+    return Math.max(0, total + untracked - shown);
+  }
   const inside = new Set<string>();
   for (const group of groups) {
-    for (const file of group.files) {
-      if (file.status !== "ignored" && (worktree || file.status !== "deleted")) inside.add(file.path);
-    }
+    for (const file of group.files) if (inRevision(file, worktree)) inside.add(file.path);
   }
   return Math.max(0, total + untracked - inside.size);
+}
+
+function inRevision(file: FileEntry, worktree: boolean) {
+  return file.status !== "ignored" && (worktree || file.status !== "deleted");
 }
 
 /** A row of the list: the one working-tree list also says how much of it is staged (#32). */
@@ -116,6 +144,34 @@ export type ViewRow =
   | { kind: "file"; file: ListFile };
 
 const NONE: ReadonlySet<string> = new Set();
+
+export type FilePaneRow = ViewRow | ListFile;
+
+export function fileNavigation(rows: readonly FilePaneRow[], nested: boolean) {
+  const indices = nested ? new Uint32Array(rows.length) : null;
+  let length = rows.length;
+  if (indices) {
+    length = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const entry = rows[i]!;
+      if (!("kind" in entry) || entry.kind === "file") indices[length++] = i;
+    }
+  }
+  const row = (i: number) => indices ? indices[i]! : i;
+  const path = (i: number) => {
+    const entry = i >= 0 && i < length ? rows[row(i)] : undefined;
+    if (!entry) return undefined;
+    if (!("kind" in entry)) return entry.path;
+    return entry.kind === "file" ? entry.file.path : undefined;
+  };
+  function indexOf(wanted: string | null) {
+    if (wanted !== null) {
+      for (let i = 0; i < length; i++) if (path(i) === wanted) return i;
+    }
+    return -1;
+  }
+  return { length, row, path, indexOf };
+}
 
 /** Unchanged files a filter found go under the changes, which stay on top as they were sorted. */
 export function changesFirst<T extends Pick<FileEntry, "status">>(files: readonly T[]): T[] {
@@ -133,23 +189,29 @@ export function groupByDirectory(
   collapsed: ReadonlySet<string> = NONE,
 ): ViewRow[] {
   if (!on) return files.map((file) => ({ kind: "file", file }));
+  return directoryRows(indexDirectories(files), collapsed);
+}
 
-  const order: string[] = [];
+export function indexDirectories(files: readonly ListFile[]) {
   const groups = new Map<string, ListFile[]>();
+  let directory = "";
+  let bucket: ListFile[] | undefined;
   for (const file of files) {
-    const cut = file.path.lastIndexOf("/");
-    const directory = cut === -1 ? "" : file.path.slice(0, cut + 1);
-    const bucket = groups.get(directory);
-    if (bucket) bucket.push(file);
-    else {
-      groups.set(directory, [file]);
-      order.push(directory);
+    const path = file.path;
+    const end = path.lastIndexOf("/") + 1;
+    if (!bucket || directory.length !== end || !path.startsWith(directory)) {
+      directory = path.slice(0, end);
+      bucket = groups.get(directory);
+      if (!bucket) groups.set(directory, (bucket = []));
     }
+    bucket.push(file);
   }
+  return groups;
+}
 
+export function directoryRows(groups: ReadonlyMap<string, ListFile[]>, collapsed: ReadonlySet<string>): ViewRow[] {
   const rows: ViewRow[] = [];
-  for (const directory of order) {
-    const bucket = groups.get(directory) ?? [];
+  for (const [directory, bucket] of groups) {
     const open = !collapsed.has(directory);
     rows.push({ kind: "dir", path: directory, count: bucket.length, open });
     if (open) for (const file of bucket) rows.push({ kind: "file", file });
