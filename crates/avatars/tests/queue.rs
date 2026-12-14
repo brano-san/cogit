@@ -270,6 +270,18 @@ fn a_noreply_address_is_never_sent_anywhere() {
 }
 
 #[test]
+fn an_oversized_picture_is_not_cached_as_a_truncated_image() {
+    assert!(matches!(
+        avatars::outcome_for(200, vec![1; 512 * 1024]),
+        Fetched::Image(_)
+    ));
+    assert!(matches!(
+        avatars::outcome_for(200, vec![1; 512 * 1024 + 1]),
+        Fetched::Failed
+    ));
+}
+
+#[test]
 fn a_picture_answer_is_an_image() {
     assert!(matches!(
         avatars::outcome_for(200, b"png".to_vec()),

@@ -90,7 +90,7 @@ impl Queue {
     /// The addresses visible right now, in the order they should arrive. Anything queued
     /// and not named here is dropped: those rows have scrolled away.
     pub fn request(&self, window: &[String]) {
-        let idle = {
+        let (pending, idle) = {
             let mut state = self.inner.state.lock();
             state.pending.clear();
             let mut queued = HashSet::new();
@@ -116,14 +116,20 @@ impl Queue {
                 queued.insert(trimmed);
                 state.pending.push_back(trimmed.to_string());
             }
-            state.pending.is_empty() && state.running.is_empty()
+            (
+                !state.pending.is_empty(),
+                state.pending.is_empty() && state.running.is_empty(),
+            )
         };
         // Only noreply misses were stored: no download will settle to write them.
         if idle {
             self.inner.cache.settle();
+            self.inner.idle.notify_all();
         }
-        self.start();
-        self.inner.work.notify_all();
+        if pending {
+            self.start();
+            self.inner.work.notify_all();
+        }
     }
 
     /// Blocks until the queue is empty and what it stored is on disk. For tests and for
@@ -211,5 +217,32 @@ fn fetch(inner: &Inner, email: &str) {
             }
             Fetched::Failed => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Absent;
+
+    impl Source for Absent {
+        fn get(&self, _: &str) -> Fetched {
+            Fetched::Missing
+        }
+    }
+
+    #[test]
+    fn a_cached_window_does_not_start_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Arc::new(Cache::open(dir.path().into()).unwrap());
+        cache.store_missing("known@test").unwrap();
+        let queue = Queue::new(cache, Arc::new(Absent), |_| {});
+        queue.request(&["known@test".into()]);
+        queue.drain();
+        assert!(queue.workers.lock().is_empty());
+        queue.request(&["other@test".into()]);
+        queue.drain();
+        assert_eq!(queue.workers.lock().len(), DEFAULT_WORKERS);
     }
 }

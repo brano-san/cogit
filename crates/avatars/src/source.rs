@@ -79,7 +79,7 @@ impl Source for Gravatar {
                 if response
                     .body_mut()
                     .as_reader()
-                    .take(MAX_BYTES)
+                    .take(MAX_BYTES + 1)
                     .read_to_end(&mut body)
                     .is_err()
                 {
@@ -101,6 +101,7 @@ impl Source for Gravatar {
 /// and remembering a bad moment as a miss would blank the author for seven days.
 pub fn outcome_for(status: u16, body: Vec<u8>) -> Fetched {
     match status {
+        200 if body.len() as u64 > MAX_BYTES => Fetched::Failed,
         200 if !body.is_empty() => Fetched::Image(body),
         200 | 404 => Fetched::Missing,
         _ => Fetched::Failed,

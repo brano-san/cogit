@@ -13,14 +13,18 @@ pub(crate) fn digest(email: &str) -> [u8; 16] {
     Md5::digest(normalised.as_bytes()).into()
 }
 
-pub fn email_hash(email: &str) -> String {
+pub(crate) fn hash_bytes(email: &str) -> [u8; 32] {
     let digits = b"0123456789abcdef";
-    let mut out = String::with_capacity(32);
-    for b in digest(email) {
-        out.push(char::from(digits[usize::from(b >> 4)]));
-        out.push(char::from(digits[usize::from(b & 15)]));
+    let mut out = [0; 32];
+    for (pair, b) in out.as_chunks_mut::<2>().0.iter_mut().zip(digest(email)) {
+        pair[0] = digits[usize::from(b >> 4)];
+        pair[1] = digits[usize::from(b & 15)];
     }
     out
+}
+
+pub fn email_hash(email: &str) -> String {
+    String::from_utf8_lossy(&hash_bytes(email)).into_owned()
 }
 
 pub fn gravatar_url(email: &str, size: u32) -> String {

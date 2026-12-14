@@ -1,15 +1,41 @@
 //! Pictures on disk, flat, plus one index that remembers misses as well as hits.
 
-use crate::identity::email_hash;
+use crate::identity::hash_bytes;
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const FOUND_TTL: u64 = 30 * 24 * 60 * 60;
 const MISSING_TTL: u64 = 7 * 24 * 60 * 60;
 const DEFAULT_LIMIT: u64 = 64 * 1024 * 1024;
 const INDEX: &str = "index.json";
+
+fn valid_key(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn check_directory(dir: &Path) -> std::io::Result<()> {
+    if !std::fs::symlink_metadata(dir)?.is_dir() {
+        return Err(std::io::Error::other(
+            "The avatar cache must be a regular directory.",
+        ));
+    }
+    Ok(())
+}
+
+fn cache_key(email: &str) -> Arc<str> {
+    Arc::from(String::from_utf8_lossy(&hash_bytes(email)).as_ref())
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    temp.write_all(bytes)?;
+    temp.persist(path)?;
+    Ok(())
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
@@ -44,7 +70,7 @@ type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
 pub struct Cache {
     dir: PathBuf,
-    index: Mutex<HashMap<String, Entry>>,
+    index: Mutex<HashMap<Arc<str>, Entry>>,
     limit: u64,
     clock: Clock,
     /// Use times changed since the last write. They only order eviction, so they are
@@ -72,18 +98,12 @@ impl Cache {
         if !dir.try_exists()? {
             return Ok(());
         }
-        if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
-            return Err(std::io::Error::other(
-                "The avatar cache is a symbolic link.",
-            ));
-        }
+        check_directory(dir)?;
         for item in std::fs::read_dir(dir)? {
             let item = item?;
             let name = item.file_name();
             let name = name.to_string_lossy();
-            let picture = name.strip_suffix(".png").is_some_and(|id| {
-                id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
-            });
+            let picture = name.strip_suffix(".png").is_some_and(valid_key);
             if item.file_type()?.is_file()
                 && (picture || matches!(name.as_ref(), INDEX | "index.json.partial"))
             {
@@ -95,10 +115,12 @@ impl Cache {
 
     /// Creating the directory is what "avatars are on" means; `off` never calls this.
     pub fn open(dir: PathBuf) -> Result<Self, CacheError> {
-        std::fs::create_dir_all(&dir).map_err(|source| CacheError::Io {
-            path: dir.clone(),
-            source,
-        })?;
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| check_directory(&dir))
+            .map_err(|source| CacheError::Io {
+                path: dir.clone(),
+                source,
+            })?;
         let index = read_index(&dir.join(INDEX));
         Ok(Self {
             dir,
@@ -122,11 +144,12 @@ impl Cache {
     }
 
     pub fn lookup(&self, email: &str) -> Lookup {
-        let key = email_hash(email);
+        let bytes = hash_bytes(email);
+        let key = String::from_utf8_lossy(&bytes);
         let now = (self.clock)();
         let mut index = self.index.lock();
 
-        let Some(entry) = index.get_mut(&key) else {
+        let Some(entry) = index.get_mut(key.as_ref()) else {
             return Lookup::Unknown;
         };
         let ttl = if entry.missing {
@@ -136,7 +159,7 @@ impl Cache {
         };
         if now.saturating_sub(entry.fetched_at) >= ttl {
             let missing = entry.missing;
-            index.remove(&key);
+            index.remove(key.as_ref());
             if !missing {
                 let _ = std::fs::remove_file(self.file(&key));
             }
@@ -156,9 +179,9 @@ impl Cache {
     }
 
     pub fn store(&self, email: &str, bytes: &[u8]) -> Result<PathBuf, CacheError> {
-        let key = email_hash(email);
+        let key = cache_key(email);
         let path = self.file(&key);
-        std::fs::write(&path, bytes).map_err(|source| CacheError::Io {
+        replace(&path, bytes).map_err(|source| CacheError::Io {
             path: path.clone(),
             source,
         })?;
@@ -185,7 +208,7 @@ impl Cache {
     pub fn store_missing(&self, email: &str) -> Result<(), CacheError> {
         let now = (self.clock)();
         self.index.lock().insert(
-            email_hash(email),
+            cache_key(email),
             Entry {
                 fetched_at: now,
                 used_at: now,
@@ -223,12 +246,12 @@ impl Cache {
     /// Whether anything went.
     fn evict(&self) -> bool {
         let mut index = self.index.lock();
-        let mut total: u64 = index.values().map(|e| e.bytes).sum();
-        if total <= self.limit {
+        let mut total: u128 = index.values().map(|e| u128::from(e.bytes)).sum();
+        if total <= u128::from(self.limit) {
             return false;
         }
 
-        let mut order: Vec<(String, u64, u64)> = index
+        let mut order: Vec<(Arc<str>, u64, u64)> = index
             .iter()
             .filter(|(_, e)| !e.missing)
             .map(|(k, e)| (k.clone(), e.used_at, e.bytes))
@@ -236,12 +259,12 @@ impl Cache {
         order.sort_by_key(|(_, used_at, _)| *used_at);
 
         for (key, _, bytes) in order {
-            if total <= self.limit {
+            if total <= u128::from(self.limit) {
                 break;
             }
             let _ = std::fs::remove_file(self.file(&key));
             index.remove(&key);
-            total = total.saturating_sub(bytes);
+            total -= u128::from(bytes);
         }
         true
     }
@@ -258,12 +281,10 @@ impl Cache {
     /// the run, so a failed write is only logged.
     fn write_index(&self) {
         let path = self.dir.join(INDEX);
-        let partial = self.dir.join(format!("{INDEX}.partial"));
         let snapshot = self.index.lock().clone();
         let written = serde_json::to_vec(&snapshot)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| std::fs::write(&partial, bytes))
-            .and_then(|()| std::fs::rename(&partial, &path));
+            .and_then(|bytes| replace(&path, &bytes));
         if let Err(error) = written {
             tracing::warn!(?error, ?path, "could not write the avatar cache index");
         }
@@ -276,8 +297,23 @@ impl Drop for Cache {
     }
 }
 
-fn read_index(path: &Path) -> HashMap<String, Entry> {
-    match std::fs::read(path) {
+fn index_bytes(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(std::io::Error::other("Invalid avatar cache index file."));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or_default());
+    std::fs::File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::Error::other("Avatar cache index is too large."));
+    }
+    Ok(bytes)
+}
+
+fn read_index(path: &Path) -> HashMap<Arc<str>, Entry> {
+    let mut entries: HashMap<Arc<str>, Entry> = match index_bytes(path, DEFAULT_LIMIT) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
             tracing::warn!(
                 ?error,
@@ -286,8 +322,14 @@ fn read_index(path: &Path) -> HashMap<String, Entry> {
             );
             HashMap::new()
         }),
-        Err(_) => HashMap::new(),
-    }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+        Err(error) => {
+            tracing::warn!(?error, ?path, "could not read the avatar cache index");
+            HashMap::new()
+        }
+    };
+    entries.retain(|key, _| valid_key(key));
+    entries
 }
 
 fn now() -> u64 {
@@ -295,4 +337,15 @@ fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+#[test]
+fn index_reads_respect_the_exact_size_limit() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join(INDEX);
+    std::fs::write(&path, b"{} ")?;
+    assert_eq!(index_bytes(&path, 3)?, b"{} ");
+    assert!(index_bytes(&path, 2).is_err());
+    Ok(())
 }

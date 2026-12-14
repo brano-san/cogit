@@ -28,6 +28,65 @@ fn cache(dir: &tempfile::TempDir) -> (Cache, Arc<AtomicU64>) {
     (cache, handle)
 }
 
+#[cfg(unix)]
+#[test]
+fn opening_a_linked_cache_or_index_does_not_follow_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = dir.path().join("linked");
+    let other = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(other.path(), &linked).unwrap();
+    assert!(Cache::open(linked).is_err());
+    let (writer, _) = cache(&other);
+    writer.store_missing("a@test").unwrap();
+    drop(writer);
+    std::os::unix::fs::symlink(
+        other.path().join("index.json"),
+        dir.path().join("index.json"),
+    )
+    .unwrap();
+    let (reader, _) = cache(&dir);
+    assert_eq!(reader.lookup("a@test"), Lookup::Unknown);
+}
+
+#[test]
+fn an_index_cannot_evict_outside_the_cache_or_overflow_the_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("outside.png");
+    let folder = dir.path().join("avatars");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&marker, PNG).unwrap();
+    let index = folder.join("index.json");
+    std::fs::write(
+        &index,
+        r#"{"../outside":{"fetched_at":1,"used_at":1,"bytes":100}}"#,
+    )
+    .unwrap();
+    let cache = Cache::open(folder.clone()).unwrap().with_limit(50);
+    cache.store("one@test", PNG).unwrap();
+    assert_eq!(std::fs::read(marker).unwrap(), PNG);
+    drop(cache);
+    std::fs::write(index, r#"{"0123456789abcdef0123456789abcdef":{"fetched_at":1,"used_at":1,"bytes":18446744073709551615}}"#).unwrap();
+    let cache = Cache::open(folder).unwrap();
+    cache.store("two@test", PNG).unwrap();
+    assert!(matches!(cache.lookup("two@test"), Lookup::Hit(_)));
+}
+
+#[test]
+fn saving_the_index_and_picture_does_not_overwrite_link_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("marker");
+    std::fs::write(&marker, "keep").unwrap();
+    let picture = dir
+        .path()
+        .join(format!("{}.png", avatars::email_hash("a@test")));
+    std::fs::hard_link(&marker, picture).unwrap();
+    std::fs::hard_link(&marker, dir.path().join("index.json.partial")).unwrap();
+    let (cache, _) = cache(&dir);
+    cache.store("a@test", PNG).unwrap();
+    cache.flush();
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+}
+
 #[test]
 fn a_stored_picture_comes_back_by_the_same_address() {
     let dir = tempfile::tempdir().unwrap();
