@@ -6,6 +6,7 @@ import {
   toggle,
   toggleFilterFold,
   treeKey,
+  treeSiblings,
   treeWindow,
   type TreeNode,
 } from "./tree";
@@ -38,6 +39,52 @@ const tree: Row[] = [
   { id: "b", depth: 0, label: "b", children: true },
   { id: "b/1", depth: 1, label: "b/1" },
 ];
+
+describe("treeSiblings", () => {
+  it("counts two local branches separately from HEAD and Local Branches", () => {
+    const rows = [
+      { id: "HEAD", depth: 0 },
+      { id: "group:local", depth: 0, children: true },
+      { id: "local:a", depth: 1 },
+      { id: "local:b", depth: 1 },
+    ];
+    const at = treeSiblings(rows);
+    expect([at(0), at(1), at(2), at(3)]).toEqual([
+      { level: 1, position: 1, size: 2 },
+      { level: 1, position: 2, size: 2 },
+      { level: 2, position: 1, size: 2 },
+      { level: 2, position: 2, size: 2 },
+    ]);
+  });
+
+  it.each([[], ["a/1"], ["a"], ["b"], ["a", "b"]])("keeps sibling positions under folds %j", (...ids) => {
+    const rows = flatten(tree, new Set(ids));
+    const at = treeSiblings(rows);
+    const expected = new Map([
+      ["a", [1, 1, 2]], ["a/1", [2, 1, 2]], ["a/1/x", [3, 1, 1]],
+      ["a/2", [2, 2, 2]], ["b", [1, 2, 2]], ["b/1", [2, 1, 1]],
+    ]);
+    rows.forEach((row, i) => {
+      const { level, position, size } = at(i);
+      expect([level, position, size]).toEqual(expected.get(row.id));
+    });
+  });
+
+  it("includes offscreen siblings and both pinned ends without recounting on scroll", () => {
+    let reads = 0;
+    const rows = Array.from({ length: 60_000 }, (_, i) => ({
+      id: String(i), get depth() { reads++; return i % 100 ? 1 : 0; },
+    }));
+    const at = treeSiblings(rows);
+    const initial = reads;
+    for (const i of treeWindow(360000, 360, 18, rows.length, 171)) {
+      expect(at(i)).toEqual(i % 100
+        ? { level: 2, position: i % 100, size: 99 }
+        : { level: 1, position: i / 100 + 1, size: 600 });
+    }
+    expect(reads).toBe(initial);
+  });
+});
 
 describe("flatten", () => {
   it("shows everything when nothing is collapsed", () => {

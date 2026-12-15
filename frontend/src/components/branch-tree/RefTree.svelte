@@ -21,7 +21,7 @@
   import { refActivation } from "$lib/ref-checkout";
   import { TypeAhead, findTypedIndex, listKey, pageRows, pressOf, typedChar } from "$lib/list-keys";
   import { ON_MAC, primary } from "$lib/platform";
-  import { NO_FILTER_FOLDS, flatten, toggleFilterFold, treeWindow } from "$lib/tree";
+  import { NO_FILTER_FOLDS, flatten, toggleFilterFold, treeSiblings, treeWindow } from "$lib/tree";
   import { NO_ITEMS, clickItem, extendItems, keepShown, rightClickItem, selectEvery, single } from "$lib/item-selection";
   import { selectedNodes, toggleSelected } from "$lib/ref-selection";
   import { registerSelectAll } from "$lib/select-all";
@@ -80,6 +80,7 @@
       on screen, so folding a group cannot take its ticks away (R-158). */
   const tree = $derived(buildRefTree(input));
   const nodes = $derived(flatten(tree, foldedWhileFiltering(input.collapsed, input.filter, filterFolds)));
+  const siblingAt = $derived(treeSiblings(nodes));
   const ticks = $derived(tickStates(tree, visible, false));
   /** One switch for every list's banding, the graph's (#41). */
   const stripes = $derived(settings.current.graphStripes);
@@ -294,6 +295,7 @@
 >
   {#each drawn as at, i (nodes[at]!.id)}
     {@const node = nodes[at]!}
+    {@const sibling = siblingAt(at)}
     {@const skipped = at - (drawn[i - 1] ?? -1) - 1}
     {#if skipped > 0}<div aria-hidden="true" style:height="{skipped * rowHeight}px"></div>{/if}
     {@const tick = rowTick(node, visible, ticks)}
@@ -305,8 +307,9 @@
       class:over={dragOver.target !== null && dragOver.target === nodeDrag(node)}
       style:padding-left="calc(var(--tree-base) + {node.depth} * var(--tree-step))"
       role="treeitem"
-      aria-posinset={at + 1}
-      aria-setsize={nodes.length}
+      aria-level={sibling.level}
+      aria-posinset={sibling.position}
+      aria-setsize={sibling.size}
       aria-selected={sel.ids.has(node.id)}
       aria-expanded={foldable(node) ? node.open === true : undefined}
       tabindex="-1"

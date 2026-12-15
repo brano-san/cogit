@@ -22,11 +22,38 @@ export function treeWindow(top: number, height: number, row: number, count: numb
 
 export type Flattened<T extends TreeNode> = T & { open?: boolean };
 
+export function treeSiblings(rows: readonly TreeNode[]) {
+  const parents: { size: number }[] = [];
+  const runs: { start: number; level: number; offset: number; parent: { size: number } }[] = [];
+  for (let start = 0; start < rows.length; ) {
+    const depth = rows[start]!.depth;
+    parents.length = depth + 1;
+    const parent = (parents[depth] ??= { size: 0 });
+    runs.push({ start, level: depth + 1, offset: parent.size - start + 1, parent });
+    let end = start + 1;
+    while (end < rows.length && rows[end]!.depth === depth) end++;
+    parent.size += end - start;
+    start = end;
+  }
+  return (at: number) => {
+    let lo = 0;
+    let hi = runs.length;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (runs[mid]!.start <= at) lo = mid;
+      else hi = mid;
+    }
+    const run = runs[lo]!;
+    return { level: run.level, position: at + run.offset, size: run.parent.size };
+  };
+}
+
 export function flatten<T extends TreeNode>(
   nodes: readonly T[],
   collapsed: ReadonlySet<string>,
 ): Flattened<T>[] {
-  const rows: Flattened<T>[] = [];
+  const rows = new Array<Flattened<T>>(collapsed.size === 0 ? nodes.length : 0);
+  let count = 0;
   // The depth below which everything is hidden, or null while nothing is hidden. Only the
   // outermost collapsed node sets it, or reopening an inner one would reveal a branch.
   let hiddenBelow: number | null = null;
@@ -37,7 +64,7 @@ export function flatten<T extends TreeNode>(
       hiddenBelow = null;
     }
     const open = node.children ? !collapsed.has(node.id) : undefined;
-    rows.push(open === undefined ? node : { ...node, open });
+    rows[count++] = open === undefined ? node : { ...node, open };
     if (open === false) hiddenBelow = node.depth;
   }
   return rows;
