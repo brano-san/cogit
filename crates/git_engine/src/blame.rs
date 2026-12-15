@@ -78,23 +78,21 @@ impl RepoHandle {
         lines: &mut [BlameLine],
         ignored: &std::collections::HashSet<String>,
     ) {
-        let mut cache: std::collections::HashMap<String, Vec<BlameLine>> =
-            std::collections::HashMap::new();
+        let mut cache = std::collections::HashMap::new();
 
         for (index, line) in lines.iter_mut().enumerate() {
             for _ in 0..MAX_IGNORE_HOPS {
                 if !ignored.contains(&line.oid) {
                     break;
                 }
-                if !cache.contains_key(&line.oid) {
-                    let parent = format!("{}^", line.oid);
+                let parent = match cache.get(&line.oid) {
+                    Some(older) => older,
                     // A root commit has no parent, and then there is nowhere left to look.
-                    let Ok(older) = self.blame_raw(path, &parent) else {
-                        break;
-                    };
-                    cache.insert(line.oid.clone(), older);
-                }
-                let Some(older) = cache.get(&line.oid).and_then(|older| older.get(index)) else {
+                    None => cache
+                        .entry(line.oid.clone())
+                        .or_insert_with(|| self.blame_raw(path, &format!("{}^", line.oid)).ok()),
+                };
+                let Some(older) = parent.as_ref().and_then(|older| older.get(index)) else {
                     break;
                 };
                 line.oid.clone_from(&older.oid);
@@ -111,8 +109,9 @@ impl RepoHandle {
             .map_err(|err| GitError::InvalidState(format!("cannot resolve {rev}: {err}")))?
             .detach();
 
-        let outcome = self
-            .repo
+        let mut reader = self.repo.clone();
+        reader.object_cache_size(None);
+        let outcome = reader
             .blame_file(
                 path.into(),
                 suspect,
@@ -125,8 +124,13 @@ impl RepoHandle {
             .map_err(|err| GitError::InvalidState(format!("cannot blame {path}: {err}")))?;
 
         let text = String::from_utf8_lossy(&outcome.blob);
-        let lines: Vec<&str> = text.lines().collect();
-        let mut out: Vec<BlameLine> = Vec::with_capacity(lines.len());
+        let mut lines = text.lines();
+        let count = outcome
+            .entries
+            .iter()
+            .map(|entry| entry.len.get() as usize)
+            .sum();
+        let mut out = Vec::with_capacity(count);
 
         // Empty when there is no `.mailmap`, and empty again when the file is unparsable:
         // a mistyped mapping must not cost the user their blame.
@@ -146,7 +150,7 @@ impl RepoHandle {
                 let index = (entry.start_in_blamed_file + offset) as usize;
                 out.push(BlameLine {
                     line: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                    text: lines.get(index).copied().unwrap_or_default().to_owned(),
+                    text: lines.next().unwrap_or_default().to_owned(),
                     oid: oid.clone(),
                     summary: summary.clone(),
                     author: author.name.clone(),
@@ -156,7 +160,6 @@ impl RepoHandle {
             }
         }
 
-        out.sort_by_key(|line| line.line);
         Ok(out)
     }
 }

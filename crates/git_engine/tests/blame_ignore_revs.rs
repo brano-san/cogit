@@ -133,3 +133,19 @@ fn an_ignored_commit_that_never_touched_the_file_changes_nothing() {
         "{owners:?}"
     );
 }
+
+#[test]
+fn ignoring_the_root_preserves_every_original_line() {
+    let f = test_fixtures::Fixture::init().unwrap();
+    f.write_file("story.txt", "one\r\ntwo\r\nthree").unwrap();
+    f.git(&["add", "--", "story.txt"]).unwrap();
+    let root = f.commit_staged(1, "original").unwrap();
+    f.write_file(".git-blame-ignore-revs", &format!("{root}\n"))
+        .unwrap();
+    let lines = open(&f).blame("story.txt", "HEAD").unwrap();
+    assert_eq!(lines.len(), 3);
+    for (line, text) in lines.iter().zip(["one", "two", "three"]) {
+        assert_eq!(line.text, text);
+        assert_eq!(line.oid, root);
+    }
+}

@@ -1,4 +1,4 @@
-use crate::line_match::{line_hunks, normalise, replaced_lines};
+use crate::line_match::{line_hunks, replaced_lines};
 use crate::{RepoHandle, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -154,16 +154,18 @@ impl RepoHandle {
             } else {
                 commit.oid.as_str()
             };
-            let (Ok(Some(before)), Ok(Some(after))) = (
+            let (Ok(Some(mut before)), Ok(Some(mut after))) = (
                 self.text_lines(&previous.oid, &previous.path),
                 self.text_lines(rev, &source.path),
             ) else {
                 tracing::debug!(path = %source.path, context = "no versions to mark changes from");
                 continue;
             };
-            let key = |line: &String| normalise(line, ignore_whitespace);
-            let before: Vec<String> = before.iter().map(key).collect();
-            let after: Vec<String> = after.iter().map(key).collect();
+            if ignore_whitespace {
+                for line in before.iter_mut().chain(&mut after) {
+                    line.retain(|c| !c.is_whitespace());
+                }
+            }
             let mut flags = vec![false; after.len()];
             for hunk in line_hunks(&before, &after) {
                 let old = &before[hunk.before.start as usize..hunk.before.end as usize];
@@ -202,11 +204,16 @@ struct Parser {
     commits: HashMap<String, u32>,
     sources: HashMap<(u32, String), u32>,
     /// The last file each commit was reported with; porcelain names it only once.
-    files: HashMap<u32, (String, Option<PreviousFile>)>,
+    files: HashMap<u32, File>,
     commit: u32,
     orig_line: u32,
     final_line: u32,
     previous: Option<PreviousFile>,
+}
+
+enum File {
+    Named(String, Option<PreviousFile>),
+    Indexed(u32),
 }
 
 fn parse_porcelain(stdout: &str) -> BlameReport {
@@ -272,7 +279,7 @@ impl Parser {
             return;
         }
         if key == "filename" {
-            let file = (unquote_path(value), self.previous.take());
+            let file = File::Named(unquote_path(value), self.previous.take());
             self.files.insert(self.commit, file);
             return;
         }
@@ -295,18 +302,27 @@ impl Parser {
     }
 
     fn push_line(&mut self, text: &str) {
-        let (path, previous) = self.files.get(&self.commit).cloned().unwrap_or_default();
-        let key = (self.commit, path);
-        let source = match self.sources.get(&key) {
-            Some(index) => *index,
-            None => {
-                let index = u32::try_from(self.report.sources.len()).unwrap_or(u32::MAX);
-                self.report.sources.push(BlameSource {
-                    commit: self.commit,
-                    path: key.1.clone(),
-                    previous,
-                });
-                self.sources.insert(key, index);
+        let file = self
+            .files
+            .entry(self.commit)
+            .or_insert_with(|| File::Named(String::new(), None));
+        let source = match file {
+            File::Indexed(index) => *index,
+            File::Named(path, previous) => {
+                let key = (self.commit, std::mem::take(path));
+                let index = *self
+                    .sources
+                    .entry(key)
+                    .or_insert_with_key(|(commit, path)| {
+                        let index = u32::try_from(self.report.sources.len()).unwrap_or(u32::MAX);
+                        self.report.sources.push(BlameSource {
+                            commit: *commit,
+                            path: path.clone(),
+                            previous: previous.take(),
+                        });
+                        index
+                    });
+                *file = File::Indexed(index);
                 index
             }
         };
@@ -391,6 +407,31 @@ mod tests {
             report.sources[0].previous.as_ref().map(|p| p.path.as_str()),
             Some("old.txt")
         );
+    }
+
+    #[test]
+    fn source_indices_follow_each_commits_last_filename() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let text = format!(
+            "{a} 1 1 1\nprevious {b} old.txt\nfilename first.txt\n\tone\n\
+             {b} 2 2 1\nfilename second.txt\n\ttwo\n\
+             {a} 3 3 1\n\tthree\n\
+             {a} 4 4 1\nfilename third.txt\n\tfour\n\
+             {b} 5 5 1\n\tfive\n\
+             {a} 6 6 1\nfilename first.txt\n\tsix\n"
+        );
+        let report = parse_porcelain(&text);
+        assert_eq!(report.sources.len(), 3);
+        assert_eq!(
+            report
+                .lines
+                .iter()
+                .map(|line| line.source)
+                .collect::<Vec<_>>(),
+            [0, 1, 0, 2, 1, 0]
+        );
+        assert_eq!(report.sources[0].previous.as_ref().unwrap().path, "old.txt");
     }
 
     #[test]

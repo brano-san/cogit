@@ -50,14 +50,6 @@ pub(crate) fn replaced_lines(before: &[String], after: &[String]) -> Vec<bool> {
     flags
 }
 
-pub(crate) fn normalise(line: &str, ignore_whitespace: bool) -> String {
-    if ignore_whitespace {
-        line.chars().filter(|c| !c.is_whitespace()).collect()
-    } else {
-        line.to_owned()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BlockMatch {
     /// Source lines covered, 0-based, half-open.
@@ -228,7 +220,7 @@ fn pair_unchanged(
 }
 
 fn key(line: &str) -> String {
-    normalise(line, true)
+    line.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 /// How much a line says about where it came from: `}` says nothing, a statement a lot.
