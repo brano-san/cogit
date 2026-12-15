@@ -1,5 +1,4 @@
 use crate::sse::{Piece, SseReader, piece};
-use crate::transport::CancelConnector;
 use crate::{AiConfig, AiError, AiProvider, Prompt, provider};
 use std::io::{BufRead, Read};
 use std::sync::Arc;
@@ -8,13 +7,21 @@ use std::sync::mpsc;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-use ureq::unversioned::resolver::DefaultResolver;
-use ureq::unversioned::transport::{Connector, DefaultConnector};
-
 const CONNECT: Duration = Duration::from_secs(15);
+const IDLE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(100);
 const MAX_ERROR_BYTES: u64 = 1024 * 1024;
 const MAX_STREAM_BYTES: u64 = 8 * 1024 * 1024;
+
+#[test]
+fn ai_dns_has_a_deadline_without_limiting_the_entire_stream() -> Result<(), hosting::ApiError> {
+    let timeouts =
+        hosting::http_config("https://example.com", Some(""), None, Some(CONNECT))?.timeouts();
+    assert_eq!(timeouts.resolve, Some(CONNECT));
+    assert_eq!(timeouts.connect, Some(CONNECT));
+    assert_eq!(timeouts.global, None);
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -102,13 +109,10 @@ fn send_prompt(
     })?;
     let provider = config.provider;
     let quit = Arc::new(AtomicBool::new(false));
-    let agent = ureq::Agent::with_parts(
-        http,
-        DefaultConnector::default().chain(CancelConnector(Arc::clone(&quit))),
-        DefaultResolver::default(),
-    );
+    let agent: ureq::Agent = http.into();
     let (send, receive) = mpsc::channel();
     let worker = {
+        let agent = agent.clone();
         let quit = Arc::clone(&quit);
         let host = host.clone();
         std::thread::Builder::new()
@@ -159,6 +163,7 @@ fn send_prompt(
     loop {
         if stopped() {
             quit.store(true, Ordering::Relaxed);
+            agent.shutdown();
             return Err(AiError::Cancelled);
         }
         match receive.recv_timeout(POLL) {
@@ -195,6 +200,7 @@ fn run(request: &mut Request<'_>) -> Result<Outcome, AiError> {
         .agent
         .post(request.endpoint)
         .config()
+        .timeout_per_read(Some(IDLE))
         .max_redirects(0)
         .max_redirects_will_error(false)
         .max_idle_connections(0)

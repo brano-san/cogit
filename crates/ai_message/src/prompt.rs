@@ -67,12 +67,11 @@ pub fn build_with_budget(
         );
     }
 
-    let (diff, shown, total) = shorten(&staged.diff, budget);
     let left_out = staged
         .changes
         .iter()
         .any(|change| matches!(change.skipped, Some(Skipped::OverBudget)));
-    let shortened = diff.len() < staged.diff.len() || left_out;
+    let shortened = staged.diff.len() > budget || left_out;
 
     let mut user = String::new();
     let _ = writeln!(
@@ -91,7 +90,9 @@ pub fn build_with_budget(
         file_line(&mut user, change);
         user.push('\n');
     }
-    if shortened {
+    let shortened_diff;
+    let diff = if shortened {
+        let (diff, shown, total) = shorten(&staged.diff, budget);
         let _ = write!(
             user,
             "\nNote: the diff below was shortened to keep the request small: {shown} of {total} complete hunks are shown"
@@ -101,9 +102,13 @@ pub fn build_with_budget(
         } else {
             ".\n"
         });
-    }
+        shortened_diff = diff;
+        &shortened_diff
+    } else {
+        &staged.diff
+    };
     user.push_str("\nStaged diff (git diff --cached):\n");
-    user.push_str(&diff);
+    user.push_str(diff);
     Prompt {
         system,
         user,
@@ -131,62 +136,45 @@ fn file_line(line: &mut String, change: &Change) {
 
 struct FileDiff<'a> {
     header: &'a str,
-    hunks: Vec<&'a str>,
+    hunks: &'a str,
+    changes: usize,
 }
 
-fn split_files(diff: &str) -> Vec<FileDiff<'_>> {
-    let mut starts: Vec<usize> = Vec::new();
+fn split_files(diff: &str) -> (Vec<FileDiff<'_>>, usize) {
+    let mut files = Vec::new();
+    let mut start = 0;
+    let mut first = None;
+    let mut changes = 0;
+    let mut total = 0;
     let mut at = 0;
-    for line in diff.split_inclusive('\n') {
-        if line.starts_with("diff --git ") || (starts.is_empty() && at == 0) {
-            starts.push(at);
+    for line in diff.split_inclusive('\n').chain(std::iter::once("")) {
+        if at > start && (line.is_empty() || line.starts_with("diff --git ")) {
+            let end = first.take().unwrap_or(at);
+            files.push(FileDiff {
+                header: &diff[start..end],
+                hunks: &diff[end..at],
+                changes,
+            });
+            start = at;
+            changes = 0;
+        }
+        if line.starts_with("@@") {
+            first.get_or_insert(at);
+            total += 1;
+        } else if first.is_some() && line.starts_with(['+', '-']) {
+            changes += 1;
         }
         at += line.len();
     }
-    let mut files = Vec::with_capacity(starts.len());
-    for (index, &start) in starts.iter().enumerate() {
-        let end = starts.get(index + 1).copied().unwrap_or(diff.len());
-        let text = &diff[start..end];
-        if text.is_empty() {
-            continue;
-        }
-        let mut hunks = Vec::new();
-        let mut header = text;
-        let mut previous = None;
-        let mut offset = 0;
-        for line in text.split_inclusive('\n') {
-            if line.starts_with("@@") {
-                if let Some(start) = previous.replace(offset) {
-                    if hunks.is_empty() {
-                        hunks.reserve_exact(2);
-                    }
-                    hunks.push(&text[start..offset]);
-                } else {
-                    header = &text[..offset];
-                }
-            }
-            offset += line.len();
-        }
-        if let Some(last) = previous {
-            if hunks.is_empty() {
-                hunks.reserve_exact(1);
-            }
-            hunks.push(&text[last..]);
-        }
-        files.push(FileDiff { header, hunks });
-    }
-    files
+    (files, total)
 }
 
 fn cut_lines(text: &str, room: usize) -> &str {
-    let mut end = 0;
-    for line in text.split_inclusive('\n') {
-        if end + line.len() > room {
-            break;
-        }
-        end += line.len();
+    if text.len() <= room {
+        return text;
     }
-    &text[..end]
+    let prefix = &text[..text.floor_char_boundary(room)];
+    &prefix[..prefix.rfind('\n').map_or(0, |at| at + 1)]
 }
 
 #[must_use]
@@ -195,52 +183,38 @@ pub fn shorten(diff: &str, budget: usize) -> (String, usize, usize) {
         let total = diff.lines().filter(|line| line.starts_with("@@")).count();
         return (diff.to_owned(), total, total);
     }
-    let files = split_files(diff);
-    let total: usize = files.iter().map(|file| file.hunks.len()).sum();
+    let (mut files, total) = split_files(diff);
     let mut room = budget;
-    let headers: Vec<&str> = files
-        .iter()
-        .map(|file| {
-            let header = cut_lines(file.header, room.min(HEADER_BUDGET));
-            room -= header.len();
-            header
-        })
-        .collect();
+    for file in &mut files {
+        file.header = cut_lines(file.header, room.min(HEADER_BUDGET));
+        room -= file.header.len();
+    }
     let mut order: Vec<usize> = (0..files.len()).collect();
-    order.sort_by_cached_key(|&index| {
-        std::cmp::Reverse(
-            files[index]
-                .hunks
-                .iter()
-                .flat_map(|hunk| hunk.lines().filter(|line| line.starts_with(['+', '-'])))
-                .count(),
-        )
-    });
-    let mut taken = vec![Vec::new(); files.len()];
+    order.sort_unstable_by_key(|&i| (std::cmp::Reverse(files[i].changes), i));
     let mut shown = 0;
     for index in order {
-        if headers[index].is_empty() {
-            continue;
-        }
-        for hunk in &files[index].hunks {
+        let file = &mut files[index];
+        let mut kept = 0;
+        while room > 0 && !file.header.is_empty() && kept < file.hunks.len() {
+            let rest = &file.hunks[kept..];
+            let hunk = &rest[..rest.find("\n@@").map_or(rest.len(), |at| at + 1)];
             let part = cut_lines(hunk, room);
             if part.lines().nth(1).is_none() {
                 break;
             }
+            kept += part.len();
             room -= part.len();
-            shown += usize::from(part.len() == hunk.len());
-            taken[index].push(part);
             if part.len() < hunk.len() {
                 break;
             }
+            shown += 1;
         }
+        file.hunks = &file.hunks[..kept];
     }
     let mut out = String::with_capacity(budget - room);
-    for (header, hunks) in headers.into_iter().zip(taken) {
-        out.push_str(header);
-        for hunk in hunks {
-            out.push_str(hunk);
-        }
+    for file in files {
+        out.push_str(file.header);
+        out.push_str(file.hunks);
     }
     (out, shown, total)
 }
@@ -275,6 +249,24 @@ mod tests {
             text.push_str(each);
         }
         text
+    }
+
+    #[test]
+    fn a_tied_budget_preserves_file_order_and_whole_utf8_lines() {
+        let a = "diff --git a/a b/a\r\n";
+        let b = "diff --git a/b b/b\r\n";
+        let first = "@@ 1 @@\r\n+one\r\n";
+        let second = "@@ 2 @@\r\n+two\r\n+€\r\n";
+        let diff = format!("{a}{first}{second}{b}@@ 3 @@\n+x\n+y\n+z\n");
+        let kept = format!("{a}{first}@@ 2 @@\r\n+two\r\n{b}");
+        for extra in 0..6 {
+            assert_eq!(shorten(&diff, kept.len() + extra), (kept.clone(), 1, 3));
+        }
+        let lone = format!("{a}@@ empty @@\n{first}{b}{first}");
+        assert_eq!(
+            shorten(&lone, lone.len() - 1),
+            (format!("{a}{b}{first}"), 1, 3)
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::AiProvider;
+use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SseEvent {
@@ -65,7 +66,30 @@ pub fn piece(provider: AiProvider, event: &SseEvent) -> Piece {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnthropicText<'a> {
+    r#type: &'a str,
+    #[serde(rename = "index")]
+    _index: Option<u64>,
+    delta: TextDelta<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextDelta<'a> {
+    r#type: &'a str,
+    text: String,
+}
+
 fn anthropic(event: &SseEvent) -> Piece {
+    if !event.data.contains('[')
+        && let Ok(chunk) = serde_json::from_str::<AnthropicText<'_>>(&event.data)
+        && chunk.r#type == "content_block_delta"
+        && chunk.delta.r#type == "text_delta"
+    {
+        return Piece::Text(chunk.delta.text);
+    }
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&event.data) else {
         return if event.event == "error" {
             Piece::Failed(event.data.clone())
@@ -87,10 +111,57 @@ fn anthropic(event: &SseEvent) -> Piece {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenAiText<'a> {
+    choices: [Choice; 1],
+    #[serde(rename = "id")]
+    _id: Option<&'a str>,
+    #[serde(rename = "object")]
+    _object: Option<&'a str>,
+    #[serde(rename = "created")]
+    _created: Option<u64>,
+    #[serde(rename = "model")]
+    _model: Option<&'a str>,
+    #[serde(rename = "system_fingerprint")]
+    _fingerprint: Option<&'a str>,
+    #[serde(rename = "error")]
+    _error: Option<()>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    delta: Content,
+    #[serde(rename = "index")]
+    _index: Option<u64>,
+    #[serde(rename = "logprobs")]
+    _logprobs: Option<()>,
+    #[serde(rename = "finish_reason")]
+    _finish_reason: Option<()>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Content {
+    content: String,
+}
+
 fn openai(event: &SseEvent) -> Piece {
     let data = event.data.trim();
     if data == "[DONE]" {
         return Piece::Done;
+    }
+    if event.event != "error"
+        && data
+            .split_once('[')
+            .is_some_and(|(_, rest)| !rest.contains('['))
+        && let Ok(OpenAiText {
+            choices: [choice], ..
+        }) = serde_json::from_str(data)
+        && !choice.delta.content.is_empty()
+    {
+        return Piece::Text(choice.delta.content);
     }
     let Ok(json) = serde_json::from_str::<serde_json::Value>(data) else {
         return Piece::Nothing;
@@ -122,6 +193,63 @@ mod tests {
             .collect();
         found.extend(reader.finish());
         found
+    }
+
+    #[test]
+    fn streamed_text_respects_errors_escapes_and_alternative_choices() {
+        let parse = |provider, event: &str, data: &str| {
+            piece(
+                provider,
+                &SseEvent {
+                    event: event.into(),
+                    data: data.into(),
+                },
+            )
+        };
+        let one = r#"{"choices":[{"delta":{"content":"a\n\u00df"}}],"error":null}"#;
+        let many = r#"{"choices":[{"delta":{"content":"first"}},{"delta":{"content":"second"}}]}"#;
+        let both = r#"{"choices":[{"delta":{"content":"x"}}],"error":false}"#;
+        assert_eq!(
+            parse(AiProvider::OpenAi, "", one),
+            Piece::Text("a\nß".into())
+        );
+        assert_eq!(
+            parse(AiProvider::OpenAi, "error", one),
+            Piece::Failed(one.into())
+        );
+        assert_eq!(
+            parse(AiProvider::OpenAi, "", many),
+            Piece::Text("first".into())
+        );
+        assert_eq!(
+            parse(AiProvider::OpenAi, "", both),
+            Piece::Failed(both.into())
+        );
+        let delta = r#"{"delta":{"type":"text_delta","text":"ok"}}"#;
+        assert_eq!(
+            parse(AiProvider::Anthropic, "content_block_delta", delta),
+            Piece::Text("ok".into())
+        );
+        assert_eq!(
+            parse(AiProvider::Anthropic, "error", delta),
+            Piece::Failed(delta.into())
+        );
+        assert_eq!(
+            parse(
+                AiProvider::OpenAi,
+                "",
+                r#"{"choices":[{"delta":["wrong"]}]}"#
+            ),
+            Piece::Nothing
+        );
+        assert_eq!(
+            parse(
+                AiProvider::Anthropic,
+                "",
+                r#"{"type":"content_block_delta","delta":["text_delta","wrong"]}"#
+            ),
+            Piece::Nothing
+        );
     }
 
     #[test]

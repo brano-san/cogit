@@ -2,7 +2,6 @@ mod client;
 mod prompt;
 mod provider;
 mod sse;
-mod transport;
 
 pub use client::{Outcome, generate, read_stream, redact_key, test_provider};
 pub use prompt::{

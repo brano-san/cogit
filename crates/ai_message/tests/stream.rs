@@ -70,6 +70,34 @@ fn an_openai_error_chunk_is_shown_raw() {
 }
 
 #[test]
+fn malformed_metadata_never_turns_a_provider_error_into_text() {
+    let body =
+        r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"},"x":"\ud800"}"#;
+    let (result, streamed) = read(
+        AiProvider::Anthropic,
+        &format!("event: error\ndata: {body}\n\n"),
+    );
+    assert!(matches!(result, Err(AiError::Stream(_, text)) if text == body));
+    assert!(streamed.is_empty());
+}
+
+#[test]
+fn malformed_metadata_is_ignored_before_openai_completion() {
+    for body in [
+        r#"{"choices":[{"delta":{"content":"ok"}}],"x":1e400}"#,
+        r#"{"choices":[{"delta":{"content":"ok","extra":"\ud800"}}]}"#,
+        r#"{"choices":[{"delta":{"content":"ok"},"logprobs":1e400}]}"#,
+    ] {
+        let (result, streamed) = read(
+            AiProvider::OpenAi,
+            &format!("data: {body}\n\ndata: [DONE]\n\n"),
+        );
+        assert!(matches!(result, Err(AiError::Empty(..))), "{result:?}");
+        assert!(streamed.is_empty());
+    }
+}
+
+#[test]
 fn stream_size_takes_precedence_over_a_split_utf8_sequence() {
     let end =
         "\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n";
@@ -375,6 +403,42 @@ fn a_key_never_goes_over_plain_http_to_another_machine() {
     )
     .unwrap_err();
     assert_eq!(err, AiError::PlainHttp("ollama.lan".into()));
+}
+
+#[test]
+fn cancel_closes_a_connection_waiting_for_tls() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("https://{}", listener.local_addr().unwrap());
+    let started = std::sync::Arc::new(AtomicBool::new(false));
+    let receiving = started.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
+        let mut buffer = [0; 4096];
+        assert!(stream.read(&mut buffer).unwrap() > 0);
+        receiving.store(true, Ordering::Release);
+        loop {
+            match stream.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => break,
+                Err(error) => panic!("socket still open after cancellation: {error}"),
+            }
+        }
+    });
+    let error = generate(
+        &config(AiProvider::OpenAi, &base),
+        Some(KEY),
+        &prompt(),
+        Some(""),
+        &|| started.load(Ordering::Acquire),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    server.join().unwrap();
+    assert_eq!(error, AiError::Cancelled);
 }
 
 #[test]
