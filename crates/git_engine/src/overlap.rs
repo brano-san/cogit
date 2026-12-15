@@ -125,6 +125,9 @@ impl RepoHandle {
 
         Ok(window
             .par_iter()
+            .with_min_len(
+                (window.len() / rayon::current_num_threads().next_power_of_two()).clamp(1, 8),
+            )
             .map_init(
                 || (shared_repo.to_thread_local(), None),
                 |(repo, cache), oid| {
