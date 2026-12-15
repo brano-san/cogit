@@ -259,7 +259,8 @@ fn counters_cover_a_large_untracked_directory_with_and_without_a_move() {
     assert_eq!(repo.working_state().unwrap(), files.state);
 }
 
-#[cfg(unix)]
+// APFS refuses file names that are not UTF-8.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_staged_non_utf8_path_removed_from_disk_is_counted_once() {
     use std::os::unix::ffi::OsStrExt;
