@@ -459,8 +459,8 @@ impl AppState {
             .history
             .lock()
             .last
-            .get(&root)
-            .is_some_and(|&at| at > began.since)
+            .iter()
+            .any(|(closed, &at)| at > began.since && same_root(closed, &root))
         {
             return None;
         }
@@ -710,6 +710,30 @@ mod tests {
                 .find_or_register(root.clone(), "a".into(), None, root, now)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_close_cancels_pending_wsl_alias_opens_but_preserves_linux_path_case() {
+        let state = AppState::new();
+        let first = PathBuf::from(r"\\wsl.localhost\Ubuntu\home\u\x");
+        let alias = PathBuf::from(r"\\wsl.localhost\ubuntu\home\u\x");
+        let distinct = PathBuf::from(r"\\wsl$\ubuntu\home\u\X");
+        let id = state.register(first, "x".to_owned());
+        assert_eq!(state.find_by_root(&alias), Some(id));
+        let opening = state.closes_so_far();
+        let other = state.closes_so_far();
+        assert!(state.unregister(id));
+        assert!(
+            state
+                .find_or_register(alias.clone(), "x".into(), None, alias, opening)
+                .is_none()
+        );
+        assert!(
+            state
+                .find_or_register(distinct.clone(), "X".into(), None, distinct, other)
+                .is_some()
+        );
+        assert!(state.closes.lock().last.is_empty());
     }
 
     #[test]
