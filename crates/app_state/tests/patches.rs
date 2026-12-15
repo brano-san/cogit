@@ -257,6 +257,75 @@ fn applying_to_the_index_after_worktree_undo_starts_with_matching_contents() {
 }
 
 #[test]
+fn patch_undo_succeeds_when_the_index_is_locked() {
+    check_failed_refresh(true);
+}
+
+#[test]
+fn patch_undo_succeeds_when_a_required_clean_filter_is_missing() {
+    check_failed_refresh(false);
+}
+
+fn check_failed_refresh(locked: bool) {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    let patch = edit_patch(&f, &state, repo);
+    state
+        .apply_user_patch(repo, &patch, PatchMode::WorkTree)
+        .unwrap();
+    assert_eq!(state.repo_status(repo).unwrap().unstaged, 1);
+    let id = state.safety_log()[0].id;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let lock = f.git_dir().join("index.lock");
+    if locked {
+        std::fs::File::create_new(&lock).unwrap();
+    } else {
+        f.git(&["config", "--local", "filter.absent.required", "true"])
+            .unwrap();
+        f.write_file(".gitattributes", "file0.txt filter=absent\n")
+            .unwrap();
+        f.write_file("file0.txt", "content 0\n").unwrap();
+    }
+    state.clear_command_log();
+    let result = state.undo_entry(repo, id);
+    if locked {
+        std::fs::remove_file(lock).unwrap();
+    }
+    assert_eq!(text(&f, "file1.txt"), "content 1\n");
+    assert!(state.safety_log().is_empty());
+    let log = state.command_log();
+    assert_eq!(log.len(), 2);
+    assert!(log[0].command.starts_with("git update-index "));
+    assert_eq!(log[0].exit_code, Some(128));
+    if !locked {
+        assert!(log[0].stderr.contains("file0.txt"), "{log:?}");
+    }
+    assert_eq!(result.unwrap().id, id);
+    assert!(state.undo_entry(repo, id).is_err());
+}
+
+#[test]
+fn patch_undo_keeps_the_entry_when_the_reverse_apply_fails() {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    let patch = edit_patch(&f, &state, repo);
+    state
+        .apply_user_patch(repo, &patch, PatchMode::WorkTree)
+        .unwrap();
+    let id = state.safety_log()[0].id;
+    f.write_file("file1.txt", "later work\n").unwrap();
+    state.clear_command_log();
+    let Err(git_engine::GitError::Command(err)) = state.undo_entry(repo, id) else {
+        panic!("expected reverse apply to fail");
+    };
+    assert!(err.command.contains("apply --reverse"));
+    assert!(err.stderr.contains("file1.txt"));
+    assert_eq!(state.command_log().len(), 1);
+    assert_eq!(state.safety_log()[0].id, id);
+    assert_eq!(text(&f, "file1.txt"), "later work\n");
+}
+
+#[test]
 fn patch_undo_refreshes_metadata_without_staging_unrelated_edits() {
     let f = test_fixtures::linear(2).unwrap();
     let (state, repo) = open(&f);

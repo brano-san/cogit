@@ -533,14 +533,14 @@ impl AppState {
                 index: false,
                 ..
             }
-        ) {
-            handle.run_git(&[
-                "update-index",
-                "-q",
-                "--unmerged",
-                "--ignore-submodules",
-                "--refresh",
-            ])?;
+        ) && let Err(err) = handle.run_git(&[
+            "update-index",
+            "-q",
+            "--unmerged",
+            "--ignore-submodules",
+            "--refresh",
+        ]) {
+            tracing::error!(error = ?err, context = "refresh the index after undoing a worktree patch");
         }
         Ok(held.entry)
     }
