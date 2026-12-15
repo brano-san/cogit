@@ -14,9 +14,13 @@ pub(crate) fn digest(email: &str) -> [u8; 16] {
 }
 
 pub(crate) fn hash_bytes(email: &str) -> [u8; 32] {
+    hex_digest(digest(email))
+}
+
+pub(crate) fn hex_digest(bytes: [u8; 16]) -> [u8; 32] {
     let digits = b"0123456789abcdef";
     let mut out = [0; 32];
-    for (pair, b) in out.as_chunks_mut::<2>().0.iter_mut().zip(digest(email)) {
+    for (pair, b) in out.as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
         pair[0] = digits[usize::from(b >> 4)];
         pair[1] = digits[usize::from(b & 15)];
     }

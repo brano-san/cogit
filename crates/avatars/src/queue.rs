@@ -1,8 +1,8 @@
 //! One queue for the whole application. The graph hands it the addresses on screen and
 //! forgets about them; a picture arrives later or never (M14 T14.2).
 
-use crate::cache::{Cache, Lookup};
-use crate::identity::is_noreply;
+use crate::cache::Cache;
+use crate::identity::{digest, hex_digest, is_noreply};
 use parking_lot::{Condvar, Mutex};
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -25,7 +25,7 @@ pub trait Source: Send + Sync + 'static {
 #[derive(Default)]
 struct State {
     pending: VecDeque<String>,
-    running: HashSet<String>,
+    running: HashSet<[u8; 16]>,
     stopped: bool,
 }
 
@@ -98,24 +98,29 @@ impl Queue {
 
             for email in window {
                 let trimmed = email.trim();
-                if trimmed.is_empty() || queued.contains(trimmed) {
+                if trimmed.is_empty() {
                     continue;
                 }
-                if state.running.contains(trimmed) {
-                    queued.insert(trimmed);
+                let key = digest(trimmed);
+                if state.running.contains(&key) {
                     continue;
                 }
                 // Known first: a noreply address is written down as missing once, not on
                 // every scroll.
-                if self.inner.cache.lookup_in_window(trimmed, &mut expired) != Lookup::Unknown {
+                if self
+                    .inner
+                    .cache
+                    .known_in_window(&hex_digest(key), &mut expired)
+                {
                     continue;
                 }
                 if is_noreply(trimmed) {
-                    let _ = self.inner.cache.store_missing(trimmed);
+                    remember_miss(&self.inner.cache, trimmed);
                     continue;
                 }
-                queued.insert(trimmed);
-                state.pending.push_back(trimmed.to_string());
+                if queued.insert(key) {
+                    state.pending.push_back(trimmed.to_string());
+                }
             }
             (
                 !state.pending.is_empty(),
@@ -169,15 +174,16 @@ impl Drop for Queue {
 
 fn work(inner: &Inner) {
     loop {
-        let email = {
+        let (key, email) = {
             let mut state = inner.state.lock();
             loop {
                 if state.stopped {
                     return;
                 }
                 if let Some(email) = state.pending.pop_front() {
-                    state.running.insert(email.clone());
-                    break email;
+                    let key = digest(&email);
+                    state.running.insert(key);
+                    break (key, email);
                 }
                 inner.work.wait(&mut state);
             }
@@ -187,7 +193,7 @@ fn work(inner: &Inner) {
 
         let settled = {
             let mut state = inner.state.lock();
-            state.running.remove(&email);
+            state.running.remove(&key);
             state.pending.is_empty() && state.running.is_empty()
         };
         if settled {
@@ -209,16 +215,15 @@ fn fetch(inner: &Inner, email: &str) {
                 }
                 return;
             }
-            Fetched::Missing => {
-                let _ = inner.cache.store_missing(email);
-                return;
-            }
-            Fetched::Failed if attempt == 1 => {
-                let _ = inner.cache.store_missing(email);
-                return;
-            }
-            Fetched::Failed => (),
+            Fetched::Failed if attempt == 0 => (),
+            Fetched::Missing | Fetched::Failed => return remember_miss(&inner.cache, email),
         }
+    }
+}
+
+fn remember_miss(cache: &Cache, email: &str) {
+    if let Err(error) = cache.store_missing(email) {
+        tracing::warn!(?error, "could not record a missing avatar");
     }
 }
 

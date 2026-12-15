@@ -1,7 +1,7 @@
 //! Pictures on disk, flat, plus one index that remembers misses as well as hits.
 
 use crate::identity::hash_bytes;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ const MISSING_TTL: u64 = 7 * 24 * 60 * 60;
 const DEFAULT_LIMIT: u64 = 64 * 1024 * 1024;
 const INDEX_LIMIT: usize = 64 * 1024 * 1024;
 const INDEX: &str = "index.json";
+static RETIREMENTS: RwLock<u64> = RwLock::new(0);
 
 fn valid_key(key: &str) -> bool {
     key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -31,10 +32,10 @@ fn cache_key(email: &str) -> Arc<str> {
     Arc::from(String::from_utf8_lossy(&hash_bytes(email)).as_ref())
 }
 
-fn replace(
+fn prepare(
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
+) -> std::io::Result<tempfile::NamedTempFile> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -42,6 +43,10 @@ fn replace(
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut temp = tempfile::Builder::new().make_in(dir, |name| options.open(name))?;
     write(temp.as_file_mut())?;
+    Ok(temp)
+}
+
+fn publish(mut temp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
     retry_sharing(|| std::fs::rename(temp.path(), path))?;
     temp.disable_cleanup(true);
     Ok(())
@@ -80,7 +85,7 @@ pub enum Lookup {
     Unknown,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Entry {
     fetched_at: u64,
     used_at: u64,
@@ -142,7 +147,7 @@ pub struct Cache {
     dirty: AtomicBool,
     /// Four download threads store at once; one writer at a time, each with a snapshot
     /// taken inside, so an older one can never land after a newer one.
-    writing: Mutex<()>,
+    writing: Mutex<u64>,
 }
 
 impl std::fmt::Debug for Cache {
@@ -183,6 +188,7 @@ impl Cache {
                 source,
             })?;
         let path = dir.join(INDEX);
+        let revision = *RETIREMENTS.read();
         let index =
             read_index(&path, INDEX_LIMIT).map_err(|source| CacheError::Io { path, source })?;
         Ok(Self {
@@ -192,7 +198,7 @@ impl Cache {
             clock: Box::new(now),
             touched: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
-            writing: Mutex::new(()),
+            writing: Mutex::new(revision),
         })
     }
 
@@ -207,25 +213,31 @@ impl Cache {
     }
 
     pub fn lookup(&self, email: &str) -> Lookup {
+        let bytes = hash_bytes(email);
+        let key = String::from_utf8_lossy(&bytes);
         let mut expired = false;
-        let result = self.lookup_in_window(email, &mut expired);
+        let result = self.find(&key, &mut expired);
         if expired {
             let now = (self.clock)();
             self.index.lock().expire_misses(now);
             self.save();
         }
-        result
+        match result {
+            None => Lookup::Unknown,
+            Some(entry) if entry.missing => Lookup::Missing,
+            Some(_) => Lookup::Hit(self.file(&key)),
+        }
     }
 
-    pub(crate) fn lookup_in_window(&self, email: &str, expired: &mut bool) -> Lookup {
-        let bytes = hash_bytes(email);
-        let key = String::from_utf8_lossy(&bytes);
+    pub(crate) fn known_in_window(&self, key: &[u8; 32], expired: &mut bool) -> bool {
+        self.find(&String::from_utf8_lossy(key), expired).is_some()
+    }
+
+    fn find(&self, key: &str, expired: &mut bool) -> Option<Entry> {
         let now = (self.clock)();
         let mut index = self.index.lock();
 
-        let Some(entry) = index.entries.get_mut(key.as_ref()) else {
-            return Lookup::Unknown;
-        };
+        let entry = index.entries.get_mut(key)?;
         let ttl = if entry.missing {
             MISSING_TTL
         } else {
@@ -233,35 +245,34 @@ impl Cache {
         };
         if now.saturating_sub(entry.fetched_at) >= ttl {
             let missing = entry.missing;
-            index.remove(key.as_ref());
+            index.remove(key);
             if !missing {
-                let _ = std::fs::remove_file(self.file(&key));
+                let _ = std::fs::remove_file(self.file(key));
             }
             *expired = true;
             self.dirty.store(true, Ordering::SeqCst);
-            return Lookup::Unknown;
+            return None;
         }
 
-        if entry.missing {
-            return Lookup::Missing;
+        if !entry.missing {
+            entry.used_at = now;
+            self.touched.store(true, Ordering::Relaxed);
         }
-        entry.used_at = now;
-        let path = self.file(&key);
-        drop(index);
-        self.touched.store(true, Ordering::Relaxed);
-        Lookup::Hit(path)
+        Some(*entry)
     }
 
     pub fn store(&self, email: &str, bytes: &[u8]) -> Result<PathBuf, CacheError> {
         let key = cache_key(email);
         let path = self.file(&key);
-        replace(&path, |file| file.write_all(bytes)).map_err(|source| CacheError::Io {
+        let error = |source| CacheError::Io {
             path: path.clone(),
             source,
-        })?;
+        };
+        let temp = prepare(&path, |file| file.write_all(bytes)).map_err(error)?;
 
         let now = (self.clock)();
         let mut index = self.index.lock();
+        publish(temp, &path).map_err(error)?;
         index.insert(
             key,
             Entry {
@@ -284,34 +295,91 @@ impl Cache {
 
     pub fn store_missing(&self, email: &str) -> Result<(), CacheError> {
         let now = (self.clock)();
-        self.index.lock().insert(
-            cache_key(email),
-            Entry {
-                fetched_at: now,
-                used_at: now,
-                bytes: 0,
-                missing: true,
-            },
-        );
+        let key = cache_key(email);
+        let missing = Entry {
+            fetched_at: now,
+            used_at: now,
+            bytes: 0,
+            missing: true,
+        };
+        let mut index = self.index.lock();
+        match index.entries.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(missing);
+            }
+            std::collections::hash_map::Entry::Occupied(slot) if !slot.get().missing => {
+                let key = slot.key().clone();
+                drop(index);
+                return self.replace_hit(key, missing);
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let old = slot.insert(missing);
+                index.bytes -= u128::from(old.bytes);
+            }
+        }
         self.dirty.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn replace_hit(&self, key: Arc<str>, missing: Entry) -> Result<(), CacheError> {
+        let mut revision = self.writing.lock();
+        let mut latest = RETIREMENTS.write();
+        let path = self.dir.join(INDEX);
+        self.reconcile(&path, &mut revision, *latest)
+            .map_err(|source| CacheError::Io {
+                path: path.clone(),
+                source,
+            })?;
+        let mut snapshot = self.index.lock().entries.clone();
+        snapshot.insert(key.clone(), missing);
+        publish_index(&path, &snapshot, INDEX_LIMIT)
+            .map_err(|source| CacheError::Io { path, source })?;
+        *latest = latest.wrapping_add(1);
+        *revision = *latest;
+        let mut index = self.index.lock();
+        let path = self.file(&key);
+        if let Err(source) = std::fs::remove_file(&path)
+            && source.kind() != std::io::ErrorKind::NotFound
+        {
+            self.dirty.store(true, Ordering::SeqCst);
+            return Err(CacheError::Io { path, source });
+        }
+        index.insert(key, missing);
+        Ok(())
+    }
+
+    fn reconcile(&self, path: &Path, revision: &mut u64, latest: u64) -> std::io::Result<()> {
+        if *revision != latest {
+            let current = read_index(path, INDEX_LIMIT)?;
+            let mut index = self.index.lock();
+            for (key, entry) in current.entries {
+                if entry.missing
+                    && index.entries.get(&key).is_some_and(|local| !local.missing)
+                    && !self.file(&key).try_exists()?
+                {
+                    index.insert(key, entry);
+                }
+            }
+            *revision = latest;
+        }
         Ok(())
     }
 
     /// Writes what the downloads stored since the last write. Called when they settle.
     pub fn settle(&self) {
-        let _writing = self.writing.lock();
+        let mut revision = self.writing.lock();
         if self.dirty.swap(false, Ordering::SeqCst) {
             self.touched.store(false, Ordering::SeqCst);
-            self.write_index();
+            self.write_index(&mut revision);
         }
     }
 
     /// Writes the use times as well. Called on drop.
     pub fn flush(&self) {
-        let _writing = self.writing.lock();
+        let mut revision = self.writing.lock();
         let dirty = self.dirty.swap(false, Ordering::SeqCst);
         if self.touched.swap(false, Ordering::SeqCst) || dirty {
-            self.write_index();
+            self.write_index(&mut revision);
         }
     }
 
@@ -350,19 +418,22 @@ impl Cache {
     }
 
     fn save(&self) {
-        let _writing = self.writing.lock();
+        let mut revision = self.writing.lock();
         self.dirty.store(false, Ordering::SeqCst);
         self.touched.store(false, Ordering::SeqCst);
-        self.write_index();
+        self.write_index(&mut revision);
     }
 
     /// Under `writing`. Through a temporary file: a write cut short, or read half-way by
     /// the next run, would cost the whole cache. Losing the index costs a refetch, never
     /// the run, so a failed write is only logged.
-    fn write_index(&self) {
+    fn write_index(&self, revision: &mut u64) {
         let path = self.dir.join(INDEX);
-        let snapshot = self.index.lock().entries.clone();
-        let written = publish_index(&path, &snapshot, INDEX_LIMIT);
+        let latest = RETIREMENTS.read();
+        let written = self.reconcile(&path, revision, *latest).and_then(|()| {
+            let snapshot = self.index.lock().entries.clone();
+            publish_index(&path, &snapshot, INDEX_LIMIT)
+        });
         if let Err(error) = written {
             self.dirty.store(true, Ordering::SeqCst);
             tracing::warn!(?error, ?path, "could not write the avatar cache index");
@@ -377,7 +448,7 @@ impl Drop for Cache {
 }
 
 fn publish_index(path: &Path, entries: &Entries, limit: usize) -> std::io::Result<()> {
-    replace(path, |file| {
+    let temp = prepare(path, |file| {
         let mut target = std::io::BufWriter::with_capacity(64 * 1024, file);
         serde_json::to_writer(&mut target, entries).map_err(std::io::Error::other)?;
         target.flush()?;
@@ -385,7 +456,44 @@ fn publish_index(path: &Path, entries: &Entries, limit: usize) -> std::io::Resul
             return Err(std::io::Error::other("Avatar cache index is too large."));
         }
         Ok(())
-    })
+    })?;
+    publish(temp, path)
+}
+
+struct IndexReader(usize);
+
+impl<'de> serde::de::Visitor<'de> for IndexReader {
+    type Value = Index;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an avatar cache index")
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Index, M::Error> {
+        #[derive(serde::Deserialize)]
+        struct Key<'a>(#[serde(borrow)] std::borrow::Cow<'a, str>);
+
+        let mut index = Index {
+            entries: Entries::with_capacity((self.0 / 96).min(16_384)),
+            bytes: 0,
+        };
+        while let Some((Key(key), entry)) = map.next_entry::<Key<'_>, Entry>()? {
+            if valid_key(&key) {
+                index.insert(Arc::from(key.as_ref()), entry);
+            }
+        }
+        Ok(index)
+    }
+}
+
+fn decode_index<'de>(
+    source: impl serde_json::de::Read<'de>,
+    size: usize,
+) -> serde_json::Result<Index> {
+    let mut decoder = serde_json::Deserializer::new(source);
+    let index = serde::Deserializer::deserialize_map(&mut decoder, IndexReader(size))?;
+    decoder.end()?;
+    Ok(index)
 }
 
 fn read_index(path: &Path, limit: usize) -> std::io::Result<Index> {
@@ -405,36 +513,29 @@ fn read_index(path: &Path, limit: usize) -> std::io::Result<Index> {
         return Err(std::io::Error::other("Avatar cache index is too large."));
     }
     let mut file = std::fs::File::open(path)?.take(max + 1);
-    let mut entries: Entries = if legacy {
-        serde_json::from_reader(std::io::BufReader::new(&mut file))
-            .map_err(std::io::Error::other)?
+    let size = metadata.len() as usize;
+    let index = if legacy {
+        let source = serde_json::de::IoRead::new(std::io::BufReader::new(&mut file));
+        decode_index(source, size).map_err(std::io::Error::other)?
     } else {
-        let mut bytes = Vec::with_capacity(metadata.len() as usize + 1);
+        let mut bytes = Vec::with_capacity(size + 1);
         file.read_to_end(&mut bytes)?;
-        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        decode_index(serde_json::de::SliceRead::new(&bytes), size).unwrap_or_else(|error| {
             tracing::warn!(
                 ?error,
                 ?path,
                 "avatar cache index unreadable, starting over"
             );
-            Entries::new()
+            Index::default()
         })
     };
     if file.limit() == 0 {
         return Err(std::io::Error::other("Avatar cache index is too large."));
     }
-    let mut bytes = 0;
-    entries.retain(|key, entry| {
-        if !valid_key(key) {
-            return false;
-        }
-        bytes += u128::from(entry.bytes);
-        true
-    });
     if legacy {
-        publish_index(path, &entries, limit)?;
+        publish_index(path, &index.entries, limit)?;
     }
-    Ok(Index { entries, bytes })
+    Ok(index)
 }
 
 fn now() -> u64 {
@@ -495,13 +596,36 @@ mod tests {
         let cache = cache.with_clock(|| 1 + FOUND_TTL);
         let mut expired = false;
         for email in ["a@test", "b@test", "unknown@test"] {
-            assert_eq!(cache.lookup_in_window(email, &mut expired), Lookup::Unknown);
+            assert!(!cache.known_in_window(&hash_bytes(email), &mut expired));
         }
         assert!(expired);
         let path = dir.path().join(INDEX);
         assert_eq!(read_index(&path, INDEX_LIMIT).unwrap().entries.len(), 2);
         cache.settle();
         assert!(read_index(&path, INDEX_LIMIT).unwrap().entries.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn escaped_and_repeated_keys_use_only_the_last_weight() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(INDEX);
+        let key = "a".repeat(32);
+        let escaped = key.replace('a', r"\u0061");
+        let row = |bytes| format!(r#"{{"fetched_at":1,"used_at":1,"bytes":{bytes}}}"#);
+        let json = format!(
+            r#"{{"{key}":{},"bad":{},"{escaped}":{}}}"#,
+            row(7),
+            row(4),
+            row(9)
+        );
+        std::fs::write(&path, &json)?;
+        let index = read_index(&path, INDEX_LIMIT)?;
+        assert_eq!(index.entries.len(), 1);
+        assert_eq!(index.bytes, 9);
+        assert_eq!(index.entries[key.as_str()].bytes, 9);
+        std::fs::write(&path, format!("{json} null"))?;
+        assert!(read_index(&path, INDEX_LIMIT)?.entries.is_empty());
         Ok(())
     }
 

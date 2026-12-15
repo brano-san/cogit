@@ -149,6 +149,59 @@ fn the_same_address_twice_is_one_request() {
 }
 
 #[test]
+fn pending_aliases_use_one_cache_identity_and_keep_the_first_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Recording::new(|_| Fetched::Missing);
+    let queue = Queue::new(cache(&dir), source.clone(), |_| {});
+    queue.request(&["  Üser@TEST ".into(), "üser@test".into()]);
+    queue.drain();
+    assert_eq!(source.asked(), ["Üser@TEST"]);
+}
+
+#[test]
+fn alias_windows_share_one_in_flight_request() {
+    for image_first in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = cache(&dir);
+        let (send, received) = std::sync::mpsc::channel();
+        let (release, hold) = std::sync::mpsc::channel();
+        let hold = Mutex::new(hold);
+        let limit = test_fixtures::scaled(Duration::from_secs(5));
+        let source = Recording::new(move |email| {
+            if email == "A@test" {
+                send.send(()).unwrap();
+                hold.lock().recv_timeout(limit).unwrap();
+            } else if email == "marker@test" {
+                send.send(()).unwrap();
+                return Fetched::Missing;
+            }
+            if (email == "A@test") == image_first {
+                Fetched::Image(b"new".to_vec())
+            } else {
+                Fetched::Missing
+            }
+        });
+        let queue = Queue::new(cache.clone(), source.clone(), |_| {}).with_workers(2);
+        queue.request(&["A@test".into()]);
+        received.recv_timeout(limit).unwrap();
+        queue.request(&["a@test".into(), "marker@test".into()]);
+        received.recv_timeout(limit).unwrap();
+        release.send(()).unwrap();
+        queue.drain();
+        assert_eq!(source.asked(), ["A@test", "marker@test"]);
+        let reopened = Cache::open(dir.path().into()).unwrap();
+        if image_first {
+            let Lookup::Hit(path) = reopened.lookup("a@test") else {
+                panic!()
+            };
+            assert_eq!(std::fs::read(path).unwrap(), b"new");
+        } else {
+            assert_eq!(reopened.lookup("a@test"), Lookup::Missing);
+        }
+    }
+}
+
+#[test]
 fn a_new_window_cancels_the_rows_that_scrolled_away() {
     let dir = tempfile::tempdir().unwrap();
     let source = Recording::slow(

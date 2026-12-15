@@ -298,6 +298,109 @@ fn a_corrupt_index_costs_the_cache_not_the_run() {
 }
 
 #[test]
+fn a_miss_during_a_refresh_cannot_remove_the_new_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, _) = cache(&dir);
+    let path = cache.store("a@test", PNG).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let wait = Arc::new(barrier);
+    let paused = Arc::clone(&wait);
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let cache = cache.with_clock(move || {
+        if first.swap(false, Ordering::SeqCst) {
+            paused.wait();
+            paused.wait();
+        }
+        1_000 * DAY
+    });
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| cache.store("a@test", b"new"));
+        wait.wait();
+        let missed = cache.store_missing("A@test");
+        wait.wait();
+        missed.unwrap();
+        writer.join().unwrap().unwrap();
+    });
+    assert_eq!(std::fs::read(path).unwrap(), b"new");
+}
+
+#[test]
+fn a_failed_picture_removal_keeps_the_entry_for_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, _) = cache(&dir);
+    let path = cache.store("a@test", PNG).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(cache.store_missing("a@test").is_err());
+    assert_eq!(cache.lookup("a@test"), Lookup::Hit(path.clone()));
+    std::fs::remove_dir(&path).unwrap();
+    cache.store_missing("a@test").unwrap();
+    assert_eq!(cache.lookup("a@test"), Lookup::Missing);
+}
+
+#[test]
+fn replacing_a_hit_is_visible_before_settle_and_survives_a_stale_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    let path = writer.store("a@test", PNG).unwrap();
+    writer.settle();
+    let (stale, _) = cache(&dir);
+    assert_eq!(stale.lookup("a@test"), Lookup::Hit(path.clone()));
+    writer.store_missing("A@test").unwrap();
+    let (reader, _) = cache(&dir);
+    let during = reader.lookup("a@test");
+    writer.settle();
+    reader.flush();
+    stale.flush();
+    let after = cache(&dir).0.lookup("a@test");
+    assert_eq!((during, after), (Lookup::Missing, Lookup::Missing));
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_stale_writer_cannot_restore_a_retired_hit_with_an_unrelated_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    writer.store("a@test", PNG).unwrap();
+    writer.settle();
+    let (other, _) = cache(&dir);
+    writer.store_missing("A@test").unwrap();
+    other.store_missing("b@test").unwrap();
+    other.settle();
+    let (reader, _) = cache(&dir);
+    assert_eq!(reader.lookup("a@test"), Lookup::Missing);
+    assert_eq!(reader.lookup("b@test"), Lookup::Missing);
+}
+
+#[test]
+fn a_failed_miss_publication_leaves_the_picture_available_for_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    let path = writer.store("a@test", PNG).unwrap();
+    let index = dir.path().join("index.json");
+    std::fs::create_dir(&index).unwrap();
+    assert!(writer.store_missing("A@test").is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), PNG);
+    assert_eq!(writer.lookup("a@test"), Lookup::Hit(path.clone()));
+    std::fs::remove_dir(&index).unwrap();
+    writer.store_missing("a@test").unwrap();
+    assert!(!path.exists());
+    assert_eq!(cache(&dir).0.lookup("a@test"), Lookup::Missing);
+}
+
+#[test]
+fn replacing_a_hit_with_a_miss_reclaims_the_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    let picture = writer.store("a@test", PNG).unwrap();
+    writer.store_missing("A@test").unwrap();
+    writer.settle();
+    assert!(!picture.exists());
+    let (reader, _) = cache(&dir);
+    assert_eq!(reader.lookup("a@test"), Lookup::Missing);
+}
+
+#[test]
 fn replacements_misses_and_expiry_release_their_previous_weight() {
     let dir = tempfile::tempdir().unwrap();
     let (writer, _) = cache(&dir);
