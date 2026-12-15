@@ -149,8 +149,8 @@ impl AppState {
         let removed = handle.remove_worktree(path, force);
         if removed.is_err()
             && let Some(original) = original
-            && DirectoryIdentity::read(path).as_ref() == Some(&original)
-            && handle.worktree_leftover(path)
+            && original.matches(path)
+            && handle.worktree_leftover_after_failure(path)
         {
             let repos = self.repos.read();
             if repos.contains_key(&repo) {
@@ -186,9 +186,10 @@ impl AppState {
     ) -> Result<bool, git_engine::GitError> {
         let handle = self.handle(repo)?;
         let candidate = self.worktree_leftovers.lock().get(&repo).cloned();
-        Ok(candidate.is_some_and(|(saved, original)| {
-            saved == path && DirectoryIdentity::read(path).as_ref() == Some(&original)
-        }) && handle.worktree_leftover(path))
+        Ok(candidate
+            .as_ref()
+            .is_some_and(|(saved, original)| saved == path && original.matches(path))
+            && handle.worktree_leftover_after_failure(path))
     }
 
     pub(crate) fn local_delete_worktree_leftover(
@@ -198,15 +199,16 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let handle = self.handle(repo)?;
         let candidate = self.worktree_leftovers.lock().remove(&repo);
-        if !candidate.is_some_and(|(saved, original)| {
-            saved == path && DirectoryIdentity::read(path).as_ref() == Some(&original)
-        }) {
+        if !candidate
+            .as_ref()
+            .is_some_and(|(saved, original)| saved == path && original.matches(path))
+        {
             return Err(git_engine::GitError::InvalidState(
                 "The folder does not match the failed worktree removal.".to_owned(),
             ));
         }
         let _quiet = self.quiet(repo);
-        handle.delete_worktree_leftover(path)
+        handle.delete_worktree_leftover_after_failure(path)
     }
 
     pub(crate) fn local_prune_worktrees(&self, repo: RepoId) -> Result<(), git_engine::GitError> {

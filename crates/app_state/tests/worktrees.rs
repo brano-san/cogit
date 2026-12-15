@@ -41,7 +41,8 @@ fn only_the_original_leftover_is_eligible_for_cleanup() {
         let (state, owner) = open(&f);
         let path = linked(&state, owner).path;
         let gitfile = std::path::Path::new(&path).join(".git");
-        let link = std::fs::read(&gitfile).unwrap();
+        #[cfg(windows)]
+        let created = std::fs::metadata(&path).unwrap().created().unwrap();
         let stuck = stick(&f, &path);
         let removed = state.remove_worktree(owner, &path, true);
         drop(stuck);
@@ -49,13 +50,30 @@ fn only_the_original_leftover_is_eligible_for_cleanup() {
             continue;
         }
         assert!(removed.is_err());
-        std::fs::write(&gitfile, link).unwrap();
+        assert_eq!(state.worktrees(owner).unwrap().len(), 1);
+        assert!(!gitfile.exists());
         assert!(state.worktree_leftover(owner, &path).unwrap());
         if replace {
             std::fs::rename(&path, format!("{path}-saved")).unwrap();
             std::fs::create_dir(&path).unwrap();
             let marker = std::path::Path::new(&path).join("keep");
             std::fs::write(&marker, "keep").unwrap();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+                let dir = std::fs::OpenOptions::new()
+                    .access_mode(0x100)
+                    .custom_flags(0x02000000)
+                    .open(&path)
+                    .unwrap();
+                dir.set_times(std::fs::FileTimes::new().set_created(created))
+                    .unwrap();
+                drop(dir);
+                assert_eq!(
+                    std::fs::metadata(&path).unwrap().created().unwrap(),
+                    created
+                );
+            }
             assert!(!state.worktree_leftover(owner, &path).unwrap());
             assert!(state.delete_worktree_leftover(owner, &path).is_err());
             assert!(marker.is_file());

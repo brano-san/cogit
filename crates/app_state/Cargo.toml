@@ -45,6 +45,7 @@ specta-typescript.workspace = true
 sysinfo.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
 windows-registry.workspace = true
 
 [dev-dependencies]

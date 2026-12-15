@@ -4,13 +4,12 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct DirectoryIdentity {
     canonical: PathBuf,
-    #[cfg(unix)]
-    device_inode: (u64, u64),
-    #[cfg(not(unix))]
-    created: std::time::SystemTime,
+    key: (u64, u64),
+    #[cfg(windows)]
+    _directory: std::sync::Arc<std::fs::File>,
 }
 
 impl DirectoryIdentity {
@@ -21,22 +20,46 @@ impl DirectoryIdentity {
             return None;
         }
         #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes() & 0x400 != 0 {
+        let (directory, key) = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_READ_ATTRIBUTES: u32 = 0x80;
+            const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            const DIRECTORY: u64 = 0x10;
+            const REPARSE_POINT: u64 = 0x400;
+            let directory = std::fs::OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+                .open(path)
+                .ok()?;
+            let info = winapi_util::file::information(&directory).ok()?;
+            let key = (info.volume_serial_number(), info.file_index());
+            if info.file_attributes() & (DIRECTORY | REPARSE_POINT) != DIRECTORY
+                || key.0 == 0
+                || key.1 == 0
+            {
                 return None;
             }
-        }
+            (directory, key)
+        };
+        #[cfg(unix)]
+        let key = {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.dev(), metadata.ino())
+        };
+        #[cfg(not(any(unix, windows)))]
+        let key = None?;
         Some(Self {
             canonical: path.canonicalize().ok()?,
-            #[cfg(unix)]
-            device_inode: {
-                use std::os::unix::fs::MetadataExt;
-                (metadata.dev(), metadata.ino())
-            },
-            #[cfg(not(unix))]
-            created: metadata.created().ok()?,
+            key,
+            #[cfg(windows)]
+            _directory: std::sync::Arc::new(directory),
         })
+    }
+
+    pub(crate) fn matches(&self, path: &str) -> bool {
+        Self::read(path)
+            .is_some_and(|other| self.key == other.key && self.canonical == other.canonical)
     }
 }
 
