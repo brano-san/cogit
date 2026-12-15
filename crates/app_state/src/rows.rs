@@ -4,6 +4,7 @@ use crate::{AppState, OpenRepo, RepoId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
 
 /// Commits arrive with their lane placement so the UI never computes layout (INV-02).
 /// One row of the repository tree: enough to draw it without opening every repository.
@@ -31,30 +32,30 @@ pub struct RepoOverview {
 /// began before the change and may describe the state before it.
 #[derive(Debug, Default)]
 pub(crate) struct RowCache {
-    pub(crate) rows: HashMap<RepoId, RepoOverview>,
     /// Per repository: a change in one says nothing about a row of another.
-    reading: HashMap<RepoId, u64>,
-    next_read: u64,
+    rows: HashMap<RepoId, Arc<OnceLock<RepoOverview>>>,
 }
 
 impl RowCache {
-    /// What `keep` needs to tell a read that raced a change of `repo`.
-    fn begin(&mut self, repo: RepoId) -> u64 {
-        self.next_read = self.next_read.wrapping_add(1);
-        self.reading.insert(repo, self.next_read);
-        self.next_read
+    fn begin(&mut self, repo: RepoId) -> Arc<OnceLock<RepoOverview>> {
+        self.rows.entry(repo).or_default().clone()
     }
 
-    fn keep(&mut self, since: u64, row: RepoOverview) {
-        if self.reading.get(&row.repo) == Some(&since) {
-            self.reading.remove(&row.repo);
-            self.rows.insert(row.repo, row);
+    pub(crate) fn get(&self, repo: RepoId) -> Option<&RepoOverview> {
+        self.rows.get(&repo)?.get()
+    }
+
+    pub(crate) fn for_pulse(&mut self, repo: RepoId) -> Option<RepoOverview> {
+        let slot = self.rows.get(&repo)?;
+        if let Some(row) = slot.get() {
+            return Some(row.clone());
         }
+        self.forget(repo);
+        None
     }
 
     pub(crate) fn forget(&mut self, repo: RepoId) {
         self.rows.remove(&repo);
-        self.reading.remove(&repo);
     }
 }
 
@@ -69,7 +70,7 @@ impl AppState {
             let cache = self.cached_rows.read();
             rows.reserve(repos.len());
             for open in repos.values().filter(|open| open.listed) {
-                if let Some(row) = cache.rows.get(&open.id) {
+                if let Some(row) = cache.get(open.id) {
                     rows.push(row.clone());
                 } else {
                     missing.push(open.clone());
@@ -85,19 +86,17 @@ impl AppState {
     /// Reading a row costs a `head`, a `branches` and a `status`; the panel asks for the
     /// whole tree on every refresh, and most rows have not moved since it last asked.
     fn row_for(&self, open: &OpenRepo) -> Option<RepoOverview> {
-        let since = {
+        let pending = {
             let repos = self.repos.read();
             repos.get(&open.id)?;
-            let mut cache = self.cached_rows.write();
-            if let Some(row) = cache.rows.get(&open.id) {
-                return Some(row.clone());
-            }
-            cache.begin(open.id)
+            self.cached_rows.write().begin(open.id)
         };
-        let row = self.overview_of(open);
-        self.rows_read.fetch_add(1, Ordering::Relaxed);
-        self.cached_rows.write().keep(since, row.clone());
-        Some(row)
+        let row = pending.get_or_init(|| {
+            let row = self.overview_of(open);
+            self.rows_read.fetch_add(1, Ordering::Relaxed);
+            row
+        });
+        Some(row.clone())
     }
 
     fn overview_of(&self, open: &OpenRepo) -> RepoOverview {
@@ -171,6 +170,56 @@ impl AppState {
 mod tests {
     use super::*;
 
+    #[test]
+    #[cfg(not(feature = "loopback"))]
+    fn review_unwatched_pulse_retires_an_unpublished_overview() {
+        let fixture = test_fixtures::linear(2).unwrap();
+        let state = AppState::new();
+        let repo = state.register(fixture.path().to_owned(), "test".into());
+        let slot = state.cached_rows.write().begin(repo);
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                slot.get_or_init(|| {
+                    let row = state.overview_of(&state.get(repo).unwrap());
+                    barrier.wait();
+                    barrier.wait();
+                    row
+                })
+            });
+            barrier.wait();
+            fixture.write_file("new.txt", "edit").unwrap();
+            let pulse = state.pulse(fixture.path());
+            barrier.wait();
+            assert!(pulse.dirty);
+            assert!(!first.join().unwrap().dirty);
+            assert!(state.overviews()[0].dirty);
+        });
+    }
+
+    #[test]
+    fn simultaneous_panels_share_one_overview_until_invalidation() {
+        let fixture = test_fixtures::linear(2).unwrap();
+        let state = AppState::new();
+        let repo = state.register(fixture.path().to_path_buf(), "history".into());
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    start.wait();
+                    let rows = state.overviews();
+                    assert_eq!(rows.len(), 1);
+                    assert!(!rows[0].dirty);
+                });
+            }
+        });
+        assert_eq!(state.rows_read(), 1);
+        fixture.write_file("new.txt", "changed").unwrap();
+        state.forget_row(repo);
+        assert!(state.overviews()[0].dirty);
+        assert_eq!(state.rows_read(), 2);
+    }
+
     fn row(repo: u32) -> RepoOverview {
         RepoOverview {
             repo: RepoId(repo),
@@ -194,7 +243,7 @@ mod tests {
         let mut cache = RowCache::default();
         let since = cache.begin(RepoId(1));
         cache.forget(RepoId(1));
-        cache.keep(since, row(1));
+        since.set(row(1)).unwrap();
         assert!(cache.rows.is_empty());
     }
 
@@ -205,8 +254,8 @@ mod tests {
         let mut cache = RowCache::default();
         let since = cache.begin(RepoId(1));
         cache.forget(RepoId(2));
-        cache.keep(since, row(1));
-        assert!(cache.rows.contains_key(&RepoId(1)));
+        since.set(row(1)).unwrap();
+        assert!(cache.get(RepoId(1)).is_some());
     }
 
     #[cfg(not(feature = "loopback"))]
@@ -233,7 +282,6 @@ mod tests {
         assert!(state.silences.lock().is_empty());
         assert_eq!(state.handles.held(), 0);
         assert!(state.cached_rows.read().rows.is_empty());
-        assert!(state.cached_rows.read().reading.is_empty());
     }
 
     #[test]
@@ -242,18 +290,18 @@ mod tests {
         let old = cache.begin(RepoId(1));
         cache.forget(RepoId(1));
         let current = cache.begin(RepoId(1));
-        cache.keep(old, row(1));
-        assert!(cache.rows.is_empty());
-        cache.keep(current, row(1));
+        old.set(row(1)).unwrap();
+        assert!(cache.get(RepoId(1)).is_none());
+        current.set(row(1)).unwrap();
         assert_eq!(cache.rows.len(), 1);
-        assert!(cache.reading.is_empty());
+        assert!(cache.get(RepoId(1)).is_some());
     }
 
     #[test]
     fn a_row_read_undisturbed_is_kept() {
         let mut cache = RowCache::default();
         let since = cache.begin(RepoId(1));
-        cache.keep(since, row(1));
-        assert!(cache.rows.contains_key(&RepoId(1)));
+        since.set(row(1)).unwrap();
+        assert!(cache.get(RepoId(1)).is_some());
     }
 }

@@ -104,7 +104,7 @@ impl AppState {
         if self.is_watched(repo) {
             return pulse;
         }
-        let Some(row) = self.cached_rows.read().rows.get(&repo).cloned() else {
+        let Some(row) = self.cached_rows.write().for_pulse(repo) else {
             return pulse;
         };
         let stale = contradicts(&row, &pulse)

@@ -228,8 +228,8 @@ impl AppState {
             watch.done("tags");
             Ok::<_, git_engine::GitError>((head, branches, tags))
         };
+        let opening = status_later.then(|| self.walks.start(&handle)).flatten();
         let ((head, branches, tags), status) = if status_later {
-            self.walks.start(handle.clone());
             (read(&mut watch)?, git_engine::RepoStatus::default())
         } else {
             let beside = handle.clone();
@@ -270,6 +270,9 @@ impl AppState {
                 root.display()
             )));
         };
+        if let Some(opening) = opening {
+            opening.registered();
+        }
         // No watcher here: `show_repository` starts it on its own call. A recursive watch of a
         // large tree takes seconds on Linux, and the open waited for it (R-785).
 
@@ -378,17 +381,38 @@ impl AppState {
 
     /// A repository closed meanwhile keeps a lane of its own, by its id.
     pub(crate) fn lane_of(&self, repo: RepoId) -> PathBuf {
-        self.get(repo).map_or_else(
+        self.repos.read().get(&repo).map_or_else(
             || PathBuf::from(format!("<closed {}>", repo.0)),
-            |open| open.lane,
+            |open| open.lane.clone(),
         )
     }
 
     #[must_use]
     /// Listed in Repositories: a worktree or submodule open only in the panels is not.
     pub fn find_by_root(&self, root: &Path) -> Option<RepoId> {
-        let repos = self.repos.read();
-        matching_id(repos.values().filter(|r| r.listed), root)
+        self.lookup_root(root, root_matcher(root))
+    }
+
+    fn lookup_root(&self, root: &Path, matches: impl Fn(&Path) -> bool) -> Option<RepoId> {
+        loop {
+            let repos = self.repos.read();
+            let listed = repos.values().filter(|r| r.listed);
+            if let Some(id) = exact_id(listed.clone(), root) {
+                return Some(id);
+            }
+            let mut candidates = Vec::with_capacity(repos.len());
+            candidates.extend(listed.map(|open| (open.id, open.root.clone())));
+            drop(repos);
+            let (id, path) = candidates.into_iter().find(|(_, path)| matches(path))?;
+            if self
+                .repos
+                .read()
+                .get(&id)
+                .is_some_and(|open| open.listed && open.root == path)
+            {
+                return Some(id);
+            }
+        }
     }
 
     pub fn register(&self, root: PathBuf, display_name: String) -> RepoId {
@@ -449,8 +473,13 @@ impl AppState {
         let lane = owner
             .and_then(|owner| repos.get(&owner))
             .map_or(common_dir, |owner| owner.lane.clone());
-        if let Some(id) = matching_id(repos.values(), &root)
-            && let Some(open) = repos.get_mut(&id)
+        if let Some(id) = exact_id(repos.values(), &root).or_else(|| {
+            let matches = root_matcher(&root);
+            repos
+                .values()
+                .find(|open| matches(&open.root))
+                .map(|open| open.id)
+        }) && let Some(open) = repos.get_mut(&id)
         {
             open.listed |= listed;
             return Some(open.id);
@@ -507,6 +536,7 @@ impl AppState {
             let mut repos = self.repos.write();
             let gone = repos.remove(&id);
             if let Some(gone) = gone {
+                self.walks.forget(&gone.root);
                 let mut history = self.closes.lock();
                 history.count += 1;
                 let at = history.count;
@@ -597,49 +627,87 @@ impl Steps {
     }
 }
 
-fn matching_id<'a>(
-    mut repos: impl Iterator<Item = &'a OpenRepo> + Clone,
-    root: &Path,
-) -> Option<RepoId> {
+fn exact_id<'a>(mut repos: impl Iterator<Item = &'a OpenRepo>, root: &Path) -> Option<RepoId> {
     repos
-        .clone()
         .find(|open| open.root.as_os_str() == root.as_os_str())
-        .or_else(|| repos.find(|open| same_root(&open.root, root)))
         .map(|open| open.id)
 }
 
 pub(crate) fn same_root(a: &Path, b: &Path) -> bool {
+    root_matcher(b)(a)
+}
+
+fn root_matcher(root: &Path) -> impl Fn(&Path) -> bool + '_ {
     use crate::location::RepoLocation;
-    if a.as_os_str() == b.as_os_str() {
-        return true;
-    }
-    let (left, right) = (RepoLocation::of(a), RepoLocation::of(b));
-    match (left, right) {
-        (
-            RepoLocation::Wsl { distro, path },
-            RepoLocation::Wsl {
-                distro: other_distro,
-                path: other_path,
-            },
-        ) => distro.eq_ignore_ascii_case(&other_distro) && path == other_path,
-        (RepoLocation::Local, RepoLocation::Local) => a == b || root_key(a) == root_key(b),
-        (left, right) => left == right,
+    use std::cell::LazyCell;
+    let location = LazyCell::new(|| RepoLocation::of(root));
+    let key = LazyCell::new(|| root_key(root));
+    move |path| {
+        if path.as_os_str() == root.as_os_str() {
+            return true;
+        }
+        match (&RepoLocation::of(path), &*location) {
+            (
+                RepoLocation::Wsl { distro, path },
+                RepoLocation::Wsl {
+                    distro: other_distro,
+                    path: other_path,
+                },
+            ) => distro.eq_ignore_ascii_case(other_distro) && path == other_path,
+            (RepoLocation::Local, RepoLocation::Local) => path == root || root_key(path) == *key,
+            (left, right) => left == right,
+        }
     }
 }
 
 fn root_key(path: &Path) -> PathBuf {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if cfg!(windows) {
-        PathBuf::from(path.to_string_lossy().to_lowercase())
-    } else {
-        path
+        if !path.as_os_str().is_ascii() {
+            return PathBuf::from(path.to_string_lossy().to_lowercase());
+        }
+        path.as_mut_os_str().make_ascii_lowercase();
     }
+    path
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::safety;
+
+    #[test]
+    fn review_alias_lookup_allows_a_close_and_rechecks_registration() {
+        let state = AppState::new();
+        let fixture = test_fixtures::linear(1).unwrap();
+        let root = fixture.path();
+        let alias = root.join(".git").join("..");
+        let id = state.register(root.to_owned(), "repo".into());
+        let result = state.lookup_root(&alias, |path| {
+            assert!(
+                state
+                    .repos
+                    .try_write_for(std::time::Duration::from_millis(250))
+                    .is_some()
+            );
+            assert!(state.unregister(id));
+            same_root(path, &alias)
+        });
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn a_lookup_resolves_local_aliases_after_an_unrelated_miss() {
+        let state = AppState::new();
+        let fixture = test_fixtures::linear(1).unwrap();
+        let root = fixture.path();
+        let alias = root.join(".git").join("..");
+        state.register(root.join(".git"), "other".into());
+        assert_eq!(state.find_by_root(&alias), None);
+        let repo = state.register(root.to_owned(), "repo".into());
+        assert_eq!(state.find_by_root(&alias), Some(repo));
+        assert_eq!(state.find_by_root(root), Some(repo));
+    }
 
     #[test]
     fn wsl_root_identity_ignores_distro_case_and_preserves_path_case() {
