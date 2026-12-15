@@ -282,6 +282,12 @@ impl<'a> CommitReader<'a> {
         self.graph.is_some()
     }
 
+    pub(crate) fn covers(&self, tips: &[ObjectId]) -> bool {
+        self.graph
+            .as_ref()
+            .is_some_and(|graph| tips.iter().all(|tip| graph.lookup(tip).is_some()))
+    }
+
     pub(crate) fn ancestors_by_time(
         &self,
         target: ObjectId,
@@ -509,6 +515,20 @@ mod tests {
 
     fn id(n: u8) -> ObjectId {
         ObjectId::from_bytes_or_panic(&[n; 20])
+    }
+
+    #[test]
+    fn a_partial_commit_graph_must_cover_every_walk_tip_for_single_pass_reads() {
+        let f = test_fixtures::linear(2).unwrap();
+        f.git(&["commit-graph", "write", "--reachable"]).unwrap();
+        let covered = ObjectId::from_hex(f.oid("HEAD").unwrap().as_bytes()).unwrap();
+        f.git(&["commit", "--allow-empty", "-m", "unindexed"])
+            .unwrap();
+        let missing = ObjectId::from_hex(f.oid("HEAD").unwrap().as_bytes()).unwrap();
+        let handle = crate::RepoHandle::open(f.path()).unwrap();
+        let reader = super::CommitReader::new(&handle.repo);
+        assert!(reader.covers(&[covered]));
+        assert!(!reader.covers(&[covered, missing]));
     }
 
     /// `(id, time, parents)`.

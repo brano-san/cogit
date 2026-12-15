@@ -63,6 +63,41 @@ pub struct GraphView {
 const SCAN_BATCH: usize = 1024;
 const SCAN_CHUNK: usize = 16;
 
+#[test]
+fn a_stop_between_batches_works_without_a_single_match() {
+    let f = test_fixtures::linear(1).unwrap();
+    let id = gix::ObjectId::from_hex(f.oid("HEAD").unwrap().as_bytes()).unwrap();
+    for heavy in [false, true] {
+        let stop = crate::NetworkStop::default();
+        let repo = RepoHandle::open(f.path()).unwrap().with_stop(stop.clone());
+        let query = CommitQuery {
+            text: Some("absent-text".into()),
+            text_in: TextFields {
+                name: heavy,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let passed = PassedCommits::default();
+        let rows = Rows {
+            record: None,
+            text: true,
+            single_pass: false,
+            passed: Some(&passed),
+        };
+        let walk = (0..SCAN_BATCH * 3).map(|i| {
+            if i == 63 {
+                stop.stop();
+            }
+            (id, crate::Parents::new(), 0)
+        });
+        repo.stream_rows(&query, 200, walk, rows, |_| panic!())
+            .unwrap();
+        assert!(stop.is_stopped());
+        assert!(passed.take().len() <= SCAN_BATCH);
+    }
+}
+
 impl CommitQuery {
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -342,6 +377,7 @@ impl RepoHandle {
                 record,
                 text,
                 passed,
+                single_pass: query.filters_rows() && query.path.is_none() && reader.covers(&tips),
             };
             if pool.is_some() || query.view.smart_order && !query.view.date_order {
                 let read = |id| {
@@ -441,6 +477,11 @@ impl RepoHandle {
         mut on_chunk: impl FnMut(Vec<GraphCommit>) -> bool,
     ) -> Result<()> {
         let chunk_size = chunk_size.max(1);
+        let stopped = || {
+            self.stop
+                .as_ref()
+                .is_some_and(crate::NetworkStop::is_stopped)
+        };
         let mut chunk = Vec::with_capacity(chunk_size);
         // Once per walk: a `stat` per row would cost more than reading the commit.
         let mailmap = if rows.text {
@@ -451,21 +492,24 @@ impl RepoHandle {
         let filter = RowFilter::of(query);
         let text = self.text_match(query);
         let encoding = rows.text.then(|| self.commit_encoding()).flatten();
-        let read =
-            |repo: &gix::Repository, id, names: &mut crate::Names, last: &mut Option<PathEntry>| {
-                crate::history::inspect_commit(repo, id, encoding, &mailmap, |view| {
-                    // The path last, because it costs two tree lookups per candidate.
-                    (filter.matches(&view)
-                        && text
-                            .as_ref()
-                            .is_none_or(|text| text.matches(repo, &view, &mailmap))
-                        && query
-                            .path
-                            .as_deref()
-                            .is_none_or(|path| Self::touches(repo, view.object, path, last)))
-                    .then(|| (view.time, view.into_text(&mailmap, names)))
-                })
-            };
+        let read = |repo: &gix::Repository,
+                    trees: &gix::Repository,
+                    id,
+                    names: &mut crate::Names,
+                    last: &mut Option<PathEntry>| {
+            crate::history::inspect_commit(repo, id, encoding, &mailmap, |view| {
+                // The path last, because it costs two tree lookups per candidate.
+                (filter.matches(&view)
+                    && text
+                        .as_ref()
+                        .is_none_or(|text| text.matches(repo, &view, &mailmap))
+                    && query
+                        .path
+                        .as_deref()
+                        .is_none_or(|path| Self::touches(trees, view.object, path, last)))
+                .then(|| (view.time, view.into_text(&mailmap, names)))
+            })
+        };
         let mut emit = |id, parents: crate::Parents, matched: Option<(i64, CommitText)>| {
             let Some((time, text)) = matched else {
                 if let Some(passed) = rows.passed {
@@ -490,7 +534,7 @@ impl RepoHandle {
             chunk.push(commit);
             if chunk.len() >= chunk_size {
                 let full = std::mem::replace(&mut chunk, Vec::with_capacity(chunk_size));
-                if !on_chunk(full) {
+                if stopped() || !on_chunk(full) {
                     return false;
                 }
             }
@@ -498,24 +542,34 @@ impl RepoHandle {
         };
         if text.as_ref().is_some_and(TextMatch::is_heavy) {
             let shared = self.repo.clone().into_sync();
+            let pool = std::sync::Mutex::new(Vec::new());
+            let readers = || {
+                pool.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
             let mut walk = walk;
             let mut batch = Vec::new();
             let mut hits = Vec::new();
-            loop {
+            while !stopped() {
                 // Diffing trees costs far more than walking, so a batch of those is tested at
                 // once on every core; the rows still leave in walk order.
                 batch.extend(walk.by_ref().take(SCAN_BATCH));
-                if batch.is_empty() {
+                if batch.is_empty() || stopped() {
                     break;
                 }
+                hits.resize_with(batch.len(), || Ok(None));
                 batch
-                    .par_iter()
-                    .with_min_len(SCAN_CHUNK)
-                    .map_init(
-                        || (shared.to_thread_local(), crate::Names::default(), None),
-                        |(repo, names, last), (id, _, _)| read(repo, *id, names, last),
-                    )
-                    .collect_into_vec(&mut hits);
+                    .par_chunks(SCAN_CHUNK)
+                    .zip(hits.par_chunks_mut(SCAN_CHUNK))
+                    .for_each(|(items, results)| {
+                        let repo = readers().pop().unwrap_or_else(|| shared.to_thread_local());
+                        let mut names = crate::Names::default();
+                        let mut last = None;
+                        for ((id, _, _), hit) in items.iter().zip(results) {
+                            *hit = read(&repo, &repo, *id, &mut names, &mut last);
+                        }
+                        readers().push(repo);
+                    });
                 for ((id, parents, _), hit) in batch.drain(..).zip(hits.drain(..)) {
                     if !emit(id, parents, hit?) {
                         return Ok(());
@@ -523,11 +577,27 @@ impl RepoHandle {
                 }
             }
         } else {
+            let mut uncached;
+            let objects = if rows.single_pass || query.path.is_some() {
+                uncached = self.repo.clone();
+                uncached.object_cache_size(None);
+                &uncached
+            } else {
+                &self.repo
+            };
+            let repo = if rows.single_pass {
+                objects
+            } else {
+                &self.repo
+            };
             let mut names = crate::Names::default();
             let mut last = None;
-            for (id, parents, time) in walk {
+            for (at, (id, parents, time)) in walk.enumerate() {
+                if at.is_multiple_of(SCAN_BATCH) && stopped() {
+                    return Ok(());
+                }
                 let hit = if rows.text {
-                    read(&self.repo, id, &mut names, &mut last)?
+                    read(repo, objects, id, &mut names, &mut last)?
                 } else {
                     Some((time, CommitText::default()))
                 };
@@ -537,7 +607,7 @@ impl RepoHandle {
             }
         }
 
-        if !chunk.is_empty() {
+        if !chunk.is_empty() && !stopped() {
             on_chunk(chunk);
         }
         Ok(())
@@ -562,45 +632,80 @@ impl RepoHandle {
 
     /// Against the first parent, as `git log -- path` does before following renames.
     fn touches(
-        repo: &gix::Repository,
+        trees: &gix::Repository,
         commit: &gix::Commit<'_>,
         path: &str,
         last: &mut Option<PathEntry>,
     ) -> bool {
-        let current = match last.take() {
-            Some(entry) if entry.id == commit.id => entry.value,
-            _ => Self::entry_of(commit, path),
-        };
+        let current = PathEntry::lookup(trees, commit, path, last);
         let Some(parent) = commit.parent_ids().next() else {
             return current.is_some();
         };
-        let id = parent.detach();
-        let before = repo
-            .find_commit(id)
+        let before = parent
+            .object()
             .ok()
-            .and_then(|parent| Self::entry_of(&parent, path));
-        *last = Some(PathEntry { id, value: before });
+            .and_then(|parent| parent.try_into_commit().ok())
+            .and_then(|parent| PathEntry::lookup(trees, &parent, path, last));
         current != before
-    }
-
-    /// Mode and id: `git log -- path` counts a commit that only makes a file executable.
-    fn entry_of(
-        commit: &gix::Commit<'_>,
-        path: &str,
-    ) -> Option<(gix::object::tree::EntryMode, gix::ObjectId)> {
-        commit
-            .tree()
-            .ok()?
-            .lookup_entry_by_path(path)
-            .ok()
-            .flatten()
-            .map(|entry| (entry.mode(), entry.id().detach()))
     }
 }
 
+type PathValue = (gix::object::tree::EntryMode, gix::ObjectId);
+
 struct PathEntry {
     id: gix::ObjectId,
-    value: Option<(gix::object::tree::EntryMode, gix::ObjectId)>,
+    trees: Vec<gix::ObjectId>,
+    value: Option<PathValue>,
+}
+
+impl PathEntry {
+    /// Mode and id: `git log -- path` counts a commit that only makes a file executable.
+    fn lookup(
+        repo: &gix::Repository,
+        commit: &gix::Commit<'_>,
+        path: &str,
+        last: &mut Option<Self>,
+    ) -> Option<PathValue> {
+        let cached = last.get_or_insert_with(|| Self {
+            id: commit.id,
+            trees: Vec::new(),
+            value: None,
+        });
+        if cached.id == commit.id && !cached.trees.is_empty() {
+            return cached.value;
+        }
+        let mut tree = commit.tree_id().ok()?.detach();
+        cached.id = commit.id;
+        let mut components = std::path::Path::new(path)
+            .components()
+            .map(|part| part.as_os_str().as_encoded_bytes())
+            .peekable();
+        let mut depth = 0;
+        loop {
+            if cached.trees.get(depth) == Some(&tree) {
+                return cached.value;
+            }
+            let Ok(object) = repo.find_object(tree) else {
+                cached.trees.clear();
+                return None;
+            };
+            if let Some(slot) = cached.trees.get_mut(depth) {
+                *slot = tree;
+            } else {
+                cached.trees.push(tree);
+            }
+            depth += 1;
+            let data = gix::objs::Data::new(&object.data, object.kind, tree.kind());
+            match gix::objs::tree::next_entry(&mut components, data) {
+                std::ops::ControlFlow::Continue(next) => tree = next,
+                std::ops::ControlFlow::Break(entry) => {
+                    cached.trees.truncate(depth);
+                    cached.value = entry.map(|e| (e.mode, e.oid.to_owned()));
+                    return cached.value;
+                }
+            }
+        }
+    }
 }
 
 /// Whether commits are in the list for one query (`RepoHandle::shown_filter`).
@@ -650,6 +755,7 @@ impl ShownBy<'_> {
 struct Rows<'h> {
     record: Option<&'h mut WalkedHistory>,
     text: bool,
+    single_pass: bool,
     passed: Option<&'h PassedCommits>,
 }
 

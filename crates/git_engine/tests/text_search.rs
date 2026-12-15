@@ -190,6 +190,25 @@ fn content_matches_a_line_the_commit_added_or_removed() {
 }
 
 #[test]
+fn content_counts_repeated_lines_without_matching_across_lines() {
+    let f = Fixture::init().unwrap();
+    f.commit_file(0, "a", "hit\nmiss\nhit\n").unwrap();
+    f.commit_file(1, "a", "miss\nhit\nhit\n").unwrap();
+    f.commit_file(2, "a", "miss\nhit\n").unwrap();
+    f.git(&["rm", "a"]).unwrap();
+    f.commit_staged(3, "delete").unwrap();
+    let content = TextFields {
+        content: true,
+        ..NONE
+    };
+    assert_eq!(
+        found(&f, "HIT", content),
+        ["delete", "commit 2", "commit 0"]
+    );
+    assert!(found(&f, "hit\nmiss", content).is_empty());
+}
+
+#[test]
 fn content_is_off_by_default() {
     let f = history();
     assert!(found(&f, "gadget", TextFields::default()).is_empty());
@@ -276,19 +295,19 @@ fn a_repo_without_notes_matches_nothing_in_notes() {
 /// Past one batch of the parallel scan: order and results are those of a one-by-one walk.
 #[test]
 fn a_long_history_matches_name_and_content_in_walk_order() {
-    let f = test_fixtures::linear(700).unwrap();
+    let f = test_fixtures::linear(1057).unwrap();
     let name = TextFields { name: true, ..NONE };
     let content = TextFields {
         content: true,
         ..NONE
     };
-    let expected: Vec<String> = (0..700)
+    let expected: Vec<String> = (0..1057)
         .rev()
         .filter(|i| i.to_string().starts_with("69"))
         .map(|i| format!("commit {i}"))
         .collect();
     assert_eq!(found(&f, "content 69", content), expected);
-    let expected: Vec<String> = (0..700)
+    let expected: Vec<String> = (0..1057)
         .rev()
         .filter(|i| format!("file{i}.txt").contains("file6"))
         .map(|i| format!("commit {i}"))

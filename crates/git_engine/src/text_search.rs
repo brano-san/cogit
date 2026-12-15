@@ -441,20 +441,30 @@ impl TextMatch {
         new: Option<gix::ObjectId>,
     ) -> bool {
         let needle = self.needle.as_bytes();
-        let lines = |blob: Option<gix::ObjectId>| -> Vec<Vec<u8>> {
-            let Some(mut data) = blob.and_then(|id| repo.find_blob(id).ok()) else {
-                return Vec::new();
-            };
-            let data = &mut data.data;
+        if old == new {
+            return false;
+        }
+        let matching = |id| {
+            let mut blob = repo.find_blob(id).ok()?;
+            let data = &mut blob.data;
             if data[..data.len().min(BINARY_PROBE)].contains(&0) {
-                return Vec::new();
+                return None;
             }
             data.make_ascii_lowercase();
-            let folded = data;
-            if folded.find(needle).is_none() {
+            data.find(needle).map(|_| blob)
+        };
+        let (Some(old), Some(new)) = (old, new) else {
+            return old
+                .or(new)
+                .and_then(matching)
+                .is_some_and(|blob| blob.data.lines().any(|line| line.find(needle).is_some()));
+        };
+        let lines = |id| -> Vec<Vec<u8>> {
+            let Some(blob) = matching(id) else {
                 return Vec::new();
-            }
-            let mut lines: Vec<Vec<u8>> = folded
+            };
+            let mut lines: Vec<Vec<u8>> = blob
+                .data
                 .lines()
                 .filter(|line| line.find(needle).is_some())
                 .map(<[u8]>::to_vec)

@@ -203,6 +203,33 @@ fn the_path_filter_follows_a_file_through_later_edits() {
 }
 
 #[test]
+fn nested_path_filters_distinguish_unchanged_subtrees_from_removed_files() {
+    let f = test_fixtures::Fixture::init().unwrap();
+    let path = "src/sub/naïve.txt";
+    let added = f.commit_file(1, path, "one\n").unwrap();
+    f.commit_file(2, "src/other.txt", "two\n").unwrap();
+    f.commit_file(3, "README", "three\n").unwrap();
+    let edited = f.commit_file(4, path, "four\n").unwrap();
+    f.git(&["rm", "--", path]).unwrap();
+    let removed = f.commit_staged(5, "remove nested file").unwrap();
+    f.commit_file(6, "src/sub/other.txt", "six\n").unwrap();
+    let restored = f.commit_file(7, path, "one\n").unwrap();
+    let repo = open(&f);
+    for path in [path, "src//sub/./naïve.txt"] {
+        let query = CommitQuery {
+            path: Some(path.to_owned()),
+            ..CommitQuery::default()
+        };
+        let rows = search(&repo, &query);
+        assert_eq!(
+            rows.iter().map(|row| &row.oid).collect::<Vec<_>>(),
+            [&restored, &removed, &edited, &added]
+        );
+        assert!(rows.iter().all(|row| repo.shown_by(&query, &row.oid)));
+    }
+}
+
+#[test]
 fn a_path_nobody_touched_matches_nothing() {
     let f = test_fixtures::linear(3).unwrap();
     let repo = open(&f);
