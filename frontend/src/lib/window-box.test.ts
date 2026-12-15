@@ -1,8 +1,37 @@
-import { describe, expect, it } from "vitest";
-import { clampBox, defaultBox, MIN_BOX } from "./window-box";
+import { describe, expect, it, vi } from "vitest";
+import { clampBox, defaultBox, MIN_BOX, trackBoxDrag } from "./window-box";
 import { visibleRange } from "./graph-geometry";
 
 const screen = { width: 1600, height: 900 };
+
+it.each(["pointercancel", "lostpointercapture", "close"])("ends an output drag on %s", reason => {
+  const target = Object.assign(new EventTarget(), {
+    setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn(),
+  });
+  const move = vi.fn();
+  const save = vi.fn();
+  const start = () => trackBoxDrag({
+    currentTarget: target, pointerId: 7, clientX: 100, clientY: 120,
+  } as unknown as PointerEvent, move, save);
+  const send = (type: string, pointerId = 7) =>
+    target.dispatchEvent(Object.assign(new Event(type), { pointerId, clientX: 120, clientY: 114 }));
+  const first = start();
+  send("pointermove", 8);
+  send("pointerup", 8);
+  send("pointermove");
+  if (reason === "close") first.abort();
+  else send(reason);
+  send("pointermove");
+  expect(move).toHaveBeenCalledExactlyOnceWith(20, -6);
+  expect(save).not.toHaveBeenCalled();
+  start();
+  send("pointermove");
+  send("pointerup");
+  send("lostpointercapture");
+  send("pointermove");
+  expect(move).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenCalledTimes(1);
+});
 
 describe("defaultBox", () => {
   it("fits inside the viewport it is given", () => {

@@ -13,7 +13,7 @@
   import { foreign, ON_MAC, primary } from "$lib/platform";
   import { readKey, writeKey } from "$lib/settings-file";
   import { startsDrag } from "$lib/error-window";
-  import { clampBox, defaultBox, type Box } from "$lib/window-box";
+  import { clampBox, defaultBox, trackBoxDrag, type Box } from "$lib/window-box";
   import type { Snippet } from "svelte";
   import type { GitOutput } from "$lib/ipc";
   import { openExternal } from "$lib/ipc/file-menus";
@@ -104,29 +104,21 @@
     if (box) void writeKey(SETTINGS_KEY, { ...box, font });
   }
 
+  let drag: AbortController | undefined;
+  $effect(() => () => drag?.abort());
+
   /** Pointer capture, not a document listener: a drag that leaves the window still ends. */
   function grab(event: PointerEvent, edge: "move" | "size") {
     if (docked || !box || !startsDrag(event)) return;
-    const start = { ...box, px: event.clientX, py: event.clientY };
-    const target = event.currentTarget as HTMLElement;
-    target.setPointerCapture(event.pointerId);
-
-    const move = (e: PointerEvent) => {
-      const dx = e.clientX - start.px;
-      const dy = e.clientY - start.py;
+    drag?.abort();
+    const start = { ...box };
+    drag = trackBoxDrag(event, (dx, dy) => {
       const moved =
         edge === "move"
           ? { ...start, x: start.x + dx, y: start.y + dy }
           : { ...start, w: start.w + dx, h: start.h + dy };
       box = clampBox(moved, viewport());
-    };
-    const drop = () => {
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", drop);
-      remember();
-    };
-    target.addEventListener("pointermove", move);
-    target.addEventListener("pointerup", drop);
+    }, remember);
   }
 
   async function copy() {

@@ -11,6 +11,29 @@ export interface Viewport {
   height: number;
 }
 
+export function trackBoxDrag(event: PointerEvent, move: (dx: number, dy: number) => void, save: () => void) {
+  const { pointerId, clientX, clientY } = event;
+  const target = event.currentTarget as HTMLElement;
+  const drag = new AbortController();
+  const options = { signal: drag.signal };
+  target.setPointerCapture(pointerId);
+  target.addEventListener("pointermove", e => {
+    if (e.pointerId === pointerId) move(e.clientX - clientX, e.clientY - clientY);
+  }, options);
+  const finish = (e: PointerEvent) => {
+    if (e.pointerId !== pointerId) return;
+    drag.abort();
+    if (e.type === "pointerup") save();
+  };
+  target.addEventListener("pointerup", finish, options);
+  target.addEventListener("pointercancel", finish, options);
+  target.addEventListener("lostpointercapture", finish, options);
+  drag.signal.addEventListener("abort", () => {
+    if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+  }, { once: true });
+  return drag;
+}
+
 /** Below this the output block stops being worth reading, which is the whole point of
     the window. Taken from the brief. */
 export const MIN_BOX = { w: 600, h: 400 } as const;
