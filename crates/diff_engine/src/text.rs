@@ -2,7 +2,7 @@ use crate::{
     Algorithm, BinaryCause, BlobSide, Content, DiffOptions, DiffRow, EolInfo, FileDiff, Hunk,
     LineEnding, Whitespace, block_is_comparable, detect_line_ending, normalize_line_endings,
 };
-use imara_diff::{InternedInput, Interner, Token, sources::lines};
+use imara_diff::{InternedInput, Interner, sources::lines};
 use std::borrow::Cow;
 
 /// A side of this many bytes or more is shown as a summary: rendering it would cost more
@@ -193,67 +193,11 @@ fn diff_normalized(
 
     let direct =
         options.ignore_whitespace == Whitespace::None && !phantom && !(open.old && open.new);
-    let mut old_compact = String::new();
-    let mut new_compact = String::new();
-    let (mut old_keys, mut new_keys) = if direct {
-        (Vec::new(), Vec::new())
+    let changes = if direct {
+        line_changes(&old_lines, &new_lines, options.algorithm)
     } else {
-        (
-            keys(&old_lines, options.ignore_whitespace, &mut old_compact),
-            keys(&new_lines, options.ignore_whitespace, &mut new_compact),
-        )
+        keyed_changes(&old_lines, &new_lines, options, open, phantom)
     };
-    // A key never holds a newline (lines are split on it), so these match no real line.
-    // The empty row standing for a newline only one side has is no blank line of the
-    // other: matched with one, it named a line the file does not have and staging failed.
-    if phantom {
-        let side = if open.old {
-            &mut new_keys
-        } else {
-            &mut old_keys
-        };
-        if let Some(last) = side.last_mut() {
-            *last = Cow::Borrowed("\n");
-        }
-    }
-    // Both sides open: as git compares them, a last line without its newline is not the
-    // same line with one on the other side, or staging kept a newline the file lacks.
-    if open.old && open.new {
-        for side in [&mut old_keys, &mut new_keys] {
-            if let Some(last) = side.last_mut() {
-                *last = Cow::Owned(format!("{last}\n"));
-            }
-        }
-    }
-
-    let mut interner = Interner::new(old_lines.len() + new_lines.len());
-    fn intern<'a>(
-        interner: &mut Interner<&'a str>,
-        lines: &[&'a str],
-        keys: &'a [Cow<'_, str>],
-    ) -> Vec<Token> {
-        if keys.is_empty() {
-            lines
-                .iter()
-                .map(|line| interner.intern(strip_newline(line)))
-                .collect()
-        } else {
-            keys.iter().map(|k| interner.intern(k.as_ref())).collect()
-        }
-    }
-    let before = intern(&mut interner, &old_lines, &old_keys);
-    let after = intern(&mut interner, &new_lines, &new_keys);
-    let input = InternedInput {
-        before,
-        after,
-        interner,
-    };
-
-    let changes =
-        crate::changes::changes(&input, algorithm(options.algorithm), std::convert::identity);
-    drop(input);
-    drop((old_keys, new_keys));
-    drop((old_compact, new_compact));
     if changes.is_empty() {
         return if options.ignore_whitespace == Whitespace::None {
             FileDiff::Unchanged
@@ -281,6 +225,89 @@ fn diff_normalized(
         new_text: None,
         converted: None,
     }
+}
+
+fn keyed_changes(
+    old_lines: &[&str],
+    new_lines: &[&str],
+    options: &DiffOptions,
+    open: OpenEnd,
+    phantom: bool,
+) -> Vec<imara_diff::Hunk> {
+    let mut old_compact = String::new();
+    let mut new_compact = String::new();
+    let mut old_keys = keys(old_lines, options.ignore_whitespace, &mut old_compact);
+    let mut new_keys = keys(new_lines, options.ignore_whitespace, &mut new_compact);
+    // A key never holds a newline (lines are split on it), so these match no real line.
+    // The empty row standing for a newline only one side has is no blank line of the
+    // other: matched with one, it named a line the file does not have and staging failed.
+    if phantom {
+        let side = if open.old {
+            &mut new_keys
+        } else {
+            &mut old_keys
+        };
+        if let Some(last) = side.last_mut() {
+            *last = "\n";
+        }
+    }
+    // Both sides open: as git compares them, a last line without its newline is not the
+    // same line with one on the other side, or staging kept a newline the file lacks.
+    let mut endings = [String::new(), String::new()];
+    if open.old && open.new {
+        for (side, ending) in [&mut old_keys, &mut new_keys].into_iter().zip(&mut endings) {
+            if let Some(last) = side.last_mut() {
+                *ending = format!("{last}\n");
+                *last = ending;
+            }
+        }
+    }
+
+    line_changes(&old_keys, &new_keys, options.algorithm)
+}
+
+fn line_changes(old: &[&str], new: &[&str], mode: Algorithm) -> Vec<imara_diff::Hunk> {
+    if old.is_empty() || new.is_empty() {
+        return vec![imara_diff::Hunk {
+            before: 0..old.len() as u32,
+            after: 0..new.len() as u32,
+        }];
+    }
+    if old.len() == new.len() {
+        let Some(i) = old.iter().zip(new).position(|(a, b)| a != b) else {
+            return Vec::new();
+        };
+        if old[i + 1..] == new[i + 1..] {
+            let at = i as u32;
+            return vec![imara_diff::Hunk {
+                before: at..at + 1,
+                after: at..at + 1,
+            }];
+        }
+    }
+    let mut interner = Interner::new(old.len() + new.len());
+    let before: Vec<_> = old.iter().map(|&line| interner.intern(line)).collect();
+    let after = if old.len() == new.len() {
+        new.iter()
+            .zip(old)
+            .zip(&before)
+            .map(|((&line, &prior), &token)| {
+                if line == prior {
+                    token
+                } else {
+                    interner.intern(line)
+                }
+            })
+            .collect()
+    } else {
+        new.iter().map(|&line| interner.intern(line)).collect()
+    };
+    let input = InternedInput {
+        before,
+        after,
+        interner,
+    };
+    crate::changes::changes(&input, algorithm(mode), std::convert::identity)
 }
 
 fn algorithm(algorithm: Algorithm) -> imara_diff::Algorithm {
@@ -316,22 +343,44 @@ pub(crate) fn line_capacity(bytes: &[u8]) -> usize {
     (bytes.len().saturating_mul(count + 4) / (4 * SAMPLE)).min(bytes.len() / 8)
 }
 
-fn split(text: &str) -> Vec<&str> {
+/// Lines of a text already normalised to LF, without their newlines.
+pub(crate) fn split(text: &str) -> Vec<&str> {
     let mut out = Vec::with_capacity(line_capacity(text.as_bytes()));
-    out.extend(lines(text));
+    out.extend(lines(text).map(strip_newline));
     out
 }
 
-fn keys<'a>(lines: &[&'a str], mode: Whitespace, compact: &'a mut String) -> Vec<Cow<'a, str>> {
+fn has_whitespace(line: &str) -> bool {
+    if !line.is_ascii() {
+        return line.contains(char::is_whitespace);
+    }
+    let space = |&b: &u8| matches!(b, b' ' | b'\t'..=b'\r');
+    let (blocks, tail) = line.as_bytes().as_chunks::<64>();
+    blocks
+        .iter()
+        .any(|block| block.iter().map(|b| u8::from(space(b))).sum::<u8>() != 0)
+        || tail.iter().any(space)
+}
+
+#[test]
+fn whitespace_matches_unicode_rules_at_block_boundaries() {
+    for at in [0, 62, 63, 64, 127, 128] {
+        for ch in ('\0'..='\x7f').chain(['\u{a0}', '\u{2003}', '日']) {
+            let line = format!("{}{ch}{}", "x".repeat(at), "y".repeat(128 - at));
+            assert_eq!(has_whitespace(&line), ch.is_whitespace(), "{at} {ch:?}");
+        }
+    }
+}
+
+fn keys<'a>(lines: &[&'a str], mode: Whitespace, compact: &'a mut String) -> Vec<&'a str> {
     let mut keys: Vec<_> = lines
         .iter()
         .map(|line| {
-            let body = strip_newline(line);
-            Cow::Borrowed(if mode == Whitespace::Trailing {
-                body.trim_end()
+            if mode == Whitespace::Trailing {
+                line.trim_end()
             } else {
-                body
-            })
+                *line
+            }
         })
         .collect();
     if mode == Whitespace::All {
@@ -340,11 +389,7 @@ fn keys<'a>(lines: &[&'a str], mode: Whitespace, compact: &'a mut String) -> Vec
         let dirty: Vec<_> = keys
             .iter()
             .map(|key| {
-                let changed = if key.is_ascii() {
-                    key.bytes().any(|b| matches!(b, b' ' | b'\t'..=b'\r'))
-                } else {
-                    key.contains(char::is_whitespace)
-                };
+                let changed = has_whitespace(key);
                 if changed {
                     bytes += key.len() + 1;
                 }
@@ -364,7 +409,7 @@ fn keys<'a>(lines: &[&'a str], mode: Whitespace, compact: &'a mut String) -> Vec
                 .zip(dirty)
                 .filter_map(|(key, changed)| changed.then_some(key));
             for (key, clean) in targets.zip(compact.split('\n')) {
-                *key = Cow::Borrowed(clean);
+                *key = clean;
             }
         }
     }
@@ -506,7 +551,32 @@ fn text(lines: &[&str], index: u32) -> String {
 }
 
 fn line<'a>(lines: &[&'a str], index: u32) -> &'a str {
-    lines
-        .get(index as usize)
-        .map_or("", |line| strip_newline(line))
+    lines.get(index as usize).copied().unwrap_or_default()
+}
+
+#[test]
+fn a_single_replacement_among_repeats_matches_postprocessed_hunks() {
+    for mode in [Algorithm::Histogram, Algorithm::Myers] {
+        for mask in 0..64 {
+            let old: Vec<_> = (0..6)
+                .map(|i| if mask & (1 << i) == 0 { "" } else { "a" })
+                .collect();
+            for at in 0..old.len() {
+                let mut new = old.clone();
+                new[at] = if old[at].is_empty() { "a" } else { "" };
+                let mut interner = Interner::new(2);
+                let input = InternedInput {
+                    before: old.iter().map(|&line| interner.intern(line)).collect(),
+                    after: new.iter().map(|&line| interner.intern(line)).collect(),
+                    interner,
+                };
+                let mut reference = imara_diff::Diff::compute(algorithm(mode), &input);
+                reference.postprocess_lines(&input);
+                assert_eq!(
+                    line_changes(&old, &new, mode),
+                    reference.hunks().collect::<Vec<_>>()
+                );
+            }
+        }
+    }
 }

@@ -60,6 +60,82 @@ fn a_patch_starts_with_the_file_headers_git_apply_expects() {
 }
 
 #[test]
+fn path_separators_in_headers_do_not_change_the_target() {
+    let mut req = request("a\n", "b\n", &[(1, true), (1, false)]);
+    req.path = "dir/a\tb\nc\r\"\\d".into();
+    for reverse in [false, true] {
+        let patch =
+            build_patch(&req, PatchShape { reverse, ..FORWARD }, sides("a\n", "b\n")).unwrap();
+        assert!(
+            patch.starts_with(concat!(
+                "--- \"a/dir/a\\tb\\nc\\r\\\"\\\\d\"\n",
+                "+++ \"b/dir/a\\tb\\nc\\r\\\"\\\\d\"\n@@"
+            )),
+            "{patch:?}"
+        );
+    }
+
+    let mut req = request("", "fresh\n", &[(1, false)]);
+    req.path = "dir/new\nfile".into();
+    let shape = PatchShape {
+        old_exists: false,
+        new_mode: Some(0o100755),
+        ..FORWARD
+    };
+    let patch = build_patch(&req, shape, sides("", "fresh\n")).unwrap();
+    assert!(
+        patch.starts_with(concat!(
+            "diff --git \"a/dir/new\\nfile\" \"b/dir/new\\nfile\"\n",
+            "new file mode 100755\n--- /dev/null\n+++ \"b/dir/new\\nfile\"\n"
+        )),
+        "{patch:?}"
+    );
+}
+
+#[test]
+fn stage_and_unstage_change_only_the_exact_path_in_the_index() {
+    let before = "keep\nold\n";
+    let after = "keep\nnew\n";
+    let neighbor = "dir/item";
+    for path in [
+        "dir/item extra",
+        #[cfg(unix)]
+        "dir/item\textra",
+        #[cfg(unix)]
+        "dir/item\nextra",
+    ] {
+        let repo = test_fixtures::empty().unwrap();
+        let staged = |name: &str| repo.git(&["show", &format!(":{name}")]).unwrap();
+        repo.commit_file(1, neighbor, before).unwrap();
+        repo.commit_file(2, path, before).unwrap();
+        repo.write_file(path, after).unwrap();
+        let mut req = request(before, after, &[(2, true), (2, false)]);
+        req.path = path.into();
+        for (reverse, expected) in [(false, after), (true, before)] {
+            let patch = build_patch(
+                &req,
+                PatchShape { reverse, ..FORWARD },
+                sides(before, after),
+            )
+            .unwrap();
+            repo.write_file("selection.diff", &patch).unwrap();
+            let mut args = vec!["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn"];
+            if reverse {
+                args.push("--reverse");
+            }
+            args.push("selection.diff");
+            repo.git(&args).unwrap();
+            assert_eq!(staged(path).as_bytes(), expected.as_bytes());
+            assert_eq!(staged(neighbor).as_bytes(), before.as_bytes());
+            assert_eq!(
+                std::fs::read(repo.path().join(path)).unwrap(),
+                after.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
 fn selecting_one_insert_leaves_the_others_out() {
     let old = "keep\n";
     let new = "keep\nfirst\nsecond\n";

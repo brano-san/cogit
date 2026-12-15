@@ -51,10 +51,147 @@ const RUNS: usize = 15;
 
 #[test]
 fn diff_allocation_limits() {
+    a_single_word_edit_needs_no_token_arrays();
+    a_single_line_replacement_needs_no_interner();
+    count_and_stage_a_sparse_edit();
+    count_batches_reuse_tokens_without_leaking_keys();
+    merge_reuses_the_base();
+    adjacent_edits_do_not_allocate_two_node_lists_per_region();
     short_moves_share_storage_across_blank_lines();
+    repeated_starts_do_not_reindex_unrelated_insertions();
     short_headers_do_not_size_the_whole_line_table();
     an_initial_bare_cr_rejects_a_large_patch_before_allocation();
     ignoring_spaces_borrows_clean_lines();
+}
+
+fn repeated_starts_do_not_reindex_unrelated_insertions() {
+    let old = "}\n}\nold_function_header_name();\n\n".repeat(120);
+    let mut new = "  }\n  }\n  new_function_header_name();\n\n".repeat(100);
+    for i in 0..8000 {
+        new.push_str(&format!("let item{i} = {i};\n"));
+    }
+    let mut diff = diff_engine::diff_text(
+        &old,
+        &new,
+        &DiffOptions {
+            word_diff: false,
+            ..DiffOptions::default()
+        },
+    );
+    let before = BYTES.load(Relaxed);
+    diff_engine::detect_moves(&mut diff);
+    let bytes = BYTES.load(Relaxed) - before;
+    assert!(bytes < 1_500_000, "{bytes} bytes");
+}
+
+fn count_batches_reuse_tokens_without_leaking_keys() {
+    let pairs = [
+        (b"x\ny\nz\n".as_slice(), b"x\nz\ny\n".as_slice()),
+        (b"a\nb\n", b"a\nc\n"),
+        (b"a\nb\n", b"a\na\n"),
+    ];
+    let sides: Vec<_> = pairs
+        .iter()
+        .cycle()
+        .take(1000)
+        .map(|(old, new)| Some((Some(old.to_vec()), Some(new.to_vec()))))
+        .collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let before = ALLOCS.load(Relaxed);
+    let counts = pool.install(|| diff_engine::line_counts_of(&sides));
+    let allocations = ALLOCS.load(Relaxed) - before;
+    for (count, (old, new)) in counts.iter().zip(pairs.iter().cycle()) {
+        assert_eq!(*count, diff_engine::line_counts(old, new));
+    }
+    assert!(allocations < 3500, "{allocations} allocations");
+}
+
+fn adjacent_edits_do_not_allocate_two_node_lists_per_region() {
+    let side = |changed| -> String {
+        (0..900)
+            .map(|i| format!("const p{i} = {};\n", u8::from(i % 3 == changed)))
+            .collect()
+    };
+    let (base, ours, theirs) = (side(3), side(0), side(1));
+    let before = ALLOCS.load(Relaxed);
+    let merged = merge3_with_syntax(&base, &ours, &theirs, Some("typescript"));
+    let allocations = ALLOCS.load(Relaxed) - before;
+    assert_eq!(merged.len(), 600);
+    assert!(merged.iter().all(|region| !region.is_conflict()));
+    assert!(allocations < 3000, "{allocations} allocations");
+}
+
+fn count_and_stage_a_sparse_edit() {
+    let old = "shared line\n".repeat(20000);
+    let new = old.replacen("shared", "changed", 1);
+    let before = BYTES.load(Relaxed);
+    let counts = diff_engine::line_counts(old.as_bytes(), new.as_bytes());
+    let bytes = BYTES.load(Relaxed) - before;
+    assert_eq!(counts, Some((1, 1)));
+    assert!(bytes < 20000, "{bytes} bytes for counts");
+    let diff_engine::FileDiff::Text { hunks, .. } =
+        diff_engine::diff_text(&old, &new, &DiffOptions::default())
+    else {
+        panic!()
+    };
+    let request = diff_engine::PatchRequest {
+        path: "x".into(),
+        hunks,
+        selected_deletes: vec![1],
+        selected_inserts: vec![1],
+    };
+    let shape = diff_engine::PatchShape {
+        reverse: false,
+        old_exists: true,
+        new_exists: true,
+        new_mode: None,
+    };
+    let sides = diff_engine::PatchSides {
+        old: old.as_bytes(),
+        new: new.as_bytes(),
+    };
+    let before = BYTES.load(Relaxed);
+    let patch = diff_engine::build_patch(&request, shape, sides).unwrap();
+    let bytes = BYTES.load(Relaxed) - before;
+    assert!(patch.contains("-shared line\n+changed line\n"));
+    assert!(bytes < 800000, "{bytes} bytes for patch");
+}
+
+fn merge_reuses_the_base() {
+    let base: String = (0..20000).map(|n| format!("line {n:05}\n")).collect();
+    let ours = base.replace("00020", "ours");
+    let theirs = base.replace("00030", "theirs");
+    let before = BYTES.load(Relaxed);
+    let merged = diff_engine::merge3(&base, &ours, &theirs);
+    let bytes = BYTES.load(Relaxed) - before;
+    assert_eq!(merged.len(), 5);
+    assert!(bytes < 3500000, "{bytes} bytes for merge");
+}
+
+fn a_single_line_replacement_needs_no_interner() {
+    let old = "    repeated_call();\n".repeat(20000);
+    let new = old.replacen("call", "move", 1);
+    let before = BYTES.load(Relaxed);
+    let diff = diff_engine::diff_text(&old, &new, &DiffOptions::default());
+    let bytes = BYTES.load(Relaxed) - before;
+    assert!(matches!(diff, diff_engine::FileDiff::Text { .. }));
+    assert!(bytes < 800000, "{bytes} bytes");
+}
+
+fn a_single_word_edit_needs_no_token_arrays() {
+    let repeated = "if (a) { b(); } ".repeat(10000);
+    let left = format!("{repeated}🙂 x{repeated}");
+    let right = format!("{repeated}🙂 other{repeated}");
+    let before = BYTES.load(Relaxed);
+    let spans = diff_engine::inline_spans(&left, &right);
+    let bytes = BYTES.load(Relaxed) - before;
+    let at = repeated.len() as u32 + 3;
+    assert_eq!(spans.0, [(at, at + 3)]);
+    assert_eq!(spans.1, [(at, at + 7)]);
+    assert!(bytes < 1024, "{bytes} bytes");
 }
 
 fn short_moves_share_storage_across_blank_lines() {

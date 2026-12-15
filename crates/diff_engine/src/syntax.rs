@@ -35,16 +35,15 @@ pub(crate) fn top_level_nodes(base: &str, language: &str) -> Option<Vec<Node>> {
 fn node_of(nodes: &[Node], edit: &Edit<'_>) -> Option<usize> {
     // An insertion has an empty base range; it belongs to the node it is inside.
     let touched = edit.base.start..edit.base.end.max(edit.base.start + 1);
-    let mut found = None;
-    for (index, node) in nodes.iter().enumerate() {
-        if node.start < touched.end && touched.start < node.end {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(index);
-        }
+    let index = nodes.partition_point(|node| node.end <= touched.start);
+    if nodes.get(index)?.start >= touched.end
+        || nodes
+            .get(index + 1)
+            .is_some_and(|node| node.start < touched.end)
+    {
+        return None;
     }
-    found
+    Some(index)
 }
 
 /// The two sides combined, when every edit of each lands in a node the other never
@@ -60,20 +59,25 @@ pub(crate) fn settle<'a>(
         return None;
     }
 
-    let mine: Vec<usize> = ours
-        .iter()
-        .map(|edit| node_of(nodes, edit))
-        .collect::<Option<_>>()?;
-    let yours: Vec<usize> = theirs
-        .iter()
-        .map(|edit| node_of(nodes, edit))
-        .collect::<Option<_>>()?;
-    if mine.iter().any(|node| yours.contains(node)) {
-        return None;
+    let mut combined = Vec::with_capacity(ours.len() + theirs.len());
+    let mut mine = ours.iter().peekable();
+    let mut yours = theirs.iter().peekable();
+    let mut previous = None;
+    loop {
+        let own = match (mine.peek(), yours.peek()) {
+            (Some(a), Some(b)) => a.base.start <= b.base.start,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        let edit = if own { mine.next()? } else { yours.next()? };
+        let node = node_of(nodes, edit)?;
+        if previous == Some((node, !own)) {
+            return None;
+        }
+        previous = Some((node, own));
+        combined.push(edit);
     }
-
-    let mut combined: Vec<&Edit<'a>> = ours.iter().chain(theirs.iter()).collect();
-    combined.sort_by_key(|edit| edit.base.start);
     // Two edits that overlap in the base cannot both be applied, whatever the tree says.
     if combined
         .windows(2)
@@ -83,4 +87,17 @@ pub(crate) fn settle<'a>(
     }
 
     Some(apply(base, combined, span))
+}
+
+#[test]
+fn shared_rows_gaps_and_spanning_edits_are_ambiguous() {
+    let nodes = [0..3, 2..4, 5..7, 7..8];
+    let lookup = |base| node_of(&nodes, &Edit { base, lines: &[] });
+    assert_eq!(lookup(0..2), Some(0));
+    assert_eq!(lookup(2..2), None);
+    assert_eq!(lookup(3..4), Some(1));
+    assert_eq!(lookup(4..5), None);
+    assert_eq!(lookup(5..8), None);
+    assert_eq!(lookup(7..7), Some(3));
+    assert_eq!(lookup(8..8), None);
 }

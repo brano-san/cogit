@@ -2,7 +2,7 @@
 //! and the two edit scripts are replayed together; where they touch the same base lines
 //! and disagree, the region is handed to the user rather than guessed at.
 
-use crate::normalize_line_endings;
+use crate::{normalize_line_endings, text::split};
 use imara_diff::{InternedInput, sources::lines};
 use std::borrow::Cow;
 use std::ops::Range;
@@ -50,24 +50,43 @@ pub(crate) struct Edit<'a> {
     pub(crate) lines: &'a [&'a str],
 }
 
-/// Lines of a text already normalised to LF, without their newlines.
-fn split(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
+fn edits<'a>(
+    base: &str,
+    base_len: usize,
+    sides: [(&str, Option<&'a [&'a str]>); 2],
+) -> [Vec<Edit<'a>>; 2] {
+    if sides.iter().all(|(_, lines)| lines.is_none()) {
+        return [Vec::new(), Vec::new()];
     }
-    text.strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
-        .collect()
-}
-
-fn edits<'a>(base: &str, side: &str, after: &'a [&'a str]) -> Vec<Edit<'a>> {
-    let input = InternedInput::new(lines(base), lines(side));
-    let within = |at: u32| (at as usize).min(after.len());
-    crate::changes::changes(&input, imara_diff::Algorithm::Histogram, |hunk| Edit {
-        base: hunk.before.start as usize..hunk.before.end as usize,
-        lines: &after
-            [within(hunk.after.start)..within(hunk.after.end).max(within(hunk.after.start))],
+    let longest = sides
+        .iter()
+        .filter_map(|(_, side)| *side)
+        .map(<[_]>::len)
+        .max()
+        .unwrap_or_default();
+    let mut input = InternedInput {
+        before: Vec::with_capacity(base_len),
+        after: Vec::with_capacity(longest),
+        interner: imara_diff::Interner::new(base_len + longest),
+    };
+    input.update_before(lines(base));
+    let distinct = input.interner.num_tokens();
+    sides.map(|(side, after)| {
+        let Some(after) = after else {
+            return Vec::new();
+        };
+        if input.interner.num_tokens() > distinct {
+            input
+                .interner
+                .erase_tokens_after(imara_diff::Token(distinct));
+        }
+        input.update_after(lines(side));
+        let within = |at: u32| (at as usize).min(after.len());
+        crate::changes::changes(&input, imara_diff::Algorithm::Histogram, |hunk| Edit {
+            base: hunk.before.start as usize..hunk.before.end as usize,
+            lines: &after
+                [within(hunk.after.start)..within(hunk.after.end).max(within(hunk.after.start))],
+        })
     })
 }
 
@@ -217,13 +236,17 @@ fn merge_all<T>(
 
     let base_lines = split(&base);
     let ours_lines = (base != ours).then(|| split(&ours));
-    let theirs_lines = (base != theirs).then(|| split(&theirs));
-    let mine = ours_lines
-        .as_deref()
-        .map_or_else(Vec::new, |lines| edits(&base, &ours, lines));
-    let yours = theirs_lines
-        .as_deref()
-        .map_or_else(Vec::new, |lines| edits(&base, &theirs, lines));
+    let same = ours == theirs;
+    let theirs_lines = (!same && base != theirs).then(|| split(&theirs));
+    let [mine, yours] = edits(
+        &base,
+        base_lines.len(),
+        [
+            (&ours, ours_lines.as_deref()),
+            (&theirs, theirs_lines.as_deref()),
+        ],
+    );
+    let yours = if same { &mine } else { &yours };
     let mut nodes = None;
 
     let mut regions: Vec<T> = Vec::new();

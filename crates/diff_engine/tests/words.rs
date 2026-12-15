@@ -156,6 +156,18 @@ fn one_word_between_repeated_tokens_uses_utf16_offsets() {
 }
 
 #[test]
+fn two_edits_around_a_repeated_run_keep_their_utf16_offsets() {
+    for copies in [48, 49, 50, 500] {
+        let run = "🙂 ".repeat(copies);
+        let end = 4 + copies as u32 * 3;
+        assert_eq!(
+            inline_spans(&format!("one {run}left"), &format!("two {run}right")),
+            (vec![(0, 3), (end, end + 4)], vec![(0, 3), (end, end + 5)])
+        );
+    }
+}
+
+#[test]
 fn punctuation_substitutions_keep_similar_alignment() {
     for bits in 0..64 {
         let old: Vec<_> = (0..6)

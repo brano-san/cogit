@@ -82,9 +82,22 @@ pub fn carries_undecoded_bytes(request: &PatchRequest) -> bool {
 
 /// One line of a side as the diff numbered it; `ending` is empty on a last line without one.
 #[derive(Debug, Clone, Copy)]
-struct Line<'a> {
-    body: &'a [u8],
-    ending: &'a [u8],
+struct Line<'a>(&'a [u8]);
+
+impl<'a> Line<'a> {
+    fn ending(self) -> &'static str {
+        if self.0.ends_with(b"\r\n") {
+            "\r\n"
+        } else if self.0.ends_with(b"\n") {
+            "\n"
+        } else {
+            ""
+        }
+    }
+
+    fn body(self) -> &'a [u8] {
+        &self.0[..self.0.len() - self.ending().len()]
+    }
 }
 
 /// Split where the diff split, after CRLF and LF; a lone CR is refused.
@@ -99,20 +112,12 @@ fn split_lines(bytes: &[u8]) -> Result<Vec<Line<'_>>, PatchError> {
             if start == 0 {
                 lines.reserve(crate::text::line_capacity(bytes));
             }
-            let cr = at > start && bytes[at - 1] == b'\r';
-            let end = if cr { at - 1 } else { at };
-            lines.push(Line {
-                body: &bytes[start..end],
-                ending: &bytes[end..=at],
-            });
+            lines.push(Line(&bytes[start..=at]));
             start = at + 1;
         }
     }
     if start < bytes.len() {
-        lines.push(Line {
-            body: &bytes[start..],
-            ending: &[],
-        });
+        lines.push(Line(&bytes[start..]));
     }
     Ok(lines)
 }
@@ -132,7 +137,7 @@ impl Walk<'_, '_> {
     fn unchanged(&mut self, count: usize) -> Option<()> {
         for _ in 0..count {
             let (a, b) = (self.old.get(self.o)?, self.new.get(self.n)?);
-            alike(a.body, b.body).then_some(())?;
+            (a.0 == b.0 || alike(a.body(), b.body())).then_some(())?;
             self.o += 1;
             self.n += 1;
         }
@@ -145,19 +150,19 @@ impl Walk<'_, '_> {
                 let gap = (*old as usize).checked_sub(1 + self.o)?;
                 ((*new as usize).checked_sub(1 + self.n)? == gap).then_some(())?;
                 self.unchanged(gap)?;
-                (self.old.get(self.o)?.body == text.as_bytes()).then_some(())?;
-                alike(self.new.get(self.n)?.body, text.as_bytes()).then_some(())?;
+                (self.old.get(self.o)?.body() == text.as_bytes()).then_some(())?;
+                alike(self.new.get(self.n)?.body(), text.as_bytes()).then_some(())?;
                 self.o += 1;
                 self.n += 1;
             }
             DiffRow::Delete { old, text, .. } => {
                 self.unchanged((*old as usize).checked_sub(1 + self.o)?)?;
-                (self.old.get(self.o)?.body == text.as_bytes()).then_some(())?;
+                (self.old.get(self.o)?.body() == text.as_bytes()).then_some(())?;
                 self.o += 1;
             }
             DiffRow::Insert { new, text, .. } => {
                 self.unchanged((*new as usize).checked_sub(1 + self.n)?)?;
-                (self.new.get(self.n)?.body == text.as_bytes()).then_some(())?;
+                (self.new.get(self.n)?.body() == text.as_bytes()).then_some(())?;
                 self.n += 1;
             }
         }
@@ -187,9 +192,27 @@ fn line<'a>(side: &[Line<'a>], number: u32) -> Result<(&'a str, &'a str), PatchE
         .checked_sub(1)
         .and_then(|index| side.get(index as usize))
         .ok_or(PatchError::Stale)?;
-    let text = std::str::from_utf8(line.body).map_err(|_| PatchError::NotUtf8)?;
-    let ending = std::str::from_utf8(line.ending).map_err(|_| PatchError::NotUtf8)?;
-    Ok((text, ending))
+    let text = std::str::from_utf8(line.body()).map_err(|_| PatchError::NotUtf8)?;
+    Ok((text, line.ending()))
+}
+
+fn patch_path(prefix: char, path: &str) -> String {
+    if !path.contains(['\t', '\n', '\r']) {
+        return format!("{prefix}/{path}");
+    }
+    let mut quoted = String::with_capacity(path.len() + 5);
+    quoted.extend(['"', prefix, '/']);
+    for ch in path.chars() {
+        match ch {
+            '\t' => quoted.push_str("\\t"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '"' | '\\' => quoted.extend(['\\', ch]),
+            _ => quoted.push(ch),
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 /// Only the selected lines. The envelope stays LF; each content line keeps the ending it
@@ -315,22 +338,20 @@ pub fn build_patch(
     }
     // `/dev/null` means the file is not there on that side: not before the patch when it
     // does not exist yet, not after it when every one of its lines goes.
-    let path = &request.path;
-    let from = if !shape.old_exists && pre_total == 0 {
-        "/dev/null".to_owned()
-    } else {
-        format!("a/{path}")
-    };
-    let to = if !shape.new_exists && post_total == 0 {
-        "/dev/null".to_owned()
-    } else {
-        format!("b/{path}")
-    };
+    let from = patch_path('a', &request.path);
+    let to = patch_path('b', &request.path);
+    let created = !shape.old_exists && pre_total == 0;
     let header = match shape.new_mode {
-        Some(mode) if from == "/dev/null" && !shape.reverse => {
-            format!("diff --git a/{path} b/{path}\nnew file mode {mode:o}\n")
+        Some(mode) if created && !shape.reverse => {
+            format!("diff --git {from} {to}\nnew file mode {mode:o}\n")
         }
         _ => String::new(),
+    };
+    let from = if created { "/dev/null" } else { &from };
+    let to = if !shape.new_exists && post_total == 0 {
+        "/dev/null"
+    } else {
+        &to
     };
     Ok(format!("{header}--- {from}\n+++ {to}\n{body}"))
 }
@@ -345,7 +366,7 @@ fn unfold_open_end<'a>(
     new: &[Line<'_>],
 ) -> std::borrow::Cow<'a, PatchRequest> {
     let request = std::borrow::Cow::Borrowed(request);
-    let open = |side: &[Line<'_>]| side.last().is_some_and(|line| line.ending.is_empty());
+    let open = |side: &[Line<'_>]| side.last().is_some_and(|line| line.ending().is_empty());
     let (old_len, new_len) = (old.len() as u32, new.len() as u32);
     let Some(hunk) = request.hunks.last() else {
         return request;

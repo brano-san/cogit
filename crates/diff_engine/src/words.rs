@@ -1,4 +1,6 @@
-use similar::{ChangeTag, TextDiff};
+use similar::{
+    Algorithm, ChangeTag, algorithms::IdentifyDistinct, capture_diff, capture_diff_slices,
+};
 
 const MAX_BLOCK_RATIO: usize = 100;
 
@@ -18,11 +20,11 @@ pub(crate) struct Tokens<'a> {
     new: Vec<&'a str>,
 }
 
-fn tokenize_into<'a>(text: &'a str, tokens: &mut Vec<&'a str>) {
-    tokens.clear();
+fn tokenize(text: &str) -> impl Iterator<Item = &str> {
     let mut chars = text.char_indices().peekable();
 
-    while let Some((start, ch)) = chars.next() {
+    std::iter::from_fn(move || {
+        let (start, ch) = chars.next()?;
         if ch.is_whitespace() {
             while let Some(&(_, next)) = chars.peek() {
                 if next.is_whitespace() {
@@ -57,8 +59,54 @@ fn tokenize_into<'a>(text: &'a str, tokens: &mut Vec<&'a str>) {
             }
         }
         let end = chars.peek().map_or(text.len(), |&(idx, _)| idx);
-        tokens.push(&text[start..end]);
+        #[cfg(test)]
+        TOKEN_BYTES.update(|n| n + end - start);
+        Some(&text[start..end])
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    static TOKEN_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn suffix_insertions_do_not_tokenize_the_prefix_twice() {
+    let code = "let value = compute(input, offset); ".repeat(8000);
+    let identifier = "x".repeat(300000);
+    for (old, new, span) in [
+        (&code, format!("{code} extra()"), (287999, 288008)),
+        (
+            &code,
+            format!("{}, extra); ", code.trim_end_matches("); ")),
+            (287997, 288004),
+        ),
+        (&identifier, format!("{identifier} ;"), (300000, 300002)),
+    ] {
+        TOKEN_BYTES.set(0);
+        let (removed, added) = inline_spans(old, &new);
+        assert_eq!(added, [span]);
+        let bytes = TOKEN_BYTES.get();
+        assert!(bytes <= old.len() + new.len() + 256, "{bytes} token bytes");
+        if old == &identifier {
+            assert!(removed.is_empty());
+            assert_eq!(inline_spans(&new, old), (added, removed));
+            assert!(TOKEN_BYTES.get() <= 512);
+        }
     }
+}
+
+#[test]
+fn a_probe_restarted_inside_utf8_keeps_the_entire_changed_token() {
+    let prefix = format!("{} ", "日".repeat(80));
+    let word = "a".repeat(200);
+    let old = format!("{prefix}{word}x");
+    let new = format!("{prefix}{word}y");
+    assert_eq!(inline_spans(&old, &new), (vec![(81, 282)], vec![(81, 282)]));
+    assert_eq!(
+        inline_spans(&format!("{prefix}left"), &format!("{prefix}right")),
+        (vec![(81, 85)], vec![(81, 86)])
+    );
 }
 
 /// Changed words on each side, in **UTF-16 units**: the consumer is JavaScript, where a
@@ -77,25 +125,54 @@ pub(crate) fn inline_spans_in<'a>(
     if old == new {
         return (Vec::new(), Vec::new());
     }
-    tokenize_into(old, &mut tokens.old);
-    tokenize_into(new, &mut tokens.new);
-    if tokens.old.len() == tokens.new.len()
-        && let Some(i) = tokens.old.iter().zip(&tokens.new).position(|(a, b)| a != b)
-        && (i == 0 || tokens.new[i - 1] != tokens.new[i])
-        && tokens.new.get(i + 1) != Some(&tokens.new[i])
-        && tokens.old[i + 1..] == tokens.new[i + 1..]
-    {
-        let bytes = tokens.old[..i]
-            .iter()
-            .map(|token| token.len())
-            .sum::<usize>();
-        let at = utf16_len(&old[..bytes]);
-        return (
-            vec![(at, at + utf16_len(tokens.old[i]))],
-            vec![(at, at + utf16_len(tokens.new[i]))],
-        );
+    let start = probe_start(old, new);
+    let mut previous = None;
+    let mut bytes = start;
+    let pairs = tokenize(&old[start..]).zip(tokenize(&new[start..]));
+    for (i, (a, b)) in pairs.enumerate() {
+        if a != b {
+            let suffix = &new[bytes + b.len()..];
+            if (start == 0 || i >= 2)
+                && previous != Some(b)
+                && &old[bytes + a.len()..] == suffix
+                && tokenize(suffix).next() != Some(b)
+            {
+                let at = utf16_len(&old[..bytes]);
+                return (vec![(at, at + utf16_len(a))], vec![(at, at + utf16_len(b))]);
+            }
+            break;
+        }
+        bytes += a.len();
+        previous = Some(b);
     }
-    let diff = TextDiff::from_slices(&tokens.old, &tokens.new);
+    if bytes == old.len().min(new.len()) && old.chars().next_back() != new.chars().next_back() {
+        let at = utf16_len(&old[..bytes]);
+        if bytes == old.len() {
+            return (Vec::new(), vec![(at, at + utf16_len(&new[bytes..]))]);
+        }
+        return (vec![(at, at + utf16_len(&old[bytes..]))], Vec::new());
+    }
+    tokens.old.clear();
+    tokens.new.clear();
+    tokens.old.extend(tokenize(old));
+    tokens.new.extend(tokenize(new));
+    let ops = if tokens.old.len().max(tokens.new.len()) > 100 {
+        let ids = IdentifyDistinct::<u32>::new(
+            &tokens.old,
+            0..tokens.old.len(),
+            &tokens.new,
+            0..tokens.new.len(),
+        );
+        capture_diff(
+            Algorithm::Myers,
+            ids.old_lookup(),
+            ids.old_range(),
+            ids.new_lookup(),
+            ids.new_range(),
+        )
+    } else {
+        capture_diff_slices(Algorithm::Myers, &tokens.old, &tokens.new)
+    };
 
     let mut old_spans = Spans::new();
     let mut new_spans = Spans::new();
@@ -104,7 +181,10 @@ pub(crate) fn inline_spans_in<'a>(
     let mut old_soft = false;
     let mut new_soft = false;
 
-    for change in diff.iter_all_changes() {
+    for change in ops
+        .iter()
+        .flat_map(|op| op.iter_changes(&tokens.old, &tokens.new))
+    {
         let width = utf16_len(change.value());
         match change.tag() {
             ChangeTag::Equal => {
@@ -128,6 +208,19 @@ pub(crate) fn inline_spans_in<'a>(
     }
 
     (old_spans, new_spans)
+}
+
+fn probe_start(old: &str, new: &str) -> usize {
+    const BLOCK: usize = 64;
+    let shared = old
+        .as_bytes()
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .zip(new.as_bytes().as_chunks::<BLOCK>().0)
+        .take_while(|(a, b)| a == b)
+        .count();
+    old.floor_char_boundary(shared.saturating_sub(1) * BLOCK)
 }
 
 #[must_use]
