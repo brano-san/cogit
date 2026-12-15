@@ -220,10 +220,9 @@ impl CiCache {
         let oldest = self
             .entries
             .iter()
-            .flat_map(|(source, group)| {
-                group
-                    .iter()
-                    .map(move |(sha, entry)| (source, sha, entry.used))
+            .filter_map(|(source, group)| {
+                let (sha, entry) = group.iter().min_by_key(|(_, entry)| entry.used)?;
+                Some((source, sha, entry.used))
             })
             .min_by_key(|(_, _, used)| *used)
             .map(|(source, sha, _)| (source.clone(), sha.clone()));
@@ -234,7 +233,34 @@ impl CiCache {
             self.len -= 1;
             if group.is_empty() {
                 self.entries.remove(&source);
+            } else if group.capacity() > 8 && group.len() < group.capacity() / 4 {
+                group.shrink_to_fit();
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sparse_sources_release_their_old_buckets() {
+    let mut cache = CiCache::with_cap(256);
+    let mut time = Instant::now();
+    let sources: Vec<_> = (0..12).map(|i| format!("source-{i}")).collect();
+    for (i, source) in sources.iter().enumerate() {
+        for j in i..256 {
+            time += Duration::from_millis(1);
+            cache.missing(source, &format!("{j:040x}"), time);
+        }
+        for old in &sources[..=i] {
+            time += Duration::from_millis(1);
+            assert!(
+                cache
+                    .lookup(old, &format!("{:040x}", 255), time)
+                    .status
+                    .is_some()
+            );
+        }
+    }
+    assert_eq!(cache.len(), 256);
+    assert!(cache.entries.values().map(HashMap::capacity).sum::<usize>() <= 3 * cache.len());
 }
