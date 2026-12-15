@@ -122,9 +122,7 @@ impl RepoWatcher {
         // Not through symlinks: a link to `$HOME` or a data set would be walked as part of
         // the tree and eat the inotify budget (W-05).
         let mut debouncer = RecommendedWatcher::new(
-            move |event| {
-                let _ = tx.send(event);
-            },
+            move |event| enqueue(&tx, event),
             notify::Config::default().with_follow_symlinks(false),
         )
         .map_err(|source| WatchError::Start {
@@ -275,6 +273,16 @@ fn debounce(
             on_change(RepoChanged { kind });
         }
     }
+}
+
+fn enqueue(tx: &mpsc::Sender<notify::Result<Event>>, event: notify::Result<Event>) {
+    if let Ok(event) = &event
+        && !changes_something(&event.kind)
+        && !event.need_rescan()
+    {
+        return;
+    }
+    let _ = tx.send(event);
 }
 
 /// Opens and reads are not changes; a finished write is.
@@ -868,6 +876,37 @@ mod tests {
             });
         });
         batches
+    }
+
+    #[test]
+    fn read_traffic_never_queues_but_closed_writes_and_rescans_do() {
+        let (tx, rx) = mpsc::channel();
+        let read = EventKind::Access(AccessKind::Close(AccessMode::Read));
+        for _ in 0..10_000 {
+            enqueue(&tx, event(read, "file".into()));
+        }
+        enqueue(
+            &tx,
+            event(
+                EventKind::Access(AccessKind::Close(AccessMode::Write)),
+                "file".into(),
+            ),
+        );
+        enqueue(
+            &tx,
+            Ok(Event::new(read).set_flag(notify::event::Flag::Rescan)),
+        );
+        enqueue(&tx, Err(notify::Error::generic("lost")));
+        drop(tx);
+        let queued: Vec<_> = rx.into_iter().collect();
+        assert_eq!(queued.len(), 3);
+        assert!(
+            queued[0]
+                .as_ref()
+                .is_ok_and(|event| changes_something(&event.kind))
+        );
+        assert!(queued[1].as_ref().is_ok_and(Event::need_rescan));
+        assert!(queued[2].is_err());
     }
 
     #[test]
