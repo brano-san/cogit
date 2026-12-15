@@ -23,11 +23,36 @@ export interface GraphBlock {
 const VERSION = 3;
 const KINDS: readonly GraphRow["kind"][] = ["normal", "merge", "root", "workingTree"];
 const SPANS: readonly Segment["span"][] = ["top", "bottom", "through"];
+const THROUGH = SPANS.indexOf("through");
 const utf8 = new TextDecoder();
+const MAX_COLUMN_BYTES = 32 * 1024;
 const NO_LINKS: GraphRow["links"] = [];
 Object.freeze(NO_LINKS);
 
 type View<T> = new (buffer: ArrayBuffer, offset: number, length: number) => T;
+
+function decodeTextColumn(bytes: Uint8Array, starts: Uint32Array) {
+  if (bytes.length > MAX_COLUMN_BYTES) return null;
+  const text = utf8.decode(bytes);
+  if (text.length === bytes.length) return { text, offsets: starts };
+  if (text.includes("\uFEFF") || text.includes("\uFFFD")) return null;
+
+  const offsets = new Uint32Array(starts.length);
+  let byte = 0;
+  let units = 0;
+  for (let i = 1; i < starts.length; i++) {
+    const end = starts[i]!;
+    if (end > bytes.length) return null;
+    while (byte < end) {
+      const lead = bytes[byte]!;
+      byte += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+      units += lead < 0xf0 ? 1 : 2;
+    }
+    if (byte !== end) return null;
+    offsets[i] = units;
+  }
+  return units === text.length ? { text, offsets } : null;
+}
 
 /** The window as it crosses `postMessage`: base64 of the columns (R-194). */
 export function decodeBase64Window(text: string): GraphBlock | null {
@@ -73,9 +98,16 @@ export function decodeWindow(buffer: ArrayBuffer): GraphBlock | null {
   const linkOids = take(Uint8Array, links * oidBytes!);
   const text = take(Uint8Array, textBytes!);
 
-  const field = (row: number, which: number) =>
-    utf8.decode(text.subarray(textAt[row * fields + which], textAt[row * fields + which + 1]));
+  let strings: ReturnType<typeof decodeTextColumn> | undefined;
+  const field = (row: number, which: number) => {
+    if (strings === undefined) strings = decodeTextColumn(text, textAt);
+    const i = row * fields + which;
+    return strings
+      ? strings.text.slice(strings.offsets[i], strings.offsets[i + 1])
+      : utf8.decode(text.subarray(textAt[i], textAt[i + 1]));
+  };
   const decoded: GraphEntry[] = [];
+  const through: Segment[] = [];
   // Hex ids are ASCII: one decode of the whole column, sliced at fixed width.
   let column: string | null = null;
   const oid = (row: number) => {
@@ -104,12 +136,24 @@ export function decodeWindow(buffer: ArrayBuffer): GraphBlock | null {
       const drawn: Segment[] = [];
       for (let s = firstSegment[row]!; s < firstSegment[row + 1]!; s++) {
         const bits = segmentFlags[s]!;
+        const source = from[s]!;
+        const color = segmentColour[s]!;
+        const primary = (bits & 4) !== 0;
+        if ((bits & 3) === THROUGH && !(bits & 8) && source === to[s]) {
+          let straight = through[source];
+          if (!straight || straight.color !== color || straight.primary !== primary) {
+            straight = Object.freeze({ from: source, to: source, span: "through", primary, color, arrow: false });
+            through[source] = straight;
+          }
+          drawn.push(straight);
+          continue;
+        }
         drawn.push({
-          from: from[s]!,
+          from: source,
           to: to[s]!,
           span: SPANS[bits & 3]!,
-          primary: (bits & 4) !== 0,
-          color: segmentColour[s]!,
+          primary,
+          color,
           arrow: (bits & 8) !== 0,
         });
       }

@@ -10,6 +10,108 @@ function golden(): ArrayBuffer {
 }
 
 describe("graph window format", () => {
+  it.each([[1, 40], [6, 8], [6, 128]] as const)(
+    "bounds decoding with %i lanes and %i CJK rows read out of 128",
+    (lanes, read) => {
+      const rows = 128;
+      const summary = "修正提交摘要文本内容".repeat(2);
+      const text = new TextEncoder().encode((summary + "John Doeuser@example.test").repeat(rows));
+      const segments = lanes * rows;
+      const first = 32 + 8 * rows;
+      const offsets = first + 8 * (rows + 1);
+      const layout = offsets + 4 * (3 * rows + 1) + 4 * rows;
+      const bytes = new ArrayBuffer(layout + 6 * rows + 6 * segments + 40 * rows + text.length);
+      new Uint32Array(bytes, 0, 8).set([3, 0, rows, 50_000, 1, segments, text.length, 40]);
+      const starts = new Uint32Array(bytes, first, rows + 1);
+      const fields = new Uint32Array(bytes, offsets, 3 * rows + 1);
+      new Uint16Array(bytes, layout + rows * 2, rows).fill(lanes);
+      for (let i = 0; i < rows; i++) {
+        starts[i + 1] = (i + 1) * lanes;
+        const start = fields[3 * i]!;
+        fields.set([start + 60, start + 68, start + 85], 3 * i + 1);
+      }
+      new Uint8Array(bytes, bytes.byteLength - text.length).set(text);
+      const block = decodeWindow(bytes)!;
+      const decode = vi.spyOn(TextDecoder.prototype, "decode");
+      try {
+        for (let i = 0; i < read; i++) {
+          expect(block.entry(i).commit).toMatchObject({ summary, authorName: "John Doe", authorEmail: "user@example.test" });
+        }
+        expect(decode.mock.calls.map(([input]) => input?.byteLength)).toEqual([rows * 40, text.length]);
+      } finally {
+        decode.mockRestore();
+      }
+    },
+  );
+
+  it("decodes a text column on first use and maps byte offsets to UTF-16 in either row order", () => {
+    const load = (fields: string[]) => {
+      const source = new Uint8Array(golden());
+      const header = new Uint32Array(source.buffer, 0, 8);
+      const count = header[2]!;
+      const start = source.length - header[6]!;
+      const data = new TextEncoder().encode(fields.join(""));
+      const bytes = new Uint8Array(start + data.length);
+      bytes.set(source.subarray(0, start));
+      bytes.set(data, start);
+      new Uint32Array(bytes.buffer, 0, 8)[6] = data.length;
+      const offsets = new Uint32Array(bytes.buffer, 32 + count * 8 + (count + 1) * 8, fields.length + 1);
+      fields.forEach((field, i) => offsets[i + 1] = offsets[i]! + Buffer.byteLength(field));
+      return decodeWindow(bytes.buffer)!;
+    };
+    for (const summary of ["fix", "修正 🦀", "e\u0301"]) {
+      const block = load([summary, "A", "a", "", "next", "B", "b", "C"]);
+      const decode = vi.spyOn(TextDecoder.prototype, "decode");
+      try {
+        expect(block.oid(1)).toBe("b".repeat(40));
+        expect(decode).toHaveBeenCalledOnce();
+        expect(block.entry(1).commit).toMatchObject({ summary: "next", authorName: "B", committerIdentity: "C" });
+        expect(block.entry(0).commit).toMatchObject({ summary, authorEmail: "a", committerIdentity: undefined });
+        expect(decode).toHaveBeenCalledTimes(3);
+      } finally {
+        decode.mockRestore();
+      }
+    }
+    for (const summary of ["\uFEFFfirst", "a".repeat(33000), "a\uFFFDb"]) {
+      const block = load([summary, "A", "a", "", "next", "\uFEFFB", "b", "C"]);
+      expect(block.entry(0).commit.summary).toBe(summary.replace(/^\uFEFF/, ""));
+      expect(block.entry(1).commit.authorName).toBe("B");
+    }
+  });
+
+  it("shares only identical straight through lines within a block", () => {
+    const bytes = golden();
+    const header = new Uint32Array(bytes, 0, 8);
+    const rows = header[2]!;
+    const count = header[5]!;
+    const linksAt = 32 + rows * 8 + (rows + 1) * 4;
+    const links = new Uint32Array(bytes, linksAt, rows + 1)[rows]!;
+    const first = linksAt + 4 * (rows + 1 + 4 * rows + 1 + rows) + 4 * rows;
+    const flagsAt = first + 4 * count + 2 * links + 2 * rows + count;
+    new Uint16Array(bytes, first, 2 * count).fill(1);
+    new Uint8Array(bytes, flagsAt - count, count).fill(3);
+    new Uint8Array(bytes, flagsAt, count).fill(2);
+    const block = decodeWindow(bytes)!;
+    const straight = block.entry(1).layout.segments[0]!;
+    expect(block.entry(0).layout.segments[0]).toBe(straight);
+    expect(Object.isFrozen(straight)).toBe(true);
+    for (const [at, value, field] of [
+      [flagsAt + 2, 6, { primary: true }],
+      [flagsAt + 2, 10, { arrow: true }],
+      [flagsAt + 2, 0, { span: "top" }],
+      [flagsAt - 1, 4, { color: 4 }],
+      [first + 2 * count + 4, 2, { to: 2 }],
+    ] as const) {
+      const changed = bytes.slice(0);
+      new Uint8Array(changed)[at] = value;
+      const variant = decodeWindow(changed)!;
+      const previous = variant.entry(0).layout.segments[0];
+      const next = variant.entry(1).layout.segments[0];
+      expect(next).not.toBe(previous);
+      expect(next).toMatchObject(field);
+    }
+  });
+
   it("reuses the decoded id column for reads following a lookup", () => {
     const block = decodeWindow(golden())!;
     const decode = vi.spyOn(TextDecoder.prototype, "decode");

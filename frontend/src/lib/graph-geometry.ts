@@ -331,11 +331,11 @@ export function segmentCurve(
   }
   let y1 = segment.span === "bottom" ? centre : top;
   let y2 = segment.span === "top" ? centre : bottom;
-  if (y1 === top && arrivesTurning(above, segment.from)) y1 = centre;
-  if (y2 === bottom && turnsUp(below, segment.to)) y2 = centre;
+  if (above && y1 === top && arrivesTurning(above, segment.from)) y1 = centre;
+  if (below && y2 === bottom && turnsUp(below, segment.to)) y2 = centre;
   if (y1 >= y2) return null;
   const x1 = gridLaneX(segment.from, grid);
-  const x2 = gridLaneX(segment.to, grid);
+  const x2 = segment.from === segment.to ? x1 : gridLaneX(segment.to, grid);
   const middle = (y1 + y2) / 2;
   if (!out) return { x1, y1, cx1: x1, cy1: middle, cx2: x2, cy2: middle, x2, y2 };
   out.x1 = x1;
