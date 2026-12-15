@@ -11,7 +11,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-type Outbox = Arc<Mutex<dyn Write + Send>>;
+#[derive(Clone)]
+struct Outbox {
+    writer: Arc<Mutex<dyn Write + Send>>,
+    parts: bool,
+}
 
 struct Asks {
     next: AtomicU64,
@@ -106,10 +110,17 @@ where
     S: FnOnce(Events),
     H: Fn(Value, &Call) -> Result<Json, Json> + Sync,
 {
-    let Some(ToAgent::Hello { protocol, version }) = read_frame(&mut input)? else {
+    let Some(crate::frame::Greeting {
+        hello: ToAgent::Hello { protocol, version },
+        parts,
+    }) = read_frame(&mut input)?
+    else {
         return Err(invalid("the first frame is not a hello"));
     };
-    let outbox: Outbox = Arc::new(Mutex::new(output));
+    let outbox = Outbox {
+        writer: Arc::new(Mutex::new(output)),
+        parts,
+    };
     send(
         &outbox,
         &FromAgent::Welcome {
@@ -128,6 +139,8 @@ where
     });
     on_start(Events(outbox.clone(), asks.clone()));
     let running: Mutex<HashMap<u64, NetworkStop>> = Mutex::default();
+    let (dispatch, ready) = mpsc::sync_channel::<(Value, Call)>(0);
+    let ready = Mutex::new(ready);
     std::thread::scope(|scope| {
         let read = read_calls(
             &mut input,
@@ -142,12 +155,27 @@ where
                     outbox: Events(outbox.clone(), asks.clone()),
                 };
                 running.lock().insert(id, call.stop.clone());
-                let (running, handler) = (&running, &handler);
+                let job = match dispatch.try_send((request, call)) {
+                    Ok(()) => return,
+                    Err(mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) => {
+                        job
+                    }
+                };
+                let (running, handler, ready) = (&running, &handler, &ready);
                 scope.spawn(move || {
-                    let outcome = handler(request, &call);
-                    running.lock().remove(&id);
-                    if let Err(err) = send(&call.outbox.0, &FromAgent::Reply { id, outcome }) {
-                        tracing::error!(error = ?err, id, context = "agent reply");
+                    let mut next = Some(job);
+                    while let Some((request, call)) = next {
+                        let id = call.id;
+                        let outcome = handler(request, &call);
+                        running.lock().remove(&id);
+                        if let Err(err) = send(&call.outbox.0, &FromAgent::Reply { id, outcome }) {
+                            tracing::error!(error = ?err, id, context = "agent reply");
+                            break;
+                        }
+                        drop(call);
+                        next = ready
+                            .try_lock()
+                            .and_then(|rx| rx.recv_timeout(Duration::from_secs(1)).ok());
                     }
                 });
             },
@@ -162,6 +190,7 @@ where
                 }
             },
         );
+        drop(dispatch);
         asks.waiting.lock().take();
         for stop in running.lock().values() {
             stop.stop();
@@ -177,7 +206,7 @@ fn read_calls<R: Read>(
     answer: impl Fn(u64, Value),
 ) -> io::Result<()> {
     let mut scratch = Vec::new();
-    while let Some(frame) = read_into(input, &mut scratch)? {
+    while let Some(frame) = read_into(input, &mut scratch, false)? {
         match frame {
             ToAgent::Call {
                 id,
@@ -192,6 +221,6 @@ fn read_calls<R: Read>(
     Ok(())
 }
 
-fn send(output: &Mutex<dyn Write + Send>, frame: &FromAgent) -> io::Result<()> {
-    write_response(&mut *output.lock(), frame)
+fn send(output: &Outbox, frame: &FromAgent) -> io::Result<()> {
+    write_response(&mut *output.writer.lock(), frame, output.parts)
 }

@@ -50,6 +50,7 @@ fn compact_replies_are_opt_in_and_decode_as_the_same_dtos() {
         let answer = call(request);
         let value: Value = serde_json::from_str(answer.get()).unwrap();
         assert_eq!(value["verified_cleanup"], true);
+        assert_eq!(value["packed_lines"], true);
         let summary: app_state::RepoSummary =
             serde_json::from_value(value["summary"].clone()).unwrap();
         (answer.get().len(), summary)
@@ -83,6 +84,39 @@ fn compact_replies_are_opt_in_and_decode_as_the_same_dtos() {
     compare(
         serde_json::json!({"Repo":{"worktree_files":{"repo":repo,"view":{}}}}),
         |s| json(&serde_json::from_str::<git_engine::WorktreeFiles>(s).unwrap()),
+    );
+    let remote = AppState::new();
+    let id = remote
+        .open_repository_on(&loopback(), f.path())
+        .unwrap()
+        .repo;
+    let spec = git_engine::DiffSpec::WorkTreeVsIndex;
+    let options = diff_engine::DiffOptions::default();
+    let paths = vec!["file0.txt".to_owned()];
+    let legacy = |name: &str, args: Value| {
+        let response = call(serde_json::json!({"Repo":{(name):args}}));
+        serde_json::from_str::<Value>(response.get()).unwrap()
+    };
+    assert_eq!(
+        legacy(
+            "diff_file",
+            serde_json::json!({"repo":repo,"path":paths[0],"spec":spec,"options":options})
+        ),
+        json(&remote.diff_file(id, &spec, &paths[0], &options).unwrap())
+    );
+    assert_eq!(
+        legacy(
+            "diff_files",
+            serde_json::json!({"repo":repo,"paths":paths,"spec":spec,"options":options,"request":0})
+        ),
+        json(&remote.diff_files(id, &spec, &paths, &options, 0).unwrap())
+    );
+    assert_eq!(
+        legacy(
+            "blame",
+            serde_json::json!({"repo":repo,"path":paths[0],"rev":"HEAD"})
+        ),
+        json(&remote.blame(id, &paths[0], "HEAD").unwrap())
     );
     drop(client);
     assert!(child.wait().unwrap().success());

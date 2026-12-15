@@ -87,6 +87,27 @@ macro_rules! routed {
 }
 
 macro_rules! route {
+    (@munch [$call:ident $agent:ident] [attributions] $name:ident $local:ident [$answer:ty] [] [] [] [] [] [None] [None]; $($rest:tt)*) => {
+        route!(@munch [$call $agent] [blame_reply] $name $local [$answer] [] [#[serde(default)] compact: bool, #[serde(default)] indexed: bool,] [compact: true, indexed: true,] [] [] [None] [None]; $($rest)*);
+    };
+    (@reply [blame_reply] $call:ident $result:expr) => {
+        crate::agent_wire::blame_reply($result, $call.compact, $call.indexed)
+    };
+    (@send [blame_reply] $agent:ident $($args:tt)*) => {
+        $agent.call::<crate::agent_wire::Blame>($($args)*).map(|reply| reply.0)
+    };
+    (@munch [$call:ident $agent:ident] [lines] $name:ident $local:ident [$answer:ty] [] [] [] [] [] [None] [None]; $($rest:tt)*) => {
+        route!(@munch [$call $agent] [line_reply] $name $local [$answer] [] [#[serde(default)] packed_lines: bool,] [packed_lines: $agent.packed_lines,] [] [] [None] [None]; $($rest)*);
+    };
+    (@reply [line_reply] $call:ident $result:expr) => {
+        crate::agent_lines::reply($result, $call.packed_lines)
+    };
+    (@send [line_reply] $agent:ident $($args:tt)*) => {
+        $agent.lines($($args)*)
+    };
+    (@send [$($mode:ident)?] $agent:ident $($args:tt)*) => {
+        $agent.call($($args)*)
+    };
     (@munch [$call:ident $agent:ident] [compact] $name:ident $local:ident [$answer:ty] [] [] [] [] [] [None] [None]; $($rest:tt)*) => {
         route!(@munch [$call $agent] [packed] $name $local [$answer] [] [#[serde(default)] compact: bool,] [compact: true,] [] [] [None] [None]; $($rest)*);
     };
@@ -198,7 +219,7 @@ macro_rules! route {
             pub fn $name(&self, repo: RepoId, $($p)*) -> $answer {
                 match self.remote(repo) {
                     None => self.$local(repo, $($c)*),
-                    Some($agent) => $agent.call(
+                    Some($agent) => route!(@send [$($compact)?] $agent
                         &Request::Repo(RepoCall::$name($name { repo: $agent.id(), $($o)* })),
                         $stop,
                         $sink,
@@ -307,10 +328,10 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn resolve_conflict(path: &str, side: git_engine::ConflictSide, expected: Option<&git_engine::ConflictStages>) -> Result<(), git_engine::GitError> = local_resolve_conflict;
     fn resolve_conflict_text(path: &str, text: &str, expected: Option<&git_engine::ConflictStages>) -> Result<(), git_engine::GitError> = local_resolve_conflict_text;
     fn save_conflict_text(path: &str, text: &str, expected: Option<&git_engine::ConflictStages>) -> Result<(), git_engine::GitError> = local_save_conflict_text;
-    fn diff_file(spec: &git_engine::DiffSpec, path: &str, options: &diff_engine::DiffOptions) -> Result<diff_engine::FileDiff, git_engine::GitError> = local_diff_file;
-    fn diff_edited(spec: &git_engine::DiffSpec, path: &str, text: &str, shape: git_engine::editable::Shape, options: &diff_engine::DiffOptions) -> Result<diff_engine::FileDiff, git_engine::GitError> = local_diff_edited;
+    fn diff_file(spec: &git_engine::DiffSpec, path: &str, options: &diff_engine::DiffOptions) -> Result<diff_engine::FileDiff, git_engine::GitError> = local_diff_file, lines;
+    fn diff_edited(spec: &git_engine::DiffSpec, path: &str, text: &str, shape: git_engine::editable::Shape, options: &diff_engine::DiffOptions) -> Result<diff_engine::FileDiff, git_engine::GitError> = local_diff_edited, lines;
     fn file_content(spec: &git_engine::DiffSpec, path: &str, limit: Option<u64>) -> Result<FileContent, git_engine::GitError> = local_file_content;
-    fn diff_files(spec: &git_engine::DiffSpec, paths: &[String], options: &diff_engine::DiffOptions, request: u32) -> Result<DiffBatch, git_engine::GitError> = local_diff_files;
+    fn diff_files(spec: &git_engine::DiffSpec, paths: &[String], options: &diff_engine::DiffOptions, request: u32) -> Result<DiffBatch, git_engine::GitError> = local_diff_files, lines;
     fn stage_selection(request: &diff_engine::PatchRequest, reverse: bool) -> Result<(), git_engine::GitError> = local_stage_selection;
     fn discard_selection(request: &diff_engine::PatchRequest) -> Result<(), git_engine::GitError> = local_discard_selection;
     fn merge_preview(path: &str) -> Result<Vec<diff_engine::Region>, git_engine::GitError> = local_merge_preview;
@@ -338,7 +359,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn ref_dates() -> Result<Vec<git_engine::RefDate>, git_engine::GitError> = local_ref_dates;
     fn other_refs() -> Result<Vec<git_engine::OtherRef>, git_engine::GitError> = local_other_refs;
     fn lost_commits(limit: u32) -> Result<Vec<git_engine::CommitRow>, git_engine::GitError> = local_lost_commits;
-    fn blame(path: &str, rev: &str) -> Result<Vec<git_engine::BlameLine>, git_engine::GitError> = local_blame;
+    fn blame(path: &str, rev: &str) -> Result<Vec<git_engine::BlameLine>, git_engine::GitError> = local_blame, attributions;
     fn line_history(path: &str, rev: &str, line: u32, limit: usize) -> Result<Vec<git_engine::LineVersion>, git_engine::GitError> = local_line_history;
     fn file_revisions(path: &str, rev: &str, limit: usize) -> Result<Vec<git_engine::CommitRow>, git_engine::GitError> = local_file_revisions;
     fn investigate(path: &str, from: u32, to: u32, limit: u32) -> Result<Vec<git_engine::InvestigationStep>, git_engine::GitError> = local_investigate;

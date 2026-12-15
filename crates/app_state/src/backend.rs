@@ -781,6 +781,7 @@ fn garbled(err: &serde_json::Error) -> GitError {
 pub(crate) struct Remote {
     preferences: bool,
     verified_cleanup: bool,
+    pub(crate) packed_lines: bool,
     pub(crate) graph_wire: Option<u32>,
     agent: Arc<Agent>,
     id: RepoId,
@@ -937,6 +938,8 @@ struct Opened<T = RepoSummary> {
     #[serde(default)]
     verified_cleanup: bool,
     #[serde(default)]
+    packed_lines: bool,
+    #[serde(default)]
     graph_wire: Option<u32>,
     summary: T,
     lane: Option<String>,
@@ -947,6 +950,7 @@ impl Opened {
         Remote {
             preferences: self.preferences,
             verified_cleanup: self.verified_cleanup,
+            packed_lines: self.packed_lines,
             graph_wire: self.graph_wire,
             agent,
             id: self.summary.repo,
@@ -974,6 +978,7 @@ fn opened(
     Ok(to_raw(&Opened {
         preferences: true,
         verified_cleanup: true,
+        packed_lines: true,
         graph_wire: Some(crate::graph_wire::WIRE_VERSION),
         lane,
         summary: if compact {
@@ -1736,7 +1741,13 @@ mod wsl_tests {
             .unwrap();
             assert_eq!(agent.client.as_ref().unwrap().version(), "fixture");
             assert_eq!(std::fs::read(&installed).unwrap(), bytes);
+            let words = Arc::clone(&agent.words);
             drop(agent);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while words.lock().exit.is_none() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(words.lock().exit.is_some());
         }
         SHELL_HOME.replace(None);
     }

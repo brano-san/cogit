@@ -108,6 +108,29 @@ fn serializing_one_request_does_not_block_another_call() {
 }
 
 #[test]
+#[ignore]
+fn sequential_calls_report_worker_count_and_elapsed_time() {
+    use std::io::Write;
+    let (client, server) = pair(Box::new(|_, _| {
+        Ok(json!(format!("{:?}", thread::current().id())))
+    }));
+    let mut workers = std::collections::HashSet::new();
+    let start = std::time::Instant::now();
+    for _ in 0..100 {
+        workers.insert(plain(client.call(Value::Null, None).unwrap()).unwrap());
+    }
+    writeln!(
+        io::stdout(),
+        "{} workers, {:?}",
+        workers.len(),
+        start.elapsed()
+    )
+    .unwrap();
+    drop(client);
+    server.join().unwrap().unwrap();
+}
+
+#[test]
 fn ten_parallel_calls_get_their_own_answers() {
     let all_in = Arc::new(Barrier::new(10));
     let (client, _server) = pair(Box::new(move |request, _| {

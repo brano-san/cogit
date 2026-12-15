@@ -1,6 +1,6 @@
 use crate::{RepoRefs, RepoSummary};
-use git_engine::{Branch, FileEntry, Tag, WorktreeFiles};
-use serde::{Serialize, Serializer};
+use git_engine::{BlameLine, Branch, FileEntry, Tag, WorktreeFiles};
+use serde::{Deserialize, Serialize, Serializer};
 use std::sync::Arc;
 
 pub(crate) struct Compact<T>(pub T);
@@ -96,6 +96,122 @@ impl Serialize for Compact<&Vec<FileEntry>> {
     }
 }
 
+impl Serialize for Compact<&Vec<BlameLine>> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|line| {
+            (
+                line.line,
+                &line.text,
+                &line.oid,
+                &line.summary,
+                &line.author,
+                &line.email,
+                line.timestamp,
+            )
+        }))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Indexed<T> {
+    commits: Vec<(T, T, T, T, i64)>,
+    lines: Vec<(u32, T, usize)>,
+}
+
+const METADATA_BUDGET: usize = 256 * 1024 * 1024;
+
+fn index_blame(rows: &[BlameLine]) -> Option<Indexed<&str>> {
+    if rows.len() < 32 || rows[..32].windows(2).all(|pair| pair[0].oid != pair[1].oid) {
+        return None;
+    }
+    let mut keys = std::collections::HashMap::new();
+    let mut commits = Vec::new();
+    let mut lines = Vec::with_capacity(rows.len());
+    let mut budget = METADATA_BUDGET;
+    for row in rows {
+        let key = (
+            row.oid.as_str(),
+            row.summary.as_str(),
+            row.author.as_str(),
+            row.email.as_str(),
+            row.timestamp,
+        );
+        budget = budget.checked_sub(key.0.len() + key.1.len() + key.2.len() + key.3.len())?;
+        let index = *keys.entry(key).or_insert_with(|| {
+            commits.push(key);
+            commits.len() - 1
+        });
+        if commits.len() > rows.len() / 2 {
+            return None;
+        }
+        lines.push((row.line, row.text.as_str(), index));
+    }
+    Some(Indexed { commits, lines })
+}
+
+pub(crate) fn blame_reply(
+    result: Result<Vec<BlameLine>, git_engine::GitError>,
+    compact: bool,
+    indexed: bool,
+) -> Result<agent::Json, agent::Json> {
+    if compact
+        && indexed
+        && let Ok(rows) = &result
+        && let Some(data) = index_blame(rows)
+    {
+        return Ok(crate::backend::to_raw(&data));
+    }
+    reply(result, compact)
+}
+
+pub(crate) struct Blame(pub(crate) Vec<BlameLine>);
+
+impl<'de> Deserialize<'de> for Blame {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Blame;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("blame lines or an indexed blame reply")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, seq: A) -> Result<Blame, A::Error> {
+                Vec::deserialize(serde::de::value::SeqAccessDeserializer::new(seq)).map(Blame)
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Blame, A::Error> {
+                let Indexed { commits, lines } = Indexed::<String>::deserialize(
+                    serde::de::value::MapAccessDeserializer::new(map),
+                )?;
+                let mut out = Vec::with_capacity(lines.len());
+                let mut budget = METADATA_BUDGET;
+                for (line, text, i) in lines {
+                    let (oid, summary, author, email, timestamp) = commits
+                        .get(i)
+                        .ok_or_else(|| serde::de::Error::custom("invalid blame commit index"))?;
+                    budget = budget
+                        .checked_sub(oid.len() + summary.len() + author.len() + email.len())
+                        .ok_or_else(|| {
+                            serde::de::Error::custom("blame metadata exceeds 256 MiB")
+                        })?;
+                    out.push(BlameLine {
+                        line,
+                        text,
+                        oid: oid.clone(),
+                        summary: summary.clone(),
+                        author: author.clone(),
+                        email: email.clone(),
+                        timestamp: *timestamp,
+                    });
+                }
+                Ok(Blame(out))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 impl Serialize for Compact<&Arc<WorktreeFiles>> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let files = self.0;
@@ -122,6 +238,40 @@ where
     } else {
         crate::backend::answer(result)
     }
+}
+
+#[test]
+fn indexed_blame_keeps_complete_metadata_and_reads_both_legacy_shapes() {
+    let mut rows: Vec<_> = (1..=64)
+        .map(|line| BlameLine {
+            line,
+            text: format!("line {line} \r\n"),
+            oid: "a".repeat(40),
+            summary: format!("summary {}", line % 2),
+            author: "José".into(),
+            email: format!("{}@example.org", line % 3),
+            timestamp: -42,
+        })
+        .collect();
+    let mut compact_len = 0;
+    for (compact, indexed) in [(false, false), (true, false), (true, true)] {
+        let body = blame_reply(Ok(rows.clone()), compact, indexed).unwrap();
+        assert_eq!(body.get().starts_with('{'), indexed);
+        assert_eq!(serde_json::from_str::<Blame>(body.get()).unwrap().0, rows);
+        if indexed {
+            assert!(body.get().len() < compact_len);
+        } else {
+            compact_len = body.get().len();
+        }
+    }
+    assert!(index_blame(&rows[..8]).is_none());
+    for row in &mut rows {
+        row.oid = row.line.to_string();
+    }
+    assert!(index_blame(&rows).is_none());
+    rows[0].oid = rows[1].oid.clone();
+    assert!(index_blame(&rows).is_none());
+    assert!(serde_json::from_str::<Blame>(r#"{"commits":[],"lines":[[1,"x",0]]}"#).is_err());
 }
 
 #[test]

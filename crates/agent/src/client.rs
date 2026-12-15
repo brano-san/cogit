@@ -94,7 +94,8 @@ impl Client {
             protocol: PROTOCOL,
             version: crate::VERSION.to_owned(),
         };
-        write_frame(&mut output, &hello).map_err(|err| AgentError::Handshake(err.to_string()))?;
+        write_frame(&mut output, &crate::frame::Greeting { hello, parts: true })
+            .map_err(|err| AgentError::Handshake(err.to_string()))?;
         let version = match read_frame(&mut input) {
             Ok(Some(FromAgent::Welcome { protocol, version })) if protocol == PROTOCOL => version,
             Ok(Some(FromAgent::Welcome { protocol, version })) => {
@@ -231,7 +232,7 @@ fn deliver_replies<R: Read>(
 ) {
     let mut scratch = Vec::new();
     let reason = loop {
-        match read_into(input, &mut scratch) {
+        match read_into(input, &mut scratch, true) {
             Ok(Some(FromAgent::Reply { id, outcome })) => {
                 if let Some(reply) = waiting.lock().calls.remove(&id) {
                     reply.send(Message::Done(outcome)).ok();
