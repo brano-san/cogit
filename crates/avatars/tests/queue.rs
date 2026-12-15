@@ -109,6 +109,25 @@ fn a_missing_picture_is_remembered_as_missing() {
 }
 
 #[test]
+fn a_window_retries_a_picture_retired_by_another_owner_after_seven_days() {
+    let dir = tempfile::tempdir().unwrap();
+    let writer = Cache::open(dir.path().into()).unwrap().with_clock(|| 1);
+    let path = writer.store("a@test", b"old").unwrap();
+    writer.settle();
+    let reader = Cache::open(dir.path().into())
+        .unwrap()
+        .with_clock(|| 1 + 7 * 24 * 60 * 60);
+    writer.store_missing("A@test").unwrap();
+    let source = Recording::new(|_| Fetched::Image(b"fresh".to_vec()));
+    let queue = Queue::new(Arc::new(reader), source.clone(), |_| {});
+    queue.request(&["a@test".into()]);
+    queue.drain();
+    assert_eq!(source.asked(), ["a@test"]);
+    assert_eq!(std::fs::read(path).unwrap(), b"fresh");
+    assert!(matches!(writer.lookup("a@test"), Lookup::Hit(_)));
+}
+
+#[test]
 fn an_address_already_in_the_cache_is_never_asked_for() {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache(&dir);

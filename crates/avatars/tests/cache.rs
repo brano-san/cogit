@@ -358,6 +358,29 @@ fn replacing_a_hit_is_visible_before_settle_and_survives_a_stale_flush() {
 }
 
 #[test]
+fn an_older_empty_owner_cannot_lose_a_miss_or_restore_a_deleted_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let (empty, _) = cache(&dir);
+    let (writer, _) = cache(&dir);
+    let picture = writer.store("a@test", PNG).unwrap();
+    writer.settle();
+    let (reader, _) = cache(&dir);
+    writer.store_missing("A@test").unwrap();
+    let during = reader.lookup("a@test");
+    empty.store_missing("b@test").unwrap();
+    empty.settle();
+    reader.flush();
+    let after = cache(&dir).0.lookup("a@test");
+    drop((empty, writer, reader));
+    let (reopened, _) = cache(&dir);
+    assert!(!picture.exists());
+    assert_eq!(during, Lookup::Missing);
+    assert_eq!(after, Lookup::Missing);
+    assert_eq!(reopened.lookup("a@test"), Lookup::Missing);
+    assert_eq!(reopened.lookup("b@test"), Lookup::Missing);
+}
+
+#[test]
 fn a_stale_writer_cannot_restore_a_retired_hit_with_an_unrelated_change() {
     let dir = tempfile::tempdir().unwrap();
     let (writer, _) = cache(&dir);
@@ -370,6 +393,50 @@ fn a_stale_writer_cannot_restore_a_retired_hit_with_an_unrelated_change() {
     let (reader, _) = cache(&dir);
     assert_eq!(reader.lookup("a@test"), Lookup::Missing);
     assert_eq!(reader.lookup("b@test"), Lookup::Missing);
+}
+
+#[test]
+fn concurrent_opens_of_the_same_directory_keep_both_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for (path, email) in [
+            (dir.path().to_path_buf(), "a@test"),
+            (child.join(".."), "b@test"),
+        ] {
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                let owner = Cache::open(path);
+                start.wait();
+                let owner = owner.unwrap();
+                owner.store_missing(email).unwrap();
+                owner.settle();
+            });
+        }
+    });
+    let reopened = Cache::open(dir.path().into()).unwrap();
+    assert_eq!(reopened.lookup("a@test"), Lookup::Missing);
+    assert_eq!(reopened.lookup("b@test"), Lookup::Missing);
+}
+
+#[test]
+fn clearing_a_live_directory_prevents_an_old_flush_from_restoring_hits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    writer.store("a@test", PNG).unwrap();
+    writer.settle();
+    let (reader, _) = cache(&dir);
+    assert!(matches!(reader.lookup("a@test"), Lookup::Hit(_)));
+    writer.store_missing("b@test").unwrap();
+    Cache::clear_files(dir.path()).unwrap();
+    writer.settle();
+    reader.flush();
+    assert_eq!(reader.lookup("a@test"), Lookup::Unknown);
+    assert_eq!(writer.lookup("b@test"), Lookup::Unknown);
+    assert!(!dir.path().join("index.json").exists());
 }
 
 #[test]
@@ -520,6 +587,22 @@ fn reading_a_cached_picture_does_not_rewrite_the_index() {
 
     assert_eq!(std::fs::metadata(&index).unwrap().len(), before);
     assert_eq!(std::fs::read(&index).unwrap(), stamp);
+}
+
+#[test]
+fn closing_an_idle_owner_does_not_flush_another_owners_use_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, clock) = cache(&dir);
+    writer.store("a@test", PNG).unwrap();
+    writer.settle();
+    let index = dir.path().join("index.json");
+    let before = std::fs::read(&index).unwrap();
+    clock.fetch_add(60, Ordering::Relaxed);
+    assert!(matches!(writer.lookup("a@test"), Lookup::Hit(_)));
+    drop(cache(&dir));
+    assert_eq!(std::fs::read(&index).unwrap(), before);
+    drop(writer);
+    assert_ne!(std::fs::read(index).unwrap(), before);
 }
 
 #[test]

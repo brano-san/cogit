@@ -1,19 +1,19 @@
 //! Pictures on disk, flat, plus one index that remembers misses as well as hits.
 
 use crate::identity::hash_bytes;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Weak};
 
 const FOUND_TTL: u64 = 30 * 24 * 60 * 60;
 const MISSING_TTL: u64 = 7 * 24 * 60 * 60;
 const DEFAULT_LIMIT: u64 = 64 * 1024 * 1024;
 const INDEX_LIMIT: usize = 64 * 1024 * 1024;
 const INDEX: &str = "index.json";
-static RETIREMENTS: RwLock<u64> = RwLock::new(0);
+static OPEN: LazyLock<Mutex<HashMap<PathBuf, Weak<SharedIndex>>>> = LazyLock::new(Mutex::default);
 
 fn valid_key(key: &str) -> bool {
     key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -136,9 +136,14 @@ type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
 pub struct Cache {
     dir: PathBuf,
-    index: Mutex<Index>,
+    shared: Arc<SharedIndex>,
     limit: u64,
     clock: Clock,
+}
+
+#[derive(Default)]
+struct SharedIndex {
+    index: Mutex<Index>,
     /// Use times changed since the last write. They only order eviction, so they are
     /// worth a flush at the end, never a file write per row of a scrolling list.
     touched: AtomicBool,
@@ -147,7 +152,27 @@ pub struct Cache {
     dirty: AtomicBool,
     /// Four download threads store at once; one writer at a time, each with a snapshot
     /// taken inside, so an older one can never land after a newer one.
-    writing: Mutex<u64>,
+    writing: Mutex<usize>,
+}
+
+impl SharedIndex {
+    fn for_directory(dir: &Path) -> std::io::Result<Arc<Self>> {
+        let key = dir.canonicalize()?;
+        let mut open = OPEN.lock();
+        let slot = open.entry(key).or_default();
+        if let Some(shared) = slot.upgrade() {
+            return Ok(shared);
+        }
+        let shared = Arc::new(Self::default());
+        *slot = Arc::downgrade(&shared);
+        Ok(shared)
+    }
+}
+
+impl Drop for SharedIndex {
+    fn drop(&mut self) {
+        OPEN.lock().retain(|_, index| index.strong_count() != 0);
+    }
 }
 
 impl std::fmt::Debug for Cache {
@@ -165,6 +190,9 @@ impl Cache {
             return Ok(());
         }
         check_directory(dir)?;
+        let shared = SharedIndex::for_directory(dir)?;
+        let _writing = shared.writing.lock();
+        let mut index = shared.index.lock();
         for item in std::fs::read_dir(dir)? {
             let item = item?;
             let name = item.file_name();
@@ -176,29 +204,35 @@ impl Cache {
                 std::fs::remove_file(item.path())?;
             }
         }
+        *index = Index::default();
+        shared.touched.store(false, Ordering::SeqCst);
+        shared.dirty.store(false, Ordering::SeqCst);
         Ok(())
     }
 
     /// Creating the directory is what "avatars are on" means; `off` never calls this.
     pub fn open(dir: PathBuf) -> Result<Self, CacheError> {
-        std::fs::create_dir_all(&dir)
+        let shared = std::fs::create_dir_all(&dir)
             .and_then(|()| check_directory(&dir))
+            .and_then(|()| SharedIndex::for_directory(&dir))
             .map_err(|source| CacheError::Io {
                 path: dir.clone(),
                 source,
             })?;
-        let path = dir.join(INDEX);
-        let revision = *RETIREMENTS.read();
-        let index =
-            read_index(&path, INDEX_LIMIT).map_err(|source| CacheError::Io { path, source })?;
+        {
+            let mut owners = shared.writing.lock();
+            if *owners == 0 {
+                let path = dir.join(INDEX);
+                *shared.index.lock() = read_index(&path, INDEX_LIMIT)
+                    .map_err(|source| CacheError::Io { path, source })?;
+            }
+            *owners += 1;
+        }
         Ok(Self {
             dir,
-            index: Mutex::new(index),
+            shared,
             limit: DEFAULT_LIMIT,
             clock: Box::new(now),
-            touched: AtomicBool::new(false),
-            dirty: AtomicBool::new(false),
-            writing: Mutex::new(revision),
         })
     }
 
@@ -219,7 +253,7 @@ impl Cache {
         let result = self.find(&key, &mut expired);
         if expired {
             let now = (self.clock)();
-            self.index.lock().expire_misses(now);
+            self.shared.index.lock().expire_misses(now);
             self.save();
         }
         match result {
@@ -235,7 +269,7 @@ impl Cache {
 
     fn find(&self, key: &str, expired: &mut bool) -> Option<Entry> {
         let now = (self.clock)();
-        let mut index = self.index.lock();
+        let mut index = self.shared.index.lock();
 
         let entry = index.entries.get_mut(key)?;
         let ttl = if entry.missing {
@@ -250,13 +284,13 @@ impl Cache {
                 let _ = std::fs::remove_file(self.file(key));
             }
             *expired = true;
-            self.dirty.store(true, Ordering::SeqCst);
+            self.shared.dirty.store(true, Ordering::SeqCst);
             return None;
         }
 
         if !entry.missing {
             entry.used_at = now;
-            self.touched.store(true, Ordering::Relaxed);
+            self.shared.touched.store(true, Ordering::Relaxed);
         }
         Some(*entry)
     }
@@ -271,7 +305,7 @@ impl Cache {
         let temp = prepare(&path, |file| file.write_all(bytes)).map_err(error)?;
 
         let now = (self.clock)();
-        let mut index = self.index.lock();
+        let mut index = self.shared.index.lock();
         publish(temp, &path).map_err(error)?;
         index.insert(
             key,
@@ -288,7 +322,7 @@ impl Cache {
         if evicted {
             self.save();
         } else {
-            self.dirty.store(true, Ordering::SeqCst);
+            self.shared.dirty.store(true, Ordering::SeqCst);
         }
         Ok(path)
     }
@@ -302,7 +336,7 @@ impl Cache {
             bytes: 0,
             missing: true,
         };
-        let mut index = self.index.lock();
+        let mut index = self.shared.index.lock();
         match index.entries.entry(key) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(missing);
@@ -317,69 +351,48 @@ impl Cache {
                 index.bytes -= u128::from(old.bytes);
             }
         }
-        self.dirty.store(true, Ordering::SeqCst);
+        self.shared.dirty.store(true, Ordering::SeqCst);
         Ok(())
     }
 
     fn replace_hit(&self, key: Arc<str>, missing: Entry) -> Result<(), CacheError> {
-        let mut revision = self.writing.lock();
-        let mut latest = RETIREMENTS.write();
+        let _writing = self.shared.writing.lock();
         let path = self.dir.join(INDEX);
-        self.reconcile(&path, &mut revision, *latest)
-            .map_err(|source| CacheError::Io {
-                path: path.clone(),
-                source,
-            })?;
-        let mut snapshot = self.index.lock().entries.clone();
+        let mut snapshot = self.shared.index.lock().entries.clone();
         snapshot.insert(key.clone(), missing);
         publish_index(&path, &snapshot, INDEX_LIMIT)
             .map_err(|source| CacheError::Io { path, source })?;
-        *latest = latest.wrapping_add(1);
-        *revision = *latest;
-        let mut index = self.index.lock();
+        let mut index = self.shared.index.lock();
         let path = self.file(&key);
         if let Err(source) = std::fs::remove_file(&path)
             && source.kind() != std::io::ErrorKind::NotFound
         {
-            self.dirty.store(true, Ordering::SeqCst);
+            self.shared.dirty.store(true, Ordering::SeqCst);
             return Err(CacheError::Io { path, source });
         }
         index.insert(key, missing);
         Ok(())
     }
 
-    fn reconcile(&self, path: &Path, revision: &mut u64, latest: u64) -> std::io::Result<()> {
-        if *revision != latest {
-            let current = read_index(path, INDEX_LIMIT)?;
-            let mut index = self.index.lock();
-            for (key, entry) in current.entries {
-                if entry.missing
-                    && index.entries.get(&key).is_some_and(|local| !local.missing)
-                    && !self.file(&key).try_exists()?
-                {
-                    index.insert(key, entry);
-                }
-            }
-            *revision = latest;
-        }
-        Ok(())
-    }
-
     /// Writes what the downloads stored since the last write. Called when they settle.
     pub fn settle(&self) {
-        let mut revision = self.writing.lock();
-        if self.dirty.swap(false, Ordering::SeqCst) {
-            self.touched.store(false, Ordering::SeqCst);
-            self.write_index(&mut revision);
+        let _writing = self.shared.writing.lock();
+        if self.shared.dirty.swap(false, Ordering::SeqCst) {
+            self.shared.touched.store(false, Ordering::SeqCst);
+            self.write_index();
         }
     }
 
     /// Writes the use times as well. Called on drop.
     pub fn flush(&self) {
-        let mut revision = self.writing.lock();
-        let dirty = self.dirty.swap(false, Ordering::SeqCst);
-        if self.touched.swap(false, Ordering::SeqCst) || dirty {
-            self.write_index(&mut revision);
+        let _writing = self.shared.writing.lock();
+        self.flush_locked();
+    }
+
+    fn flush_locked(&self) {
+        let dirty = self.shared.dirty.swap(false, Ordering::SeqCst);
+        if self.shared.touched.swap(false, Ordering::SeqCst) || dirty {
+            self.write_index();
         }
     }
 
@@ -418,24 +431,20 @@ impl Cache {
     }
 
     fn save(&self) {
-        let mut revision = self.writing.lock();
-        self.dirty.store(false, Ordering::SeqCst);
-        self.touched.store(false, Ordering::SeqCst);
-        self.write_index(&mut revision);
+        let _writing = self.shared.writing.lock();
+        self.shared.dirty.store(false, Ordering::SeqCst);
+        self.shared.touched.store(false, Ordering::SeqCst);
+        self.write_index();
     }
 
     /// Under `writing`. Through a temporary file: a write cut short, or read half-way by
     /// the next run, would cost the whole cache. Losing the index costs a refetch, never
     /// the run, so a failed write is only logged.
-    fn write_index(&self, revision: &mut u64) {
+    fn write_index(&self) {
         let path = self.dir.join(INDEX);
-        let latest = RETIREMENTS.read();
-        let written = self.reconcile(&path, revision, *latest).and_then(|()| {
-            let snapshot = self.index.lock().entries.clone();
-            publish_index(&path, &snapshot, INDEX_LIMIT)
-        });
-        if let Err(error) = written {
-            self.dirty.store(true, Ordering::SeqCst);
+        let snapshot = self.shared.index.lock().entries.clone();
+        if let Err(error) = publish_index(&path, &snapshot, INDEX_LIMIT) {
+            self.shared.dirty.store(true, Ordering::SeqCst);
             tracing::warn!(?error, ?path, "could not write the avatar cache index");
         }
     }
@@ -443,7 +452,11 @@ impl Cache {
 
 impl Drop for Cache {
     fn drop(&mut self) {
-        self.flush();
+        let mut owners = self.shared.writing.lock();
+        *owners -= 1;
+        if *owners == 0 {
+            self.flush_locked();
+        }
     }
 }
 
