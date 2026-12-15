@@ -14,6 +14,7 @@
     "check:colors": "node ../scripts/check-colors.mjs",
     "check:tooltips": "node ../scripts/check-tooltips.mjs",
     "test": "vitest run",
+    "test:diff-lifecycle": "node tests/diff-lifecycle.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
