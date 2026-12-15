@@ -67,6 +67,25 @@ describe("a filter searching a clean working tree", () => {
     await worktree.searchEveryFile(false, 1 as never);
   });
 
+  it("does not restore the previous search if it stops during a refresh", async () => {
+    worktree.clear();
+    ipc.worktreeFiles.mockClear();
+    const reply = (path: string) => ({ staged: [], unstaged: [row(path, "unchanged")], state: null });
+    ipc.worktreeFiles.mockResolvedValueOnce(reply("gone"));
+    await worktree.searchEveryFile(true, 1 as never);
+    expect(worktree.found.map(file => file.path)).toEqual(["gone"]);
+    ipc.worktreeFiles.mockResolvedValueOnce(reply("new"));
+    const refresh = worktree.load(1 as never);
+    await worktree.searchEveryFile(false, 1 as never);
+    await refresh;
+    expect(worktree.found).toEqual([]);
+    ipc.worktreeFiles.mockResolvedValueOnce(reply("new"));
+    await worktree.searchEveryFile(true, 1 as never);
+    expect(worktree.found.map(file => file.path)).toEqual(["new"]);
+    expect(ipc.worktreeFiles).toHaveBeenCalledTimes(3);
+    worktree.clear();
+  });
+
   it("keeps nothing a read still on its way finds after the search stopped", async () => {
     let answer!: (files: never) => void;
     ipc.worktreeFiles.mockReturnValueOnce(new Promise((ok) => (answer = ok)) as never);

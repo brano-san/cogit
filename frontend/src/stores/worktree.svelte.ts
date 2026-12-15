@@ -1,7 +1,6 @@
 import { untrack } from "svelte";
-import { backendView } from "$lib/file-view";
+import { backendView, keepFileList, searchFiles } from "$lib/file-view";
 import { stagesEverything } from "$lib/stage-all";
-import { keptIfSame } from "$lib/same-data";
 import { settings } from "$stores/settings.svelte";
 import { filesView } from "$stores/files-view.svelte";
 import {
@@ -34,11 +33,9 @@ class WorktreeStore {
   found = $state.raw<FileEntry[]>([]);
 
   #generation = 0;
-  /** Reads started; what a stopped search found stays good until the next one. */
-  #reads = 0;
   /** A stopped search's files: typing again over the same tree lists them at once, without
       reading every file and sorting them again (R-823). */
-  #kept: { found: FileEntry[]; reads: number } | null = null;
+  #kept: FileEntry[] | null = null;
   /** Bumped by `clear()`: a write that finishes after it reads nothing back, since the
       panels it would read into belong to another repository by now. */
   #cleared = 0;
@@ -53,7 +50,7 @@ class WorktreeStore {
       answer for another read got there first. */
   async load(repo: RepoId): Promise<WorkingState | null> {
     const generation = ++this.#generation;
-    this.#reads += 1;
+    this.#kept = null;
     this.error = null;
     this.loading = true;
 
@@ -62,10 +59,12 @@ class WorktreeStore {
       const [view, apart] = untrack(() => [backendView(filesView.current), this.everyFile && !filesView.current.unchanged]);
       const files = await worktreeFiles(repo, apart ? { ...view, unchanged: true } : view);
       if (generation !== this.#generation) return null;
-      this.staged = keptIfSame(this.staged, files.staged);
-      this.unstaged = keptIfSame(this.unstaged, apart ? files.unstaged.filter((file) => file.status !== "unchanged") : files.unstaged);
       // The search may have stopped while the read was on its way.
-      this.found = keptIfSame(this.found, apart && this.everyFile ? files.unstaged.filter((file) => file.status === "unchanged") : []);
+      const { unstaged, found } = apart ? searchFiles(files.unstaged, this.everyFile) : { unstaged: files.unstaged, found: [] };
+      this.staged = keepFileList(this.staged, files.staged);
+      this.unstaged = keepFileList(this.unstaged, unstaged);
+      this.found = keepFileList(this.found, found);
+      if (this.found.length) this.#kept = this.found;
       this.loaded = true;
       this.#listed = repo;
       return files.state;
@@ -87,10 +86,9 @@ class WorktreeStore {
     if (this.everyFile === on) return;
     this.everyFile = on;
     if (!on) {
-      if (this.found.length > 0) this.#kept = { found: this.found, reads: this.#reads };
       this.found = [];
-    } else if (this.#kept !== null && this.#kept.reads === this.#reads) {
-      this.found = this.#kept.found;
+    } else if (this.#kept !== null && this.#listed === repo) {
+      this.found = this.#kept;
     } else if (repo !== null) {
       await this.load(repo);
     }

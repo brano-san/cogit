@@ -7,6 +7,8 @@ import {
   fileCounts,
   groupByDirectory,
   hiddenFiles,
+  keepFileList,
+  searchFiles,
   untrackedCount,
   mergeView,
   paneLayout,
@@ -21,6 +23,35 @@ const file = (path: string, status: FileEntry["status"], oldPath: string | null 
   ({ path, status, oldPath, modeChange: null, similarity: null }) as FileEntry;
 
 const view = (over: Partial<FileView> = {}): FileView => ({ ...DEFAULT_VIEW, ...over });
+
+it("keeps a repeated worktree reply only while every wire field matches", () => {
+  const row: FileEntry = { path: "a", status: "added", mode: "plain" };
+  const changes: Required<FileEntry> = {
+    path: "b", status: "renamed", mode: "submodule", modeChange: "executable",
+    oldPath: "old", similarity: 92, conflict: "bothModified",
+    submodule: { newCommits: true, modified: false, untracked: false },
+  };
+  const before = [row, changes];
+  expect(keepFileList(before, structuredClone(before))).toBe(before);
+  for (const [field, value] of Object.entries(changes)) {
+    const next = [{ ...row, [field]: value }, changes];
+    expect(keepFileList(before, next), field).toBe(next);
+  }
+  const next = structuredClone(before);
+  next[1]!.submodule!.untracked = true;
+  expect(keepFileList(before, next)).toBe(next);
+  expect(keepFileList(before, [changes, row])).not.toBe(before);
+  expect(keepFileList(before, [row])).not.toBe(before);
+});
+
+it("separates search-only files in source order and drops them if the search stopped", () => {
+  const a = file("a", "modified");
+  const b = file("b", "unchanged");
+  const c = file("c", "untracked");
+  const d = file("d", "unchanged");
+  expect(searchFiles([a, b, c, d], true)).toEqual({ unstaged: [a, c], found: [b, d] });
+  expect(searchFiles([a, b, c, d], false)).toEqual({ unstaged: [a, c], found: [] });
+});
 
 it("skips path sets only for one strictly ordered source without generated rename rows", () => {
   const a = file("a", "modified");

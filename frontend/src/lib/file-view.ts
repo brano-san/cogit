@@ -1,4 +1,21 @@
 import type { FileEntry } from "./ipc/bindings";
+import { keepRows, sameData } from "./same-data";
+
+export function keepFileList(before: FileEntry[], next: FileEntry[]): FileEntry[] {
+  return keepRows(before, next, (a, b) => a.path === b.path && a.status === b.status && a.mode === b.mode
+    && a.oldPath === b.oldPath && a.modeChange === b.modeChange && a.similarity === b.similarity
+    && a.conflict === b.conflict && sameData(a.submodule, b.submodule));
+}
+
+export function searchFiles(files: FileEntry[], searching: boolean) {
+  const unstaged: FileEntry[] = [];
+  const found: FileEntry[] = [];
+  for (const file of files) {
+    if (file.status !== "unchanged") unstaged.push(file);
+    else if (searching) found.push(file);
+  }
+  return { unstaged, found };
+}
 
 /** The switches above the file list, in their order and their words. */
 export interface FileView {
