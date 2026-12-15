@@ -66,7 +66,11 @@ pub async fn graph_row_of(
     generation: u32,
     oid: String,
 ) -> Result<Option<u32>, GitError> {
-    Ok(state.state.graph_row_of(repo, generation, &oid))
+    let app_state = state.state.clone();
+    blocking("graph_row_of", move || {
+        Ok(app_state.graph_row_of(repo, generation, &oid))
+    })
+    .await
 }
 
 /// The Working Tree row of a merge in progress, laid out with graph `generation` (07 §4).
@@ -77,7 +81,11 @@ pub async fn graph_working_tree(
     repo: RepoId,
     generation: u32,
 ) -> Result<Option<graph_engine::GraphRow>, GitError> {
-    Ok(state.state.graph_working_tree(repo, generation))
+    let app_state = state.state.clone();
+    blocking("graph_working_tree", move || {
+        Ok(app_state.graph_working_tree(repo, generation))
+    })
+    .await
 }
 
 /// Colours and dimming for rows of graph `generation`, painted over the whole graph and

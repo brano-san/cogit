@@ -127,9 +127,22 @@ where
     F: FnOnce() -> Result<T, GitError> + Send + 'static,
 {
     let permit = state.enqueue(repo, kind, title).await;
-    let result = blocking(label, work).await;
-    permit.finish(result.is_ok());
-    result
+    blocking_write(label, permit, None, work).await
+}
+
+async fn blocking_write<T: Send + 'static>(
+    label: &'static str,
+    permit: app_state::OperationPermit<'static>,
+    run: Option<app_state::NetworkRun<'static>>,
+    work: impl FnOnce() -> Result<T, GitError> + Send + 'static,
+) -> Result<T, GitError> {
+    blocking(label, move || {
+        let result = work();
+        drop(run);
+        permit.finish(result.is_ok());
+        result
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 mod agent_events;
+mod agent_lines;
 mod agent_wire;
 mod ai_commit;
 mod avatars;
@@ -89,11 +90,12 @@ pub use hosting::{CiCheck, CiState, CiStatus};
 pub use hosting::{HostingAccount, HostingMatch, HostingProvider};
 pub use hosting_accounts::{HostingAccounts, HostingError, NewHostingAccount, hosting_proxy};
 pub use journal::{CommandNotice, CommandRow, command_log_text, command_rows, is_warning, record};
-pub use network::NetworkRun;
+pub type NetworkRun<'a> = network::NetworkRun;
 pub use password_store::{StoreError, StoreState};
 pub use patches::read_patch_file;
 pub use presets::PresetStatus;
-pub use queue::{BackgroundTurn, Operation, OperationKind, OperationPermit, OperationPhase, Queue};
+pub use queue::{BackgroundTurn, Operation, OperationKind, OperationPhase, Queue};
+pub type OperationPermit<'a> = queue::OperationPermit;
 pub use reads::{Cancel, ReadRun};
 pub use ref_batch::{
     FailedDeletion, RefDeletion, RefDeletionKind, RefDeletionReport, SkippedDeletion,
@@ -272,7 +274,7 @@ pub struct AppState {
     /// says otherwise (problem 5).
     cached_rows: Arc<RwLock<RowCache>>,
     rows_read: Arc<AtomicU32>,
-    queue: Queue,
+    queue: Arc<Queue>,
     /// One graph is on screen at a time; a newer request makes the walk before it stop.
     graph_generation: AtomicU32,
     graph: Arc<RwLock<graph_cache::GraphCache>>,
@@ -285,7 +287,7 @@ pub struct AppState {
     parked_reachable: parking_lot::Mutex<Vec<(std::path::PathBuf, git_engine::Reachable)>>,
     handles: handles::HandleCache,
     /// The fetch, pull or push running as each queue operation, for `cancel_network`.
-    network_runs: parking_lot::Mutex<HashMap<u32, git_engine::NetworkStop>>,
+    network_runs: Arc<parking_lot::Mutex<HashMap<u32, git_engine::NetworkStop>>>,
     /// The reads `cancel_read` can still stop.
     reads: reads::Cancellations,
     /// External merge tools running, one per conflicted file.
@@ -346,7 +348,7 @@ impl AppState {
             newest_diff: RwLock::new(HashMap::new()),
             cached_rows: Arc::new(RwLock::new(RowCache::default())),
             rows_read: Arc::new(AtomicU32::new(0)),
-            queue: Queue::default(),
+            queue: Arc::default(),
             graph_generation: AtomicU32::new(0),
             graph: Arc::new(RwLock::new(graph_cache::GraphCache::default())),
             topology: std::sync::OnceLock::new(),
@@ -355,7 +357,7 @@ impl AppState {
             merge_scan: AtomicU32::new(0),
             parked_reachable: parking_lot::Mutex::new(Vec::new()),
             handles: handles::HandleCache::default(),
-            network_runs: parking_lot::Mutex::new(HashMap::new()),
+            network_runs: Arc::default(),
             reads: reads::Cancellations::default(),
             merge_tools: merge_tool::MergeTools::default(),
             agents: parking_lot::Mutex::new(HashMap::new()),

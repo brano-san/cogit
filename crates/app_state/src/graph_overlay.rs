@@ -5,6 +5,7 @@ use crate::{AppState, RepoId};
 use git_engine::{ObjectId, ObjectMap};
 use graph_engine::{GraphRow, Paint, PaintSpec};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +44,18 @@ pub struct GraphOverlay {
     pub segment_styles: Vec<u8>,
     /// Folded merges among the window's rows.
     pub folds: Vec<graph_engine::Fold>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PaintCache {
+    pub(crate) memo: parking_lot::Mutex<PaintMemo>,
+    bytes: AtomicUsize,
+}
+
+impl PaintCache {
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes.load(Ordering::Relaxed)
+    }
 }
 
 /// The last paint, kept while neither the rows nor the request change.
@@ -222,9 +235,10 @@ impl AppState {
         count: u32,
         request: &GraphPaintRequest,
     ) -> Option<GraphOverlay> {
-        self.read_graph(repo, generation, |commits, rows, folds, memo, complete| {
-            let mut memo = memo.lock();
+        self.read_graph(repo, generation, |commits, rows, folds, paint, complete| {
+            let mut memo = paint.memo.lock();
             memo.refresh(commits, rows, request, complete);
+            paint.bytes.store(memo.bytes(), Ordering::Relaxed);
             let mut window = memo.window(start, count);
             window.folds = folds
                 .range(start..start.saturating_add(count))

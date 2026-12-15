@@ -15,11 +15,54 @@ const MAIN_THREAD_ONLY: &[&str] = &[
     "closing_ping",
     "cancel_operation",
     "terminal_choices",
-    "command_problems",
-    "clear_command_log",
-    "safety_log",
     "popup_context_menu",
 ];
+
+#[tokio::test]
+async fn dropping_a_command_does_not_release_a_running_write() {
+    use app_state::{AppState, OperationKind, OperationPhase};
+    use std::sync::Arc;
+    for network in [false, true] {
+        let state = Arc::new(AppState::new());
+        let repo = state.register("test".into(), "test".into());
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let worker = state.clone();
+        let task = tokio::spawn(async move {
+            let work = move || {
+                entered.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            };
+            if network {
+                super::network::networking(
+                    &worker,
+                    repo,
+                    OperationKind::Fetch,
+                    "fetch",
+                    move |_| work(),
+                )
+                .await
+            } else {
+                super::mutating(&worker, repo, OperationKind::Stage, "stage", work).await
+            }
+        });
+        started.await.unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        let running = state.operations();
+        let canceled = network
+            && running
+                .first()
+                .is_some_and(|op| state.cancel_network(op.id));
+        release.send(()).unwrap();
+        state.until_idle().await;
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0].phase, OperationPhase::Running);
+        assert_eq!(canceled, network);
+        assert!(!state.cancel_network(running[0].id));
+    }
+}
 
 /// Each command with a flag: does it leave the main thread? An `async fn` does, and so
 /// does a plain `fn` marked `#[tauri::command(async)]` — but that one runs on a tokio
@@ -361,6 +404,11 @@ fn the_journal_and_the_settings_are_read_in_the_blocking_pool() {
         "command_log",
         "command_log_text",
         "command_outcome",
+        "command_problems",
+        "clear_command_log",
+        "safety_log",
+        "graph_row_of",
+        "graph_working_tree",
         "read_settings",
         "write_setting",
     ]

@@ -100,24 +100,30 @@ pub fn command_log_text(
     log: &std::collections::VecDeque<git_engine::GitOutput>,
     ids: &[u32],
 ) -> String {
-    log.iter()
-        .rev()
-        .filter(|entry| ids.contains(&entry.id))
-        .map(entry_text)
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-fn entry_text(entry: &git_engine::GitOutput) -> String {
-    let exit = entry
-        .exit_code
-        .map_or_else(|| "?".to_owned(), |code| code.to_string());
-    let mut text = format!(
-        "$ {}\nexit {exit} in {} ms",
-        entry.command, entry.duration_ms
-    );
-    for stream in [&entry.stdout, &entry.stderr] {
-        if !stream.trim().is_empty() {
+    use std::fmt::Write as _;
+    let entries = log.iter().rev().filter(|entry| ids.contains(&entry.id));
+    fn streams(entry: &git_engine::GitOutput) -> impl Iterator<Item = &String> {
+        [&entry.stdout, &entry.stderr]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+    }
+    let capacity = entries
+        .clone()
+        .map(|entry| entry.command.len() + 40 + streams(entry).map(String::len).sum::<usize>())
+        .sum();
+    let mut text = String::with_capacity(capacity);
+    for entry in entries {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        let _ = write!(text, "$ {}\nexit ", entry.command);
+        if let Some(code) = entry.exit_code {
+            let _ = write!(text, "{code}");
+        } else {
+            text.push('?');
+        }
+        let _ = write!(text, " in {} ms", entry.duration_ms);
+        for stream in streams(entry) {
             text.push('\n');
             text.push_str(stream);
         }

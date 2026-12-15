@@ -269,12 +269,7 @@ impl crate::AppState {
     /// Waits for this repository's lane, announcing itself at every phase.
     ///
     /// The permit must outlive the work: dropping it is what lets the next one start.
-    pub async fn enqueue(
-        &self,
-        repo: RepoId,
-        kind: OperationKind,
-        label: &str,
-    ) -> OperationPermit<'_> {
+    pub async fn enqueue(&self, repo: RepoId, kind: OperationKind, label: &str) -> OperationPermit {
         self.enqueue_in(self.lane_of(repo), Some(repo), kind, label, false)
             .await
     }
@@ -285,7 +280,7 @@ impl crate::AppState {
         repo: RepoId,
         kind: OperationKind,
         label: &str,
-    ) -> OperationPermit<'_> {
+    ) -> OperationPermit {
         self.enqueue_in(self.lane_of(repo), Some(repo), kind, label, true)
             .await
     }
@@ -297,7 +292,7 @@ impl crate::AppState {
         lane: PathBuf,
         kind: OperationKind,
         label: &str,
-    ) -> OperationPermit<'_> {
+    ) -> OperationPermit {
         self.enqueue_in(lane, None, kind, label, true).await
     }
 
@@ -308,7 +303,7 @@ impl crate::AppState {
         kind: OperationKind,
         label: &str,
         cancellable: bool,
-    ) -> OperationPermit<'_> {
+    ) -> OperationPermit {
         let (operation, wait, blocker) =
             self.queue
                 .admit(&lane, repo, kind, label.to_owned(), cancellable);
@@ -318,7 +313,8 @@ impl crate::AppState {
         self.emit(AppEvent::Operation(operation.clone()));
 
         let mut permit = OperationPermit {
-            state: self,
+            queue: self.queue.clone(),
+            events: self.events.clone(),
             operation,
             lane,
             settled: false,
@@ -375,14 +371,15 @@ impl crate::AppState {
 
 /// Holds one repository's lane until the work is over.
 #[derive(Debug)]
-pub struct OperationPermit<'a> {
-    state: &'a crate::AppState,
+pub struct OperationPermit {
+    queue: std::sync::Arc<Queue>,
+    events: tokio::sync::broadcast::Sender<AppEvent>,
     operation: Operation,
     lane: PathBuf,
     settled: bool,
 }
 
-impl OperationPermit<'_> {
+impl OperationPermit {
     pub fn finish(mut self, success: bool) {
         self.settle(success);
     }
@@ -401,15 +398,17 @@ impl OperationPermit<'_> {
         self.operation.success = Some(success);
         // Released first: whoever hears `Done` asks the queue what is left, and the
         // session-end reason was kept for an operation already over (R-168).
-        let heard = self.state.queue.release(&self.lane, self.operation.id);
-        self.state.emit(AppEvent::Operation(self.operation.clone()));
+        let heard = self.queue.release(&self.lane, self.operation.id);
+        let _ = self
+            .events
+            .send(AppEvent::Operation(self.operation.clone()));
         for operation in heard {
-            self.state.emit(AppEvent::Operation(operation));
+            let _ = self.events.send(AppEvent::Operation(operation));
         }
     }
 }
 
-impl Drop for OperationPermit<'_> {
+impl Drop for OperationPermit {
     /// A command that returned early, or panicked, must not wedge the lane shut.
     fn drop(&mut self) {
         self.settle(false);

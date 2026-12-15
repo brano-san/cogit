@@ -27,32 +27,32 @@ pub(crate) fn asks_sign_in(trouble: Option<CredentialTrouble>) -> bool {
 /// A network command running as one queue operation; `cancel_network` finds it until
 /// this is dropped.
 #[derive(Debug)]
-pub struct NetworkRun<'a> {
-    state: &'a AppState,
+pub struct NetworkRun {
+    runs: std::sync::Arc<parking_lot::Mutex<std::collections::HashMap<u32, NetworkStop>>>,
     operation: u32,
     stop: NetworkStop,
 }
 
-impl NetworkRun<'_> {
+impl NetworkRun {
     #[must_use]
     pub fn token(&self) -> NetworkStop {
         self.stop.clone()
     }
 }
 
-impl Drop for NetworkRun<'_> {
+impl Drop for NetworkRun {
     fn drop(&mut self) {
-        self.state.network_runs.lock().remove(&self.operation);
+        self.runs.lock().remove(&self.operation);
     }
 }
 
 impl AppState {
     #[must_use]
-    pub fn network_stop(&self, operation: u32) -> NetworkRun<'_> {
+    pub fn network_stop(&self, operation: u32) -> NetworkRun {
         let stop = NetworkStop::default();
         self.network_runs.lock().insert(operation, stop.clone());
         NetworkRun {
-            state: self,
+            runs: self.network_runs.clone(),
             operation,
             stop,
         }

@@ -3,7 +3,7 @@
 //! a new walk takes time and parents from the last one instead of reading them (R-301); and
 //! subject and author are read only for the rows a window hands out (R-302).
 
-use crate::graph_overlay::PaintMemo;
+use crate::graph_overlay::PaintCache;
 use crate::{AppState, GraphChunk, RepoId};
 use git_engine::{
     CommitQuery, CommitRow, CommitText, GitError, GraphCommit, GraphRows, KnownCommits, Mailmap,
@@ -367,7 +367,7 @@ impl TextReader {
 struct Shown {
     generation: u32,
     laid: Arc<Laid>,
-    paint: Arc<Mutex<PaintMemo>>,
+    paint: Arc<PaintCache>,
     /// `None` when the rows carry their text, as a filtered list's do.
     texts: Option<Arc<Mutex<Texts>>>,
 }
@@ -414,7 +414,7 @@ impl Graph {
                 .texts
                 .as_ref()
                 .map_or(0, |t| t.lock().footprint())
-            + self.shown.paint.lock().bytes()
+            + self.shown.paint.bytes()
             + self.base.as_ref().map_or(0, |base| {
                 let texts = base
                     .texts
@@ -426,7 +426,7 @@ impl Graph {
                             .is_none_or(|own| !Arc::ptr_eq(t, own))
                     })
                     .map_or(0, |t| t.lock().footprint());
-                self.base_bytes + texts + base.paint.lock().bytes()
+                self.base_bytes + texts + base.paint.bytes()
             })
             + self
                 .unfiltered
@@ -1296,16 +1296,22 @@ impl AppState {
         u32::try_from(row).ok()
     }
 
-    /// The rows of graph `generation` and its paint memo, read under the cache's lock. The
-    /// rows have their oid and parents; the text may not have been read yet (R-302).
     pub(crate) fn read_graph<R>(
         &self,
         repo: RepoId,
         generation: u32,
-        read: impl FnOnce(&[Node], &[GraphRow], &BTreeMap<u32, u32>, &Mutex<PaintMemo>, bool) -> R,
+        read: impl FnOnce(&[Node], &[GraphRow], &BTreeMap<u32, u32>, &PaintCache, bool) -> R,
     ) -> Option<R> {
         let cache = self.graph.read();
         let (shown, complete) = cache.view(repo, generation)?;
+        let snapshot;
+        let shown = if cache.graphs.get(&repo)?.complete {
+            snapshot = shown.clone();
+            drop(cache);
+            &snapshot
+        } else {
+            shown
+        };
         let laid = &shown.laid;
         Some(read(
             &laid.commits,
@@ -1560,6 +1566,65 @@ mod tests {
     }
 
     #[test]
+    fn review_trim_finishes_while_a_finished_overlay_is_painting() {
+        let fixture = test_fixtures::linear(8).unwrap();
+        let state = AppState::new();
+        let repo = state.register(fixture.path().to_owned(), "history".into());
+        let generation = state.begin_graph();
+        state
+            .build_graph(repo, &CommitQuery::default(), generation, 4, |_| true)
+            .unwrap();
+        state
+            .local_graph_overlay(repo, generation, 0, 8, &Default::default())
+            .unwrap();
+        state
+            .read_graph(repo, generation, |_, _, _, paint, _| {
+                std::thread::scope(|scope| {
+                    let guard = paint.memo.lock();
+                    assert!(paint.bytes() > 0);
+                    assert_eq!(paint.bytes(), guard.bytes());
+                    let (started, ready) = std::sync::mpsc::channel();
+                    let (trimmed, done) = std::sync::mpsc::channel();
+                    let graph = &state.graph;
+                    scope.spawn(move || {
+                        let mut cache = graph.write();
+                        started.send(()).unwrap();
+                        drop(cache.trim_newest());
+                        trimmed.send(()).unwrap();
+                    });
+                    ready.recv_timeout(Duration::from_secs(2)).unwrap();
+                    let result = done.recv_timeout(Duration::from_millis(250));
+                    drop(guard);
+                    assert!(result.is_ok());
+                });
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_finished_overlay_allows_another_graph_to_publish() {
+        let fixture = test_fixtures::linear(8).unwrap();
+        let state = AppState::new();
+        let repo = state.register(fixture.path().to_path_buf(), "history".into());
+        let generation = state.begin_graph();
+        state
+            .build_graph(repo, &CommitQuery::default(), generation, 4, |_| true)
+            .unwrap();
+        state
+            .read_graph(repo, generation, |commits, rows, _, _, _| {
+                let published = std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| state.graph.try_write_for(Duration::from_secs(1)).is_some())
+                        .join()
+                        .unwrap()
+                });
+                assert!(published);
+                assert_eq!(commits.len(), rows.len());
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn a_window_waiting_for_texts_holds_no_copy_of_the_graph() {
         let f = test_fixtures::linear(10).unwrap();
         let state = AppState::new();
@@ -1569,9 +1634,11 @@ mod tests {
             .build_graph(repo, &CommitQuery::default(), generation, 4, |_| true)
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while state.graph_texts_read(repo) < 10 && Instant::now() < deadline {
+        while state.graph_texts_filling(repo) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert_eq!(state.graph_texts_read(repo), 10);
+        assert!(!state.graph_texts_filling(repo));
         let (laid, texts) = {
             let cache = state.graph.read();
             let (shown, _) = cache.view(repo, generation).unwrap();

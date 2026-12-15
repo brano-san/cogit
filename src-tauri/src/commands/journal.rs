@@ -54,20 +54,29 @@ pub async fn command_outcome(app: tauri::AppHandle, id: u32) -> Option<GitOutput
 
 #[tauri::command]
 #[specta::specta]
-pub fn command_problems(state: tauri::State<'_, crate::AppContext>) -> u32 {
-    state.state.command_problems()
+pub async fn command_problems(app: tauri::AppHandle) -> u32 {
+    let state = tauri::Manager::state::<crate::AppContext>(&app)
+        .state
+        .clone();
+    blocking_or_default("command_problems", move || state.command_problems()).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn clear_command_log(state: tauri::State<'_, crate::AppContext>) {
-    state.state.clear_command_log();
+pub async fn clear_command_log(app: tauri::AppHandle) {
+    let state = tauri::Manager::state::<crate::AppContext>(&app)
+        .state
+        .clone();
+    blocking_or_default("clear_command_log", move || state.clear_command_log()).await;
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn safety_log(state: tauri::State<'_, crate::AppContext>) -> Vec<SafetyEntry> {
-    state.state.safety_log()
+pub async fn safety_log(app: tauri::AppHandle) -> Vec<SafetyEntry> {
+    let state = tauri::Manager::state::<crate::AppContext>(&app)
+        .state
+        .clone();
+    blocking_or_default("safety_log", move || state.safety_log()).await
 }
 
 /// Any entry from the journal, not only the newest (T5.7).

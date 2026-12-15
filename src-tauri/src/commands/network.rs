@@ -69,10 +69,7 @@ where
     };
     let run = cancellable.then(|| state.network_stop(permit.id()));
     let stop = run.as_ref().map(|run| run.token()).unwrap_or_default();
-    let result = blocking(label, move || work(stop)).await;
-    drop(run);
-    permit.finish(result.is_ok());
-    result
+    super::blocking_write(label, permit, run, move || work(stop)).await
 }
 
 /// Stops the fetch, pull or push running as queue operation `operation`. `false` when
