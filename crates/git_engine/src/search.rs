@@ -64,6 +64,64 @@ const SCAN_BATCH: usize = 1024;
 const SCAN_CHUNK: usize = 16;
 
 #[test]
+fn a_stopped_graph_walk_bounds_parent_reads_before_the_first_match() {
+    #[derive(Debug, Default)]
+    struct History {
+        stop: crate::NetworkStop,
+        reads: std::cell::Cell<usize>,
+    }
+
+    impl crate::KnownCommits for History {
+        fn time_and_parents(&self, _: &gix::ObjectId) -> Option<(i64, crate::Parents)> {
+            let count = self.reads.get() + 1;
+            self.reads.set(count);
+            if count == 64 {
+                self.stop.stop();
+            }
+            None
+        }
+    }
+
+    let f = test_fixtures::stress(8192).unwrap();
+    for indexed in [false, true] {
+        if indexed {
+            f.git(&["commit-graph", "write", "--reachable"]).unwrap();
+        }
+        for smart_order in [false, true] {
+            let history = History::default();
+            let repo = RepoHandle::open(f.path())
+                .unwrap()
+                .with_stop(history.stop.clone());
+            let query = CommitQuery {
+                text: Some("absent-0".into()),
+                text_in: TextFields {
+                    content: true,
+                    ..Default::default()
+                },
+                view: GraphView {
+                    smart_order,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let rows = GraphRows {
+                reuse: Some(Reuse { history: &history }),
+                record: None,
+                text: true,
+                cut: None,
+            };
+            repo.graph_commits(&query, 128, rows, |_| panic!()).unwrap();
+            assert!(history.stop.is_stopped());
+            let reads = history.reads.get();
+            assert!(
+                reads <= SCAN_BATCH,
+                "{reads} reads, indexed={indexed}, smart={smart_order}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_stop_between_batches_works_without_a_single_match() {
     let f = test_fixtures::linear(1).unwrap();
     let id = gix::ObjectId::from_hex(f.oid("HEAD").unwrap().as_bytes()).unwrap();
@@ -331,7 +389,7 @@ impl RepoHandle {
         // Rows without text cannot be matched against a filter.
         let text = text || query.filters_rows();
         let Tips { ids: tips, skipped } = self.tips_for(query)?;
-        if !tips.is_empty() {
+        if !tips.is_empty() && !self.graph_stopped() {
             let head = self.first_of(&tips);
             let mut uncached;
             let objects = if text {
@@ -379,8 +437,22 @@ impl RepoHandle {
                 passed,
                 single_pass: query.filters_rows() && query.path.is_none() && reader.covers(&tips),
             };
+            let mut until_poll = 0;
+            let mut stop_walk = || {
+                if until_poll == 0 {
+                    if self.graph_stopped() {
+                        return true;
+                    }
+                    until_poll = SCAN_CHUNK;
+                }
+                until_poll -= 1;
+                false
+            };
             if pool.is_some() || query.view.smart_order && !query.view.date_order {
                 let read = |id| {
+                    if stop_walk() {
+                        return None;
+                    }
                     let found = reuse
                         .and_then(|reuse| reuse.read(&id))
                         .map(|(time, parents)| {
@@ -412,6 +484,9 @@ impl RepoHandle {
                 return Ok(skipped);
             }
             let read = |id| {
+                if stop_walk() {
+                    return None;
+                }
                 let found = reuse
                     .and_then(|reuse| reuse.read(&id))
                     .or_else(|| reader.read(id));
@@ -468,6 +543,12 @@ impl RepoHandle {
             .filter(|head| tips.contains(head))
     }
 
+    fn graph_stopped(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(crate::NetworkStop::is_stopped)
+    }
+
     fn stream_rows(
         &self,
         query: &CommitQuery,
@@ -477,11 +558,7 @@ impl RepoHandle {
         mut on_chunk: impl FnMut(Vec<GraphCommit>) -> bool,
     ) -> Result<()> {
         let chunk_size = chunk_size.max(1);
-        let stopped = || {
-            self.stop
-                .as_ref()
-                .is_some_and(crate::NetworkStop::is_stopped)
-        };
+        let stopped = || self.graph_stopped();
         let mut chunk = Vec::with_capacity(chunk_size);
         // Once per walk: a `stat` per row would cost more than reading the commit.
         let mailmap = if rows.text {

@@ -15,13 +15,13 @@ struct Rule {
     email: Option<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct ByEmail {
     rule: Rule,
     by_name: Vec<(String, Rule)>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Mailmap {
     entries: Vec<(String, ByEmail)>,
 }
