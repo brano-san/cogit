@@ -47,7 +47,7 @@ impl StreamCall {
                 chunk_size,
                 paced,
             } => {
-                state.adopt_graph_generation(generation);
+                state.adopt_graph_generation(generation, call.stop());
                 if paced {
                     return answer(state.local_stream_commits(
                         repo,
@@ -102,6 +102,101 @@ fn each<T: DeserializeOwned>(mut take: impl FnMut(T)) -> impl FnMut(agent::Json)
     move |value| match serde_json::from_str(value.get()) {
         Ok(item) => take(item),
         Err(err) => tracing::error!(error = ?err, context = "a chunk from the agent"),
+    }
+}
+
+#[test]
+fn a_late_request_cannot_detach_an_active_agent_stop() {
+    let fixture = test_fixtures::stress(16).unwrap();
+    let state = AppState::new();
+    let repo = state.register(fixture.path().to_owned(), "test".into());
+    let stop = git_engine::NetworkStop::default();
+    state.adopt_graph_generation(3, &stop);
+    state.adopt_graph_generation(2, &git_engine::NetworkStop::default());
+    assert!(!stop.is_stopped());
+    let query = CommitQuery {
+        message: Some("commit".into()),
+        ..Default::default()
+    };
+    state
+        .build_graph(repo, &query, 3, 1, |progress| {
+            assert_eq!(progress.total, 1);
+            assert!(!progress.is_last);
+            stop.stop();
+            true
+        })
+        .unwrap();
+    let partial = state.graph_window(repo, 3, 0, 16).unwrap();
+    assert_eq!(partial.total, 1);
+    assert!(!partial.complete);
+    let generation = state.begin_graph();
+    state
+        .build_graph(repo, &query, generation, 4, |_| true)
+        .unwrap();
+    let retry = state.graph_window(repo, generation, 0, 16).unwrap();
+    assert_eq!(retry.total, 16);
+    assert!(retry.complete);
+}
+
+#[test]
+fn a_stopped_agent_search_cannot_cache_an_empty_result() {
+    let fixture = test_fixtures::stress(16).unwrap();
+    for paced in [true, false] {
+        let state = AppState::new();
+        let repo = state.register(fixture.path().to_owned(), "test".into());
+        let query = CommitQuery {
+            message: Some("absent".into()),
+            ..Default::default()
+        };
+        let mut input = Vec::new();
+        agent::write_frame(
+            &mut input,
+            &agent::ToAgent::Hello {
+                protocol: agent::PROTOCOL,
+                version: agent::VERSION.into(),
+            },
+        )
+        .unwrap();
+        agent::write_frame(
+            &mut input,
+            &agent::ToAgent::Call {
+                id: 1,
+                stopped: true,
+                request: serde_json::to_value(Request::Stream(StreamCall::BuildGraph {
+                    repo,
+                    query: query.clone(),
+                    generation: 1,
+                    chunk_size: 128,
+                    paced,
+                }))
+                .unwrap(),
+            },
+        )
+        .unwrap();
+        agent::serve(
+            &input[..],
+            std::io::sink(),
+            |_| {},
+            |request, call| {
+                crate::backend::serve_agent(&state, request, call).unwrap();
+                Ok(to_raw(&()))
+            },
+        )
+        .unwrap();
+        assert!(
+            state
+                .graph_window(repo, 1, 0, 1)
+                .is_none_or(|window| !window.complete)
+        );
+        let mut completed = false;
+        state
+            .build_graph(repo, &query, state.begin_graph(), 128, |progress| {
+                assert!(progress.base.is_none());
+                completed = progress.is_last;
+                true
+            })
+            .unwrap();
+        assert!(completed);
     }
 }
 
@@ -186,6 +281,12 @@ impl AppState {
                     ended.set(true);
                 }
             }),
+            Some(&mut |wake| {
+                let mut active = self.graph_generation.lock();
+                if active.current(generation) {
+                    active.wake = Some(wake);
+                }
+            }),
         )
     }
 
@@ -202,7 +303,7 @@ impl AppState {
             is_regex: request.is_regex,
             scope: request.scope,
         });
-        remote.stream(&request, cancelled, &mut each(on_batch))
+        remote.stream(&request, cancelled, &mut each(on_batch), None)
     }
 
     pub(crate) fn origins_through(
@@ -215,7 +316,7 @@ impl AppState {
             repo: remote.id(),
             query: query.clone(),
         });
-        remote.stream(&request, cancelled, &mut |_| {})
+        remote.stream(&request, cancelled, &mut |_| {}, None)
     }
 
     pub(crate) fn scan_through(
@@ -237,6 +338,7 @@ impl AppState {
                     send(chunk);
                 }
             }),
+            None,
         )
     }
 }

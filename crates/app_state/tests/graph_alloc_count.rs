@@ -94,6 +94,56 @@ fn build(state: &AppState, repo: app_state::RepoId, query: &CommitQuery) -> (u32
 }
 
 #[test]
+#[ignore = "measures cancellation during a no-match content search"]
+fn superseded_content_search() {
+    let fixture = test_fixtures::stress(8192).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(fixture.path()).unwrap().repo;
+    fixture
+        .git(&["commit-graph", "write", "--reachable"])
+        .unwrap();
+    for (i, retire) in [false, true, true, false].into_iter().enumerate() {
+        let query = CommitQuery {
+            text: Some(format!("absent-{i}")),
+            text_in: git_engine::TextFields {
+                content: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let generation = state.begin_graph();
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            let job = scope.spawn(|| {
+                counted(|| {
+                    let mut callbacks = 0;
+                    state
+                        .build_graph(repo, &query, generation, 128, |progress| {
+                            assert_eq!(progress.total, 0);
+                            callbacks += 1;
+                            true
+                        })
+                        .unwrap();
+                    callbacks
+                })
+            });
+            while state.graph_window(repo, generation, 0, 1).is_none() && !job.is_finished() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if retire {
+                state.begin_graph();
+            }
+            let after = started.elapsed().as_micros();
+            let (callbacks, allocations, bytes) = job.join().unwrap();
+            let elapsed = started.elapsed().as_micros();
+            println!(
+                "retired={retire} after_us={after} total_us={elapsed} callbacks={callbacks} alloc={allocations} bytes={bytes}"
+            );
+        });
+    }
+}
+
+#[test]
 #[ignore = "needs COGIT_BENCH_REPO"]
 fn allocations_of_the_graph_path() {
     let Ok(path) = std::env::var("COGIT_BENCH_REPO") else {

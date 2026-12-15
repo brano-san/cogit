@@ -117,7 +117,7 @@ use rows::RowCache;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use tokio::sync::broadcast;
 
 const EVENT_CHANNEL_CAPACITY: usize = 4096;
@@ -245,6 +245,37 @@ pub enum DiffBatch {
     Superseded,
 }
 
+#[derive(Default)]
+struct GraphGeneration {
+    id: u32,
+    stop: Option<git_engine::NetworkStop>,
+    wake: Option<agent::CallWake>,
+}
+
+impl GraphGeneration {
+    fn replace(&mut self, id: u32, stop: Option<git_engine::NetworkStop>) {
+        if id < self.id {
+            return;
+        }
+        if let Some(previous) = &self.stop {
+            previous.stop();
+        }
+        self.id = id;
+        self.stop = stop;
+        if let Some(wake) = self.wake.take() {
+            wake.wake();
+        }
+    }
+
+    fn current(&self, id: u32) -> bool {
+        self.id == id
+            && !self
+                .stop
+                .as_ref()
+                .is_some_and(git_engine::NetworkStop::is_stopped)
+    }
+}
+
 pub struct AppState {
     repos: RwLock<HashMap<RepoId, OpenRepo>>,
     next_repo_id: AtomicU32,
@@ -276,7 +307,7 @@ pub struct AppState {
     rows_read: Arc<AtomicU32>,
     queue: Arc<Queue>,
     /// One graph is on screen at a time; a newer request makes the walk before it stop.
-    graph_generation: AtomicU32,
+    graph_generation: parking_lot::Mutex<GraphGeneration>,
     graph: Arc<RwLock<graph_cache::GraphCache>>,
     topology: std::sync::OnceLock<topology::Store>,
     reachable: parking_lot::Mutex<HashMap<RepoId, git_engine::Reachable>>,
@@ -349,7 +380,7 @@ impl AppState {
             cached_rows: Arc::new(RwLock::new(RowCache::default())),
             rows_read: Arc::new(AtomicU32::new(0)),
             queue: Arc::default(),
-            graph_generation: AtomicU32::new(0),
+            graph_generation: parking_lot::Mutex::default(),
             graph: Arc::new(RwLock::new(graph_cache::GraphCache::default())),
             topology: std::sync::OnceLock::new(),
             reachable: parking_lot::Mutex::new(HashMap::new()),
@@ -376,17 +407,21 @@ impl AppState {
     /// Ticking a hundred tags is one request, and ticking again mid-walk retires the old
     /// one: its next chunk sees it is no longer current and the walk ends there.
     pub fn begin_graph(&self) -> u32 {
-        self.graph_generation.fetch_add(1, Ordering::SeqCst) + 1
+        let mut graph = self.graph_generation.lock();
+        let id = graph.id + 1;
+        graph.replace(id, None);
+        id
     }
 
-    pub(crate) fn adopt_graph_generation(&self, generation: u32) {
+    pub(crate) fn adopt_graph_generation(&self, generation: u32, stop: &git_engine::NetworkStop) {
         self.graph_generation
-            .fetch_max(generation, Ordering::SeqCst);
+            .lock()
+            .replace(generation, Some(stop.clone()));
     }
 
     #[must_use]
     pub fn is_current_graph(&self, generation: u32) -> bool {
-        self.graph_generation.load(Ordering::SeqCst) == generation
+        self.graph_generation.lock().current(generation)
     }
 
     /// Turning avatars on is what creates the cache directory; `off` never gets here.

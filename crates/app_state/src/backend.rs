@@ -698,12 +698,22 @@ impl Agent {
         canceled: &dyn Fn() -> bool,
         on_chunk: &mut dyn FnMut(agent::Json),
     ) -> Result<T, GitError> {
+        self.stream_with_wake(request, canceled, on_chunk, None)
+    }
+
+    fn stream_with_wake<T: DeserializeOwned>(
+        &self,
+        request: &Request,
+        canceled: &dyn Fn() -> bool,
+        on_chunk: &mut dyn FnMut(agent::Json),
+        register: Option<&mut dyn FnMut(agent::CallWake)>,
+    ) -> Result<T, GitError> {
         let Some(client) = &self.client else {
             return Err(GitError::Internal("the agent is stopping".to_owned()));
         };
         let request = serde_json::value::to_raw_value(request).map_err(|err| garbled(&err))?;
         match client
-            .call_streaming(request, canceled, on_chunk)
+            .call_streaming_with_wake(request, canceled, on_chunk, register)
             .map_err(|err| self.lost(&err))?
         {
             Ok(answer) => serde_json::from_str(answer.get()).map_err(|err| garbled(&err)),
@@ -801,8 +811,10 @@ impl Remote {
         request: &Request,
         canceled: &dyn Fn() -> bool,
         on_chunk: &mut dyn FnMut(agent::Json),
+        register: Option<&mut dyn FnMut(agent::CallWake)>,
     ) -> Result<T, GitError> {
-        self.agent.stream(request, canceled, on_chunk)
+        self.agent
+            .stream_with_wake(request, canceled, on_chunk, register)
     }
 
     pub(crate) fn ask<T: DeserializeOwned>(

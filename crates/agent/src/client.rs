@@ -30,6 +30,7 @@ type Outcome = Result<Json, Json>;
 enum Message {
     Chunk(Json),
     Done(Outcome),
+    CheckStop,
 }
 
 #[derive(Default)]
@@ -37,6 +38,22 @@ struct Waiting {
     calls: HashMap<u64, Sender<Message>>,
     asks: HashMap<u64, Arc<AtomicBool>>,
     gone: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct CallWake {
+    waiting: std::sync::Weak<Mutex<Waiting>>,
+    id: u64,
+}
+
+impl CallWake {
+    pub fn wake(self) {
+        if let Some(waiting) = self.waiting.upgrade()
+            && let Some(reply) = waiting.lock().calls.get(&self.id)
+        {
+            reply.send(Message::CheckStop).ok();
+        }
+    }
 }
 
 type Output = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -179,6 +196,16 @@ impl Client {
         canceled: &dyn Fn() -> bool,
         on_chunk: &mut dyn FnMut(Json),
     ) -> Result<Outcome, AgentError> {
+        self.call_streaming_with_wake(request, canceled, on_chunk, None)
+    }
+
+    pub fn call_streaming_with_wake(
+        &self,
+        request: impl serde::Serialize,
+        canceled: &dyn Fn() -> bool,
+        on_chunk: &mut dyn FnMut(Json),
+        register: Option<&mut dyn FnMut(CallWake)>,
+    ) -> Result<Outcome, AgentError> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = mpsc::channel();
         {
@@ -187,6 +214,12 @@ impl Client {
                 return Err(AgentError::Gone(reason.clone()));
             }
             waiting.calls.insert(id, reply);
+        }
+        if let Some(register) = register {
+            register(CallWake {
+                waiting: Arc::downgrade(&self.waiting),
+                id,
+            });
         }
         let mut asked_to_stop = canceled();
         self.send(&crate::frame::RequestFrame::Call {
@@ -199,7 +232,7 @@ impl Client {
                 Ok(Message::Done(outcome)) => return Ok(outcome),
                 Ok(Message::Chunk(data)) => on_chunk(data),
                 Err(RecvTimeoutError::Disconnected) => return Err(self.gone()),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Message::CheckStop) | Err(RecvTimeoutError::Timeout) => {}
             }
             if !asked_to_stop && canceled() {
                 asked_to_stop = true;
@@ -276,4 +309,26 @@ fn fail_all(waiting: &Mutex<Waiting>, reason: &str) {
     for (_, withdrawn) in waiting.asks.drain() {
         withdrawn.store(true, Ordering::Release);
     }
+}
+
+#[test]
+fn a_wake_targets_one_call_without_keeping_its_reply_queue_alive() {
+    let waiting = Arc::new(Mutex::new(Waiting::default()));
+    let wake = || CallWake {
+        waiting: Arc::downgrade(&waiting),
+        id: 2,
+    };
+    let (a, first) = mpsc::channel();
+    let (b, second) = mpsc::channel();
+    waiting.lock().calls.extend([(1, a), (2, b)]);
+    wake().wake();
+    assert!(matches!(second.try_recv(), Ok(Message::CheckStop)));
+    assert!(matches!(first.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    let late = wake();
+    fail_all(&waiting, "closed");
+    late.wake();
+    assert!(matches!(
+        second.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
 }

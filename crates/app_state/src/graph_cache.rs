@@ -450,7 +450,7 @@ impl Graph {
             && refs.is_some()
             && self.refs == refs
             && self.query == *query
-            && (self.shown.texts.is_some() || Arc::ptr_eq(&self.mailmap, mailmap))
+            && (self.shown.texts.is_some() || &self.mailmap == mailmap)
     }
 
     /// What a new walk copies from: this graph once complete, else the one it replaces.
@@ -510,7 +510,7 @@ impl Graph {
         // `.mailmap` changed: the layout stands, the names are read again.
         let mut renamed = None;
         if let Some(texts) = &self.shown.texts
-            && !Arc::ptr_eq(&texts.lock().mailmap, mailmap)
+            && &texts.lock().mailmap != mailmap
         {
             renamed = self.shown.texts.replace(Texts::new(Arc::clone(mailmap)));
             progress.kept = 0;
@@ -623,7 +623,7 @@ impl Prefill {
 fn same_names(base: &Shown, mailmap: &Arc<Mailmap>) -> bool {
     base.texts
         .as_ref()
-        .is_some_and(|texts| Arc::ptr_eq(&texts.lock().mailmap, mailmap))
+        .is_some_and(|texts| &texts.lock().mailmap == mailmap)
 }
 
 #[derive(Debug, Default)]
@@ -748,6 +748,19 @@ fn row_bytes(row: &GraphRow) -> usize {
 }
 
 impl AppState {
+    fn graph_walk(
+        &self,
+        generation: u32,
+        handle: RepoHandle,
+    ) -> Option<(RepoHandle, git_engine::NetworkStop)> {
+        let mut active = self.graph_generation.lock();
+        if !active.current(generation) {
+            return None;
+        }
+        let stop = active.stop.get_or_insert_default().clone();
+        Some((handle.with_stop(stop.clone()), stop))
+    }
+
     /// Walks and lays out the history into the cache; `on_progress` hears how many rows
     /// are ready after every chunk. A newer `begin_graph` ends the walk at its next chunk.
     /// The same query over the same refs is answered from the cache at once: commits never
@@ -776,7 +789,7 @@ impl AppState {
         let encoding = handle.commit_encoding().map(str::to_owned);
         // A filtered list needs the text to match; a graph reads it by window (R-302).
         let lazy = !query.filters_rows();
-        let (source, replaced) = {
+        let (handle, stop, source, replaced) = {
             let mut cache = self.graph.write();
             let used = cache.tick();
             let walks = Arc::clone(&cache.walks);
@@ -786,10 +799,11 @@ impl AppState {
             let mut source = None;
             let mut list = None;
             // A walk that started late must not wipe the graph of the request after it.
-            if cache
-                .graphs
-                .get(&repo)
-                .is_some_and(|graph| generation < graph.shown.generation)
+            if !self.is_current_graph(generation)
+                || cache
+                    .graphs
+                    .get(&repo)
+                    .is_some_and(|graph| generation < graph.shown.generation)
             {
                 return Ok(Vec::new());
             }
@@ -836,9 +850,9 @@ impl AppState {
                     .or_else(|| base.clone());
             }
             // Retired already: a walk that would stop at its first chunk keeps the cache.
-            if !self.is_current_graph(generation) {
+            let Some((handle, stop)) = self.graph_walk(generation, handle) else {
                 return Ok(Vec::new());
-            }
+            };
             let parted = !lazy || !base.as_ref().is_some_and(|b| same_names(b, &mailmap));
             let texts = lazy.then(|| {
                 source
@@ -885,7 +899,7 @@ impl AppState {
                 (graph.unfiltered, replaced) = old.unfiltered();
             }
             cache.graphs.insert(repo, graph);
-            (source, (replaced, list))
+            (handle, stop, source, (replaced, list))
         };
         // Out of the lock: a graph cut short by a newer request held its rows alone.
         drop(replaced);
@@ -912,11 +926,11 @@ impl AppState {
             cut: None,
         };
         let on_chunk = |chunk: GraphChunk| {
-            if !self.is_current_graph(generation) {
-                return false;
-            }
             let progress = {
                 let mut cache = self.graph.write();
+                if stop.is_stopped() {
+                    return false;
+                }
                 let Some(graph) = cache.held_mut(repo, generation) else {
                     return false;
                 };
@@ -1404,6 +1418,65 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn a_superseded_no_match_search_stops_within_one_batch() {
+        #[derive(Default)]
+        struct Retire {
+            state: AppState,
+            reads: std::cell::Cell<usize>,
+        }
+
+        impl std::fmt::Debug for Retire {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.reads.fmt(f)
+            }
+        }
+
+        impl git_engine::KnownCommits for Retire {
+            fn time_and_parents(
+                &self,
+                _: &git_engine::ObjectId,
+            ) -> Option<(i64, git_engine::Parents)> {
+                self.reads.set(self.reads.get() + 1);
+                if self.reads.get() == 64 {
+                    self.state.begin_graph();
+                }
+                None
+            }
+        }
+
+        let f = test_fixtures::stress(2048).unwrap();
+        f.git(&["commit-graph", "write", "--reachable"]).unwrap();
+        let history = Retire::default();
+        let state = &history.state;
+        let repo = state.register(f.path().to_owned(), "test".into());
+        let generation = state.begin_graph();
+        let (handle, _) = state
+            .graph_walk(generation, state.handle(repo).unwrap())
+            .unwrap();
+        let passed = git_engine::PassedCommits::default();
+        let query = CommitQuery {
+            text: Some("absent-content".into()),
+            text_in: git_engine::TextFields {
+                content: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let rows = git_engine::GraphRows {
+            reuse: Some(git_engine::Reuse { history: &history }),
+            record: None,
+            text: true,
+            cut: None,
+        };
+        handle
+            .graph_commits_passing(&query, 128, rows, Some(&passed), None, |_| panic!())
+            .unwrap();
+        let scanned = passed.take().len();
+        assert!(!state.is_current_graph(generation));
+        assert!(scanned <= 1024, "scanned {scanned} unmatched commits");
+    }
+
     fn misses(count: u32) -> Vec<super::Node> {
         (0..count)
             .map(|index| super::Node {
@@ -1664,18 +1737,15 @@ mod tests {
 
     #[test]
     fn a_repository_opened_again_takes_the_graph_it_had_when_closed() {
-        let f = test_fixtures::linear(10).unwrap();
+        let f = test_fixtures::stress(4096).unwrap();
         let state = AppState::new();
         let first = state.open_repository(f.path()).unwrap().repo;
+        let generation = state.begin_graph();
         state
-            .build_graph(
-                first,
-                &CommitQuery::default(),
-                state.begin_graph(),
-                4,
-                |_| true,
-            )
+            .build_graph(first, &CommitQuery::default(), generation, 128, |_| true)
             .unwrap();
+        let window = state.graph_window(first, generation, 0, 4096).unwrap();
+        assert_eq!(window.commits.len(), 4096);
         state.close_repository(first);
         let walked = state
             .graph
@@ -1684,17 +1754,23 @@ mod tests {
             .load(std::sync::atomic::Ordering::SeqCst);
 
         let again = state.open_repository(f.path()).unwrap().repo;
+        let mut kept = Vec::new();
         state
             .build_graph(
                 again,
                 &CommitQuery::default(),
                 state.begin_graph(),
-                4,
-                |_| true,
+                128,
+                |progress| {
+                    kept.push(progress.kept);
+                    true
+                },
             )
             .unwrap();
 
         assert_ne!(first, again);
+        assert_eq!(kept, [4096]);
+        assert_eq!(state.graph_texts_read(again), 4096);
         assert_eq!(
             state
                 .graph
@@ -1703,5 +1779,52 @@ mod tests {
                 .load(std::sync::atomic::Ordering::SeqCst),
             walked
         );
+        assert!(state.close_repository(again));
+        let next = state.open_repository(f.path()).unwrap().repo;
+        let mut reordered = CommitQuery::default();
+        reordered.view.date_order = true;
+        state
+            .build_graph(next, &reordered, state.begin_graph(), 128, |progress| {
+                if progress.is_last {
+                    assert_eq!(progress.kept, 4096);
+                }
+                true
+            })
+            .unwrap();
+        assert_eq!(state.graph_texts_read(next), 4096);
+    }
+
+    #[test]
+    fn a_reopened_filtered_graph_reuses_only_equivalent_mailmaps() {
+        let f = test_fixtures::stress(4096).unwrap();
+        let state = AppState::new();
+        let query = CommitQuery {
+            message: Some("commit".into()),
+            ..Default::default()
+        };
+        let open = || {
+            let repo = state.open_repository(f.path()).unwrap().repo;
+            let generation = state.begin_graph();
+            let mut steps = 0;
+            state
+                .build_graph(repo, &query, generation, 128, |_| {
+                    steps += 1;
+                    true
+                })
+                .unwrap();
+            let window = state.graph_window(repo, generation, 0, 1).unwrap();
+            assert_eq!(window.total, 4096);
+            assert!(state.close_repository(repo));
+            (steps, window.commits[0].author_name.clone())
+        };
+        f.write_file(".mailmap", "Alice <fixture@cogit.test>\n")
+            .unwrap();
+        assert_eq!(open(), (33, "Alice".into()));
+        for _ in 0..3 {
+            assert_eq!(open(), (1, "Alice".into()));
+        }
+        f.write_file(".mailmap", "Clara <fixture@cogit.test>\n")
+            .unwrap();
+        assert_eq!(open(), (33, "Clara".into()));
     }
 }
