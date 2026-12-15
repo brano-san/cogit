@@ -150,13 +150,16 @@ fn split_files(diff: &str) -> Vec<FileDiff<'_>> {
         if text.is_empty() {
             continue;
         }
-        let mut hunks = Vec::with_capacity(1);
+        let mut hunks = Vec::new();
         let mut header = text;
         let mut previous = None;
         let mut offset = 0;
         for line in text.split_inclusive('\n') {
             if line.starts_with("@@") {
                 if let Some(start) = previous.replace(offset) {
+                    if hunks.is_empty() {
+                        hunks.reserve_exact(2);
+                    }
                     hunks.push(&text[start..offset]);
                 } else {
                     header = &text[..offset];
@@ -165,6 +168,9 @@ fn split_files(diff: &str) -> Vec<FileDiff<'_>> {
             offset += line.len();
         }
         if let Some(last) = previous {
+            if hunks.is_empty() {
+                hunks.reserve_exact(1);
+            }
             hunks.push(&text[last..]);
         }
         files.push(FileDiff { header, hunks });
@@ -269,6 +275,18 @@ mod tests {
             text.push_str(each);
         }
         text
+    }
+
+    #[test]
+    fn header_only_and_two_hunk_sections_share_the_budget_in_order() {
+        let header = file("empty", &[]);
+        let pair = file("pair", &[hunk(1, 2), hunk(9, 2)]);
+        let diff = format!("{header}{pair}");
+        let (short, shown, total) = shorten(&diff, diff.len() - 1);
+        assert!(short.starts_with(&header));
+        assert!(short.contains(&hunk(1, 2)));
+        assert!(short.ends_with('\n'));
+        assert_eq!((shown, total), (1, 2));
     }
 
     #[test]

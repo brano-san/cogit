@@ -70,6 +70,21 @@ fn an_openai_error_chunk_is_shown_raw() {
 }
 
 #[test]
+fn stream_size_takes_precedence_over_a_split_utf8_sequence() {
+    let end =
+        "\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n";
+    let limit = 8 * 1024 * 1024;
+    let exact = format!(":{}{end}", "x".repeat(limit - 1 - end.len()));
+    assert_eq!(read(AiProvider::OpenAi, &exact).0.unwrap().text, "OK");
+    for suffix in ["x", "€"] {
+        let input = format!(":{}{suffix}{end}", "x".repeat(limit - 1));
+        assert!(
+            matches!(read(AiProvider::OpenAi, &input).0, Err(AiError::Reply(_, message)) if message.contains("8 MiB"))
+        );
+    }
+}
+
+#[test]
 fn incomplete_streams_stop_reading_even_without_line_breaks() {
     let mut input = std::io::repeat(b'x').take(12 * 1024 * 1024);
     let result = read_stream(

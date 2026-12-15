@@ -256,15 +256,14 @@ pub fn read_stream(
             return Err(AiError::Cancelled);
         }
         line.clear();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|err| AiError::Network(host.to_owned(), err.to_string()))?;
+        let read = reader.read_line(&mut line);
         if reader.limit() == 0 {
             return Err(AiError::Reply(
                 host.to_owned(),
                 "The response exceeds 8 MiB.".into(),
             ));
         }
+        let read = read.map_err(|err| AiError::Network(host.to_owned(), err.to_string()))?;
         let event = if read == 0 {
             events.finish()
         } else {
