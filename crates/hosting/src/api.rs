@@ -68,12 +68,44 @@ impl Auth {
     fn error_detail(&self, mut body: String) -> String {
         let payload = self.header.split_once(' ').map(|(_, value)| value);
         for secret in payload.into_iter().chain(self.basic_token.as_deref()) {
+            if body.contains('\\') {
+                body = redact_json_strings(&body, secret);
+                let json = serde_json::Value::String(secret.to_owned()).to_string();
+                let escaped = &json[1..json.len() - 1];
+                if escaped != secret && body.contains(escaped) {
+                    body = body.replace(escaped, "<redacted>");
+                }
+            }
             if body.contains(secret) {
                 body = body.replace(secret, "<redacted>");
             }
         }
         body.chars().take(300).collect()
     }
+}
+
+fn redact_json_strings(mut input: &str, secret: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    while let Some(start) = input.find('"') {
+        output.push_str(&input[..start]);
+        input = &input[start..];
+        let mut strings = serde_json::Deserializer::from_str(input).into_iter::<String>();
+        let Some(Ok(value)) = strings.next() else {
+            output.push('"');
+            input = &input[1..];
+            continue;
+        };
+        let (raw, rest) = input.split_at(strings.byte_offset());
+        if value.contains(secret) {
+            let safe = serde_json::Value::String(value.replace(secret, "<redacted>"));
+            output.push_str(&safe.to_string());
+        } else {
+            output.push_str(raw);
+        }
+        input = rest;
+    }
+    output.push_str(input);
+    output
 }
 
 impl std::fmt::Debug for Auth {
@@ -131,7 +163,7 @@ pub fn auth_for(
     }
 }
 
-fn agent_for(url: &str, proxy: Option<&str>) -> Result<ureq::Agent, ApiError> {
+pub(crate) fn agent_for(url: &str, proxy: Option<&str>) -> Result<ureq::Agent, ApiError> {
     Ok(http_config(url, proxy, Some(TIMEOUT), None)?.into())
 }
 
@@ -165,6 +197,7 @@ pub fn http_config(
         .http_status_as_error(false)
         .user_agent(concat!("cogit/", env!("CARGO_PKG_VERSION")))
         .timeout_global(total)
+        .timeout_resolve(connect)
         .timeout_connect(connect)
         .timeout_send_request(connect)
         .timeout_send_body(connect)
@@ -188,7 +221,7 @@ fn redact(proxy: &str) -> String {
 }
 
 fn site(url: &str) -> String {
-    RemoteRef::parse(url).map_or_else(|| url.to_owned(), |remote| remote.host)
+    RemoteRef::parse(url).map_or_else(|| "the hosting server".to_owned(), |remote| remote.host)
 }
 
 pub fn get_json(
@@ -224,11 +257,18 @@ pub fn get_reply(
     proxy: Option<&str>,
     headers: &[(&str, &str)],
 ) -> Result<Reply, ApiError> {
+    get_with_agent(&agent_for(url, proxy)?, url, auth, headers)
+}
+
+pub(crate) fn get_with_agent(
+    agent: &ureq::Agent,
+    url: &str,
+    auth: &Auth,
+    headers: &[(&str, &str)],
+) -> Result<Reply, ApiError> {
     let site = site(url);
     let started = std::time::Instant::now();
-    let mut request = agent_for(url, proxy)?
-        .get(url)
-        .header("Authorization", &auth.header);
+    let mut request = agent.get(url).header("Authorization", &auth.header);
     if !headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("accept"))
@@ -349,6 +389,33 @@ mod tests {
         };
         assert_eq!(left.wait_secs(940), None);
         assert!(!left.exhausted());
+    }
+
+    #[test]
+    fn redact_before_shortening_and_preserve_unrelated_json_formatting() {
+        let auth = auth_for(HostingProvider::Github, None, "demo/test").unwrap();
+        let body = format!(r#"{{"msg":"{}demo\/test"}}"#, "x".repeat(288));
+        let result = auth.error_detail(body);
+        assert_eq!(result.chars().count(), 300);
+        assert!(!result.contains("demo"));
+        let unrelated = r#"{ "msg": "local\\path", "name": "other" }"#;
+        assert_eq!(auth.error_detail(unrelated.into()), unrelated);
+        let repeated = r#"{"msg":"demo\/test","msg":"other"}"#;
+        assert_eq!(
+            auth.error_detail(repeated.into()),
+            r#"{"msg":"<redacted>","msg":"other"}"#
+        );
+    }
+
+    #[test]
+    fn diagnostics_hide_json_escaped_tokens_and_malformed_urls() {
+        let auth = auth_for(HostingProvider::Github, None, r#"sample"token"#).unwrap();
+        let body = r#"{"message":"Rejected sample\"token"}"#;
+        assert_eq!(
+            auth.error_detail(body.into()),
+            r#"{"message":"Rejected <redacted>"}"#
+        );
+        assert!(!site("https://user:sample@[invalid/path?key=sample").contains("sample"));
     }
 
     #[test]

@@ -136,6 +136,38 @@ fn server_errors_cannot_echo_credentials_into_the_journal() {
 }
 
 #[test]
+fn escaped_echoes_are_removed_from_json_values_and_keys_before_shortening() {
+    let cases = [
+        (
+            HostingProvider::Github,
+            "demo/test",
+            r#"{"detail":"demo\/test"}"#,
+        ),
+        (
+            HostingProvider::Gitlab,
+            "demo_test",
+            r#"{"demo\u005ftest":["demo\u005Ftest"]}"#,
+        ),
+        (
+            HostingProvider::Bitbucket,
+            "tok",
+            r#"{"details":{"\u00590B4LmlvOnRvaw==":"\u0074ok"}}"#,
+        ),
+    ];
+    for (provider, token, body) in cases {
+        let (base, _seen) = serve(400, body);
+        let err = check_at(&base, provider, Some("c@x.io"), token, None).unwrap_err();
+        let ApiError::Status(_, 400, detail) = err else {
+            panic!("{err:?}")
+        };
+        assert!(detail.contains("<redacted>"), "{detail}");
+        let decoded: serde_json::Value = serde_json::from_str(&detail).unwrap();
+        assert!(!decoded.to_string().contains(token));
+        assert!(!decoded.to_string().contains("Y0B4LmlvOnRvaw=="));
+    }
+}
+
+#[test]
 fn an_unexpected_reply_is_an_error() {
     let (base, _seen) = serve(200, r#"{"id":1}"#);
     let error = check(&account(HostingProvider::Gitlab, &base), "t", None).unwrap_err();

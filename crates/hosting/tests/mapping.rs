@@ -120,6 +120,20 @@ fn a_self_hosted_server_under_a_path_matches_https_inside_it_and_ssh_by_host() {
 }
 
 #[test]
+fn bracketed_hosts_keep_the_prefix_and_first_matching_account() {
+    let server = "https://[ABCD::1]:8443/team";
+    let first = account("work", HostingProvider::Gitlab, Some(server), "ann");
+    let second = account("other", HostingProvider::Gitlab, Some(server), "bob");
+    assert_eq!(first.host(), "[abcd::1]");
+    assert_eq!(first.path_prefix(), "team");
+    assert_eq!(
+        chosen(&[first, second], "https://[abcd::1]:8443/team/acme/app.git"),
+        Some(("work".into(), "acme/app".into()))
+    );
+    assert!(RemoteRef::parse("https://[abcd::1/team/repo").is_none());
+}
+
+#[test]
 fn remote_parts() {
     assert_eq!(
         RemoteRef::parse("https://u:p@Host.example:8443/a/b.git"),

@@ -194,6 +194,34 @@ fn the_cache_answers_until_the_entry_is_due() {
 }
 
 #[test]
+fn due_only_checks_preserve_recency_and_include_completed_jobs() {
+    let start = Instant::now();
+    let mut cache = CiCache::with_cap(2);
+    assert!(cache.touch_due("s", "absent", start));
+    assert!(cache.is_empty());
+    cache.store("s", status("done", CiState::Success), start);
+    cache.store(
+        "s",
+        status("pending", CiState::Pending),
+        start + Duration::from_secs(1),
+    );
+    assert!(!cache.touch_due("s", "done", start + Duration::from_secs(2)));
+    cache.store(
+        "s",
+        status("new", CiState::Pending),
+        start + Duration::from_secs(3),
+    );
+    assert!(cache.lookup("s", "pending", start).status.is_none());
+    assert!(!cache.touch_due("s", "done", start + Duration::from_secs(3599)));
+    assert!(cache.touch_due("s", "done", start + Duration::from_secs(3600)));
+    let now = start + Duration::from_secs(18);
+    assert!(cache.touch_due("s", "new", now));
+    assert!(cache.claim("s", "new", now));
+    assert!(!cache.touch_due("s", "new", now));
+    assert!(!cache.claim("s", "new", now));
+}
+
+#[test]
 fn a_failed_request_backs_off_and_keeps_what_was_known() {
     let start = Instant::now();
     let mut cache = CiCache::default();
@@ -343,6 +371,49 @@ const SHA: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 
 fn raw(name: &str) -> String {
     sample(name).to_string()
+}
+
+#[test]
+fn github_reuses_a_keep_alive_connection_within_one_commit() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let found = github_at(&format!("http://{}", listener.local_addr().unwrap()));
+    let server = std::thread::spawn(move || {
+        let accept = || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            BufReader::new(socket)
+        };
+        let mut reader = accept();
+        let mut connections = 1;
+        for endpoint in ["/status?", "/check-runs?"] {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 {
+                reader = accept();
+                connections += 1;
+                reader.read_line(&mut line).unwrap();
+            }
+            assert!(line.contains(endpoint));
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{{}}"
+            )
+            .unwrap();
+        }
+        connections
+    });
+    let auth = auth_for(HostingProvider::Github, None, "test").unwrap();
+    let report = fetch_checks(&found, &auth, Some(""), SHA).unwrap();
+    assert!(report.checks.is_empty());
+    assert_eq!(server.join().unwrap(), 1);
 }
 
 #[test]

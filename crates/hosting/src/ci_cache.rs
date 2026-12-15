@@ -100,24 +100,31 @@ impl CiCache {
         })
     }
 
+    fn touch(&mut self, source: &str, sha: &str, now: Instant) -> Option<&Entry> {
+        let entry = self.get_mut(source, sha)?;
+        entry.used = now;
+        Some(entry)
+    }
+
+    #[must_use]
+    pub fn touch_due(&mut self, source: &str, sha: &str, now: Instant) -> bool {
+        self.touch(source, sha, now)
+            .is_none_or(|entry| entry.due <= now)
+    }
+
     pub fn lookup(&mut self, source: &str, sha: &str, now: Instant) -> Lookup {
-        match self.get_mut(source, sha) {
-            Some(entry) => {
-                entry.used = now;
-                Lookup {
-                    status: entry.status.clone(),
-                    due: entry.due <= now,
-                }
-            }
-            None => Lookup {
-                status: None,
-                due: true,
-            },
+        let entry = self.touch(source, sha, now);
+        Lookup {
+            status: entry.and_then(|entry| entry.status.clone()),
+            due: entry.is_none_or(|entry| entry.due <= now),
         }
     }
 
     pub fn claim(&mut self, source: &str, sha: &str, now: Instant) -> bool {
-        let entry = self.entry(source, sha, now);
+        let entry = match self.get_mut(source, sha) {
+            Some(entry) => entry,
+            None => self.entry(source, sha, now),
+        };
         if entry.due > now {
             return false;
         }

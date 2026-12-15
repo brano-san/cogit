@@ -41,11 +41,15 @@ pub struct HostingAccount {
 }
 
 impl HostingAccount {
+    pub(crate) fn server(&self) -> &str {
+        self.server_url
+            .as_deref()
+            .unwrap_or_else(|| self.provider.cloud_url())
+    }
+
     #[must_use]
     pub fn web_url(&self) -> String {
-        self.server_url
-            .clone()
-            .unwrap_or_else(|| self.provider.cloud_url().to_owned())
+        self.server().to_owned()
     }
 
     #[must_use]
@@ -53,19 +57,19 @@ impl HostingAccount {
         match (self.provider, &self.server_url) {
             (HostingProvider::Github, None) => "https://api.github.com".to_owned(),
             (HostingProvider::Github, Some(server)) => format!("{server}/api/v3"),
-            (HostingProvider::Gitlab, _) => format!("{}/api/v4", self.web_url()),
+            (HostingProvider::Gitlab, _) => format!("{}/api/v4", self.server()),
             (HostingProvider::Bitbucket, _) => "https://api.bitbucket.org/2.0".to_owned(),
         }
     }
 
     #[must_use]
     pub fn host(&self) -> String {
-        split_server(&self.web_url()).map_or_else(String::new, |(host, _)| host)
+        split_server(self.server()).map_or_else(String::new, |(host, _)| host.to_lowercase())
     }
 
     #[must_use]
     pub fn path_prefix(&self) -> String {
-        split_server(&self.web_url()).map_or_else(String::new, |(_, prefix)| prefix)
+        split_server(self.server()).map_or_else(String::new, |(_, prefix)| prefix.to_owned())
     }
 
     #[must_use]
@@ -98,7 +102,14 @@ pub fn is_loopback(host: &str) -> bool {
     LOOPBACK.contains(&host)
 }
 
-fn split_server(url: &str) -> Option<(String, String)> {
+pub(crate) fn host_without_port(host: &str) -> Option<&str> {
+    if host.starts_with('[') {
+        return Some(&host[..=host.find(']')?]);
+    }
+    Some(host.split_once(':').map_or(host, |(name, _)| name))
+}
+
+pub(crate) fn split_server(url: &str) -> Option<(&str, &str)> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
@@ -106,15 +117,7 @@ fn split_server(url: &str) -> Option<(String, String)> {
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    let host = match host.strip_prefix('[') {
-        Some(inner) => format!("[{}]", inner.split_once(']')?.0),
-        None => host
-            .split_once(':')
-            .map_or(host, |(name, _)| name)
-            .to_owned(),
-    };
-    let prefix = path.trim_matches('/');
-    Some((host.to_lowercase(), prefix.to_owned()))
+    Some((host_without_port(host)?, path.trim_matches('/')))
 }
 
 pub fn normalize_server(
@@ -137,13 +140,13 @@ pub fn normalize_server(
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host)
         .to_lowercase();
-    let (host, _) = split_server(&format!("https://{authority}")).ok_or(AccountError::NoHost)?;
+    let host = host_without_port(&authority).ok_or(AccountError::NoHost)?;
     if host.is_empty() {
         return Err(AccountError::NoHost);
     }
     match scheme.as_str() {
         "https" => {}
-        "http" if is_loopback(&host) => {}
+        "http" if is_loopback(host) => {}
         _ => return Err(AccountError::Scheme),
     }
     let path = path.trim_matches('/');

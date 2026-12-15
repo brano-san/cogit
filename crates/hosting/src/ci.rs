@@ -1,5 +1,5 @@
 use crate::account::HostingProvider;
-use crate::api::{ApiError, Auth, Limit, get_reply};
+use crate::api::{ApiError, Auth, Limit, agent_for, get_reply, get_with_agent};
 use crate::remote::HostingMatch;
 use serde::Serialize;
 use serde_json::Value;
@@ -67,16 +67,19 @@ pub fn aggregate(checks: &[CiCheck]) -> CiState {
         .unwrap_or(CiState::None)
 }
 
-fn text(value: &Value, key: &str) -> Option<String> {
+fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value
         .get(key)?
         .as_str()
         .map(str::trim)
         .filter(|text| !text.is_empty())
-        .map(str::to_owned)
 }
 
-fn duration(started: Option<String>, finished: Option<String>) -> Option<u32> {
+fn text(value: &Value, key: &str) -> Option<String> {
+    field(value, key).map(str::to_owned)
+}
+
+fn duration(started: Option<&str>, finished: Option<&str>) -> Option<u32> {
     let started: jiff::Timestamp = started?.parse().ok()?;
     let finished: jiff::Timestamp = finished?.parse().ok()?;
     u32::try_from(finished.as_second() - started.as_second()).ok()
@@ -84,10 +87,16 @@ fn duration(started: Option<String>, finished: Option<String>) -> Option<u32> {
 
 fn sorted(mut checks: Vec<CiCheck>) -> Vec<CiCheck> {
     checks.sort_by(|a, b| {
-        a.state
-            .rank()
-            .cmp(&b.state.rank())
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        a.state.rank().cmp(&b.state.rank()).then_with(|| {
+            if a.name.is_ascii() && b.name.is_ascii() {
+                a.name
+                    .bytes()
+                    .map(|b| b.to_ascii_lowercase())
+                    .cmp(b.name.bytes().map(|b| b.to_ascii_lowercase()))
+            } else {
+                a.name.to_lowercase().cmp(&b.name.to_lowercase())
+            }
+        })
     });
     checks
 }
@@ -142,7 +151,7 @@ pub fn github_check_runs(reply: &Value) -> Vec<CiCheck> {
                 description: run.get("output").and_then(|output| text(output, "title")),
                 url: text(run, "html_url").or_else(|| text(run, "details_url")),
                 duration_secs: completed
-                    .then(|| duration(text(run, "started_at"), text(run, "completed_at")))
+                    .then(|| duration(field(run, "started_at"), field(run, "completed_at")))
                     .flatten(),
             }
         })
@@ -169,7 +178,7 @@ pub fn gitlab_statuses(reply: &Value) -> Vec<CiCheck> {
                 url: text(job, "target_url"),
                 duration_secs: state
                     .finished()
-                    .then(|| duration(text(job, "started_at"), text(job, "finished_at")))
+                    .then(|| duration(field(job, "started_at"), field(job, "finished_at")))
                     .flatten(),
             }
         })
@@ -195,7 +204,7 @@ pub fn bitbucket_statuses(reply: &Value) -> Vec<CiCheck> {
                 url: text(status, "url"),
                 duration_secs: state
                     .finished()
-                    .then(|| duration(text(status, "created_on"), text(status, "updated_on")))
+                    .then(|| duration(field(status, "created_on"), field(status, "updated_on")))
                     .flatten(),
             }
         })
@@ -254,19 +263,20 @@ pub fn fetch_checks(
     match found.account.provider {
         HostingProvider::Github => {
             let base = format!("{api}/repos/{repository}/commits/{sha}");
-            let statuses = get_reply(
+            let agent = agent_for(&base, proxy)?;
+            let statuses = get_with_agent(
+                &agent,
                 &format!("{base}/status?per_page=100"),
                 auth,
-                proxy,
                 GITHUB_HEADERS,
             )?;
             let mut checks = github_statuses(&statuses.body);
             let mut limit = statuses.limit;
             let mut note = None;
-            match get_reply(
+            match get_with_agent(
+                &agent,
                 &format!("{base}/check-runs?per_page=100"),
                 auth,
-                proxy,
                 GITHUB_HEADERS,
             ) {
                 Ok(runs) => {
@@ -316,6 +326,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn check_names_sort_stably_by_lowercase_after_severity() {
+        let rows = serde_json::json!({"statuses":[
+            {"context":"build","description":"first","state":"success"},
+            {"context":"Lint","state":"success"},
+            {"context":"Alpha","state":"success"},
+            {"context":"BuILD","description":"second","state":"success"},
+            {"context":"Бета","state":"success"},
+            {"context":"альфа","state":"success"},
+            {"context":"z","state":"failure"}
+        ]});
+        let checks = sorted(github_statuses(&rows));
+        let names: Vec<_> = checks.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["z", "Alpha", "build", "BuILD", "Lint", "альфа", "Бета"]
+        );
+    }
+
+    #[test]
     fn a_gitlab_project_path_is_one_encoded_segment() {
         assert_eq!(
             encode("group/sub group/repo.x"),
@@ -334,17 +363,14 @@ mod tests {
     fn durations_come_from_both_ends() {
         assert_eq!(
             duration(
-                Some("2026-11-18T10:00:00Z".into()),
-                Some("2026-11-18T10:02:05.5+00:00".into())
+                Some("2026-11-18T10:00:00Z"),
+                Some("2026-11-18T10:02:05.5+00:00")
             ),
             Some(125)
         );
-        assert_eq!(duration(Some("2026-11-18T10:00:00Z".into()), None), None);
+        assert_eq!(duration(Some("2026-11-18T10:00:00Z"), None), None);
         assert_eq!(
-            duration(
-                Some("2026-11-18T10:00:00Z".into()),
-                Some("2026-11-18T09:00:00Z".into())
-            ),
+            duration(Some("2026-11-18T10:00:00Z"), Some("2026-11-18T09:00:00Z")),
             None
         );
     }

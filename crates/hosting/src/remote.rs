@@ -1,4 +1,4 @@
-use crate::account::HostingAccount;
+use crate::account::{HostingAccount, host_without_port, split_server};
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,13 +48,7 @@ impl RemoteRef {
             }
             None => (None, authority),
         };
-        let host = match host.strip_prefix('[') {
-            Some(inner) => format!("[{}]", inner.split_once(']')?.0),
-            None => host
-                .split_once(':')
-                .map_or(host, |(name, _)| name)
-                .to_owned(),
-        };
+        let host = host_without_port(host)?;
         if host.is_empty() {
             return None;
         }
@@ -81,17 +75,17 @@ pub struct HostingMatch {
     pub api_url: String,
 }
 
-fn repository_of(account: &HostingAccount, remote: &RemoteRef) -> Option<String> {
-    if account.host() != remote.host {
+fn repository_of<'a>(account: &HostingAccount, remote: &'a RemoteRef) -> Option<&'a str> {
+    let (host, prefix) = split_server(account.server())?;
+    if host != remote.host && host.to_lowercase() != remote.host {
         return None;
     }
-    let prefix = account.path_prefix();
     let repository = if remote.https && !prefix.is_empty() {
-        remote.path.strip_prefix(&prefix)?.strip_prefix('/')?
+        remote.path.strip_prefix(prefix)?.strip_prefix('/')?
     } else {
         remote.path.as_str()
     };
-    (!repository.is_empty()).then(|| repository.to_owned())
+    (!repository.is_empty()).then_some(repository)
 }
 
 fn rank(account: &HostingAccount, remote: &RemoteRef, repository: &str) -> u8 {
@@ -114,13 +108,13 @@ pub fn account_for(accounts: &[HostingAccount], url: &str) -> Option<HostingMatc
         .iter()
         .filter_map(|account| {
             let repository = repository_of(account, &remote)?;
-            Some((rank(account, &remote, &repository), account, repository))
+            Some((rank(account, &remote, repository), account, repository))
         })
         .min_by_key(|(rank, _, _)| *rank)
         .map(|(_, account, repository)| HostingMatch {
-            web_url: format!("{}/{repository}", account.web_url()),
+            web_url: format!("{}/{repository}", account.server()),
             api_url: account.api_url(),
             account: account.clone(),
-            repository,
+            repository: repository.to_owned(),
         })
 }
