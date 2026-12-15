@@ -1,6 +1,22 @@
 use crate::{GitError, RepoHandle, Result};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone)]
+pub struct FailedWorktreeRemoval<I> {
+    common_dir: std::path::PathBuf,
+    path: String,
+    identity: I,
+    same_directory: fn(&I, &str) -> bool,
+}
+
+impl<I> FailedWorktreeRemoval<I> {
+    fn matches(&self, repo: &RepoHandle, path: &str) -> bool {
+        self.path == path
+            && self.common_dir == repo.common_dir()
+            && (self.same_directory)(&self.identity, path)
+    }
+}
+
 /// One checkout: the main one cannot be removed, a linked one can be locked or left behind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -431,15 +447,28 @@ impl RepoHandle {
         matches!(self.leftover_blocker(path, false), Ok(None))
     }
 
-    pub fn worktree_leftover_after_failure(&self, path: &str) -> bool {
-        matches!(self.leftover_blocker(path, true), Ok(None))
+    pub fn worktree_leftover_after_failure<I>(
+        &self,
+        path: &str,
+        failure: &FailedWorktreeRemoval<I>,
+    ) -> bool {
+        failure.matches(self, path) && matches!(self.leftover_blocker(path, true), Ok(None))
     }
 
     pub fn delete_worktree_leftover(&self, path: &str) -> Result<()> {
         self.delete_leftover(path, false)
     }
 
-    pub fn delete_worktree_leftover_after_failure(&self, path: &str) -> Result<()> {
+    pub fn delete_worktree_leftover_after_failure<I>(
+        &self,
+        path: &str,
+        failure: &FailedWorktreeRemoval<I>,
+    ) -> Result<()> {
+        if !failure.matches(self, path) {
+            return Err(GitError::InvalidState(
+                "The folder does not match the failed worktree removal.".to_owned(),
+            ));
+        }
         self.delete_leftover(path, true)
     }
 
@@ -453,16 +482,56 @@ impl RepoHandle {
 
     /// `force` on a locked worktree passes `--force` twice, git's way past the lock.
     pub fn remove_worktree(&self, path: &str, force: bool) -> Result<()> {
+        self.remove_worktree_inner(path, force, None)
+    }
+
+    pub fn remove_worktree_with_identity<I>(
+        &self,
+        path: &str,
+        force: bool,
+        identity: Option<I>,
+        same_directory: fn(&I, &str) -> bool,
+    ) -> (Result<()>, Option<FailedWorktreeRemoval<I>>) {
+        let mut registered = false;
+        let result = self.remove_worktree_inner(path, force, Some(&mut registered));
+        let failure = identity
+            .filter(|original| {
+                registered
+                    && result.is_err()
+                    && same_directory(original, path)
+                    && matches!(self.leftover_blocker(path, true), Ok(None))
+            })
+            .map(|identity| FailedWorktreeRemoval {
+                common_dir: self.common_dir().to_owned(),
+                path: path.to_owned(),
+                identity,
+                same_directory,
+            });
+        (result, failure)
+    }
+
+    fn remove_worktree_inner(
+        &self,
+        path: &str,
+        force: bool,
+        registered: Option<&mut bool>,
+    ) -> Result<()> {
         let mut args = vec!["worktree", "remove"];
-        if force {
-            args.push("--force");
+        if force || registered.is_some() {
             let wanted = normalise(std::path::Path::new(path));
-            if self
+            let entry = self
                 .worktree_heads()?
-                .iter()
-                .any(|entry| entry.path == wanted && entry.locked.is_some())
-            {
+                .into_iter()
+                .find(|entry| entry.path == wanted);
+            if force {
                 args.push("--force");
+                if entry.as_ref().is_some_and(|entry| entry.locked.is_some()) {
+                    args.push("--force");
+                }
+            }
+            if let Some(registered) = registered {
+                *registered = entry
+                    .is_some_and(|entry| !entry.is_main && !entry.is_current && !entry.missing);
             }
         }
         args.push(path);

@@ -146,17 +146,12 @@ impl AppState {
         } else {
             None
         };
-        let removed = handle.remove_worktree(path, force);
-        if removed.is_err()
-            && let Some(original) = original
-            && original.matches(path)
-            && handle.worktree_leftover_after_failure(path)
-        {
+        let (removed, failure) =
+            handle.remove_worktree_with_identity(path, force, original, DirectoryIdentity::matches);
+        if let Some(failure) = failure {
             let repos = self.repos.read();
             if repos.contains_key(&repo) {
-                self.worktree_leftovers
-                    .lock()
-                    .insert(repo, (path.to_owned(), original));
+                self.worktree_leftovers.lock().insert(repo, failure);
             }
         }
         if removed.is_err()
@@ -188,8 +183,7 @@ impl AppState {
         let candidate = self.worktree_leftovers.lock().get(&repo).cloned();
         Ok(candidate
             .as_ref()
-            .is_some_and(|(saved, original)| saved == path && original.matches(path))
-            && handle.worktree_leftover_after_failure(path))
+            .is_some_and(|failure| handle.worktree_leftover_after_failure(path, failure)))
     }
 
     pub(crate) fn local_delete_worktree_leftover(
@@ -199,16 +193,13 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let handle = self.handle(repo)?;
         let candidate = self.worktree_leftovers.lock().remove(&repo);
-        if !candidate
-            .as_ref()
-            .is_some_and(|(saved, original)| saved == path && original.matches(path))
-        {
+        let Some(failure) = candidate else {
             return Err(git_engine::GitError::InvalidState(
                 "The folder does not match the failed worktree removal.".to_owned(),
             ));
-        }
+        };
         let _quiet = self.quiet(repo);
-        handle.delete_worktree_leftover_after_failure(path)
+        handle.delete_worktree_leftover_after_failure(path, &failure)
     }
 
     pub(crate) fn local_prune_worktrees(&self, repo: RepoId) -> Result<(), git_engine::GitError> {

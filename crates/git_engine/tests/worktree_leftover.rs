@@ -21,16 +21,44 @@ fn locked_file_survives_removal_without_a_gitfile() {
         .share_mode(0)
         .open(&file)
         .unwrap();
-    assert!(repo.remove_worktree(&path, true).is_err());
+    let held = file.clone();
+    let (result, failure) =
+        repo.remove_worktree_with_identity(&path, true, Some(held), |held, _| held.is_file());
+    assert!(result.is_err());
+    let failure = failure.unwrap();
     drop(lock);
     assert!(file.is_file());
     assert!(!folder.join(".git").exists());
     assert!(!repo.worktree_leftover(&path));
     assert!(repo.delete_worktree_leftover(&path).is_err());
-    assert!(repo.worktree_leftover_after_failure(&path));
-    repo.delete_worktree_leftover_after_failure(&path).unwrap();
+    assert!(repo.worktree_leftover_after_failure(&path, &failure));
+    let other = test_fixtures::linear(1).unwrap();
+    let foreign = RepoHandle::open(other.path()).unwrap();
+    assert!(!foreign.worktree_leftover_after_failure(&path, &failure));
+    let unrelated = tempfile::tempdir().unwrap();
+    let ordinary = unrelated.path().to_str().unwrap();
+    std::fs::write(unrelated.path().join("keep.txt"), "mine").unwrap();
+    assert!(!repo.worktree_leftover_after_failure(ordinary, &failure));
+    assert!(
+        repo.delete_worktree_leftover_after_failure(ordinary, &failure)
+            .is_err()
+    );
+    assert!(unrelated.path().join("keep.txt").is_file());
+    std::fs::write(folder.join(".git"), "gitdir: ../elsewhere\n").unwrap();
+    assert!(
+        repo.delete_worktree_leftover_after_failure(&path, &failure)
+            .is_err()
+    );
+    std::fs::remove_file(folder.join(".git")).unwrap();
+    repo.delete_worktree_leftover_after_failure(&path, &failure)
+        .unwrap();
     assert!(!folder.exists());
     std::fs::create_dir(folder).unwrap();
+    assert!(!repo.worktree_leftover_after_failure(&path, &failure));
+    assert!(
+        repo.delete_worktree_leftover_after_failure(&path, &failure)
+            .is_err()
+    );
     std::fs::write(&file, "replacement").unwrap();
     assert!(!repo.worktree_leftover(&path));
     assert!(repo.delete_worktree_leftover(&path).is_err());
@@ -66,6 +94,14 @@ fn an_unrelated_folder_and_another_repositorys_worktree_are_kept() {
     let ordinary = tempfile::tempdir().unwrap();
     let marker = ordinary.path().join("keep.txt");
     std::fs::write(&marker, "mine").unwrap();
+    let (result, failure) = repo.remove_worktree_with_identity(
+        ordinary.path().to_str().unwrap(),
+        false,
+        Some(&marker),
+        |file, _| file.is_file(),
+    );
+    assert!(result.is_err());
+    assert!(failure.is_none());
     let other = test_fixtures::with_worktree().unwrap();
     let linked = RepoHandle::open(other.path())
         .unwrap()
@@ -96,12 +132,11 @@ fn only_a_verified_failed_removal_can_have_lost_its_gitfile() {
     std::fs::remove_file(format!("{path}/.git")).unwrap();
     assert!(!repo.worktree_leftover(&path));
     assert!(repo.delete_worktree_leftover(&path).is_err());
-    assert!(repo.worktree_leftover_after_failure(&path));
-    std::fs::write(format!("{path}/.git"), "gitdir: ../elsewhere\n").unwrap();
-    assert!(repo.delete_worktree_leftover_after_failure(&path).is_err());
-    std::fs::remove_file(format!("{path}/.git")).unwrap();
-    repo.delete_worktree_leftover_after_failure(&path).unwrap();
-    assert!(!std::path::Path::new(&path).exists());
+    let (result, failure) =
+        repo.remove_worktree_with_identity(&path, true, Some(&path), |old, path| *old == path);
+    assert!(result.is_err());
+    assert!(failure.is_none());
+    assert!(std::path::Path::new(&path).join("kept.txt").is_file());
 }
 
 #[test]

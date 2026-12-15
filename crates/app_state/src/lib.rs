@@ -294,7 +294,9 @@ pub struct AppState {
     agent_starts: parking_lot::Mutex<HashMap<backend::Host, Arc<parking_lot::Mutex<()>>>>,
     agent_failures: parking_lot::Mutex<HashMap<backend::Host, (std::time::Instant, String)>>,
     worktree_counts: parking_lot::Mutex<HashMap<String, worktrees::KeptCounts>>,
-    worktree_leftovers: parking_lot::Mutex<HashMap<RepoId, (String, desktop::DirectoryIdentity)>>,
+    worktree_leftovers: parking_lot::Mutex<
+        HashMap<RepoId, git_engine::FailedWorktreeRemoval<desktop::DirectoryIdentity>>,
+    >,
     hosts_used: parking_lot::Mutex<host_memory::HostMemory>,
     command_tap: Arc<std::sync::OnceLock<journal::CommandTap>>,
     window: std::sync::OnceLock<agent::Events>,

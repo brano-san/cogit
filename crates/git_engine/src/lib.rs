@@ -221,7 +221,9 @@ pub use text_search::TextFields;
 pub use user_command::{ToolMetadata, UserCommand};
 pub use worktree::{WorktreeFiles, WorktreeView};
 pub use worktree_scan::{UnpushedInSubmodule, WorktreeScan, WorktreeSubmodules};
-pub use worktrees::{WorktreeBranch, WorktreeEntry, worktree_folder_problem};
+pub use worktrees::{
+    FailedWorktreeRemoval, WorktreeBranch, WorktreeEntry, worktree_folder_problem,
+};
 
 pub type Result<T> = std::result::Result<T, GitError>;
 
