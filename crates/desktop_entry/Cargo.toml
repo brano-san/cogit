@@ -13,7 +13,7 @@ description = "The command line before any window: Linux launcher entry and icon
 windows-registry.workspace = true
 windows.workspace = true
 
-[dev-dependencies]
+[dependencies]
 tempfile.workspace = true
 
 [lints]

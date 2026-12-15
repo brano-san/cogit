@@ -83,6 +83,16 @@ fn the_verbatim_prefix_is_dropped_but_unc_stays() {
 }
 
 #[test]
+#[cfg(windows)]
+fn a_non_unicode_drive_path_never_changes_the_folder_name() {
+    use std::os::windows::ffi::OsStringExt as _;
+
+    let wide: Vec<_> = r"\\?\C:\portable-".encode_utf16().chain([0xd800]).collect();
+    let path = PathBuf::from(OsString::from_wide(&wide));
+    assert_eq!(strip_verbatim(&path), path);
+}
+
+#[test]
 fn a_real_path_is_resolved_and_an_unresolvable_one_kept_without_the_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let real = real_path(dir.path());

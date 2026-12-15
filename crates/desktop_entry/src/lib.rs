@@ -165,12 +165,21 @@ pub fn install(data_home: &Path, exe: &Path, comment: &str) -> io::Result<Vec<Pa
         ));
     }
     let mut written = Vec::new();
+    let builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut builder = builder;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+        builder
+    };
     for (rel, bytes) in payload(exe, comment) {
         let path = data_home.join(rel);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&path, bytes)?;
+        let dir = path.parent().unwrap_or(data_home);
+        std::fs::create_dir_all(dir)?;
+        let mut file = builder.tempfile_in(dir)?;
+        file.write_all(&bytes)?;
+        file.persist(&path).map_err(|error| error.error)?;
         written.push(path);
     }
     Ok(written)

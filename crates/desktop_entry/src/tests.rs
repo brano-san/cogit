@@ -102,6 +102,24 @@ fn root_installs_into_the_system_folder_wslg_reads() {
 }
 
 #[test]
+fn reinstalling_replaces_linked_files_without_writing_through_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let marker = home.join("unrelated");
+    std::fs::write(&marker, "keep").unwrap();
+    let launcher = home.join("applications/cogit.desktop");
+    std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    std::fs::hard_link(&marker, &launcher).unwrap();
+    install(home, Path::new("/opt/cogit"), "Cogit").unwrap();
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+    assert!(
+        std::fs::read_to_string(launcher)
+            .unwrap()
+            .contains("Exec=/opt/cogit %F")
+    );
+}
+
+#[test]
 fn install_is_idempotent_and_uninstall_removes_exactly_ours() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

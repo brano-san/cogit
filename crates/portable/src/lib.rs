@@ -119,8 +119,7 @@ pub fn binary_folder(exe: &Path, appimage: Option<&Path>) -> Option<PathBuf> {
 /// stay: without the prefix they name something else.
 #[must_use]
 pub fn strip_verbatim(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
         _ => path.to_path_buf(),
     }
