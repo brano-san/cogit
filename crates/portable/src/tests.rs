@@ -147,6 +147,23 @@ fn portable_directories_cannot_redirect_writes_outside_the_layout() {
 }
 
 #[test]
+#[cfg(windows)]
+fn a_junction_cannot_redirect_portable_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::in_folder(dir.path());
+    std::fs::create_dir(dir.path().join("outside")).unwrap();
+    let result = std::process::Command::new("cmd.exe")
+        .current_dir(dir.path())
+        .args(["/d", "/c", "mklink", "/J", DATA_DIR, "outside"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(!std::fs::symlink_metadata(layout.root()).unwrap().is_dir());
+    assert!(layout.ensure().is_err());
+    assert!(!dir.path().join("outside/config").exists());
+}
+
+#[test]
 fn ensure_creates_every_folder_and_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let layout = Layout::in_folder(dir.path());

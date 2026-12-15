@@ -93,7 +93,7 @@ impl Layout {
 fn ensure_directory(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)?;
     let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_dir() || Platform::redirected(&metadata) {
+    if !metadata.is_dir() {
         return Err(std::io::Error::other("Expected a regular directory."));
     }
     Ok(())
@@ -148,18 +148,6 @@ pub enum Platform {
 }
 
 impl Platform {
-    #[cfg(windows)]
-    fn redirected(metadata: &std::fs::Metadata) -> bool {
-        use std::os::windows::fs::MetadataExt as _;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-
-    #[cfg(not(windows))]
-    fn redirected(metadata: &std::fs::Metadata) -> bool {
-        metadata.is_symlink()
-    }
-
     #[must_use]
     pub const fn current() -> Self {
         if cfg!(windows) {
