@@ -42,10 +42,23 @@ fn replace(
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut temp = tempfile::Builder::new().make_in(dir, |name| options.open(name))?;
     write(temp.as_file_mut())?;
-    let mut sibling = temp.into_temp_path();
-    std::fs::rename(&sibling, path)?;
-    sibling.disable_cleanup(true);
+    retry_sharing(|| std::fs::rename(temp.path(), path))?;
+    temp.disable_cleanup(true);
     Ok(())
+}
+
+fn retry_sharing(mut publish: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    #[cfg(windows)]
+    for delay in [1, 2] {
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        match publish() {
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    publish()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -81,7 +94,38 @@ fn no_bytes(bytes: &u64) -> bool {
     *bytes == 0
 }
 
-type Index = HashMap<Arc<str>, Entry>;
+type Entries = HashMap<Arc<str>, Entry>;
+
+#[derive(Default)]
+struct Index {
+    entries: Entries,
+    bytes: u128,
+}
+
+impl Index {
+    fn insert(&mut self, key: Arc<str>, entry: Entry) {
+        self.bytes += u128::from(entry.bytes);
+        if let Some(old) = self.entries.insert(key, entry) {
+            self.bytes -= u128::from(old.bytes);
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some(old) = self.entries.remove(key) {
+            self.bytes -= u128::from(old.bytes);
+        }
+    }
+
+    fn expire_misses(&mut self, now: u64) {
+        self.entries.retain(|_, entry| {
+            let expired = entry.missing && now.saturating_sub(entry.fetched_at) >= MISSING_TTL;
+            if expired {
+                self.bytes -= u128::from(entry.bytes);
+            }
+            !expired
+        });
+    }
+}
 
 type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
@@ -167,9 +211,7 @@ impl Cache {
         let result = self.lookup_in_window(email, &mut expired);
         if expired {
             let now = (self.clock)();
-            self.index.lock().retain(|_, entry| {
-                !entry.missing || now.saturating_sub(entry.fetched_at) < MISSING_TTL
-            });
+            self.index.lock().expire_misses(now);
             self.save();
         }
         result
@@ -181,7 +223,7 @@ impl Cache {
         let now = (self.clock)();
         let mut index = self.index.lock();
 
-        let Some(entry) = index.get_mut(key.as_ref()) else {
+        let Some(entry) = index.entries.get_mut(key.as_ref()) else {
             return Lookup::Unknown;
         };
         let ttl = if entry.missing {
@@ -219,7 +261,8 @@ impl Cache {
         })?;
 
         let now = (self.clock)();
-        self.index.lock().insert(
+        let mut index = self.index.lock();
+        index.insert(
             key,
             Entry {
                 fetched_at: now,
@@ -228,8 +271,10 @@ impl Cache {
                 missing: false,
             },
         );
+        let evicted = self.evict(&mut index);
+        drop(index);
         // A deleted picture must not stay in the index on disk until the next settle.
-        if self.evict() {
+        if evicted {
             self.save();
         } else {
             self.dirty.store(true, Ordering::SeqCst);
@@ -271,32 +316,35 @@ impl Cache {
     }
 
     fn file(&self, key: &str) -> PathBuf {
-        self.dir.join(format!("{key}.png"))
+        let mut path =
+            PathBuf::with_capacity(self.dir.as_os_str().len() + 1 + key.len() + ".png".len());
+        path.push(&self.dir);
+        path.push(key);
+        path.as_mut_os_string().push(".png");
+        path
     }
 
     /// Oldest use first, until the pictures fit. Misses weigh nothing and are never evicted.
     /// Whether anything went.
-    fn evict(&self) -> bool {
-        let mut index = self.index.lock();
-        let mut total: u128 = index.values().map(|e| u128::from(e.bytes)).sum();
-        if total <= u128::from(self.limit) {
+    fn evict(&self, index: &mut Index) -> bool {
+        if index.bytes <= u128::from(self.limit) {
             return false;
         }
 
-        let mut order: Vec<(Arc<str>, u64, u64)> = index
+        let mut order: Vec<_> = index
+            .entries
             .iter()
             .filter(|(_, e)| !e.missing)
-            .map(|(k, e)| (k.clone(), e.used_at, e.bytes))
+            .map(|(k, e)| (k.clone(), e.used_at))
             .collect();
-        order.sort_by_key(|(_, used_at, _)| *used_at);
+        order.sort_by_key(|(_, used_at)| *used_at);
 
-        for (key, _, bytes) in order {
-            if total <= u128::from(self.limit) {
+        for (key, _) in order {
+            if index.bytes <= u128::from(self.limit) {
                 break;
             }
             let _ = std::fs::remove_file(self.file(&key));
             index.remove(&key);
-            total -= u128::from(bytes);
         }
         true
     }
@@ -313,7 +361,7 @@ impl Cache {
     /// the run, so a failed write is only logged.
     fn write_index(&self) {
         let path = self.dir.join(INDEX);
-        let snapshot = self.index.lock().clone();
+        let snapshot = self.index.lock().entries.clone();
         let written = publish_index(&path, &snapshot, INDEX_LIMIT);
         if let Err(error) = written {
             self.dirty.store(true, Ordering::SeqCst);
@@ -328,7 +376,7 @@ impl Drop for Cache {
     }
 }
 
-fn publish_index(path: &Path, entries: &Index, limit: usize) -> std::io::Result<()> {
+fn publish_index(path: &Path, entries: &Entries, limit: usize) -> std::io::Result<()> {
     replace(path, |file| {
         let mut target = std::io::BufWriter::with_capacity(64 * 1024, file);
         serde_json::to_writer(&mut target, entries).map_err(std::io::Error::other)?;
@@ -343,8 +391,8 @@ fn publish_index(path: &Path, entries: &Index, limit: usize) -> std::io::Result<
 fn read_index(path: &Path, limit: usize) -> std::io::Result<Index> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => metadata,
-        Ok(_) => return Ok(Index::new()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Index::new()),
+        Ok(_) => return Ok(Index::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Index::default()),
         Err(error) => return Err(error),
     };
     let legacy = metadata.len() > limit as u64;
@@ -357,7 +405,7 @@ fn read_index(path: &Path, limit: usize) -> std::io::Result<Index> {
         return Err(std::io::Error::other("Avatar cache index is too large."));
     }
     let mut file = std::fs::File::open(path)?.take(max + 1);
-    let mut entries: Index = if legacy {
+    let mut entries: Entries = if legacy {
         serde_json::from_reader(std::io::BufReader::new(&mut file))
             .map_err(std::io::Error::other)?
     } else {
@@ -369,17 +417,24 @@ fn read_index(path: &Path, limit: usize) -> std::io::Result<Index> {
                 ?path,
                 "avatar cache index unreadable, starting over"
             );
-            Index::new()
+            Entries::new()
         })
     };
     if file.limit() == 0 {
         return Err(std::io::Error::other("Avatar cache index is too large."));
     }
-    entries.retain(|key, _| valid_key(key));
+    let mut bytes = 0;
+    entries.retain(|key, entry| {
+        if !valid_key(key) {
+            return false;
+        }
+        bytes += u128::from(entry.bytes);
+        true
+    });
     if legacy {
         publish_index(path, &entries, limit)?;
     }
-    Ok(entries)
+    Ok(Index { entries, bytes })
 }
 
 fn now() -> u64 {
@@ -392,6 +447,43 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_sharing_violation_retries_publication() -> std::io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = tempfile::tempdir()?;
+        let from = dir.path().join("pending");
+        let to = dir.path().join("published");
+        std::fs::write(&from, b"new")?;
+        std::fs::write(&to, b"old")?;
+        let mut reader = Some(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(&from)?,
+        );
+        let mut attempts = 0;
+        retry_sharing(|| {
+            attempts += 1;
+            let result = std::fs::rename(&from, &to);
+            drop(reader.take());
+            result
+        })?;
+        assert_eq!(attempts, 2);
+        assert_eq!(std::fs::read(&to)?, b"new");
+        for (code, expected) in [(5, 1), (32, 3)] {
+            let mut attempts = 0;
+            let result = retry_sharing(|| {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(code))
+            });
+            assert_eq!(result.unwrap_err().raw_os_error(), Some(code));
+            assert_eq!(attempts, expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_window_removes_stale_entries_together() -> Result<(), CacheError> {
@@ -407,9 +499,9 @@ mod tests {
         }
         assert!(expired);
         let path = dir.path().join(INDEX);
-        assert_eq!(read_index(&path, INDEX_LIMIT).unwrap().len(), 2);
+        assert_eq!(read_index(&path, INDEX_LIMIT).unwrap().entries.len(), 2);
         cache.settle();
-        assert!(read_index(&path, INDEX_LIMIT).unwrap().is_empty());
+        assert!(read_index(&path, INDEX_LIMIT).unwrap().entries.is_empty());
         Ok(())
     }
 
@@ -424,12 +516,13 @@ mod tests {
         );
         std::fs::write(&path, &old)?;
         let limit = old.len() - 1;
-        let entries = read_index(&path, limit)?;
-        assert_eq!(entries[&hit].bytes, 3);
-        assert!(entries[&miss].missing);
+        let index = read_index(&path, limit)?;
+        assert_eq!(index.bytes, 3);
+        assert_eq!(index.entries[&hit].bytes, 3);
+        assert!(index.entries[&miss].missing);
         let size = std::fs::metadata(&path)?.len() as usize;
         assert!(size <= limit);
-        assert_eq!(read_index(&path, size)?.len(), 2);
+        assert_eq!(read_index(&path, size)?.entries.len(), 2);
         Ok(())
     }
 
@@ -437,7 +530,7 @@ mod tests {
     fn a_failed_migration_never_replaces_the_original() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join(INDEX);
-        let mut entries = Index::new();
+        let mut entries = Entries::new();
         entries.insert(
             cache_key("hit"),
             Entry {

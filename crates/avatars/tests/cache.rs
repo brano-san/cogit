@@ -72,6 +72,34 @@ fn an_index_cannot_evict_outside_the_cache_or_overflow_the_size() {
 }
 
 #[test]
+fn a_four_kib_picture_after_four_thousand_misses_replaces_only_its_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    for i in 0..4000 {
+        writer
+            .store_missing(&format!("user{i}@example.com"))
+            .unwrap();
+    }
+    writer.settle();
+    let email = "found1@example.com";
+    let marker = dir.path().join("marker");
+    let picture = dir
+        .path()
+        .join(format!("{}.png", avatars::email_hash(email)));
+    std::fs::write(&marker, PNG).unwrap();
+    std::fs::hard_link(&marker, &picture).unwrap();
+    let data = [9; 4096];
+    assert_eq!(writer.store(email, &data).unwrap(), picture);
+    writer.settle();
+    assert_eq!(std::fs::read(&marker).unwrap(), PNG);
+    assert_eq!(std::fs::read(&picture).unwrap(), data);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+    let (reader, _) = cache(&dir);
+    assert_eq!(reader.lookup(email), Lookup::Hit(picture));
+    assert_eq!(reader.lookup("user3999@example.com"), Lookup::Missing);
+}
+
+#[test]
 fn publishing_while_readers_are_open_works_on_long_paths() {
     use std::io::Read as _;
     let dir = tempfile::tempdir().unwrap();
@@ -267,6 +295,29 @@ fn a_corrupt_index_costs_the_cache_not_the_run() {
 
     let (cache, _) = cache(&dir);
     assert_eq!(cache.lookup("ada@example.com"), Lookup::Unknown);
+}
+
+#[test]
+fn replacements_misses_and_expiry_release_their_previous_weight() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    writer.store("a@test", &[0; 8]).unwrap();
+    writer.settle();
+    let (reader, clock) = cache(&dir);
+    let reader = reader.with_limit(8);
+    reader.store("a@test", &[1; 4]).unwrap();
+    reader.store("b@test", &[2; 4]).unwrap();
+    assert!(matches!(reader.lookup("a@test"), Lookup::Hit(_)));
+    assert!(matches!(reader.lookup("b@test"), Lookup::Hit(_)));
+    reader.store_missing("a@test").unwrap();
+    reader.store("c@test", &[3; 4]).unwrap();
+    assert!(matches!(reader.lookup("b@test"), Lookup::Hit(_)));
+    assert!(matches!(reader.lookup("c@test"), Lookup::Hit(_)));
+    clock.fetch_add(31 * DAY, Ordering::Relaxed);
+    assert_eq!(reader.lookup("b@test"), Lookup::Unknown);
+    assert_eq!(reader.lookup("c@test"), Lookup::Unknown);
+    reader.store("d@test", &[4; 8]).unwrap();
+    assert!(matches!(reader.lookup("d@test"), Lookup::Hit(_)));
 }
 
 #[test]
