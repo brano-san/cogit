@@ -21,6 +21,85 @@ fn an_authorization_header_is_hidden() {
 }
 
 #[test]
+fn split_header_settings_hide_only_the_value_and_url_credentials() {
+    let args = [
+        "config",
+        "HTTP.https://token@host/repo.ExtraHeader",
+        "Authorization: Bearer synthetic",
+        "next",
+    ];
+    assert_eq!(
+        redact_command(&args),
+        "git config HTTP.https://<redacted>@host/repo.ExtraHeader <redacted> next"
+    );
+    assert_eq!(
+        redact_command(&["config", "http.extraHeader", "X-Token: synthetic"]),
+        "git config http.extraHeader <redacted>"
+    );
+    assert_eq!(
+        redact_command(&["add", "--", "a.extraHeader", "other"]),
+        "git add -- a.extraHeader other"
+    );
+}
+
+#[test]
+fn split_config_keys_can_contain_assignment_like_url_paths() {
+    let key = "http.https://host/project.proxy=v1.extraHeader";
+    let value = "Authorization: Bearer synthetic";
+    for args in [
+        vec!["config", key, value],
+        vec!["config", "--local", "--", key, value],
+        vec!["-C", "folder", "config", "set", key, value],
+    ] {
+        assert!(redact_command(&args).ends_with(&format!("{key} <redacted>")));
+    }
+    let inline = format!("{key}={value}");
+    assert!(!redact_command(&["-c", &inline, "fetch"]).contains("synthetic"));
+    let words = ["git", "-c", "a.b=c", "config", "--", key, value];
+    assert_eq!(
+        git_engine::redact_words(&words),
+        format!("git -c a.b=c config -- {key} <redacted>")
+    );
+}
+
+#[test]
+fn config_key_names_in_path_lists_do_not_hide_the_next_path() {
+    assert_eq!(
+        redact_command(&["add", "--", "http.extraHeader", "invoice.txt"]),
+        "git add -- http.extraHeader invoice.txt"
+    );
+    assert_eq!(
+        redact_command(&["add", "--", "config", "http.proxy", "a:b@c"]),
+        "git add -- config http.proxy a:b@c"
+    );
+}
+
+#[test]
+fn inline_settings_hide_credentials_in_the_key_as_well_as_the_value() {
+    assert_eq!(
+        redact_command(&["-c", "http.extraHeader=X: a.extraHeader", "fetch"]),
+        "git -c http.extraHeader=<redacted> fetch"
+    );
+    assert_eq!(
+        redact_command(&["-c", "http.https://host/a=b.extraHeader=X: v", "fetch"]),
+        "git -c http.https://host/a=b.extraHeader=<redacted> fetch"
+    );
+    for (setting, expected) in [
+        (
+            "extraHeader=Authorization: Basic synthetic",
+            "extraHeader=<redacted>",
+        ),
+        ("proxy=user:synthetic@proxy", "proxy=user:<redacted>@proxy"),
+    ] {
+        let arg = format!("http.https://user:synthetic@host/.{setting}");
+        assert_eq!(
+            redact_command(&["-c", &arg, "fetch"]),
+            format!("git -c http.https://user:<redacted>@host/.{expected} fetch")
+        );
+    }
+}
+
+#[test]
 fn a_password_inside_a_remote_url_is_hidden() {
     let line = redact_command(&["push", "https://user:ghp_deadbeef@github.com/o/r.git"]);
 

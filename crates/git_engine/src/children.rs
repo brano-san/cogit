@@ -79,17 +79,22 @@ fn spawn_summary(command: &Command) -> String {
             args.next();
             continue;
         }
-        words.push(arg.chars().take(40).collect::<String>());
+        words.push(arg);
         if words.len() == 3 {
             break;
         }
     }
-    words.join(" ")
+    let args: Vec<_> = words.iter().map(AsRef::as_ref).collect();
+    crate::runner::redacted_args(&args)
+        .map(|arg| arg.chars().take(40).collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// How long a command's output is waited for once git has exited: what a process it
 /// started still holds open is not part of the command (GR-04).
 const AFTER_EXIT: Duration = Duration::from_secs(2);
+const PIPE_CHUNKS: usize = 8;
 
 /// How often a running command is checked for having exited while its pipes are quiet.
 const POLL: Duration = Duration::from_millis(100);
@@ -159,7 +164,7 @@ pub(crate) fn collect(
     stop: Option<&NetworkStop>,
     mut on_chunk: impl FnMut(bool, &[u8]),
 ) -> std::io::Result<ExitStatus> {
-    let (send, receive) = mpsc::channel::<(bool, Vec<u8>)>();
+    let (send, receive) = mpsc::sync_channel::<(bool, Vec<u8>)>(PIPE_CHUNKS);
     if let Some(pipe) = child.stdout.take() {
         read_in_thread(pipe, false, send.clone());
     }
@@ -188,7 +193,16 @@ pub(crate) fn collect(
             })?;
             give_up = status.map(|_| Instant::now() + AFTER_EXIT);
         }
-        if give_up.is_some_and(|at| Instant::now() >= at) {
+        if let Some(status) = status
+            && give_up.is_some_and(|at| Instant::now() >= at)
+        {
+            for _ in 0..PIPE_CHUNKS + 2 {
+                match receive.try_recv() {
+                    Ok((is_stderr, chunk)) => on_chunk(is_stderr, &chunk),
+                    Err(mpsc::TryRecvError::Disconnected) => return Ok(status),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                }
+            }
             tracing::warn!("git exited; a process it started still holds its output");
             break;
         }
@@ -205,7 +219,7 @@ pub(crate) fn collect(
 fn read_in_thread(
     mut pipe: impl Read + Send + 'static,
     is_stderr: bool,
-    send: mpsc::Sender<(bool, Vec<u8>)>,
+    send: mpsc::SyncSender<(bool, Vec<u8>)>,
 ) {
     std::thread::spawn(move || {
         let mut chunk = [0_u8; 8192];
@@ -215,6 +229,85 @@ fn read_in_thread(
             }
         }
     });
+}
+
+#[test]
+fn debug_summary_redacts_values_before_shortening_arguments() {
+    let mut command = Command::new("git");
+    command.args([
+        "config",
+        "http.extraHeader",
+        "Authorization: Bearer synthetic",
+    ]);
+    assert_eq!(
+        spawn_summary(&command),
+        "config http.extraHeader <redacted>"
+    );
+    let mut command = Command::new("git");
+    command.args([
+        "-c",
+        "a.b=c",
+        "config",
+        "http.https://host/project.proxy=v1.extraHeader",
+        "Authorization: Bearer synthetic",
+    ]);
+    assert!(spawn_summary(&command).ends_with(" <redacted>"));
+    let mut command = Command::new("git");
+    command.args(["fetch", "https://synthetic-with-a-very-long-password@host"]);
+    assert_eq!(spawn_summary(&command), "fetch https://<redacted>@host");
+}
+
+#[test]
+fn slow_callbacks_receive_all_queued_output_after_exit() {
+    const CHILD: &str = "COGIT_TEST_PIPE_CHILD";
+    let bytes = [b'x'; 49_152];
+    if std::env::var_os(CHILD).is_some() {
+        std::io::stderr().write_all(&bytes).unwrap();
+        std::process::exit(19);
+    }
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "children::slow_callbacks_receive_all_queued_output_after_exit",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut delays = [450, 2200].into_iter();
+    let mut stderr = Vec::new();
+    let status = collect(child, None, |is_stderr, chunk| {
+        assert!(is_stderr);
+        stderr.extend_from_slice(chunk);
+        if let Some(ms) = delays.next() {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+    })
+    .unwrap();
+    assert_eq!(status.code(), Some(19));
+    assert_eq!(stderr.len(), bytes.len());
+    assert_eq!(stderr, bytes);
+}
+
+#[test]
+fn both_pipes_deliver_every_byte_past_the_queue_capacity() {
+    let (send, receive) = mpsc::sync_channel(PIPE_CHUNKS);
+    let bytes = |factor: u8| {
+        (0..=u8::MAX)
+            .map(|n| n.wrapping_mul(factor))
+            .collect::<Vec<_>>()
+            .repeat(64 * PIPE_CHUNKS + 1)
+    };
+    read_in_thread(std::io::Cursor::new(bytes(3)), false, send.clone());
+    read_in_thread(std::io::Cursor::new(bytes(5)), true, send);
+    let mut streams = [Vec::new(), Vec::new()];
+    while let Ok((stderr, chunk)) = receive.recv_timeout(Duration::from_secs(10)) {
+        streams[usize::from(stderr)].extend(chunk);
+    }
+    assert_eq!(streams[0], bytes(3));
+    assert_eq!(streams[1], bytes(5));
 }
 
 fn exiting() -> std::io::Error {

@@ -630,29 +630,67 @@ pub fn redact_command(args: &[&str]) -> String {
 /// `redact_command` without the `git` in front: the line of any program, such as a user
 /// command (F-954), whose words may carry a URL with a password.
 pub fn redact_words(args: &[&str]) -> String {
-    let parts: Vec<String> = args
-        .iter()
-        .enumerate()
-        .map(|(at, arg)| {
-            let after_proxy_key = at
-                .checked_sub(1)
-                .is_some_and(|before| is_proxy_key(args[before]));
-            let shown = if after_proxy_key {
-                redact_proxy(arg)
-            } else {
-                redact_arg(arg)
-            };
-            shell_word(&shown)
-        })
+    let parts: Vec<String> = redacted_args(args)
+        .map(|shown| shell_word(&shown))
         .collect();
     parts.join(" ")
+}
+
+fn config_position(args: &[&str]) -> Option<usize> {
+    let mut words = args.iter().copied().enumerate();
+    while let Some((at, word)) = words.next() {
+        match word {
+            "config" => return Some(at),
+            "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => {
+                words.next();
+            }
+            "--" => break,
+            _ if word.starts_with('-') => {}
+            _ if at == 0 && Path::new(word).file_stem()?.eq_ignore_ascii_case("git") => {}
+            _ => break,
+        }
+    }
+    None
+}
+
+pub(crate) fn redacted_args<'a>(args: &'a [&str]) -> impl Iterator<Item = String> + 'a {
+    let config = config_position(args);
+    args.iter().enumerate().map(move |(at, arg)| {
+        if config.is_some_and(|pos| at > pos + 1) {
+            let key = args[at - 1];
+            if is_http_key(key) && is_header_key(key) {
+                return HIDDEN.to_owned();
+            }
+            if is_proxy_key(key) {
+                return redact_proxy(arg);
+            }
+        }
+        redact_arg(arg)
+    })
+}
+
+fn is_http_key(key: &str) -> bool {
+    key.get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http."))
+}
+
+fn ends_with_key(key: &str, suffix: &str) -> bool {
+    key.get(key.len().saturating_sub(suffix.len())..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+}
+
+fn is_header_key(key: &str) -> bool {
+    ends_with_key(key, ".extraheader")
 }
 
 /// `http.proxy`, `http.<url>.proxy`, `remote.<name>.proxy`: its value may carry a password
 /// with no scheme in front, `user:secret@host:port` (F-942).
 fn is_proxy_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    (lower.starts_with("http.") || lower.starts_with("remote.")) && lower.ends_with(".proxy")
+    (is_http_key(key)
+        || key
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("remote.")))
+        && ends_with_key(key, ".proxy")
 }
 
 /// git reads a proxy without a scheme as `http://`.
@@ -670,17 +708,30 @@ fn shell_word(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', r"'\''"))
 }
 
+fn setting(arg: &str) -> Option<(&str, &str)> {
+    let (first, _) = arg.split_once('=')?;
+    let scoped = is_http_key(first) && first.contains("://");
+    arg.match_indices('=')
+        .take_while(|(at, _)| scoped || *at == first.len())
+        .find_map(|(at, _)| {
+            let key = &arg[..at];
+            (is_header_key(key) || is_proxy_key(key)).then(|| (key, &arg[at + 1..]))
+        })
+}
+
 pub fn redact_arg(arg: &str) -> String {
     // `http.extraHeader` and its URL-scoped form `http.<url>.extraHeader`.
-    if let Some((key, _)) = arg.split_once('=')
-        && key.to_ascii_lowercase().ends_with(".extraheader")
-    {
-        return format!("{key}={HIDDEN}");
-    }
-    if let Some((key, value)) = arg.split_once('=')
-        && is_proxy_key(key)
-    {
-        return format!("{key}={}", redact_proxy(value));
+    if let Some((key, value)) = setting(arg) {
+        let value = if is_header_key(key)
+            || value
+                .match_indices('=')
+                .any(|(at, _)| is_header_key(&value[..at]) || ends_with_key(&value[..at], ".proxy"))
+        {
+            HIDDEN.to_owned()
+        } else {
+            redact_proxy(value)
+        };
+        return format!("{}={value}", redact_url(key));
     }
     redact_url(arg)
 }
