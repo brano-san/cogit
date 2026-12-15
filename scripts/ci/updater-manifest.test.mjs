@@ -9,9 +9,19 @@ const BASE = 'https://example.test/dl';
 
 function dist(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manifest-'));
+  test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
   return dir;
 }
+
+test('a manifest fixture lasts only for its test', async (t) => {
+  let folder;
+  await t.test('create a signed file', () => {
+    folder = dist({ 'installer.sig': 'sig' });
+    assert.ok(fs.existsSync(folder));
+  });
+  assert.ok(!fs.existsSync(folder));
+});
 
 test('MSI and NSIS get separate keys and no bare windows-x86_64', () => {
   const d = dist({

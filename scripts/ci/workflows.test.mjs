@@ -34,9 +34,49 @@ test('portable README explains where saved credentials travel', () => {
 
 test('release tags enter the validation shell only as data', () => {
   const meta = release.slice(release.indexOf('  meta:'), release.indexOf('  ci:'));
-  assert.doesNotMatch(meta.slice(meta.indexOf('run: |')), /\$\{\{/);
+  assert.doesNotMatch(meta.slice(meta.indexOf('run: |')).split(/^      - /m)[0], /\$\{\{/);
   assert.match(meta, /TAG: \$\{\{ inputs\.tag \|\| github\.ref_name \}\}/);
   assert.match(meta, /tag="\$TAG"/);
+});
+
+test('release builds the checked commit and stops on a moved tag before running publication scripts', () => {
+  assert.match(release, /commit=\$\(git rev-parse --verify HEAD\)\s+echo "commit=\$commit" >> "\$GITHUB_OUTPUT"/);
+  const jobs = release.slice(release.indexOf('  ci:'));
+  assert.equal(jobs.match(/ref: \$\{\{ needs\.meta\.outputs\.commit \}\}/g)?.length, 3);
+  assert.match(release, /commit: \$\{\{ steps\.source\.outputs\.commit \}\}/);
+  const publish = release.slice(release.indexOf('  publish:'));
+  assert.match(publish, /ref: refs\/tags\/\$\{\{ needs\.meta\.outputs\.tag \}\}/);
+  assert.match(publish.slice(0, publish.indexOf('node ../scripts')), /EXPECTED: \$\{\{ needs\.meta\.outputs\.commit \}\}[\s\S]*git rev-parse HEAD\)" = "\$EXPECTED"/);
+});
+
+test('the Windows signing certificate is imported after both builds and its temporary file always removed', () => {
+  const imported = release.indexOf('Import-PfxCertificate');
+  for (const step of ['Build the portable executable', 'Build the installed executable']) {
+    assert.ok(release.indexOf(step) >= 0 && release.indexOf(step) < imported);
+  }
+  assert.ok(imported < release.indexOf('Sign and zip the portable'));
+  assert.match(release, /finally \{\s+Remove-Item -LiteralPath \$pfx/);
+});
+
+test('signed Windows uploads check the archived portable application and selected installers', () => {
+  const collect = release.slice(release.indexOf('      - name: Collect and rename'));
+  const verify = collect.slice(0, collect.indexOf('      - uses: actions/upload-artifact'));
+  assert.match(verify, /if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'/);
+  assert.match(verify, /Get-AuthenticodeSignature -LiteralPath/);
+  assert.match(verify, /Status -ne 'Valid'/);
+  assert.match(verify, /SignerCertificate.Thumbprint -ne \$env:CERT_THUMBPRINT/);
+  assert.match(verify, /Expand-Archive .*_portable\.zip[\s\S]*Assert-Signed .*Cogit\\cogit\.exe/);
+  assert.match(verify, /Assert-Signed .*-setup\.exe/);
+  assert.match(verify, /if .*BUNDLES.*'msi'.*\s+Assert-Signed .*\.msi/);
+});
+
+test('release mutations recheck the remote tag against the build commit', () => {
+  const publish = release.slice(release.indexOf('      - name: Create or update'));
+  assert.match(publish, /EXPECTED: \$\{\{ needs\.meta\.outputs\.commit \}\}/);
+  assert.match(publish, /gh api "repos\/\$GH_REPO\/commits\/tags\/\$TAG" --jq .sha.* = "\$EXPECTED"/);
+  assert.match(publish, /verify_tag\s+if gh release view/);
+  assert.match(publish, /verify_tag\s+gh release upload/);
+  assert.match(publish, /verify_tag\s+gh release edit/);
 });
 
 test('checkout leaves no persisted credentials for subsequent scripts', () => {
