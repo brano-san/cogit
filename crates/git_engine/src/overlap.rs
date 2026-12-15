@@ -7,23 +7,35 @@ use std::ops::ControlFlow;
 impl RepoHandle {
     /// Against the first parent, as `git log` does for a merge. Names only, not bytes.
     pub fn changed_paths(&self, rev: &str) -> Result<Vec<String>> {
-        changed_paths_in(&self.repo, rev)
+        changed_paths_in(&self.repo, rev, &mut None)
     }
 }
 
 /// Free-standing for rayon: `gix::Repository` is deliberately not `Sync`.
-fn changed_paths_in(repo: &gix::Repository, rev: &str) -> Result<Vec<String>> {
+fn changed_paths_in(
+    repo: &gix::Repository,
+    rev: &str,
+    cache: &mut Option<gix::diff::blob::Platform>,
+) -> Result<Vec<String>> {
     let (parent_tree, tree) = crate::commit::commit_trees(repo, rev)?;
     let mut paths = Vec::new();
-    parent_tree
+    let mut changes = parent_tree
         .changes()
-        .map_err(|err| GitError::Internal(format!("cannot start a tree diff: {err}")))?
+        .map_err(|err| GitError::Internal(format!("cannot start a tree diff: {err}")))?;
+    let resources = match cache {
+        Some(cache) => cache,
+        None => cache.insert(
+            repo.diff_resource_cache(gix::diff::blob::pipeline::Mode::ToGit, Default::default())
+                .map_err(|err| GitError::Internal(format!("tree diff failed: {err}")))?,
+        ),
+    };
+    changes
         .options(|options| {
             options.track_path();
             // A rename collapses two paths into one entry; an overlap needs both.
             options.track_rewrites(None);
         })
-        .for_each_to_obtain_tree(&tree, |change| {
+        .for_each_to_obtain_tree_with_cache(&tree, resources, |change| {
             // `-r` in git recurses and reports blobs; a tree entry is not a path.
             if !change.entry_mode().is_tree() {
                 let path = change.location().to_string();
@@ -114,8 +126,8 @@ impl RepoHandle {
         Ok(window
             .par_iter()
             .map_init(
-                || shared_repo.to_thread_local(),
-                |repo, oid| {
+                || (shared_repo.to_thread_local(), None),
+                |(repo, cache), oid| {
                     let is_base = oid == base;
                     let (overlap, shared_total, shared) = if is_base {
                         (
@@ -125,7 +137,7 @@ impl RepoHandle {
                         )
                     } else {
                         // One unreadable commit must not cost the whole column.
-                        let paths = changed_paths_in(repo, oid).unwrap_or_default();
+                        let paths = changed_paths_in(repo, oid, cache).unwrap_or_default();
                         let other_len = paths.len();
                         let mut matches = paths
                             .into_iter()

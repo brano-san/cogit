@@ -242,6 +242,41 @@ fn renaming_a_directory_lists_one_change_per_file() {
 }
 
 #[test]
+fn counters_cover_a_large_untracked_directory_with_and_without_a_move() {
+    let f = test_fixtures::linear(1).unwrap();
+    let dir = f.path().join("fresh");
+    std::fs::create_dir(&dir).unwrap();
+    for i in 0..1025 {
+        std::fs::write(dir.join(i.to_string()), "other\n").unwrap();
+    }
+    let repo = open(&f);
+    assert_eq!(repo.change_counts().unwrap(), (0, 1025));
+    assert_eq!(repo.status().unwrap().untracked, 1025);
+    std::fs::rename(f.path().join("file0.txt"), dir.join("moved")).unwrap();
+    let files = repo.worktree_files().unwrap();
+    assert_eq!(files.change_counts(), (1, 1025));
+    assert_eq!(repo.change_counts().unwrap(), files.change_counts());
+    assert_eq!(repo.working_state().unwrap(), files.state);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_staged_non_utf8_path_removed_from_disk_is_counted_once() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = test_fixtures::linear(1).unwrap();
+    let path = f.path().join(std::ffi::OsStr::from_bytes(b"b\xff.txt"));
+    std::fs::write(&path, "staged\n").unwrap();
+    f.git(&["add", "-A"]).unwrap();
+    std::fs::remove_file(path).unwrap();
+    f.write_file("extra.txt", "unrelated\n").unwrap();
+    let repo = open(&f);
+    let files = repo.worktree_files().unwrap();
+    assert_eq!(files.change_counts(), (1, 1));
+    assert_eq!(repo.change_counts().unwrap(), files.change_counts());
+    assert_eq!(repo.working_state().unwrap(), files.state);
+}
+
+#[test]
 fn counters_include_the_staged_source_of_an_unstaged_rename() {
     let f = test_fixtures::linear(1).unwrap();
     f.write_file("file0.txt", "edited before the move\n")

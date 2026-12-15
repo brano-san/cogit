@@ -64,10 +64,10 @@ impl MergeCache {
 
     fn trim(&mut self) {
         if self.kinds.len() > KINDS_KEPT {
-            self.kinds.clear();
+            self.kinds = HashMap::new();
         }
         if self.patches.len() > PATCHES_KEPT {
-            self.patches.clear();
+            self.patches = HashMap::new();
         }
     }
 }
@@ -106,22 +106,44 @@ impl RepoHandle {
         let mut wanted: gix::hashtable::HashSet<_> = tips
             .iter()
             .copied()
-            .filter(|tip| !cache.kinds.contains_key(&(*tip, target)))
+            .filter(|tip| *tip != target && !cache.kinds.contains_key(&(*tip, target)))
             .collect();
         if wanted.len() < MIN_TIPS || cancelled() || !self.allows_topology() {
             return;
         }
         let reader = crate::graph_walk::CommitReader::new(&self.repo);
+        wanted.retain(|&tip| {
+            if cancelled() {
+                return false;
+            }
+            if reader
+                .read(tip)
+                .is_some_and(|(_, parents)| parents.contains(&target))
+            {
+                cache.kinds.insert((tip, target), MergeKind::NotMerged);
+                return false;
+            }
+            true
+        });
+        if wanted.len() < MIN_TIPS {
+            return;
+        }
         let walk =
             crate::graph_walk::ByTime::new([target], |id| reader.read(id), false, Vec::new());
-        let budget = wanted.len().saturating_mul(256).min(512_000);
-        for (index, (id, _, _)) in walk.take(budget).enumerate() {
+        let mut remaining = wanted.len().min(256);
+        for (index, (id, _, _)) in walk.take(512_000).enumerate() {
             if index % 256 == 0 && cancelled() {
                 break;
             }
             if wanted.remove(&id) {
                 cache.kinds.insert((id, target), MergeKind::Merged);
                 if wanted.is_empty() {
+                    break;
+                }
+                remaining = 256;
+            } else {
+                remaining -= 1;
+                if remaining == 0 {
                     break;
                 }
             }
@@ -435,7 +457,47 @@ mod tests {
             .merge_kinds(id(2), &[id(2)], MERGE_SCAN_CAP, &mut cache, &|| false)
             .unwrap();
         assert_eq!(kinds, [Some(MergeKind::Merged)]);
-        assert!(cache.kinds.len() <= KINDS_KEPT);
+        assert_eq!(cache.kinds.capacity(), 0);
+    }
+
+    #[test]
+    fn eight_children_do_not_trigger_a_shared_history_walk() {
+        let fixture = test_fixtures::stress(3000).unwrap();
+        let head = fixture.oid("HEAD").unwrap().parse().unwrap();
+        let tree = fixture.oid("HEAD^{tree}").unwrap();
+        let tips: Vec<_> = (0..8)
+            .map(|i| {
+                fixture
+                    .git(&[
+                        "commit-tree",
+                        &tree,
+                        "-p",
+                        "HEAD",
+                        "-m",
+                        &format!("ahead {i}"),
+                    ])
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        let repo = RepoHandle::open(fixture.path()).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let kinds = repo
+            .merge_kinds(
+                head,
+                &tips,
+                MERGE_SCAN_CAP,
+                &mut MergeCache::default(),
+                &|| {
+                    checks.set(checks.get() + 1);
+                    false
+                },
+            )
+            .unwrap();
+        assert_eq!(kinds, vec![Some(MergeKind::NotMerged); tips.len()]);
+        assert!(checks.get() <= tips.len() + 1);
     }
 
     #[test]

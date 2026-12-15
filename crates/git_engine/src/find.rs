@@ -147,7 +147,6 @@ impl RepoHandle {
                     .find_header(*id)
                     .is_ok_and(|header| header.kind() == gix::object::Kind::Commit)
             })
-            .take(limit)
             .filter_map(|id| {
                 let oid = id.to_string();
                 let text = self.commit_text(&oid, &mailmap).ok()?;
@@ -158,6 +157,7 @@ impl RepoHandle {
                     oid,
                 })
             })
+            .take(limit)
             .collect()
     }
 

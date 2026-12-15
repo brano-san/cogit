@@ -390,7 +390,7 @@ fn join_renames(rows: &mut Vec<FileEntry>, renames: Vec<FileEntry>) {
 }
 
 /// Moves the bytes when they are UTF-8; `to_string` would format them into a new buffer.
-fn path_string(path: gix::bstr::BString) -> String {
+pub(crate) fn path_string(path: gix::bstr::BString) -> String {
     String::from_utf8(path.into())
         .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }

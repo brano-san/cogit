@@ -1,3 +1,4 @@
+use crate::worktree::path_string;
 use crate::{GitError, RepoHandle, Result};
 use gix::status::index_worktree::Item as WorktreeItem;
 use gix::status::plumbing::index_as_worktree::{Change as WorktreeChange, EntryStatus};
@@ -47,7 +48,11 @@ impl RepoHandle {
     }
 
     fn working_state_reading(&self, skip_submodules: bool) -> Result<WorkingState> {
-        let (status, conflicted) = self.count_changes(skip_submodules, None)?;
+        let Some((status, conflicted)) = self.count_changes(skip_submodules, None)? else {
+            return self
+                .files_with(crate::WorktreeView::default(), skip_submodules)
+                .map(|files| files.state);
+        };
         Ok(WorkingState {
             status,
             conflicted,
@@ -123,7 +128,12 @@ impl RepoHandle {
 
     fn change_counts_reading(&self, skip_submodules: bool) -> Result<(u32, u32)> {
         let mut changed = std::collections::HashSet::new();
-        let (status, _) = self.count_changes(skip_submodules, Some(&mut changed))?;
+        let Some((status, _)) = self.count_changes(skip_submodules, Some(&mut changed))? else {
+            drop(changed);
+            return self
+                .files_with(crate::WorktreeView::default(), skip_submodules)
+                .map(|files| files.change_counts());
+        };
         Ok((
             u32::try_from(changed.len()).unwrap_or(u32::MAX),
             status.untracked,
@@ -133,8 +143,10 @@ impl RepoHandle {
     fn count_changes(
         &self,
         skip_submodules: bool,
-        mut changed: Option<&mut std::collections::HashSet<gix::bstr::BString>>,
-    ) -> Result<(RepoStatus, Vec<String>)> {
+        mut changed: Option<&mut std::collections::HashSet<String>>,
+    ) -> Result<Option<(RepoStatus, Vec<String>)>> {
+        const MAX_CANDIDATES: usize = 1024;
+        let mut overflow = false;
         let mut status = RepoStatus::default();
         let mut conflicted = Vec::new();
         let mut removed = Vec::new();
@@ -164,20 +176,29 @@ impl RepoHandle {
                             conflicted.push(rela_path.to_string());
                         }
                         EntryStatus::Change(WorktreeChange::Removed) => {
-                            removed.push(rela_path);
-                            continue;
+                            if removed.len() < MAX_CANDIDATES {
+                                removed.push(rela_path);
+                                continue;
+                            }
+                            overflow = true;
+                            status.unstaged += 1;
                         }
                         EntryStatus::Change(_) | EntryStatus::IntentToAdd => status.unstaged += 1,
                         EntryStatus::NeedsUpdate(_) => continue,
                     }
                     if let Some(paths) = changed.as_deref_mut() {
-                        paths.insert(rela_path);
+                        paths.insert(path_string(rela_path));
                     }
                 }
                 Item::IndexWorktree(WorktreeItem::DirectoryContents { entry, .. })
                     if matches!(entry.status, gix::dir::entry::Status::Untracked) =>
                 {
-                    untracked.push(entry.rela_path)
+                    status.untracked += 1;
+                    if untracked.len() < MAX_CANDIDATES {
+                        untracked.push(entry.rela_path);
+                    } else {
+                        overflow = true;
+                    }
                 }
                 Item::IndexWorktree(_) => {}
             }
@@ -186,23 +207,25 @@ impl RepoHandle {
         conflicted.dedup();
         if removed.is_empty() || untracked.is_empty() || self.repo.is_bare() {
             status.unstaged += u32::try_from(removed.len()).unwrap_or(u32::MAX);
-            status.untracked = u32::try_from(untracked.len()).unwrap_or(u32::MAX);
             if let Some(paths) = changed {
-                paths.extend(removed);
+                paths.extend(removed.into_iter().map(path_string));
             }
+        } else if overflow {
+            return Ok(None);
         } else {
+            status.untracked = 0;
             for file in self.rename_candidates(removed, untracked, &conflicted) {
                 if file.status == crate::FileStatus::Untracked {
                     status.untracked += 1;
                 } else {
                     status.unstaged += 1;
                     if let Some(paths) = changed.as_deref_mut() {
-                        paths.insert(file.path.into());
+                        paths.insert(file.path);
                     }
                 }
             }
         }
-        Ok((status, conflicted))
+        Ok(Some((status, conflicted)))
     }
 
     /// Untracked files are listed individually, like the Files list.
@@ -330,13 +353,13 @@ fn skipping_broken_submodules_at<T>(
     }
 }
 
-fn staged_location(change: gix::diff::index::Change) -> gix::bstr::BString {
+fn staged_location(change: gix::diff::index::Change) -> String {
     use gix::diff::index::Change;
     match change {
         Change::Addition { location, .. }
         | Change::Deletion { location, .. }
         | Change::Modification { location, .. }
-        | Change::Rewrite { location, .. } => location.into_owned(),
+        | Change::Rewrite { location, .. } => path_string(location.into_owned()),
     }
 }
 
@@ -344,6 +367,18 @@ fn staged_location(change: gix::diff::index::Change) -> gix::bstr::BString {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_staged_path_uses_the_same_key_as_its_deletion() {
+        let raw = gix::bstr::BString::from(b"b\xff.txt".as_slice());
+        let staged = staged_location(gix::diff::index::Change::Addition {
+            location: std::borrow::Cow::Owned(raw.clone()),
+            index: 0,
+            entry_mode: gix::index::entry::Mode::FILE,
+            id: std::borrow::Cow::Owned(gix::ObjectId::null(gix::hash::Kind::Sha1)),
+        });
+        assert_eq!(staged, path_string(raw));
+    }
 
     #[test]
     fn a_failed_submodule_status_is_skipped_until_the_index_changes() {

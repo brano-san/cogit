@@ -5,6 +5,38 @@
 
 use git_engine::RepoHandle;
 
+#[cfg(windows)]
+#[test]
+fn locked_file_survives_removal_without_a_gitfile() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = test_fixtures::with_worktree().unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let path = repo.worktrees().unwrap().pop().unwrap().path;
+    let folder = std::path::Path::new(&path);
+    std::fs::write(f.git_dir().join("info/exclude"), "held.log\n").unwrap();
+    let file = folder.join("held.log");
+    std::fs::write(&file, "x").unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .unwrap();
+    assert!(repo.remove_worktree(&path, true).is_err());
+    drop(lock);
+    assert!(file.is_file());
+    assert!(!folder.join(".git").exists());
+    assert!(!repo.worktree_leftover(&path));
+    assert!(repo.delete_worktree_leftover(&path).is_err());
+    assert!(repo.worktree_leftover_after_failure(&path));
+    repo.delete_worktree_leftover_after_failure(&path).unwrap();
+    assert!(!folder.exists());
+    std::fs::create_dir(folder).unwrap();
+    std::fs::write(&file, "replacement").unwrap();
+    assert!(!repo.worktree_leftover(&path));
+    assert!(repo.delete_worktree_leftover(&path).is_err());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "replacement");
+}
+
 /// The state git 2.51 leaves when a lock keeps `worktree remove --force` from finishing:
 /// the record is gone, the folder and its files are not.
 fn orphaned() -> (test_fixtures::Fixture, RepoHandle, String) {
