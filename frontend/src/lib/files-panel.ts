@@ -1,16 +1,35 @@
 import type { StateSide } from "./file-state";
 import type { ListFile } from "./file-view";
 import type { FileEntry } from "./ipc/bindings";
-import { rowKey } from "./multi-select";
+import { applyClick, rowKey, type FileSelection, type Modifiers } from "./multi-select";
 
 export function fileGroup(files: ListFile[], index: number, side: StateSide, title?: string) {
   let paths: string[] | undefined;
   let keys: string[] | undefined;
   return {
-    files, index, side, title,
+    id: Symbol(), files, index, side, title,
     get paths() { return paths ??= files.map(file => file.path); },
     get keys() { return keys ??= files.map(file => rowKey(index, file.path)); },
   };
+}
+
+type Group = ReturnType<typeof fileGroup>;
+type Marks = FileSelection & { group?: symbol };
+
+export function clickFile(current: Marks, group: Group, path: string, modifiers: Modifiers): Marks {
+  const key = rowKey(group.index, path);
+  const order = modifiers.shift && !modifiers.ctrl ? group.keys : [key];
+  const next = applyClick(current, key, order, modifiers);
+  if (modifiers.ctrl && current.paths.size && current.group !== group.id) return next;
+  return { ...next, group: group.id };
+}
+
+export function pathsBySection(groups: readonly Group[], count: number): string[][] {
+  const shown = Array.from({ length: count }, (): string[] => []);
+  for (const group of groups) {
+    Object.defineProperty(shown, group.index, { get: () => group.paths });
+  }
+  return shown;
 }
 
 export interface FilesPanelInput {

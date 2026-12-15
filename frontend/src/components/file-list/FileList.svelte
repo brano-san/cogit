@@ -3,7 +3,7 @@
   import { keyLetter } from "$lib/key-letter";
   import { modals } from "$lib/modal-stack";
   import { foreign, ON_MAC, primary } from "$lib/platform";
-  import { fileGroup, groupKeys, sameLists, sameShapes, selectAllKeys, type SectionShape } from "$lib/files-panel";
+  import { clickFile, fileGroup, groupKeys, pathsBySection, sameLists, sameShapes, selectAllKeys, type SectionShape } from "$lib/files-panel";
   import { registerSelectAll } from "$lib/select-all";
   import { untrack } from "svelte";
   import FilesToolbar from "./FilesToolbar.svelte";
@@ -31,12 +31,10 @@
   } from "$lib/file-view";
   import {
     afterDeselect,
-    applyClick,
     EMPTY_SELECTION,
     markedRows,
     rowKey,
     shownMarks,
-    type FileSelection,
   } from "$lib/multi-select";
   import FilePane from "$components/file-list/FilePane.svelte";
   import Splitter from "$components/layout/Splitter.svelte";
@@ -126,7 +124,7 @@
   const NO_MARKS: ReadonlySet<string> = new Set();
 
   /** Keyed by section and path (`rowKey`), not by path alone. */
-  let marked = $state.raw<FileSelection>(EMPTY_SELECTION);
+  let marked = $state.raw<ReturnType<typeof clickFile>>(EMPTY_SELECTION);
   /** What the field shows. */
   let mask = $state("");
   /** What the rows are filtered by: the typed text once typing pauses, so a keystroke over a
@@ -272,7 +270,7 @@
 
   $effect(() => {
     if (!visible || !untrack(() => onshown)) return;
-    const shown = shapes.map((_, index) => groups.find((group) => group.index === index)?.paths ?? []);
+    const shown = pathsBySection(groups, shapes.length);
     untrack(() => onshown?.(shown));
   });
   // Gone, it shows nothing: the Commit panel stays, and a commit of what it last showed
@@ -306,7 +304,9 @@
     ),
   );
   /** `orderSet` is built only once something is ticked. */
-  const visibleMarks = $derived(marked.paths.size === 0 ? marked : shownMarks(marked, orderSet));
+  const visibleMarks = $derived(
+    marked.paths.size === 0 || groups.some(group => group.id === marked.group) ? marked : shownMarks(marked, orderSet),
+  );
   const marks = $derived(markedRows(visibleMarks.paths));
 
   let endResize: (() => void) | undefined;
@@ -330,7 +330,7 @@
   function clicked(group: Group, path: string, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) {
     touched = group.index;
     const ctrl = primary(event, ON_MAC);
-    marked = applyClick(marked, rowKey(group.index, path), group.keys, { ctrl, shift: event.shiftKey });
+    marked = clickFile(marked, group, path, { ctrl, shift: event.shiftKey });
     if (ctrl || event.shiftKey) return;
     (sections[group.index]?.onselect ?? onselect)?.(path);
   }
@@ -361,7 +361,7 @@
 
   function mark(group: Group, path: string) {
     touched = group.index;
-    marked = applyClick(marked, rowKey(group.index, path), group.keys, { ctrl: true, shift: false });
+    marked = clickFile(marked, group, path, { ctrl: true, shift: false });
   }
 </script>
 

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { sortRows } from "./file-columns";
-import { fileGroup, mergeIndex, selectAllKeys } from "./files-panel";
+import { clickFile, fileGroup, groupKeys, mergeIndex, pathsBySection, selectAllKeys, stagedShown } from "./files-panel";
+import { EMPTY_SELECTION, shownMarks } from "./multi-select";
 import { changesFirst, hiddenFiles, untrackedCount, groupByDirectory, foldersOf, fileNavigation } from "./file-view";
 import { findTypedIndex } from "./list-keys";
 import { fileState } from "./file-state";
@@ -54,6 +55,45 @@ it("materializes path lists only when reported or used for selection", () => {
     const keys = group.keys;
     expect(keys[0]).toBe("1:" + paths[0]);
     expect(keys).toBe(group.keys);
+  } finally {
+    map.mockRestore();
+  }
+});
+
+it("reports a separate index without mapping unstaged paths, including a hidden index", () => {
+  const unstaged = fileGroup(files, 0, "worktree");
+  const staged = fileGroup(files.slice(1, 3), 1, "index");
+  const map = vi.spyOn(files, "map");
+  try {
+    expect(stagedShown(pathsBySection([unstaged], 2), true, [])).toEqual([]);
+    const shown = pathsBySection([unstaged, staged], 2);
+    expect(stagedShown(shown, true, [])).toEqual([files[1]!.path, files[2]!.path]);
+    expect(map).not.toHaveBeenCalled();
+    expect(shown[0]).toHaveLength(60_000);
+    expect(shown[0]).toBe(unstaged.paths);
+    expect(map).toHaveBeenCalledTimes(1);
+  } finally {
+    map.mockRestore();
+  }
+});
+
+it("defers 60k keys until a range and rechecks direct marks after filtering", () => {
+  const group = fileGroup(files, 0, "worktree");
+  const map = vi.spyOn(files, "map");
+  try {
+    const plain = clickFile(EMPTY_SELECTION, group, files[1]!.path, { ctrl: false, shift: false });
+    expect([...plain.paths]).toEqual(["0:" + files[1]!.path]);
+    expect(plain.group).toBe(group.id);
+    const filtered = fileGroup(files.slice(2), 0, "worktree");
+    expect(plain.group).not.toBe(filtered.id);
+    expect(shownMarks(plain, groupKeys([filtered])).paths.size).toBe(0);
+    const ctrl = clickFile(plain, group, files[3]!.path, { ctrl: true, shift: false });
+    expect(ctrl.paths.size).toBe(2);
+    expect(ctrl.group).toBe(group.id);
+    expect(map).not.toHaveBeenCalled();
+    const range = clickFile(plain, group, files[3]!.path, { ctrl: false, shift: true });
+    expect([...range.paths]).toEqual(group.keys.slice(1, 4));
+    expect(map).toHaveBeenCalledTimes(1);
   } finally {
     map.mockRestore();
   }
