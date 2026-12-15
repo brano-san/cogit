@@ -282,6 +282,43 @@ impl<'a> CommitReader<'a> {
         self.graph.is_some()
     }
 
+    pub(crate) fn ancestors_by_time(
+        &self,
+        target: ObjectId,
+    ) -> Box<dyn Iterator<Item = ObjectId> + '_> {
+        use std::cmp::Reverse;
+
+        let Some((graph, start)) = self
+            .graph
+            .as_ref()
+            .and_then(|graph| Some((graph, graph.lookup(target)?)))
+        else {
+            let walk = ByTime::new([target], |id| self.read(id), false, Vec::new());
+            return Box::new(walk.map(|(id, ..)| id));
+        };
+        let total = graph.num_commits();
+        let mut seen = HashSet::new();
+        let mut queue = BinaryHeap::new();
+        let mut enqueue = move |queue: &mut BinaryHeap<_>, position| {
+            if seen.insert(position) {
+                let time = graph.commit_at(position).committer_timestamp();
+                queue.push((time, Reverse(graph.id_at(position).to_owned()), position));
+            }
+        };
+        enqueue(&mut queue, start);
+        Box::new(std::iter::from_fn(move || {
+            let (_, Reverse(id), position) = queue.pop()?;
+            for parent in graph.commit_at(position).iter_parents() {
+                let parent = parent.ok()?;
+                if parent.0 >= total {
+                    return None;
+                }
+                enqueue(&mut queue, parent);
+            }
+            Some(id)
+        }))
+    }
+
     pub(crate) fn new(repo: &'a gix::Repository) -> Self {
         let graph = repo
             .commit_graph_if_enabled()

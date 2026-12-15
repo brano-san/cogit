@@ -128,10 +128,9 @@ impl RepoHandle {
         if wanted.len() < MIN_TIPS {
             return;
         }
-        let walk =
-            crate::graph_walk::ByTime::new([target], |id| reader.read(id), false, Vec::new());
+        let walk = reader.ancestors_by_time(target);
         let mut remaining = wanted.len().min(256);
-        for (index, (id, _, _)) in walk.take(512_000).enumerate() {
+        for (index, id) in walk.take(512_000).enumerate() {
             if index % 256 == 0 && cancelled() {
                 break;
             }
@@ -458,6 +457,31 @@ mod tests {
             .unwrap();
         assert_eq!(kinds, [Some(MergeKind::Merged)]);
         assert_eq!(cache.kinds.capacity(), 0);
+    }
+
+    #[test]
+    fn indexed_ancestors_keep_time_order_across_merges_and_split_graphs() {
+        let f = test_fixtures::branched().unwrap();
+        f.git(&["commit-graph", "write", "--reachable", "--split"])
+            .unwrap();
+        f.git(&["merge", "--no-ff", "-m", "merge dev", "dev"])
+            .unwrap();
+        let head = f.oid("HEAD").unwrap().parse().unwrap();
+        for indexed in [false, true] {
+            if indexed {
+                f.git(&["commit-graph", "write", "--reachable", "--split=no-merge"])
+                    .unwrap();
+            }
+            let repo = RepoHandle::open(f.path()).unwrap();
+            let reader = crate::graph_walk::CommitReader::new(&repo.repo);
+            assert_eq!(reader.committed_at(&head).is_some(), indexed);
+            let expected =
+                crate::graph_walk::ByTime::new([head], |id| reader.read(id), false, Vec::new())
+                    .map(|(id, ..)| id)
+                    .collect::<Vec<_>>();
+            assert_eq!(expected.len(), 5);
+            assert_eq!(reader.ancestors_by_time(head).collect::<Vec<_>>(), expected);
+        }
     }
 
     #[test]
