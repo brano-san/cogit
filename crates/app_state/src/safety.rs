@@ -526,6 +526,22 @@ impl AppState {
         self.safety
             .write()
             .retain(|kept| kept.entry.id != held.entry.id);
+        if matches!(
+            held.recovery,
+            Recovery::Patch {
+                reverse: true,
+                index: false,
+                ..
+            }
+        ) {
+            handle.run_git(&[
+                "update-index",
+                "-q",
+                "--unmerged",
+                "--ignore-submodules",
+                "--refresh",
+            ])?;
+        }
         Ok(held.entry)
     }
 

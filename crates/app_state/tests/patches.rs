@@ -237,21 +237,43 @@ fn applying_to_the_index_after_worktree_undo_starts_with_matching_contents() {
     state
         .apply_user_patch(repo, &patch, PatchMode::WorkTree)
         .unwrap();
-    assert_eq!(status(&f), " M file1.txt\n");
+    assert_eq!(state.repo_status(repo).unwrap().unstaged, 1);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     state.undo_last(repo).unwrap();
-    assert_eq!(status(&f), "");
+    assert!(state.repo_status(repo).unwrap().is_clean());
     let indexed = f.git(&["show", ":file1.txt"]).unwrap();
     assert_eq!(indexed, "content 1\n");
     assert_eq!(text(&f, "file1.txt"), indexed);
 
-    state
-        .apply_user_patch(repo, &patch, PatchMode::Index)
-        .unwrap();
+    let preview = state.patch_preview(repo, &patch, PatchMode::Index).unwrap();
+    let result = state.apply_user_patch(repo, &patch, PatchMode::Index);
+    assert_eq!(preview.problem, None, "{result:?}");
+    result.unwrap();
     assert_eq!(status(&f), "M  file1.txt\n");
     assert_eq!(f.git(&["show", ":file1.txt"]).unwrap(), "patched 1\n");
     state.undo_last(repo).unwrap();
     assert_eq!(status(&f), "");
     assert_eq!(text(&f, "file1.txt"), indexed);
+}
+
+#[test]
+fn patch_undo_refreshes_metadata_without_staging_unrelated_edits() {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    let patch = edit_patch(&f, &state, repo);
+    f.write_file("file0.txt", "staged\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    f.write_file("file0.txt", "unstaged\n").unwrap();
+    state
+        .apply_user_patch(repo, &patch, PatchMode::WorkTree)
+        .unwrap();
+    state.clear_command_log();
+    state.undo_last(repo).unwrap();
+    assert_eq!(f.git(&["show", ":file0.txt"]).unwrap(), "staged\n");
+    assert_eq!(text(&f, "file0.txt"), "unstaged\n");
+    let log = state.command_log();
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert!(log.iter().any(|e| e.command.starts_with("git update-index ") && e.command.ends_with("--refresh")));
 }
 
 /// Patches of the two newest commits, with the branch put back below them.
