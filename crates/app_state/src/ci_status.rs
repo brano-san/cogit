@@ -250,9 +250,9 @@ impl AppState {
                     continue;
                 };
                 let sha = target.sha.to_lowercase();
-                let lookup = cache.lookup(&source.key, &sha, now);
+                let due = cache.touch_due(&source.key, &sha, now);
                 let blocked = cache.blocked(&source.account, now).is_some();
-                if !lookup.due || blocked {
+                if !due || blocked {
                     continue;
                 }
                 if jobs.len() >= MAX_FETCHES {
