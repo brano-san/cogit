@@ -27,7 +27,7 @@ test('the OOM generator refuses an existing nonempty folder before starting Git'
   assert.match(result.stderr, /empty folder/);
 });
 
-test('release arguments reach the installed Tauri CLI without a shell', async (t) => {
+test('npm release passes signing variables only to the installed bundle command', async (t) => {
   const calls = [];
   t.mock.method(childProcess, 'spawnSync', (program, args, options) => {
     calls.push({ program, args, options });
@@ -35,19 +35,45 @@ test('release arguments reach the installed Tauri CLI without a shell', async (t
   });
   syncBuiltinESMExports();
   const argv = process.argv;
+  const env = process.env;
+  const script = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../package.json'))).scripts.release;
+  assert.equal(script, 'node scripts/build-agent.mjs --release');
+  process.env = {
+    ...env, TAURI_SIGNING_PRIVATE_KEY: 'fixture', TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'pass',
+    TAURI_SIGNING_PRIVATE_KEY_PATH: 'fixture-path',
+  };
   const config = 'folder with spaces & punctuation/config.json';
-  process.argv = [process.execPath, 'build-agent.mjs', '--release', '--config', config];
+  const common = ['--config', config, '--features', 'portable', '--bundles', 'nsis'];
+  const buildOnly = ['--runner', 'cargo', '--ignore-version-mismatches', '--', '--locked'];
+  process.argv = [process.execPath, 'build-agent.mjs', '--release', ...common, ...buildOnly];
   t.after(() => {
     process.argv = argv;
+    process.env = env;
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
   await import('../build-agent.mjs');
+  for (const { options } of calls.slice(0, -1)) {
+    const child = options?.env ?? process.env;
+    assert.ok(!Object.keys(child).some((k) => /^TAURI_SIGNING_PRIVATE_KEY/i.test(k)));
+  }
+  const build = calls.at(-2);
+  assert.deepEqual(build.args.slice(1), ['build', '--no-bundle', ...common, ...buildOnly]);
+  assert.equal(build.options.env.COGIT_AGENT_BIN, 'target/cogit-agent/cogit-agent');
+  assert.equal(build.options.env.COGIT_REQUIRE_AGENT, '1');
   const cli = calls.at(-1);
   assert.equal(cli.program, process.execPath);
   assert.ok(!cli.options.shell);
-  assert.deepEqual(cli.args.slice(1), ['build', '--config', config]);
+  assert.deepEqual(cli.args.slice(1), ['bundle', ...common]);
+  assert.equal(cli.options.env.TAURI_SIGNING_PRIVATE_KEY, 'fixture');
+  assert.equal(cli.options.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD, 'pass');
   assert.equal(cli.options.env.COGIT_REQUIRE_AGENT, '1');
+  calls.length = 0;
+  const { buildAndBundle } = await import('../tauri-release.mjs');
+  buildAndBundle(['--no-bundle', '--', '--locked'], process.env, () => assert.fail('signing requested'));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args.slice(1), ['build', '--no-bundle', '--', '--locked']);
+  assert.equal(calls[0].options.env.TAURI_SIGNING_PRIVATE_KEY, undefined);
 });
 
 test('the local signing helper builds without secrets and fails closed on a signal', async (t) => {

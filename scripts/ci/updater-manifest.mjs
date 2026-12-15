@@ -18,18 +18,27 @@ const INSTALLERS = [
 ];
 
 /** The manifest for `dist`, or null when no installer there has a signature. */
-export function buildManifest(dist, version, base, pubDate = new Date().toISOString()) {
+export function buildManifest(dist, version, base, pubDate = new Date().toISOString(), requireSignatures = false) {
   const files = fs.readdirSync(dist);
   const platforms = {};
+  const missing = [];
   for (const [key, suffix] of INSTALLERS) {
-    const file = files.find((f) => f.endsWith(suffix) && files.includes(`${f}.sig`));
+    const file = files.find((f) => f.endsWith(suffix));
     if (!file) continue;
     if (key === 'darwin-aarch64' && !files.includes(file.replace(/\.app\.tar\.gz$/, '_notarized.dmg'))) continue;
-    const signature = fs.readFileSync(path.join(dist, `${file}.sig`), 'utf8').trim();
-    if (!signature) continue;
+    const sig = `${file}.sig`;
+    const signature = files.includes(sig) ? fs.readFileSync(path.join(dist, sig), 'utf8').trim() : '';
+    if (!signature) {
+      missing.push(file);
+      continue;
+    }
     platforms[key] = { signature, url: `${base}/${file}` };
   }
-  if (!Object.keys(platforms).length) return null;
+  const signed = Object.keys(platforms).length > 0;
+  if (missing.length && (signed || requireSignatures)) {
+    throw new Error(`Missing or empty updater signature for ${missing.join(', ')}`);
+  }
+  if (!signed) return null;
   return { version, notes: '', pub_date: pubDate, platforms };
 }
 
@@ -57,7 +66,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === 's
   }
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [dist, version, base] = process.argv.slice(2);
-  const manifest = buildManifest(dist, version, base);
+  const manifest = buildManifest(dist, version, base, undefined, process.env.HAS_UPDATER_KEY === 'true');
   if (manifest) fs.writeFileSync(path.join(dist, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   else console.log('::notice::No updater signature: latest.json is not published');
 }

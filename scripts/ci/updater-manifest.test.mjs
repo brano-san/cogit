@@ -58,6 +58,19 @@ test('an installer without a signature has no entry', () => {
   assert.equal(buildManifest(dist({ 'Cogit_1.2.3_x64.msi': '' }), '1.2.3', BASE), null);
 });
 
+test('a signed release cannot omit or blank a selected installer signature', () => {
+  for (const name of ['app-setup.exe', 'app.msi', 'app.deb']) {
+    for (const signature of [undefined, '', ' \n']) {
+      const signed = name.endsWith('.deb') ? 'signed.msi' : 'signed.deb';
+      const files = { [name]: '', [signed]: '', [signed + '.sig']: 'sig' };
+      if (signature !== undefined) files[name + '.sig'] = signature;
+      assert.throws(() => buildManifest(dist(files), '1.2.3', BASE), /signature/);
+    }
+  }
+  assert.throws(() => buildManifest(dist({ 'app.deb': '' }), '1.2.3', BASE, 'D', true), /signature/);
+  assert.equal(buildManifest(dist({ 'app.AppImage': '', 'app.zip': '', 'app.dmg': '' }), '1.2.3', BASE, 'D', true), null);
+});
+
 test('darwin-aarch64 downloads the signed app archive', () => {
   const archive = 'Cogit_1.2.3_aarch64.app.tar.gz';
   const d = dist({ [archive]: '', [archive + '.sig']: 'sig-mac\n', 'Cogit_1.2.3_aarch64_notarized.dmg': '' });

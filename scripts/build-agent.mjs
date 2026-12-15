@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildAndBundle, withoutSigning } from './tauri-release.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const embedded = 'target/cogit-agent/cogit-agent';
@@ -7,9 +8,10 @@ const target = 'x86_64-unknown-linux-musl';
 const args = process.argv.slice(2);
 const release = args[0] === '--release';
 const forTauri = release ? args.slice(1) : [];
+const env = withoutSigning(process.env);
 
-function run(program, programArgs, options = {}) {
-  const result = spawnSync(program, programArgs, { stdio: 'inherit', ...options });
+function run(program, programArgs) {
+  const result = spawnSync(program, programArgs, { stdio: 'inherit', env });
   if (result.error) {
     console.error(`${program}: ${result.error.message}`);
     process.exit(1);
@@ -22,7 +24,7 @@ const distro = process.env.COGIT_WSL_DISTRO ? ['-d', process.env.COGIT_WSL_DISTR
 const inside = linux
   ? root
   : spawnSync('wsl.exe', [...distro, '-e', 'wslpath', '-a', root.replaceAll('\\', '/')], {
-      encoding: 'utf8',
+      encoding: 'utf8', env,
     }).stdout?.trim();
 if (!inside) {
   console.error('WSL did not translate the checkout path: is a distribution installed?');
@@ -44,9 +46,5 @@ if (linux) run('bash', ['-lc', build, 'build-agent', inside]);
 else run('wsl.exe', [...distro, '-e', 'bash', '-lc', build, 'build-agent', inside]);
 
 if (release) {
-  const cli = path.join(root, 'node_modules/@tauri-apps/cli/tauri.js');
-  run(process.execPath, [cli, 'build', ...forTauri], {
-    cwd: root,
-    env: { ...process.env, COGIT_AGENT_BIN: embedded, COGIT_REQUIRE_AGENT: '1' },
-  });
+  buildAndBundle(forTauri, { ...process.env, COGIT_AGENT_BIN: embedded, COGIT_REQUIRE_AGENT: '1' });
 }

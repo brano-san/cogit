@@ -325,7 +325,10 @@ jobs:
             src=$(ls target/release/bundle/"$1"/*."$2" 2>/dev/null | head -n1 || true)
             [ -n "$src" ] || { echo "::error::no .$2 produced in target/release/bundle/$1"; exit 1; }
             cp "$src" "dist/$3"
-            if [ -f "$src.sig" ]; then cp "$src.sig" "dist/$3.sig"; fi
+            if [ "$HAS_UPDATER_KEY" = true ] && [ "$1" != appimage ]; then
+              grep -q '[^[:space:]]' "$src.sig" || { echo "::error::Missing or empty updater signature for $3"; exit 1; }
+              cp "$src.sig" "dist/$3.sig"
+            fi
           }
           if [ "$RUNNER_OS" = Windows ]; then
             collect msi msi "Cogit_${VERSION}_${ARCH}.msi"
@@ -381,6 +384,8 @@ jobs:
           path: dist
 
       - name: Updater manifest and checksums
+        env:
+          HAS_UPDATER_KEY: ${{ secrets.TAURI_UPDATER_KEY != '' }}
         shell: bash
         working-directory: dist
         run: |

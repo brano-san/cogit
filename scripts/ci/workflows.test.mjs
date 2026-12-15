@@ -69,6 +69,15 @@ test('every remote action is pinned to a full commit SHA', () => {
   }
 });
 
+test('signed installer collection checks signatures before upload and publishing', () => {
+  const collect = release.slice(release.indexOf('collect()'), release.indexOf('collect msi'));
+  assert.match(collect, /HAS_UPDATER_KEY/);
+  assert.match(collect, /appimage/);
+  assert.match(collect, /grep -q .*"\$src\.sig"/);
+  assert.match(collect, /exit 1/);
+  assert.match(release.slice(release.indexOf('  publish:')), /HAS_UPDATER_KEY:/);
+});
+
 // A secret may be named only in a step's `env:` block; a job's `env:` holds only `secrets.X != ''`.
 test('secrets reach only step env blocks, job env holds presence checks', () => {
   for (const file of files()) {
