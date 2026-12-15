@@ -63,11 +63,16 @@ const REFUSED: &[&str] = &[
 
 #[must_use]
 pub fn credential_trouble(output: &str) -> Option<CredentialTrouble> {
-    let text = output
-        .to_lowercase()
-        .replace("cancelled", "canceled")
-        .replace("signin", "sign-in")
-        .replace("sign in", "sign-in");
+    let mut text = output.to_lowercase();
+    for (from, to) in [
+        ("cancelled", "canceled"),
+        ("signin", "sign-in"),
+        ("sign in", "sign-in"),
+    ] {
+        if text.contains(from) {
+            text = text.replace(from, to);
+        }
+    }
     let any = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
     if any(CANCELED) {
         Some(CredentialTrouble::Canceled)

@@ -103,7 +103,6 @@ pub fn may_stop_on_conflicts(command_line: &str) -> bool {
 
 const MARKERS: &[&str] = &["error:", "fatal:", "failed to", "rejected", "! [rejected]"];
 const MAX_CHARS: usize = 160;
-const MAX_LINES: usize = 2;
 
 /// One or two lines over the output, never instead of it: the window shows both.
 #[must_use]
@@ -117,34 +116,25 @@ pub fn summarise(stderr: &str, stdout: &str) -> String {
         stderr
     };
 
-    let lines: Vec<&str> = source
+    let mut lines = source
         .lines()
+        .rev()
         .map(str::trim_end)
         .filter(|l| !l.is_empty())
-        .collect();
-    if lines.is_empty() {
+        .peekable();
+    let Some(&last) = lines.peek() else {
         return String::new();
-    }
-
-    let marked: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| {
-            let lower = line.to_ascii_lowercase();
-            MARKERS.iter().any(|marker| lower.contains(marker)) || AUTOSTASH.contains(line)
-        })
-        .collect();
+    };
 
     // The last line that says what went wrong, or failing that the last line at all.
-    // MAX_LINES is the bound the window relies on, not the usual answer.
-    let chosen = if marked.is_empty() { &lines } else { &marked };
-    let tail = &chosen[chosen.len().saturating_sub(1)..];
-
-    tail.iter()
-        .take(MAX_LINES)
-        .map(|line| clip(line))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut lower = String::new();
+    let marked = lines.find(|line| {
+        lower.clear();
+        lower.push_str(line);
+        lower.make_ascii_lowercase();
+        MARKERS.iter().any(|marker| lower.contains(marker)) || AUTOSTASH.contains(line)
+    });
+    clip(marked.unwrap_or(last))
 }
 
 fn clip(line: &str) -> String {

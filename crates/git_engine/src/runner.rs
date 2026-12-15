@@ -81,8 +81,14 @@ impl GitOutput {
     ) -> Self {
         let full_stdout = crate::output_text::normalise(stdout);
         let full_stderr = crate::output_text::normalise(stderr);
-        let short_out = crate::output_text::shortened(&full_stdout);
-        let short_err = crate::output_text::shortened(&full_stderr);
+        let (short_out, short_err) = if exit_code == Some(0) {
+            (
+                crate::output_text::shortened(&full_stdout),
+                crate::output_text::shortened(&full_stderr),
+            )
+        } else {
+            (None, None)
+        };
         let stdout = short_out.as_deref().unwrap_or(&full_stdout);
         let stderr = short_err.as_deref().unwrap_or(&full_stderr);
         let summary = crate::outcome::summarise(stderr, stdout);
