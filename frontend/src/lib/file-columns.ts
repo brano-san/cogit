@@ -65,7 +65,7 @@ export function directoryOf(path: string): string {
   return path.slice(0, path.lastIndexOf("/") + 1);
 }
 
-function repeatedNames<F extends FileEntry>(files: readonly F[], sign: number): F[] | null {
+function repeatedNames<F extends FileEntry>(files: readonly F[], key: ColumnKey, sign: number): F[] | null {
   const groups = new Map<string, F[]>();
   for (const file of files) {
     const name = fileName(file.path);
@@ -75,16 +75,55 @@ function repeatedNames<F extends FileEntry>(files: readonly F[], sign: number): 
     else groups.set(name, [file]);
   }
   const compare = collator.compare;
-  const names = [...groups.keys()].sort((a, b) => sign * compare(a, b));
-  const ordered: F[] = [];
+  const names = [...groups.keys()].sort((a, b) => {
+    const extension = key === "extension" ? compare(extensionOf(a), extensionOf(b)) : 0;
+    return sign * (extension || compare(a, b));
+  });
+  const batches: F[][] = [];
+  const byPath = (a: F, b: F) => sign * compare(a.path, b.path);
   for (let i = 0; i < names.length; i++) {
     const name = names[i]!;
     if (i && compare(names[i - 1]!, name) === 0) return null;
-    const group = groups.get(name)!;
-    group.sort((a, b) => sign * compare(a.path, b.path));
-    for (const file of group) ordered.push(file);
+    batches.push(groups.get(name)!.sort(byPath));
+  }
+  const ordered = ([] as F[]).concat(...batches);
+  if (key === "change") {
+    ordered.sort((a, b) => sign * (STATE_ORDER.indexOf(a.status) - STATE_ORDER.indexOf(b.status)));
   }
   return ordered;
+}
+
+function namesMostlyOrdered(files: readonly FileEntry[]): boolean {
+  const compare = collator.compare;
+  const samples = 64;
+  let ascending = 0;
+  let descending = 0;
+  let last = fileName(files[0]!.path);
+  for (let i = 1; i < samples; i++) {
+    const name = fileName(files[Math.floor(i * files.length / samples)]!.path);
+    const order = compare(last, name);
+    if (order < 0) ascending++;
+    if (order > 0) descending++;
+    if (ascending >= 8 && descending >= 8) return false;
+    last = name;
+  }
+  return true;
+}
+
+function sortNames<F extends FileEntry>(files: readonly F[], sign: number): F[] {
+  const compare = collator.compare;
+  if (namesMostlyOrdered(files)) {
+    const keyed = files.map(file => ({ file, name: fileName(file.path) }));
+    keyed.sort((a, b) => sign * (compare(a.name, b.name) || compare(a.file.path, b.file.path)));
+    return keyed.map(entry => entry.file);
+  }
+  const byName = files.map((file, index) => {
+    const name = fileName(file.path);
+    return { file, index, name, folded: name.toLowerCase() };
+  });
+  byName.sort((a, b) => a.folded < b.folded ? -sign : a.folded > b.folded ? sign : 0);
+  byName.sort((a, b) => sign * (compare(a.name, b.name) || compare(a.file.path, b.file.path)) || a.index - b.index);
+  return byName.map(entry => entry.file);
 }
 
 /** The order of the list. In the tree the folders stay in path order and the sort works
@@ -95,9 +134,11 @@ export function sortRows<F extends FileEntry>(
   directories: boolean,
   lfs: (path: string) => LfsState | undefined = () => undefined,
 ): F[] {
-  if (!directories && sort.key === "name" && files.length >= 4096) {
-    const ordered = repeatedNames(files, sort.descending ? -1 : 1);
+  if (!directories && files.length >= 4096 && (sort.key === "name" || sort.key === "change" || sort.key === "extension")) {
+    const sign = sort.descending ? -1 : 1;
+    const ordered = repeatedNames(files, sort.key, sign);
     if (ordered) return ordered;
+    if (sort.key === "name") return sortNames(files, sign);
   }
   return sortColumns(files, sort, directories, lfs);
 }

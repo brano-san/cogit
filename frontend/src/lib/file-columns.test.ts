@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "$lib/ipc";
 import { changesFirst, DEFAULT_VIEW, groupByDirectory } from "./file-view";
 import {
@@ -89,6 +89,53 @@ describe("sorting the rows", () => {
           (compare(name(a), name(b)) || compare(a.path, b.path)));
         const actual = sortRows(input, { key: "name", descending }, false);
         expect(actual.every((file, i) => file === expected[i])).toBe(true);
+      }
+    }
+  });
+
+  it("skips the lowercase presort for a root file followed by an ordered directory", () => {
+    const files = Array.from({ length: 60_000 }, (_, i) =>
+      entry(i ? `src/component${String(i).padStart(5, "0")}.ts` : "README.md", "added"));
+    const fold = vi.spyOn(String.prototype, "toLowerCase");
+    try {
+      const sorted = sortRows(files, DEFAULT_SORT, false);
+      expect(fold.mock.calls.length).toBe(0);
+      expect(sorted.at(-1)).toBe(files[0]);
+      expect(files.slice(1).every((file, i) => sorted[i] === file)).toBe(true);
+    } finally {
+      fold.mockRestore();
+    }
+  });
+
+  it("checks distinct names against the locale and preserves late ties", () => {
+    const compare = new Intl.Collator().compare;
+    for (const tail of [["X1.ts"], ["z/É", "a/E\u0301", "é", "x-1.ts", "_x", "z/É"]]) {
+      const input = Array.from({ length: 5000 }, (_, i) =>
+        entry(`d${i}/${i % 3 ? "Build" : "build"}${i * 571 % 5000}.ts`)).concat(tail.map(p => entry(p)));
+      const name = (f: FileEntry) => f.path.slice(f.path.indexOf("/") + 1);
+      for (const descending of [false, true]) {
+        const expected = input.toSorted((a, b) => (descending ? -1 : 1) *
+          (compare(name(a), name(b)) || compare(a.path, b.path)));
+        const actual = sortRows(input, { key: "name", descending }, false);
+        expect(actual.every((file, i) => file === expected[i])).toBe(true);
+      }
+    }
+  });
+
+  it("orders large State and Extension groups like a stable column sort", () => {
+    const compare = new Intl.Collator().compare;
+    for (const names of [["a.md", "b.ts", "c.md", "x", ".gitignore"], ["É", "E\u0301", "α", "d.c"]]) {
+      const input = Array.from({ length: 6000 }, (_, i) =>
+        entry(`d${i % 101}/${names[i % names.length]}`, i % 7 ? "added" : "modified"));
+      for (const key of ["change", "extension"] as const) {
+        for (const descending of [false, true]) {
+          const value = (f: FileEntry) => key === "extension" ? extensionOf(f.path) : f.status === "added" ? "1" : "0";
+          const name = (f: FileEntry) => f.path.slice(f.path.indexOf("/") + 1);
+          const expected = input.toSorted((a, b) => (descending ? -1 : 1) *
+            (compare(value(a), value(b)) || compare(name(a), name(b)) || compare(a.path, b.path)));
+          const actual = sortRows(input, { key, descending }, false);
+          expect(actual.every((file, i) => file === expected[i])).toBe(true);
+        }
       }
     }
   });
