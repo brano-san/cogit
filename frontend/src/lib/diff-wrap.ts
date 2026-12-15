@@ -113,13 +113,20 @@ const SLACK = 0.01;
     a row takes characters while they fit, a tab runs to the next stop from the row's start. */
 export function wrapCount(text: string, width: number, advance: Advance, tabSize = TAB_SIZE): number {
   if (width <= 0) return 1;
-  const tab = tabSize * advance(32);
+  return measureRows(text, width, advance, tabSize);
+}
+
+function measureRows(text: string, width: number, advance: Advance, tabSize: number, totals?: Map<string, number>): number {
+  let total = 0;
+  let tab = 0;
   let rows = 1;
   let x = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.codePointAt(i)!;
     if (code > 0xffff) i++;
+    if (code === 9 && !tab) tab = tabSize * advance(32);
     let w = code === 9 ? (tab > 0 ? tab - (x % tab) : 0) : advance(code);
+    if (totals) total += code === 9 ? tab : w;
     if (x > 0 && w > 0 && x + w > width + SLACK) {
       rows += 1;
       x = 0;
@@ -127,6 +134,7 @@ export function wrapCount(text: string, width: number, advance: Advance, tabSize
     }
     x += w;
   }
+  totals?.set(text, total);
   return rows;
 }
 
@@ -158,6 +166,7 @@ export class WrapEstimate {
   readonly #tabSize: number;
   readonly #widths = new Map<number, Map<string, number>>();
   readonly #totals = new Map<string, number>();
+  readonly #counts = new WeakMap<readonly AnyRow[], Map<number, Uint32Array>>();
   #textUnits = 0;
 
   constructor(advance: Advance, tabSize = TAB_SIZE) {
@@ -165,10 +174,27 @@ export class WrapEstimate {
     this.#tabSize = tabSize;
   }
 
+  counts(rows: readonly AnyRow[], width: number): Uint32Array {
+    let widths = this.#counts.get(rows);
+    if (!widths) this.#counts.set(rows, (widths = new Map()));
+    let counts = widths.get(width);
+    if (!counts) {
+      counts = new Uint32Array(rows.length);
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]!;
+        counts[i] = row.kind === "line" ? this.rows(row.text, width) : row.kind === "gap" ? 1 : 0;
+      }
+      if (widths.size >= 2) widths.delete(widths.keys().next().value!);
+      widths.set(width, counts);
+    }
+    return counts.slice();
+  }
+
   rows(text: string, width: number): number {
     if (text.length === 0 || width <= 0) return 1;
     if (text.length > MAX_TEXT_UNITS) return wrapCount(text, width, this.#advance, this.#tabSize);
-    let total = this.#totals.get(text);
+    const total = this.#totals.get(text);
+    let rows: number | undefined;
     if (total === undefined) {
       // One estimate serves every diff of the page: past a few big files it starts over.
       if (this.#totals.size >= MAX_TEXTS || this.#textUnits + text.length > MAX_TEXT_UNITS) {
@@ -176,24 +202,22 @@ export class WrapEstimate {
         this.#widths.clear();
         this.#textUnits = 0;
       }
-      total = 0;
-      // A tab counted whole: never less than it takes, so "fits" stays true.
-      for (let i = 0; i < text.length; i++) {
-        const code = text.codePointAt(i)!;
-        if (code > 0xffff) i++;
-        total += code === 9 ? this.#tabSize * this.#advance(32) : this.#advance(code);
-      }
-      this.#totals.set(text, total);
       this.#textUnits += text.length;
-    }
-    if (total <= width + SLACK) return 1;
+      // A tab counted whole: never less than it takes, so "fits" stays true.
+      rows = measureRows(text, width, this.#advance, this.#tabSize, this.#totals);
+      if (rows === 1) return 1;
+    } else if (total <= width + SLACK) return 1;
     let at = this.#widths.get(width);
     if (!at) {
       if (this.#widths.size >= 4) this.#widths.delete(this.#widths.keys().next().value!);
       this.#widths.set(width, (at = new Map()));
     }
-    let rows = at.get(text);
-    if (rows === undefined) at.set(text, (rows = wrapCount(text, width, this.#advance, this.#tabSize)));
+    if (rows === undefined) {
+      const known = at.get(text);
+      if (known !== undefined) return known;
+      rows = wrapCount(text, width, this.#advance, this.#tabSize);
+    }
+    at.set(text, rows);
     return rows;
   }
 }
@@ -229,11 +253,8 @@ export function rowCounts(
   estimate: WrapEstimate,
   measured: ReadonlyMap<number, number>,
 ): Uint32Array {
-  const counts = new Uint32Array(rows.length);
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]!;
-    counts[i] = row.kind === "line" ? (measured.get(i) ?? estimate.rows(row.text, width)) : row.kind === "gap" ? 1 : 0;
-  }
+  const counts = estimate.counts(rows, width);
+  for (const [i, count] of measured) if (rows[i]?.kind === "line") counts[i] = count;
   return counts;
 }
 

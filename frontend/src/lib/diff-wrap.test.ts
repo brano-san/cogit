@@ -163,6 +163,32 @@ describe("row geometry", () => {
     expect([...rowCounts(model.left, 100, estimate(), new Map([[1, 4]]))]).toEqual([1, 4, 0]);
   });
 
+  it("reuses counts for an active diff larger than the text cache", () => {
+    let advances = 0;
+    const est = new WrapEstimate(() => { advances++; return 8; });
+    const model = buildBlocks(Array.from({ length: 20_000 }, (_, i) => ctx(i + 1, String(100000 + i) + " x".repeat(447))));
+    const counts = rowCounts(model.left, 500, est, new Map());
+    expect(counts.every(n => n === 15)).toBe(true);
+    expect(advances).toBe(18_000_000);
+    advances = 0;
+    const measured = rowCounts(model.left, 500, est, new Map([[42, 16]]));
+    expect(measured[42]).toBe(16);
+    expect(counts[42]).toBe(15);
+    expect(rowCounts(model.left, 500, est, new Map())[42]).toBe(15);
+    expect(advances).toBe(0);
+  });
+
+  it("isolates estimated counts by pane, width and font and only patches lines", () => {
+    const { left, right } = alignModel(buildBlocks([gap(40), del(41, "x".repeat(30)), ins(41, "y")]));
+    const est = estimate();
+    const counts = rowCounts(left, 100, est, new Map([[0, 7], [1, 2]]));
+    expect([...counts]).toEqual([1, 2]);
+    expect([...rowCounts(left, 150, est, new Map())]).toEqual([1, 2]);
+    expect([...rowCounts(left, 100, est, new Map())]).toEqual([1, 3]);
+    expect([...rowCounts(right, 100, est, new Map())]).toEqual([1, 1]);
+    expect([...rowCounts(left, 100, new WrapEstimate(() => 5), new Map())]).toEqual([1, 2]);
+  });
+
   it("keeps the top row where it was when rows above it change height", () => {
     const before = wrappedRows([1, 1, 1, 1], RH);
     const after = wrappedRows([3, 1, 1, 1], RH);
