@@ -66,6 +66,7 @@ export interface RefTreeInput {
   filter: string;
   /** `cogit.tagGroupSeparator`: `/` when absent, `""` for tags without folders (#11). */
   tagSeparator?: string;
+  defaultTags?: ReturnType<typeof defaultTagOrder>;
   sort?: RefSort;
   /** Tip dates by full ref name; only read while the sort goes by date (#20). */
   dates?: ReadonlyMap<string, number>;
@@ -85,6 +86,31 @@ function mergedOf(kind: MergeKind | undefined): Pick<RefNode, "merged" | "merged
 
 /** Tag folders get an owner no remote can be called: a ref name cannot hold a colon. */
 const TAG_OWNER = ":tags";
+
+function flatName(name: string, group: string | null | undefined, separator: string) {
+  return group === "" || (group == null && (!separator || !name.includes(separator)));
+}
+
+export function defaultTagOrder(tags: readonly Tag[], separator = "/") {
+  if (!tags.length || !tags.every(tag => flatName(tag.name, tag.group, separator))) return;
+  const compare = (a: Tag, b: Tag) => compareNames(a.name, b.name, DEFAULT_REF_SORT.names);
+  const sorted = tags.every((tag, i) => !i || compare(tags[i - 1]!, tag) <= 0);
+  return { tags, separator, ordered: sorted ? tags : [...tags].sort(compare) };
+}
+
+function tagNode(tag: Tag): RefNode {
+  return {
+    id: `tag:${tag.name}`,
+    kind: "tag",
+    label: tag.name,
+    depth: 1,
+    rev: tag.fullName,
+    oid: tag.oid,
+    tag,
+    detail: tag.isAnnotated ? "annotated" : undefined,
+    disabled: tag.pointsToCommit ? undefined : "Tag does not point to a commit",
+  };
+}
 
 function matches(label: string, oid: string | undefined, needle: string): boolean {
   if (needle === "") return true;
@@ -141,7 +167,7 @@ function nest(rows: RefNode[], leaves: readonly RefNode[], depth: number, how: N
   const root: Level = { folders: new Map(), leaves: [] };
   for (const leaf of leaves) {
     const group = leaf.tag?.group;
-    if (group === "" || (group == null && (!how.separator || !leaf.label.includes(how.separator)))) {
+    if (flatName(leaf.label, group, how.separator)) {
       root.leaves.push(leaf);
       continue;
     }
@@ -311,22 +337,19 @@ export function buildRefTree(input: RefTreeInput): RefNode[] {
     nest(rows, branches, 1, nesting(remote));
   }
 
-  const tags = input.tags
-    .filter((tag) => matches(tag.name, tag.oid, needle))
-    .map<RefNode>((tag) => ({
-      id: `tag:${tag.name}`,
-      kind: "tag",
-      label: tag.name,
-      depth: 1,
-      rev: tag.fullName,
-      oid: tag.oid,
-      tag,
-      detail: tag.isAnnotated ? "annotated" : undefined,
-      disabled: tag.pointsToCommit ? undefined : "Tag does not point to a commit",
-    }));
+  const section = input.defaultTags;
+  const separator = input.tagSeparator ?? "/";
+  const ordered = section && section.tags === input.tags && section.separator === separator
+    && !dates && sort.names === DEFAULT_REF_SORT.names ? section.ordered : undefined;
+  const source = ordered ?? input.tags;
+  const tags = needle ? source.filter(tag => matches(tag.name, tag.oid, needle)) : source;
   if (tags.length > 0) {
     group(rows, "group:tags", `Tags (${tags.length})`);
-    nest(rows, tags, 1, nesting(TAG_OWNER, input.tagSeparator ?? "/"));
+    if (ordered) {
+      for (const tag of tags) rows.push(tagNode(tag));
+    } else {
+      nest(rows, tags.map(tagNode), 1, nesting(TAG_OWNER, separator));
+    }
   }
 
   const others = (input.others ?? [])

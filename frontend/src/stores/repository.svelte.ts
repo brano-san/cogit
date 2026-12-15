@@ -1,4 +1,4 @@
-import { keptIfSame, sameData } from "$lib/same-data";
+import { keepBranches, keepTags, keptIfSame, sameData } from "$lib/same-data";
 import { headLabel, splitBranches } from "$lib/format";
 import {
   closeRepository,
@@ -354,8 +354,8 @@ class RepositoryStore {
       if (this.#ticket !== ticket || asked !== this.#refsRead) return;
       const open = this.current;
       if (open && open.repo === repo) {
-        const branches = keptIfSame(open.branches, refs.branches);
-        const tags = keptIfSame(open.tags, refs.tags);
+        const branches = keepBranches(open.branches, refs.branches);
+        const tags = keepTags(open.tags, refs.tags);
         const head = keptIfSame(open.head, refs.head);
         const state = keptIfSame(open.state, refs.state);
         if (branches !== open.branches || tags !== open.tags || head !== open.head || state !== open.state || refs.indexLock !== open.indexLock) {

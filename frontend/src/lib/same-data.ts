@@ -1,10 +1,30 @@
-import type { RepoSummary } from "./ipc";
+import type { Branch, RepoSummary, Tag } from "./ipc";
 
 type GraphRefs = Pick<RepoSummary, "head" | "branches" | "tags" | "state">;
 
 export function sameGraphRefs(before: GraphRefs, now: GraphRefs): boolean {
   return sameData(before.head, now.head) && sameData(before.branches, now.branches)
     && sameData(before.tags, now.tags) && sameData(before.state, now.state);
+}
+
+export function keepRows<T>(before: T[], next: T[], equal: (a: T, b: T) => boolean): T[] {
+  if (before === next || before.length !== next.length) return next;
+  for (let i = 0; i < next.length; i++) {
+    if (!equal(before[i]!, next[i]!)) return next;
+  }
+  return before;
+}
+
+export function keepTags(before: Tag[], next: Tag[]): Tag[] {
+  return keepRows(before, next, (a, b) => a.oid === b.oid && a.name === b.name && a.fullName === b.fullName
+    && a.isAnnotated === b.isAnnotated && a.pointsToCommit === b.pointsToCommit && a.group === b.group);
+}
+
+export function keepBranches(before: Branch[], next: Branch[]): Branch[] {
+  return keepRows(before, next, (a, b) => a.oid === b.oid && a.name === b.name && a.fullName === b.fullName
+    && a.kind === b.kind && a.isHead === b.isHead && a.upstream === b.upstream
+    && a.ahead === b.ahead && a.behind === b.behind && a.pushRemote === b.pushRemote
+    && a.pushTarget === b.pushTarget && a.pushAhead === b.pushAhead && a.pushBehind === b.pushBehind);
 }
 
 export function sameData(a: unknown, b: unknown): boolean {

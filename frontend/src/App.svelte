@@ -334,7 +334,7 @@
   import { scan } from "$stores/scan.svelte";
   import { refs } from "$stores/refs.svelte";
   import { stashView } from "$stores/stash-view.svelte";
-  import { buildRefTree, visibleTips, type RefNode, type RefTreeInput } from "$lib/ref-nodes";
+  import { buildRefTree, defaultTagOrder, visibleTips, type RefNode, type RefTreeInput } from "$lib/ref-nodes";
   import { keptIfSameFields, sameGraphRefs } from "$lib/same-data";
   import { withTracked } from "$lib/selected-refs";
 
@@ -1614,7 +1614,7 @@ ${event.error}`,
   }
 
   let refTreeBefore: Omit<RefTreeInput, "collapsed" | "filter"> | null = null;
-  const refTreeBase = $derived((refTreeBefore = keptIfSameFields(refTreeBefore, {
+  const refTreeData = $derived((refTreeBefore = keptIfSameFields(refTreeBefore, {
     head: repo?.head,
     branches: repo?.branches ?? [],
     tags: repo?.tags ?? [],
@@ -1626,6 +1626,10 @@ ${event.error}`,
     remotes: network.remotes,
     tagSeparator: repo?.tagGroupSeparator,
   })));
+  const treeTags = $derived(refTreeData.tags);
+  const tagSeparator = $derived(refTreeData.tagSeparator);
+  const defaultTags = $derived(defaultTagOrder(treeTags, tagSeparator));
+  const refTreeBase = $derived({ ...refTreeData, defaultTags });
   const refTreeInput = $derived({ ...refTreeBase, collapsed: refs.collapsed, filter: refFilter });
 
   // A heading that arrives after the open — stashes, lost commits — arrives folded (R-154).

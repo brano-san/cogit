@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { buildRefTree, rowTick, tickStates, toggleNode, type RefTreeInput } from "./ref-nodes";
+import { buildRefTree, defaultTagOrder, rowTick, tickStates, toggleNode, type RefTreeInput } from "./ref-nodes";
 import { worktreeMarks } from "./worktree-list";
 import { flatten, subtree } from "./tree";
 
@@ -8,6 +8,31 @@ const branches = Array.from({ length: 500 }, (_, i) => ({
   upstream: "origin/topic/" + i, ahead: 1, behind: 0, pushRemote: null, pushTarget: null, isHead: false,
 }));
 const input: RefTreeInput = { head: null, branches, tags: [], stashes: [], lost: [], remoteUrls: {}, filter: "", collapsed: new Set() };
+
+it("shares flat tag order only across compatible tree consumers", () => {
+  const tags = ["v10", "v2", "old-v1"].map(name => ({
+    name, fullName: "refs/tags/" + name, oid: name, pointsToCommit: true, isAnnotated: false,
+  }));
+  const defaultTags = defaultTagOrder(tags)!;
+  expect(defaultTags.ordered.map(tag => tag.name)).toEqual(["old-v1", "v2", "v10"]);
+  expect(defaultTagOrder(defaultTags.ordered)?.ordered).toBe(defaultTags.ordered);
+  expect(defaultTagOrder(tags, "-")).toBeUndefined();
+  expect(defaultTagOrder([{ ...tags[0]!, group: "old" }])).toBeUndefined();
+  const base = { ...input, branches: [], tags, defaultTags };
+  const adopted = buildRefTree(base);
+  const panel = buildRefTree({ ...base, branches: branches.slice(0, 1), worktrees: [], merges: [] });
+  expect(panel.at(-1)).toEqual(adopted.at(-1));
+  for (const change of [
+    { filter: "v2" },
+    { tagSeparator: "-" },
+    { tags: tags.slice(1) },
+    { sort: { names: "plain", dates: "off" } },
+    { sort: { names: "natural", dates: "oldest" }, dates: new Map([["refs/tags/v10", 1]]) },
+  ] satisfies Partial<RefTreeInput>[]) {
+    const changed = buildRefTree({ ...base, ...change });
+    expect(changed).toEqual(buildRefTree({ ...base, ...change, defaultTags: undefined }));
+  }
+});
 
 it("keeps flat tag names whole and never rewrites the source tags", () => {
   const tags = Array.from({ length: 20000 }, (_, i) => Object.freeze({

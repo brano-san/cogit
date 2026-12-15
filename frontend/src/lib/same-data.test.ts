@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { keptIfSame, keptIfSameFields, sameData } from "./same-data";
+import type { Branch, Tag } from "./ipc";
+import { keepBranches, keepTags, keptIfSame, keptIfSameFields, sameData } from "./same-data";
+
+it("reuses identical ref snapshots and notices every field of a changed tip", () => {
+  function check<T extends object>(keep: (a: T[], b: T[]) => T[], row: T, changes: Required<T>) {
+    const before = [row, row];
+    expect(keep(before, structuredClone(before))).toBe(before);
+    for (const [field, value] of Object.entries(changes)) {
+      const next = [row, { ...row, [field]: value }];
+      expect(keep(before, next), field).toBe(next);
+    }
+  }
+  check<Tag>(keepTags, {
+    name: "v1", fullName: "refs/tags/v1", oid: "a", isAnnotated: false, pointsToCommit: true,
+  }, {
+    name: "v2", fullName: "refs/tags/v2", oid: "b", isAnnotated: true, pointsToCommit: false, group: "",
+  });
+  check<Branch>(keepBranches, {
+    name: "main", fullName: "refs/heads/main", oid: "a", kind: "local", isHead: true,
+    upstream: null, ahead: 0, behind: 0, pushRemote: null, pushTarget: null,
+  }, {
+    name: "next", fullName: "refs/heads/next", oid: "b", kind: "remote", isHead: false,
+    upstream: "origin/main", ahead: 1, behind: 1, pushRemote: "origin", pushTarget: "main", pushAhead: 1, pushBehind: 1,
+  });
+});
 
 describe("sameData", () => {
   it("compares values, arrays and objects by content", () => {
