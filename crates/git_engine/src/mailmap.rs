@@ -5,9 +5,8 @@
 use crate::RepoHandle;
 use gix::bstr::ByteSlice;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -16,16 +15,15 @@ struct Rule {
     email: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ByEmail {
-    email: String,
     rule: Rule,
     by_name: Vec<(String, Rule)>,
 }
 
 #[derive(Debug, Default)]
 pub struct Mailmap {
-    entries: Vec<ByEmail>,
+    entries: Vec<(String, ByEmail)>,
 }
 
 /// Entries are sorted by this: ASCII-only folding, as git's `strcasecmp`.
@@ -35,21 +33,43 @@ fn fold(a: &str, b: &str) -> Ordering {
         .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
 }
 
-impl Mailmap {
-    #[must_use]
-    pub fn parse(bytes: &[u8]) -> Self {
-        let mut map = Self::default();
-        map.merge(bytes);
-        map
-    }
+struct Mapping {
+    email: String,
+    name: Option<String>,
+    rule: Rule,
+}
 
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
+#[derive(Default)]
+struct Builder(Vec<Mapping>);
 
+impl Mapping {
+    fn update(&mut self, rule: Rule) {
+        if self.name.is_some() {
+            self.rule = rule;
+        } else {
+            // Git fills in the parts a line names and keeps what an earlier line gave.
+            if rule.name.is_some() {
+                self.rule.name = rule.name;
+            }
+            if rule.email.is_some() {
+                self.rule.email = rule.email;
+            }
+        }
+    }
+}
+
+impl Builder {
     fn merge(&mut self, bytes: &[u8]) {
+        const DIRECT_LIMIT: usize = 16;
+        let folded = |mut text: String| {
+            text.make_ascii_lowercase();
+            text
+        };
         for entry in gix::mailmap::parse_ignore_errors(bytes) {
+            if self.0.len() == self.0.capacity() && self.0.len() > DIRECT_LIMIT {
+                self.compact();
+                self.0.reserve(self.0.len());
+            }
             let rule = Rule {
                 name: entry
                     .new_name()
@@ -58,60 +78,78 @@ impl Mailmap {
                     .new_email()
                     .map(|email| email.to_str_lossy().into_owned()),
             };
-            let old_email = entry.old_email().to_str_lossy();
-            let old_name = entry.old_name().map(|name| name.to_str_lossy());
-            self.add(&old_email, old_name.as_deref(), rule);
+            let email = entry.old_email().to_str_lossy();
+            let name = entry
+                .old_name()
+                .map(|name| folded(name.to_str_lossy().into_owned()));
+            if self.0.len() <= DIRECT_LIMIT
+                && let Some(same) = self
+                    .0
+                    .iter_mut()
+                    .find(|m| m.name == name && m.email.eq_ignore_ascii_case(&email))
+            {
+                same.update(rule);
+            } else {
+                self.0.push(Mapping {
+                    email: folded(email.into_owned()),
+                    name,
+                    rule,
+                });
+            }
         }
     }
 
-    fn add(&mut self, old_email: &str, old_name: Option<&str>, rule: Rule) {
-        let at = match self
-            .entries
-            .binary_search_by(|entry| fold(&entry.email, old_email))
-        {
-            Ok(at) => at,
-            Err(at) => {
-                self.entries.insert(
-                    at,
-                    ByEmail {
-                        email: old_email.to_owned(),
-                        rule: Rule::default(),
-                        by_name: Vec::new(),
-                    },
-                );
-                at
+    fn compact(&mut self) {
+        self.0
+            .sort_by(|a, b| (&a.email, &a.name).cmp(&(&b.email, &b.name)));
+        self.0.dedup_by(|later, first| {
+            if first.email != later.email || first.name != later.name {
+                return false;
             }
-        };
-        let entry = &mut self.entries[at];
-        let Some(old_name) = old_name else {
-            // Git fills in the parts a line names and keeps what an earlier line gave.
-            if rule.name.is_some() {
-                entry.rule.name = rule.name;
+            first.update(std::mem::take(&mut later.rule));
+            true
+        });
+    }
+
+    fn finish(mut self) -> Mailmap {
+        self.compact();
+        let count = self.0.chunk_by(|a, b| a.email == b.email).count();
+        let mut entries: Vec<(String, ByEmail)> = Vec::with_capacity(count);
+        for Mapping { email, name, rule } in self.0 {
+            let entry = match entries.last_mut() {
+                Some((old, entry)) if *old == email => entry,
+                _ => &mut entries.push_mut((email, ByEmail::default())).1,
+            };
+            if let Some(name) = name {
+                entry.by_name.push((name, rule));
+            } else {
+                entry.rule = rule;
             }
-            if rule.email.is_some() {
-                entry.rule.email = rule.email;
-            }
-            return;
-        };
-        match entry
-            .by_name
-            .binary_search_by(|(name, _)| fold(name, old_name))
-        {
-            Ok(at) => entry.by_name[at].1 = rule,
-            Err(at) => entry.by_name.insert(at, (old_name.to_owned(), rule)),
         }
+        Mailmap { entries }
+    }
+}
+
+impl Mailmap {
+    #[must_use]
+    pub fn parse(bytes: &[u8]) -> Self {
+        let mut map = Builder::default();
+        map.merge(bytes);
+        map.finish()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     /// The name and address to show for `name <email>`: git's `map_user`.
     #[must_use]
     pub fn canonical<'a>(&'a self, name: &'a str, email: &'a str) -> (&'a str, &'a str) {
-        let Ok(at) = self
-            .entries
-            .binary_search_by(|entry| fold(&entry.email, email))
-        else {
+        let Ok(at) = self.entries.binary_search_by(|(old, _)| fold(old, email)) else {
             return (name, email);
         };
-        let entry = &self.entries[at];
+        let entry = &self.entries[at].1;
         let rule = entry
             .by_name
             .binary_search_by(|(old, _)| fold(old, name))
@@ -164,9 +202,8 @@ struct Stamp {
     file: Option<(PathBuf, Option<FileStamp>)>,
 }
 
-/// Keyed by the handle's root: a linked worktree has a `.mailmap` of its own.
-type Loaded = HashMap<PathBuf, (Stamp, Arc<Mailmap>)>;
-static LOADED: LazyLock<Mutex<Loaded>> = LazyLock::new(Mutex::default);
+#[derive(Default)]
+pub(crate) struct Cache(Mutex<Option<(Stamp, Arc<Mailmap>)>>);
 
 impl RepoHandle {
     /// `.mailmap` in the working tree (`HEAD:.mailmap` in a bare repository), then
@@ -174,21 +211,23 @@ impl RepoHandle {
     #[must_use]
     pub fn mailmap(&self) -> Arc<Mailmap> {
         let stamp = self.mailmap_stamp();
-        let root = self.root().to_path_buf();
-        if let Some((seen, map)) = LOADED
+        if let Some((seen, map)) = self
+            .mailmap_cache
+            .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&root)
+            .as_ref()
             && *seen == stamp
         {
             return Arc::clone(map);
         }
 
         let map = Arc::new(self.read_mailmap(&stamp));
-        LOADED
+        self.mailmap_cache
+            .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(root, (stamp, Arc::clone(&map)));
+            .replace((stamp, Arc::clone(&map)));
         map
     }
 
@@ -244,7 +283,7 @@ impl RepoHandle {
     }
 
     fn read_mailmap(&self, stamp: &Stamp) -> Mailmap {
-        let mut map = Mailmap::default();
+        let mut map = Builder::default();
         if stamp.tree_file.is_some()
             && let Some(root) = self.repo.workdir()
         {
@@ -262,11 +301,11 @@ impl RepoHandle {
         if let Some((path, Some(_))) = &stamp.file {
             merge_file(&mut map, path);
         }
-        map
+        map.finish()
     }
 }
 
-fn merge_file(map: &mut Mailmap, path: &Path) {
+fn merge_file(map: &mut Builder, path: &Path) {
     match std::fs::read(path) {
         Ok(bytes) => map.merge(&bytes),
         Err(err) => tracing::warn!(error = %err, path = %path.display(), "cannot read a mailmap"),
@@ -280,6 +319,38 @@ mod tests {
     fn shown(map: &Mailmap, name: &str, email: &str) -> (String, String) {
         let (name, email) = map.canonical(name, email);
         (name.to_owned(), email.to_owned())
+    }
+
+    #[test]
+    fn duplicate_rules_keep_only_a_bounded_batch_across_sources() {
+        for keys in [1, 10, 53] {
+            let mut builder = super::Builder::default();
+            for i in 0..5000 {
+                let key = i % keys;
+                let line = format!("Person {i} <new{i}@x> <old{key}@x>\n");
+                builder.merge(line.as_bytes());
+                assert!(builder.0.len() <= keys * 4);
+            }
+            builder.merge(b"Last <OLD0@x>\n");
+            let map = builder.finish();
+            assert_eq!(map.entries.len(), keys);
+            let address = format!("new{}@x", 4999 / keys * keys);
+            assert_eq!(map.canonical("Old", "old0@x"), ("Last", address.as_str()));
+        }
+    }
+
+    #[test]
+    fn lossy_email_keys_keep_the_last_mapping() {
+        let map = Mailmap::parse(b"A <\xff@x>\nB <\xff@x>\nC <\xef\xbf\xbd@x>\n");
+        assert_eq!(map.canonical("Old", "\u{fffd}@x").0, "C");
+    }
+
+    #[test]
+    fn unsorted_folded_duplicates_preserve_the_order_of_rules() {
+        let map = Mailmap::parse(b"First <a@x> Bob <ALL@x>\nLast <last@x>\n<new@x> <all@x>\nOther <b@x> Ana <all@x>\nSecond <c@x> BOB <all@X>\nGroup <All@x>\n");
+        assert_eq!(map.canonical("bob", "All@x"), ("Second", "c@x"));
+        assert_eq!(map.canonical("ana", "all@x"), ("Other", "b@x"));
+        assert_eq!(map.canonical("else", "all@X"), ("Group", "new@x"));
     }
 
     #[test]

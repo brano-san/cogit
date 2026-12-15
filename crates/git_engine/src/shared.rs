@@ -14,6 +14,7 @@ use std::time::SystemTime;
 /// `packed-refs` and deletes packs.
 pub struct SharedRepo {
     template: gix::ThreadSafeRepository,
+    mailmap_cache: std::sync::Arc<crate::mailmap::Cache>,
     stamps: Vec<(PathBuf, Option<Stamp>)>,
     packed_refs: std::sync::Mutex<Option<Stamp>>,
 }
@@ -68,6 +69,7 @@ impl SharedRepo {
         let packed_refs = std::sync::Mutex::new(stamp(&template.refs.packed_refs_path()));
         Ok(Self {
             template,
+            mailmap_cache: std::sync::Arc::default(),
             stamps,
             packed_refs,
         })
@@ -98,7 +100,10 @@ impl SharedRepo {
         )
         .map_err(|err| GitError::Internal(format!("cannot open the object store: {err}")))?;
         sync.objects = gix::parallel::OwnShared::new(store);
-        Ok(RepoHandle::from_repo(sync.to_thread_local()))
+        Ok(RepoHandle::with_mailmap(
+            sync.to_thread_local(),
+            self.mailmap_cache.clone(),
+        ))
     }
 }
 

@@ -95,6 +95,30 @@ fn name_of_head_author(repo: &RepoHandle) -> String {
 }
 
 #[test]
+fn shared_handles_reuse_the_map_until_the_last_owner_is_dropped() {
+    use std::sync::Arc;
+
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file(".mailmap", TREE_MAILMAP).unwrap();
+    let shared = git_engine::SharedRepo::open(f.path()).unwrap();
+    let first = shared.handle().unwrap();
+    let map = first.mailmap();
+    let weak = Arc::downgrade(&map);
+    let second = shared.handle().unwrap();
+    assert!(Arc::ptr_eq(&map, &second.mailmap()));
+    drop((map, first, shared));
+    assert!(weak.upgrade().is_some());
+    f.write_file(".mailmap", "Changed <alias@example.com>\n")
+        .unwrap();
+    let changed = second.mailmap();
+    assert_eq!(changed.canonical("Old", "alias@example.com").0, "Changed");
+    assert!(weak.upgrade().is_none());
+    let weak = Arc::downgrade(&changed);
+    drop((second, changed));
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
 fn every_source_resolves_as_git_check_mailmap_does() {
     let (f, _outside) = all_sources();
     let repo = RepoHandle::open(f.path()).unwrap();

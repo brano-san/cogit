@@ -158,6 +158,7 @@ pub(crate) type DivergenceGraph<'repo, 'cache> = gix::revwalk::Graph<
 #[derive(Clone)]
 pub struct RepoHandle {
     pub(crate) repo: gix::Repository,
+    pub(crate) mailmap_cache: std::sync::Arc<crate::mailmap::Cache>,
     root: PathBuf,
     commit_encoding: std::cell::OnceCell<Option<String>>,
     journal: Option<crate::CommandSink>,
@@ -202,7 +203,14 @@ impl RepoHandle {
         Ok(handle)
     }
 
-    pub(crate) fn from_repo(mut repo: gix::Repository) -> Self {
+    pub(crate) fn from_repo(repo: gix::Repository) -> Self {
+        Self::with_mailmap(repo, std::sync::Arc::default())
+    }
+
+    pub(crate) fn with_mailmap(
+        mut repo: gix::Repository,
+        mailmap_cache: std::sync::Arc<crate::mailmap::Cache>,
+    ) -> Self {
         // The graph walk reads a commit for its parents and again, up to 2 048 commits
         // later, for its message; without a cache that second read unpacks it again.
         repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
@@ -212,6 +220,7 @@ impl RepoHandle {
             .to_path_buf();
         Self {
             repo,
+            mailmap_cache,
             root,
             commit_encoding: std::cell::OnceCell::new(),
             journal: None,
