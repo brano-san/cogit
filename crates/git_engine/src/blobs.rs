@@ -518,7 +518,10 @@ impl RepoHandle {
         let object = self.repo.find_object(entry.id).map_err(|err| {
             GitError::Internal(format!("cannot read {path} from the index: {err}"))
         })?;
-        Ok(Some(object.into_blob().take_data()))
+        let mut blob = object.try_into_blob().map_err(|err| {
+            GitError::Internal(format!("cannot read {path} from the index: {err}"))
+        })?;
+        Ok(Some(blob.take_data()))
     }
 
     /// Bytes as they are on disk: the worktree side of a diff is not a Git object.
@@ -563,7 +566,10 @@ impl RepoHandle {
             .repo
             .find_object(id)
             .map_err(|err| GitError::Internal(format!("cannot read {path}: {err}")))?;
-        Ok(Some(object.into_blob().take_data()))
+        let mut blob = object
+            .try_into_blob()
+            .map_err(|err| GitError::Internal(format!("cannot read {path}: {err}")))?;
+        Ok(Some(blob.take_data()))
     }
 }
 
