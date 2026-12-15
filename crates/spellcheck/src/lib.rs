@@ -150,15 +150,15 @@ fn dictionary_text(path: &std::path::Path, optional: bool) -> Result<String, Str
             path.display()
         )
     };
-    match std::fs::metadata(path) {
-        Ok(meta) if meta.is_file() && meta.len() <= MAX => {}
+    let size = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() && meta.len() <= MAX => meta.len() as usize,
         Ok(_) => return Err(invalid()),
         Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {
             return Ok("SET UTF-8\n".into());
         }
         Err(e) => return Err(problem(e)),
-    }
-    let mut text = String::new();
+    };
+    let mut text = String::with_capacity(size + 1);
     std::fs::File::open(path)
         .map_err(problem)?
         .take(MAX + 1)
@@ -184,8 +184,8 @@ pub fn with_dictionaries<T>(
         return Err("Choose up to 16 dictionaries.".into());
     }
     let cache = CACHE.get_or_init(Default::default);
-    let mut files = Vec::new();
-    let mut texts = Vec::new();
+    let mut files = Vec::with_capacity(paths.len());
+    let mut texts = Vec::with_capacity(paths.len());
     for path in paths {
         let dic = std::path::PathBuf::from(path);
         if !dic
