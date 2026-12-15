@@ -1,4 +1,5 @@
 use crate::{GitError, RepoHandle, Result};
+use gix::index::entry::Stage;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -115,27 +116,29 @@ fn is_text(bytes: &[u8]) -> bool {
 }
 
 impl ConflictSide {
-    fn stage(self) -> u8 {
+    fn stage(self) -> Stage {
         match self {
-            Self::Base => 1,
-            Self::Ours => 2,
-            Self::Theirs => 3,
+            Self::Base => Stage::Base,
+            Self::Ours => Stage::Ours,
+            Self::Theirs => Stage::Theirs,
         }
     }
 }
 
+fn path_stages<'a>(index: &'a gix::index::State, path: &str) -> [Option<&'a gix::index::Entry>; 4] {
+    let mut stages = [None; 4];
+    let backing = index.path_backing();
+    for entry in index.entries() {
+        if entry.path_in(backing) == gix::bstr::BStr::new(path.as_bytes()) {
+            stages[entry.stage() as usize] = Some(entry);
+        }
+    }
+    stages
+}
+
 impl RepoHandle {
     pub fn conflicted_paths(&self) -> Result<Vec<String>> {
-        let mut paths: Vec<String> = self
-            .worktree_files()?
-            .unstaged
-            .into_iter()
-            .filter(|entry| entry.status == crate::FileStatus::Conflicted)
-            .map(|entry| entry.path)
-            .collect();
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
+        Ok(self.worktree_files()?.state.conflicted)
     }
 
     /// The size of the largest side, from the object headers: no blob is read.
@@ -143,16 +146,11 @@ impl RepoHandle {
         if !self.conflicted_paths()?.iter().any(|p| p == path) {
             return Err(GitError::InvalidState(format!("{path} is not conflicted")));
         }
-        let stages = self.conflict_stages(path)?;
+        let index = self.current_index()?;
         let mut largest = 0;
-        for oid in [stages.base, stages.ours, stages.theirs]
-            .into_iter()
-            .flatten()
-        {
-            let id = gix::ObjectId::from_hex(oid.as_bytes())
-                .map_err(|err| GitError::Internal(format!("bad object {oid}: {err}")))?;
+        for entry in path_stages(&index, path).into_iter().skip(1).flatten() {
             // A gitlink's commit is not in this store: it has no size to speak of.
-            if let Ok(header) = self.repo.find_header(id) {
+            if let Ok(header) = self.repo.find_header(entry.id) {
                 largest = largest.max(header.size());
             }
         }
@@ -163,20 +161,23 @@ impl RepoHandle {
         if !self.conflicted_paths()?.iter().any(|p| p == path) {
             return Err(GitError::InvalidState(format!("{path} is not conflicted")));
         }
+        let index = self.current_index()?;
+        let stages = path_stages(&index, path);
         let mut sides = ConflictSides::default();
-        for (slot, side) in [
-            (&mut sides.base, ConflictSide::Base),
-            (&mut sides.ours, ConflictSide::Ours),
-            (&mut sides.theirs, ConflictSide::Theirs),
+        for (slot, oid, stage) in [
+            (&mut sides.base, &mut sides.stages.base, Stage::Base),
+            (&mut sides.ours, &mut sides.stages.ours, Stage::Ours),
+            (&mut sides.theirs, &mut sides.stages.theirs, Stage::Theirs),
         ] {
-            if let Some((bytes, kind)) = self.stage_entry(path, side)? {
+            if let Some(entry) = stages[stage as usize] {
+                let (bytes, kind) = self.stage_entry(path, entry)?;
+                *oid = Some(entry.id.to_string());
                 *slot = Some(bytes);
                 if kind != EntryKind::Regular {
                     sides.kind = kind;
                 }
             }
         }
-        sides.stages = self.conflict_stages(path)?;
         Ok(sides)
     }
 
@@ -193,21 +194,13 @@ impl RepoHandle {
 
     pub fn conflict_stages(&self, path: &str) -> Result<ConflictStages> {
         let index = self.current_index()?;
-        let backing = index.path_backing();
-        let mut stages = ConflictStages::default();
-        for entry in index.entries() {
-            if entry.path_in(backing) != gix::bstr::BStr::new(path.as_bytes()) {
-                continue;
-            }
-            let slot = match entry.stage() as u8 {
-                1 => &mut stages.base,
-                2 => &mut stages.ours,
-                3 => &mut stages.theirs,
-                _ => continue,
-            };
-            *slot = Some(entry.id.to_string());
-        }
-        Ok(stages)
+        let stages = path_stages(&index, path);
+        let oid = |stage: Stage| stages[stage as usize].map(|entry| entry.id.to_string());
+        Ok(ConflictStages {
+            base: oid(Stage::Base),
+            ours: oid(Stage::Ours),
+            theirs: oid(Stage::Theirs),
+        })
     }
 
     /// Checked out by git, not written from the blob: the eol and smudge filters (LFS)
@@ -220,7 +213,10 @@ impl RepoHandle {
         expected: Option<&ConflictStages>,
     ) -> Result<()> {
         self.check_stages(path, expected)?;
-        let entry = self.stage_entry(path, side)?;
+        let index = self.current_index()?;
+        let entry = path_stages(&index, path)[side.stage() as usize]
+            .map(|entry| self.stage_entry(path, entry))
+            .transpose()?;
         if entry.is_none() {
             if side == ConflictSide::Base || !self.conflicted_paths()?.iter().any(|p| p == path) {
                 return Err(GitError::InvalidState(format!(
@@ -241,7 +237,7 @@ impl RepoHandle {
                 ])
                 .map(drop);
         }
-        let stage = format!("--stage={}", side.stage());
+        let stage = format!("--stage={}", side.stage() as u8);
         self.run_git_literal(&["checkout-index", "-f", &stage, "--", path])?;
         self.run_git_literal(&["add", "--", path]).map(drop)
     }
@@ -326,18 +322,12 @@ impl RepoHandle {
     /// The mode of the first side that has an entry, as git prints it (`100755`).
     fn conflict_mode(&self, path: &str) -> Result<String> {
         let index = self.current_index()?;
-        let backing = index.path_backing();
-        let mut modes: Vec<(u8, u32)> = index
-            .entries()
-            .iter()
-            .filter(|entry| entry.path_in(backing) == gix::bstr::BStr::new(path.as_bytes()))
-            .map(|entry| (entry.stage() as u8, entry.mode.bits()))
-            .collect();
+        let stages = path_stages(&index, path);
         // Ours, then theirs, then base.
-        modes.sort_by_key(|(stage, _)| (*stage + 1) % 3);
-        modes
-            .first()
-            .map(|(_, bits)| format!("{bits:o}"))
+        [Stage::Ours, Stage::Unconflicted, Stage::Theirs, Stage::Base]
+            .into_iter()
+            .find_map(|stage| stages[stage as usize])
+            .map(|entry| format!("{:o}", entry.mode.bits()))
             .ok_or_else(|| GitError::InvalidState(format!("{path} is not conflicted")))
     }
 
@@ -383,32 +373,19 @@ impl RepoHandle {
         Ok(())
     }
 
-    /// `None` only when the stage has no entry. A gitlink's content is its commit's hex id:
-    /// that commit is not in this repository's object store.
-    fn stage_entry(&self, path: &str, side: ConflictSide) -> Result<Option<(Vec<u8>, EntryKind)>> {
-        let index = self.current_index()?;
-        let backing = index.path_backing();
-        let Some(entry) = index.entries().iter().find(|entry| {
-            entry.stage() as u8 == side.stage()
-                && entry.path_in(backing) == gix::bstr::BStr::new(path.as_bytes())
-        }) else {
-            return Ok(None);
-        };
+    fn stage_entry(&self, path: &str, entry: &gix::index::Entry) -> Result<(Vec<u8>, EntryKind)> {
         if entry.mode.is_submodule() {
-            return Ok(Some((
-                entry.id.to_string().into_bytes(),
-                EntryKind::Submodule,
-            )));
+            return Ok((entry.id.to_string().into_bytes(), EntryKind::Submodule));
         }
-        let object = self
+        let mut blob = self
             .repo
-            .find_object(entry.id)
+            .find_blob(entry.id)
             .map_err(|err| GitError::Internal(format!("cannot read {path}: {err}")))?;
         let kind = if entry.mode == gix::index::entry::Mode::SYMLINK {
             EntryKind::Symlink
         } else {
             EntryKind::Regular
         };
-        Ok(Some((object.into_blob().take_data(), kind)))
+        Ok((blob.take_data(), kind))
     }
 }

@@ -115,30 +115,25 @@ impl RepoHandle {
             if !entry.mode().is_tree() {
                 return Ok(Vec::new());
             }
-            tree = entry.object().map_err(|err| unreadable(&err))?.into_tree();
+            tree = self
+                .repo
+                .find_tree(entry.id())
+                .map_err(|err| unreadable(&err))?;
         }
-        let subtrees = |tree: &gix::Tree<'_>| -> Vec<(String, gix::ObjectId)> {
-            tree.iter()
-                .filter_map(std::result::Result::ok)
-                .filter(|entry| entry.mode().is_tree())
-                .map(|entry| {
-                    (
-                        entry.filename().to_str_lossy().into_owned(),
-                        entry.oid().to_owned(),
-                    )
-                })
-                .collect()
-        };
         let mut folders = Vec::new();
-        for (name, oid) in subtrees(&tree) {
-            let inner = self.repo.find_tree(oid).map_err(|err| unreadable(&err))?;
+        for entry in tree.iter().flatten().filter(|entry| entry.mode().is_tree()) {
+            let name = entry.filename().to_str_lossy();
+            let inner = self
+                .repo
+                .find_tree(entry.oid())
+                .map_err(|err| unreadable(&err))?;
             folders.push(SparseFolder {
                 path: if dir.is_empty() {
-                    name
+                    name.into_owned()
                 } else {
                     format!("{dir}/{name}")
                 },
-                folders: !subtrees(&inner).is_empty(),
+                folders: inner.iter().flatten().any(|entry| entry.mode().is_tree()),
             });
         }
         Ok(folders)

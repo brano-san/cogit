@@ -33,12 +33,66 @@ fn three_sided() -> (test_fixtures::Fixture, String) {
 }
 
 #[test]
+fn an_unsorted_index_cannot_turn_a_present_side_into_a_deletion() {
+    use gix::index::entry::{Mode, Stage};
+    use std::sync::{Arc, Mutex};
+
+    let f = test_fixtures::linear(1).unwrap();
+    let oid = f.oid("HEAD:file0.txt").unwrap();
+    let id = gix::ObjectId::from_hex(oid.as_bytes()).unwrap();
+    let mut state = gix::index::State::new(id.kind());
+    let mut push = |path: &str, stage: Stage| {
+        state.dangerously_push_entry(
+            Default::default(),
+            id,
+            stage.into(),
+            Mode::FILE,
+            path.into(),
+        );
+    };
+    for stage in [Stage::Base, Stage::Ours, Stage::Theirs] {
+        push("z.txt", stage);
+    }
+    for i in 0..6 {
+        push(&format!("d000/{i}"), Stage::Unconflicted);
+    }
+    let path = f.path().join(".git/index");
+    gix::index::File::from_state(state, &path)
+        .write_to(std::fs::File::create(&path).unwrap(), Default::default())
+        .unwrap();
+    f.write_file("z.txt", "unresolved").unwrap();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&commands);
+    let repo = open(&f).with_journal(Arc::new(move |out| {
+        log.lock().unwrap().push(out.command);
+    }));
+    let sides = repo.conflict_sides("z.txt").unwrap();
+    assert_eq!(sides.stages, repo.conflict_stages("z.txt").unwrap());
+    assert_eq!(sides.stages.base.as_ref(), Some(&oid));
+    assert_eq!(sides.stages.ours.as_ref(), Some(&oid));
+    assert_eq!(sides.stages.theirs.as_ref(), Some(&oid));
+    assert!(repo.largest_conflict_side("z.txt").unwrap() > 0);
+    let _ = repo.resolve_with("z.txt", git_engine::ConflictSide::Ours, None);
+    let commands = commands.lock().unwrap();
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| cmd.contains("checkout-index -f --stage=2"))
+    );
+    assert!(!commands.iter().any(|cmd| cmd.contains(" rm ")));
+}
+
+#[test]
 fn all_three_sides_are_readable_while_the_merge_is_unresolved() {
     let (f, path) = three_sided();
     let repo = open(&f);
 
     let sides = repo.conflict_sides(&path).unwrap();
 
+    assert_eq!(sides.stages, repo.conflict_stages(&path).unwrap());
+    assert_eq!(sides.stages.base, Some(f.oid(":1:shared.txt").unwrap()));
+    assert_eq!(sides.stages.ours, Some(f.oid(":2:shared.txt").unwrap()));
+    assert_eq!(sides.stages.theirs, Some(f.oid(":3:shared.txt").unwrap()));
     assert_eq!(text(sides.base), "base line\nkeep\n");
     assert_eq!(text(sides.ours), "our line\nkeep\n");
     assert_eq!(text(sides.theirs), "their line\nkeep\n");

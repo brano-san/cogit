@@ -51,6 +51,40 @@ fn all_files_reports_missing_and_wrong_kind_head_subtrees() {
 }
 
 #[test]
+fn a_sparse_folder_pointing_to_a_blob_is_a_read_error() {
+    let (_f, repo) = broken_entry(b"40000 src", "HEAD:a.txt");
+    let error = repo.sparse_folders("src").unwrap_err();
+    assert!(matches!(error, GitError::Internal(msg) if msg.contains("tree of HEAD")));
+}
+
+#[test]
+fn a_conflict_stage_pointing_to_a_tree_is_a_read_error() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let f = Fixture::init().unwrap();
+    f.commit_file(1, "a.txt", "line\n").unwrap();
+    let tree = f.oid("HEAD^{tree}").unwrap();
+    let blob = f.oid("HEAD:a.txt").unwrap();
+    let mut child = test_fixtures::git_command_in(f.path())
+        .args(["update-index", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stages = format!("100644 {tree} 2\tbad.txt\n100644 {blob} 3\tbad.txt\n");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stages.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let error = repo.conflict_sides("bad.txt").unwrap_err();
+    assert!(matches!(error, GitError::Internal(msg) if msg.contains("bad.txt")));
+}
+
+#[test]
 fn a_file_pointing_to_a_tree_is_a_read_error() {
     let (_f, repo) = broken_entry(b"100644 bad.txt", "HEAD^{tree}");
     let error = repo.blob_at("HEAD", "bad.txt").unwrap_err();
