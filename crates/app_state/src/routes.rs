@@ -469,8 +469,20 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
 }
 
 impl RepoCall {
-    pub(crate) fn check_preferences(&self, supported: bool) -> Result<(), GitError> {
-        if supported {
+    pub(crate) fn check_capabilities(
+        &self,
+        preferences: bool,
+        verified_cleanup: bool,
+    ) -> Result<(), GitError> {
+        if !verified_cleanup
+            && let Self::worktree_leftover(worktree_leftover { path, .. })
+            | Self::delete_worktree_leftover(delete_worktree_leftover { path, .. }) = self
+        {
+            return Err(GitError::Unavailable(format!(
+                "The remote agent cannot verify leftover worktree folders. Check {path} manually or update the agent."
+            )));
+        }
+        if preferences {
             return Ok(());
         }
         let required = match self {
@@ -511,6 +523,22 @@ fn review_legacy_replays_default_to_no_autostash() {
 }
 
 #[test]
+fn both_cleanup_calls_require_explicit_verification_support() {
+    for call in [
+        RepoCall::worktree_leftover(worktree_leftover::sample()),
+        RepoCall::delete_worktree_leftover(delete_worktree_leftover::sample()),
+    ] {
+        for preferences in [true, false] {
+            assert!(matches!(
+                call.check_capabilities(preferences, false),
+                Err(GitError::Unavailable(_))
+            ));
+            assert!(call.check_capabilities(preferences, true).is_ok());
+        }
+    }
+}
+
+#[test]
 fn review_older_agents_must_not_silently_change_writes() {
     let mut gc = run_maintenance_with::sample();
     gc.options.automatic = true;
@@ -521,15 +549,19 @@ fn review_older_agents_must_not_silently_change_writes() {
         RepoCall::run_maintenance_with(gc),
         RepoCall::checkout_changes_modules(checkout_changes_modules::sample()),
     ] {
-        assert!(call.check_preferences(false).is_err());
-        assert!(call.check_preferences(true).is_ok());
+        assert!(call.check_capabilities(false, true).is_err());
+        assert!(call.check_capabilities(true, false).is_ok());
     }
     let mut pick = cherry_pick::sample();
     pick.autostash = false;
-    assert!(RepoCall::cherry_pick(pick).check_preferences(false).is_ok());
+    assert!(
+        RepoCall::cherry_pick(pick)
+            .check_capabilities(false, false)
+            .is_ok()
+    );
     assert!(
         RepoCall::run_maintenance_with(run_maintenance_with::sample())
-            .check_preferences(false)
+            .check_capabilities(false, false)
             .is_ok()
     );
 }

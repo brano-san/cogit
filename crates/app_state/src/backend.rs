@@ -780,6 +780,7 @@ fn garbled(err: &serde_json::Error) -> GitError {
 #[derive(Debug, Clone)]
 pub(crate) struct Remote {
     preferences: bool,
+    verified_cleanup: bool,
     pub(crate) graph_wire: Option<u32>,
     agent: Arc<Agent>,
     id: RepoId,
@@ -818,7 +819,7 @@ impl Remote {
         on_line: Option<&mut dyn FnMut(&str)>,
     ) -> Result<T, GitError> {
         if let Request::Repo(call) = request {
-            call.check_preferences(self.preferences)?;
+            call.check_capabilities(self.preferences, self.verified_cleanup)?;
         }
         let canceled = || stop.is_some_and(NetworkStop::is_stopped);
         match on_line {
@@ -934,9 +935,23 @@ struct Opened<T = RepoSummary> {
     #[serde(default)]
     preferences: bool,
     #[serde(default)]
+    verified_cleanup: bool,
+    #[serde(default)]
     graph_wire: Option<u32>,
     summary: T,
     lane: Option<String>,
+}
+
+impl Opened {
+    fn remote(&self, agent: Arc<Agent>) -> Remote {
+        Remote {
+            preferences: self.preferences,
+            verified_cleanup: self.verified_cleanup,
+            graph_wire: self.graph_wire,
+            agent,
+            id: self.summary.repo,
+        }
+    }
 }
 
 fn opened(
@@ -958,6 +973,7 @@ fn opened(
     }
     Ok(to_raw(&Opened {
         preferences: true,
+        verified_cleanup: true,
         graph_wire: Some(crate::graph_wire::WIRE_VERSION),
         lane,
         summary: if compact {
@@ -1162,24 +1178,14 @@ impl AppState {
                 StartReason::Open
             },
         )?;
-        let Opened {
-            summary,
-            preferences,
-            graph_wire,
-            ..
-        }: Opened = agent.ask(
+        let opened: Opened = agent.ask(
             &Request::Open {
                 path: agent.host.agent_path(&root),
                 compact: true,
             },
             None,
         )?;
-        let fresh = Remote {
-            preferences,
-            graph_wire,
-            agent,
-            id: summary.repo,
-        };
+        let fresh = opened.remote(agent);
         let mut remotes = self.remotes.write();
         let current = remotes
             .get_mut(&repo)
@@ -1208,12 +1214,9 @@ impl AppState {
         owner: Option<RepoId>,
         began: crate::registry::Opening<'_>,
     ) -> Result<RepoSummary, GitError> {
-        let Opened {
-            summary,
-            lane,
-            preferences,
-            graph_wire,
-        }: Opened = agent.ask(request, None)?;
+        let opened: Opened = agent.ask(request, None)?;
+        let remote = opened.remote(Arc::clone(agent));
+        let Opened { summary, lane, .. } = opened;
         let root = agent.host.local_path(&summary.root);
         let lane = lane.map_or_else(|| root.clone(), |lane| agent.host.local_path(&lane));
         let Some(id) = self.register_remote(root.clone(), summary.name.clone(), owner, lane, began)
@@ -1226,15 +1229,7 @@ impl AppState {
                 root.display()
             )));
         };
-        self.remotes.write().insert(
-            id,
-            Remote {
-                preferences,
-                graph_wire,
-                agent: agent.clone(),
-                id: summary.repo,
-            },
-        );
+        self.remotes.write().insert(id, remote);
         Ok(RepoSummary {
             repo: id,
             root: git_engine::slash_path(&root),

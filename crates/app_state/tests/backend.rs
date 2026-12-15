@@ -49,6 +49,7 @@ fn compact_replies_are_opt_in_and_decode_as_the_same_dtos() {
         }
         let answer = call(request);
         let value: Value = serde_json::from_str(answer.get()).unwrap();
+        assert_eq!(value["verified_cleanup"], true);
         let summary: app_state::RepoSummary =
             serde_json::from_value(value["summary"].clone()).unwrap();
         (answer.get().len(), summary)
@@ -85,6 +86,83 @@ fn compact_replies_are_opt_in_and_decode_as_the_same_dtos() {
     );
     drop(client);
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn paired_agent_preserves_file_and_graph_results_and_gates_cleanup() {
+    let legacy = std::env::var_os("COGIT_TEST_LEGACY_AGENT");
+    let host = legacy
+        .as_ref()
+        .map_or_else(loopback, |path| Host::Loopback(path.into()));
+    for (f, merging) in [
+        (test_fixtures::diamond().unwrap(), false),
+        (test_fixtures::conflicted().unwrap(), true),
+    ] {
+        f.write_file("base.txt", "changed\n").unwrap();
+        f.write_file("α.txt", "test\n").unwrap();
+        let (local, remote) = (AppState::new(), AppState::new());
+        let near = local.open_repository(f.path()).unwrap();
+        let far = remote.open_repository_on(&host, f.path()).unwrap();
+        assert_eq!(without_id(&near), without_id(&far));
+        let (x, y) = (near.repo, far.repo);
+        assert_eq!(
+            without_id(&local.reread_repository(x).unwrap()),
+            without_id(&remote.reread_repository(y).unwrap())
+        );
+        let files = |state: &AppState, id| {
+            json(&(
+                state.repo_refs(id).unwrap(),
+                state.repo_status(id).unwrap(),
+                state.worktree_files(id, WorktreeView::default()).unwrap(),
+                state.commit_files(id, "HEAD").unwrap(),
+                state.compare_files(id, "HEAD~1", "HEAD").unwrap(),
+                state.review_files(id, "HEAD~1", "HEAD", false).unwrap(),
+                state.commit_files(id, "bogus_revs").unwrap_err(),
+            ))
+        };
+        assert_eq!(files(&local, x), files(&remote, y));
+        let folder = test_fixtures::tempdir().unwrap();
+        let marker = folder.path().join("unrelated.txt");
+        std::fs::write(&marker, "keep").unwrap();
+        let path = folder.path().to_str().unwrap();
+        let probe = remote.worktree_leftover(y, path);
+        if legacy.is_some() {
+            assert!(
+                matches!(probe, Err(git_engine::GitError::Unavailable(_))),
+                "{probe:?}"
+            );
+            assert!(matches!(
+                remote.delete_worktree_leftover(y, path),
+                Err(git_engine::GitError::Unavailable(_))
+            ));
+        } else {
+            assert!(!probe.unwrap());
+            assert!(remote.delete_worktree_leftover(y, path).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+        let generation = remote.begin_graph();
+        let mut last = None;
+        remote
+            .stream_commits(y, &Default::default(), generation, |progress| {
+                last = Some(json(&progress));
+                true
+            })
+            .unwrap();
+        let last = last.unwrap();
+        assert_eq!(last["isLast"], true);
+        let tree = remote.graph_working_tree(y, generation);
+        assert_eq!(tree.is_some(), merging);
+        if legacy.is_none() {
+            assert_eq!(last.get("workingTree"), Some(&json(&tree)));
+        }
+        for (from, count) in [(0, 200), (1, 2)] {
+            let window = remote.graph_window(y, generation, from, count).unwrap();
+            assert_eq!(
+                remote.graph_window_wire(y, generation, from, count),
+                diff_engine::base64(&app_state::graph_wire::encode(&window))
+            );
+        }
+    }
 }
 
 #[test]
