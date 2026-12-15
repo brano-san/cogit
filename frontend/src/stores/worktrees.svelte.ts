@@ -123,7 +123,15 @@ class WorktreesStore {
 
   /** A folder git could not finish deleting after it dropped the registration. */
   async leftover(path: string): Promise<boolean> {
-    return this.repo === null ? false : await worktreeLeftover(this.repo, path).catch(() => false);
+    if (this.repo === null) return false;
+    try {
+      return await worktreeLeftover(this.repo, path);
+    } catch (error) {
+      if (toCogitError(error).detail.kind === "unavailable") {
+        notices.report(error, "Could not check the leftover folder");
+      }
+      return false;
+    }
   }
 
   async deleteLeftover(path: string): Promise<void> {

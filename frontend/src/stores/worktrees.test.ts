@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const ipc = vi.hoisted(() => ({
   repairWorktree: vi.fn(),
   listWorktrees: vi.fn(async () => []),
+  worktreeLeftover: vi.fn(),
+  toCogitError: (error: unknown) => error,
 }));
 const inform = vi.hoisted(() => vi.fn());
+const report = vi.hoisted(() => vi.fn());
 
 vi.mock("$lib/ipc", () => ({ CogitError: class extends Error {}, ...ipc }));
-vi.mock("$stores/notices.svelte", () => ({ notices: { inform } }));
+vi.mock("$stores/notices.svelte", () => ({ notices: { inform, report } }));
 
 const { worktrees } = await import("./worktrees.svelte");
 
@@ -15,9 +18,28 @@ const A = 1 as never;
 
 beforeEach(async () => {
   inform.mockReset();
+  report.mockReset();
+  ipc.worktreeLeftover.mockReset();
   ipc.repairWorktree.mockReset();
   worktrees.clear();
   await worktrees.refresh(A);
+});
+
+describe("Leftover folder", () => {
+  it("reports the agent's manual check instruction without offering deletion", async () => {
+    const error = { detail: { kind: "unavailable", data: "Check /work/topic manually." } };
+    ipc.worktreeLeftover.mockRejectedValue(error);
+    expect(await worktrees.leftover("/work/topic")).toBe(false);
+    expect(ipc.worktreeLeftover).toHaveBeenCalledExactlyOnceWith(A, "/work/topic");
+    expect(report).toHaveBeenCalledExactlyOnceWith(error, "Could not check the leftover folder");
+  });
+
+  it("keeps ordinary probe failures quiet and honors a verified leftover", async () => {
+    ipc.worktreeLeftover.mockRejectedValueOnce({ detail: { kind: "cancelled" } }).mockResolvedValueOnce(true);
+    expect(await worktrees.leftover("/work/topic")).toBe(false);
+    expect(await worktrees.leftover("/work/topic")).toBe(true);
+    expect(report).not.toHaveBeenCalled();
+  });
 });
 
 describe("Repair", () => {
