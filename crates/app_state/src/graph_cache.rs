@@ -10,7 +10,7 @@ use git_engine::{
     ObjectId, ObjectMap, RepoHandle, Reuse, SkippedRef, WalkedHistory,
 };
 use graph_engine::GraphRow;
-use parking_lot::{Mutex, RwLock, RwLockWriteGuard};
+use parking_lot::{Condvar, Mutex, MutexGuard, RwLock, RwLockWriteGuard};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -262,6 +262,9 @@ struct Texts {
     /// Every author once, whichever reader read them (`text_bytes` counts only the pointers).
     names: git_engine::Names,
     bytes: usize,
+    loading: Vec<(ObjectId, std::thread::ThreadId)>,
+    ready: Arc<Condvar>,
+    filled: Weak<Laid>,
     /// A background reader is at work on these.
     filling: bool,
 }
@@ -277,6 +280,9 @@ impl Texts {
             by_oid: ObjectMap::default(),
             names: git_engine::Names::default(),
             bytes: 0,
+            loading: Vec::new(),
+            ready: Arc::default(),
+            filled: Weak::new(),
             filling: false,
         }))
     }
@@ -298,8 +304,18 @@ impl Texts {
 #[derive(Default)]
 struct TextReader {
     names: git_engine::Names,
-    wanted: Vec<ObjectId>,
-    got: Vec<(ObjectId, CommitText)>,
+}
+
+struct Loading<'a, 'b> {
+    cache: &'a mut MutexGuard<'b, Texts>,
+    oid: ObjectId,
+}
+
+impl Drop for Loading<'_, '_> {
+    fn drop(&mut self) {
+        self.cache.loading.retain(|(id, _)| *id != self.oid);
+        self.cache.ready.notify_all();
+    }
 }
 
 impl TextReader {
@@ -309,29 +325,38 @@ impl TextReader {
         commits: &[Node],
         mut lookup: impl FnMut(ObjectId, &Mailmap, &mut git_engine::Names) -> Option<CommitText>,
     ) -> usize {
-        let mailmap = {
-            let texts = texts.lock();
-            self.wanted.extend(
-                commits
-                    .iter()
-                    .map(|c| c.id)
-                    .filter(|oid| !texts.by_oid.contains_key(oid)),
-            );
-            if self.wanted.is_empty() {
-                return 0;
+        let current = std::thread::current().id();
+        let mut read = 0;
+        for batch in commits.chunks(PREFILL_BATCH) {
+            let mut cache = texts.lock();
+            let mailmap = Arc::clone(&cache.mailmap);
+            'node: for node in batch {
+                let oid = node.id;
+                while let Some((_, owner)) = cache.loading.iter().find(|(id, _)| *id == oid) {
+                    if *owner == current {
+                        continue 'node;
+                    }
+                    Arc::clone(&cache.ready).wait(&mut cache);
+                }
+                if cache.by_oid.contains_key(&oid) {
+                    continue;
+                }
+                cache.loading.push((oid, current));
+                let loading = Loading {
+                    cache: &mut cache,
+                    oid,
+                };
+                if let Some(text) =
+                    MutexGuard::unlocked(loading.cache, || lookup(oid, &mailmap, &mut self.names))
+                {
+                    loading.cache.insert(oid, text);
+                    read += 1;
+                }
             }
-            Arc::clone(&texts.mailmap)
-        };
-        self.got.reserve(self.wanted.len().min(PREFILL_BATCH));
-        self.got.extend(
-            self.wanted
-                .drain(..)
-                .filter_map(|oid| lookup(oid, &mailmap, &mut self.names).map(|text| (oid, text))),
-        );
-        let read = self.got.len();
-        let mut texts = texts.lock();
-        for (oid, text) in self.got.drain(..) {
-            texts.insert(oid, text);
+            drop(cache);
+            if self.names.bytes() > 64 * 1024 {
+                self.names = git_engine::Names::default();
+            }
         }
         read
     }
@@ -513,20 +538,29 @@ fn prefill_of(
     cache: Weak<RwLock<GraphCache>>,
 ) -> Option<Prefill> {
     let texts = shown.texts.as_ref()?;
+    let laid = Arc::downgrade(&shown.laid);
     {
         let mut texts = texts.lock();
-        if texts.filling {
+        if texts.filling || texts.filled.ptr_eq(&laid) {
             return None;
         }
         texts.filling = true;
     }
     Some(Prefill {
-        laid: Arc::downgrade(&shown.laid),
+        laid,
         texts: Arc::downgrade(texts),
         walks: Arc::clone(walks),
         since: walks.load(Ordering::SeqCst),
         cache,
     })
+}
+
+impl Drop for Prefill {
+    fn drop(&mut self) {
+        if let Some(texts) = self.texts.upgrade() {
+            texts.lock().filling = false;
+        }
+    }
 }
 
 impl Prefill {
@@ -539,9 +573,6 @@ impl Prefill {
         if let Some(cache) = self.cache.upgrade() {
             let evicted = cache.write().trim_newest();
             drop(evicted);
-        }
-        if let Some(texts) = self.texts.upgrade() {
-            texts.lock().filling = false;
         }
         match read {
             Ok(rows) => tracing::info!(
@@ -557,6 +588,7 @@ impl Prefill {
         let handle = RepoHandle::open_root(root)?;
         let mut from = 0;
         let mut read = 0;
+        let mut complete = true;
         // This reader's own: the cache's lock is not held while it reads.
         let mut reader = TextReader::default();
         loop {
@@ -568,12 +600,18 @@ impl Prefill {
             };
             let to = (from + PREFILL_BATCH).min(laid.commits.len());
             if from >= to {
+                if complete {
+                    texts.lock().filled = self.laid.clone();
+                }
                 return Ok(read);
             }
             read += reader.read(&texts, &laid.commits[from..to], |oid, mailmap, names| {
                 handle
                     .commit_text_of(oid, mailmap, names)
-                    .inspect_err(|err| tracing::error!(error = ?err, context = "graph text"))
+                    .inspect_err(|err| {
+                        complete = false;
+                        tracing::error!(error = ?err, context = "graph text");
+                    })
                     .ok()
             });
             from = to;
@@ -1359,6 +1397,122 @@ mod tests {
     use git_engine::CommitQuery;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    fn misses(count: u32) -> Vec<super::Node> {
+        (0..count)
+            .map(|index| super::Node {
+                id: super::ObjectId::from_hex(
+                    format!(
+                        "{:016x}{index:024x}",
+                        u64::from(index).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    )
+                    .as_bytes(),
+                )
+                .unwrap(),
+                time: 0,
+                parents: Default::default(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn foreground_misses_publish_in_bounded_batches() {
+        let f = test_fixtures::linear(1).unwrap();
+        let handle = git_engine::RepoHandle::open(f.path()).unwrap();
+        let texts = super::Texts::new(handle.mailmap());
+        let nodes = misses(50_000);
+        let mut reader = super::TextReader::default();
+        let mut published = 0;
+        let count = reader.read(&texts, &nodes, |_, _, _| {
+            let cache = texts.try_lock().unwrap();
+            assert_eq!(cache.loading.len(), 1);
+            published = cache.by_oid.len();
+            Some(super::CommitText::default())
+        });
+        assert_eq!(count, nodes.len());
+        assert!(texts.lock().loading.is_empty());
+        assert_eq!(published, nodes.len() - 1);
+    }
+
+    #[test]
+    fn overlapping_foreground_reads_load_each_missing_text_once() {
+        let f = test_fixtures::linear(1).unwrap();
+        let handle = git_engine::RepoHandle::open(f.path()).unwrap();
+        let texts = super::Texts::new(handle.mailmap());
+        let nodes = misses(200);
+        let mut other = None;
+        let mut lookups = 0;
+        let first = super::TextReader::default().read(&texts, &nodes, |_, _, _| {
+            lookups += 1;
+            other.get_or_insert_with(|| {
+                super::TextReader::default().read(&texts, &nodes, |_, _, _| {
+                    lookups += 1;
+                    Some(super::CommitText::default())
+                })
+            });
+            Some(super::CommitText::default())
+        });
+        assert_eq!(lookups, nodes.len());
+        assert_eq!(first + other.unwrap(), texts.lock().by_oid.len());
+    }
+
+    #[test]
+    fn a_concurrent_reader_can_fill_another_key_then_share_the_pending_one() {
+        let f = test_fixtures::linear(1).unwrap();
+        let handle = git_engine::RepoHandle::open(f.path()).unwrap();
+        let texts = super::Texts::new(handle.mailmap());
+        let nodes = misses(2);
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let (resume, paused) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let shared = &texts;
+            let pending = &nodes[1..];
+            let first = scope.spawn(move || {
+                super::TextReader::default().read(shared, pending, |_, _, _| {
+                    entered.send(()).unwrap();
+                    paused.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Some(super::CommitText::default())
+                })
+            });
+            waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+            let second = super::TextReader::default().read(&texts, &nodes, |oid, _, _| {
+                assert_eq!(oid, nodes[0].id);
+                resume.send(()).unwrap();
+                Some(super::CommitText::default())
+            });
+            assert_eq!(second, 1);
+            assert_eq!(first.join().unwrap(), 1);
+        });
+        assert_eq!(texts.lock().by_oid.len(), nodes.len());
+    }
+
+    #[test]
+    fn completed_prefill_is_specific_to_layout_and_mailmap_and_retries_misses() {
+        let f = test_fixtures::linear(1).unwrap();
+        let handle = git_engine::RepoHandle::open(f.path()).unwrap();
+        let walks = Arc::default();
+        let mut shown = super::Shown {
+            generation: 1,
+            laid: Arc::new(super::Laid {
+                commits: misses(1),
+                ..Default::default()
+            }),
+            paint: Arc::default(),
+            texts: Some(super::Texts::new(handle.mailmap())),
+        };
+        let next = |shown: &super::Shown| super::prefill_of(shown, &walks, std::sync::Weak::new());
+        next(&shown).unwrap().run(f.path());
+        next(&shown).unwrap().run(f.path());
+        Arc::make_mut(&mut shown.laid).commits[0].id =
+            super::ObjectId::from_hex(f.oid("HEAD").unwrap().as_bytes()).unwrap();
+        next(&shown).unwrap().run(f.path());
+        assert!(next(&shown).is_none());
+        shown.laid = Arc::new((*shown.laid).clone());
+        next(&shown).unwrap().run(f.path());
+        shown.texts = Some(super::Texts::new(handle.mailmap()));
+        drop(next(&shown).unwrap());
+        assert!(next(&shown).is_some());
+    }
 
     #[test]
     fn concurrent_text_readers_charge_a_row_and_its_names_once() {

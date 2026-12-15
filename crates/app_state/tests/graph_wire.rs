@@ -84,6 +84,43 @@ fn sample() -> GraphWindow {
 }
 
 #[test]
+fn a_canceled_stream_can_reissue_both_cached_and_larger_wire_windows() {
+    let fixture = test_fixtures::linear(601).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(fixture.path()).unwrap().repo;
+    let mut heard = Vec::new();
+    state
+        .stream_commits(repo, &CommitQuery::default(), state.begin_graph(), |p| {
+            heard.push(p.is_last);
+            false
+        })
+        .unwrap();
+    assert_eq!(heard, [false]);
+
+    let generation = state.begin_graph();
+    let mut last = None;
+    state
+        .stream_commits(repo, &CommitQuery::default(), generation, |p| {
+            last = Some((p.total, p.is_last, p.working_tree.is_some()));
+            true
+        })
+        .unwrap();
+    assert_eq!(last, Some((601, true, true)));
+    for (from, count) in [
+        (0, 0),
+        (0, 200),
+        (0, 201),
+        (0, u32::MAX),
+        (u32::MAX, u32::MAX),
+        (600, 199),
+    ] {
+        let wire = state.graph_window_wire(repo, generation, from, count);
+        let window = state.graph_window(repo, generation, from, count).unwrap();
+        assert_eq!(wire, diff_engine::base64(&graph_wire::encode(&window)));
+    }
+}
+
+#[test]
 fn the_frontend_decodes_the_same_bytes() {
     let bytes = graph_wire::encode(&sample());
     if std::env::var_os("COGIT_BLESS").is_some() {
