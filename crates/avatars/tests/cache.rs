@@ -72,6 +72,50 @@ fn an_index_cannot_evict_outside_the_cache_or_overflow_the_size() {
 }
 
 #[test]
+fn publishing_while_readers_are_open_works_on_long_paths() {
+    use std::io::Read as _;
+    let dir = tempfile::tempdir().unwrap();
+    let long = dir
+        .path()
+        .join("a".repeat(100))
+        .join("b".repeat(120))
+        .join("c".repeat(70));
+    for folder in [dir.path(), long.as_path()] {
+        let cache = Cache::open(folder.into()).unwrap();
+        let picture = cache.store("a@test", PNG).unwrap();
+        cache.flush();
+        let index = folder.join("index.json");
+        let mut reader = std::fs::File::open(&picture).unwrap();
+        let _index_reader = std::fs::File::open(&index).unwrap();
+        cache.store("a@test", b"new").unwrap();
+        cache.store_missing("b@test").unwrap();
+        cache.flush();
+        let mut old = Vec::new();
+        reader.read_to_end(&mut old).unwrap();
+        assert_eq!(old, PNG);
+        assert_eq!(std::fs::read(picture).unwrap(), b"new");
+        assert_eq!(
+            Cache::open(folder.into()).unwrap().lookup("b@test"),
+            Lookup::Missing
+        );
+    }
+}
+
+#[test]
+fn failed_index_publication_is_clean_and_retried_on_settle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, _) = cache(&dir);
+    let index = dir.path().join("index.json");
+    std::fs::create_dir(&index).unwrap();
+    writer.store_missing("a@test").unwrap();
+    writer.settle();
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    std::fs::remove_dir(&index).unwrap();
+    writer.settle();
+    assert_eq!(cache(&dir).0.lookup("a@test"), Lookup::Missing);
+}
+
+#[test]
 fn saving_the_index_and_picture_does_not_overwrite_link_targets() {
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("marker");
@@ -160,6 +204,24 @@ fn a_picture_younger_than_thirty_days_is_still_served() {
     clock.fetch_add(29 * DAY, Ordering::Relaxed);
 
     assert!(matches!(cache.lookup("ada@example.com"), Lookup::Hit(_)));
+}
+
+#[test]
+fn a_standalone_expiry_persists_all_stale_misses_and_keeps_fresh_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let (writer, clock) = cache(&dir);
+    writer.store_missing("a@test").unwrap();
+    writer.store_missing("b@test").unwrap();
+    writer.store("picture@test", PNG).unwrap();
+    clock.fetch_add(7 * DAY, Ordering::Relaxed);
+    writer.store_missing("fresh@test").unwrap();
+    writer.settle();
+    assert_eq!(writer.lookup("a@test"), Lookup::Unknown);
+    let (reader, _) = cache(&dir);
+    assert_eq!(reader.lookup("a@test"), Lookup::Unknown);
+    assert_eq!(reader.lookup("b@test"), Lookup::Unknown);
+    assert_eq!(reader.lookup("fresh@test"), Lookup::Missing);
+    assert!(matches!(reader.lookup("picture@test"), Lookup::Hit(_)));
 }
 
 #[test]

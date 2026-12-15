@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const FOUND_TTL: u64 = 30 * 24 * 60 * 60;
 const MISSING_TTL: u64 = 7 * 24 * 60 * 60;
 const DEFAULT_LIMIT: u64 = 64 * 1024 * 1024;
+const INDEX_LIMIT: usize = 64 * 1024 * 1024;
 const INDEX: &str = "index.json";
 
 fn valid_key(key: &str) -> bool {
@@ -30,10 +31,20 @@ fn cache_key(email: &str) -> Arc<str> {
     Arc::from(String::from_utf8_lossy(&hash_bytes(email)).as_ref())
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-    temp.write_all(bytes)?;
-    temp.persist(path)?;
+fn replace(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut temp = tempfile::Builder::new().make_in(dir, |name| options.open(name))?;
+    write(temp.as_file_mut())?;
+    let mut sibling = temp.into_temp_path();
+    std::fs::rename(&sibling, path)?;
+    sibling.disable_cleanup(true);
     Ok(())
 }
 
@@ -60,17 +71,23 @@ pub enum Lookup {
 struct Entry {
     fetched_at: u64,
     used_at: u64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "no_bytes")]
     bytes: u64,
     #[serde(default)]
     missing: bool,
 }
 
+fn no_bytes(bytes: &u64) -> bool {
+    *bytes == 0
+}
+
+type Index = HashMap<Arc<str>, Entry>;
+
 type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
 pub struct Cache {
     dir: PathBuf,
-    index: Mutex<HashMap<Arc<str>, Entry>>,
+    index: Mutex<Index>,
     limit: u64,
     clock: Clock,
     /// Use times changed since the last write. They only order eviction, so they are
@@ -121,7 +138,9 @@ impl Cache {
                 path: dir.clone(),
                 source,
             })?;
-        let index = read_index(&dir.join(INDEX));
+        let path = dir.join(INDEX);
+        let index =
+            read_index(&path, INDEX_LIMIT).map_err(|source| CacheError::Io { path, source })?;
         Ok(Self {
             dir,
             index: Mutex::new(index),
@@ -144,6 +163,19 @@ impl Cache {
     }
 
     pub fn lookup(&self, email: &str) -> Lookup {
+        let mut expired = false;
+        let result = self.lookup_in_window(email, &mut expired);
+        if expired {
+            let now = (self.clock)();
+            self.index.lock().retain(|_, entry| {
+                !entry.missing || now.saturating_sub(entry.fetched_at) < MISSING_TTL
+            });
+            self.save();
+        }
+        result
+    }
+
+    pub(crate) fn lookup_in_window(&self, email: &str, expired: &mut bool) -> Lookup {
         let bytes = hash_bytes(email);
         let key = String::from_utf8_lossy(&bytes);
         let now = (self.clock)();
@@ -163,8 +195,8 @@ impl Cache {
             if !missing {
                 let _ = std::fs::remove_file(self.file(&key));
             }
-            drop(index);
-            self.save();
+            *expired = true;
+            self.dirty.store(true, Ordering::SeqCst);
             return Lookup::Unknown;
         }
 
@@ -181,7 +213,7 @@ impl Cache {
     pub fn store(&self, email: &str, bytes: &[u8]) -> Result<PathBuf, CacheError> {
         let key = cache_key(email);
         let path = self.file(&key);
-        replace(&path, bytes).map_err(|source| CacheError::Io {
+        replace(&path, |file| file.write_all(bytes)).map_err(|source| CacheError::Io {
             path: path.clone(),
             source,
         })?;
@@ -282,10 +314,9 @@ impl Cache {
     fn write_index(&self) {
         let path = self.dir.join(INDEX);
         let snapshot = self.index.lock().clone();
-        let written = serde_json::to_vec(&snapshot)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| replace(&path, &bytes));
+        let written = publish_index(&path, &snapshot, INDEX_LIMIT);
         if let Err(error) = written {
+            self.dirty.store(true, Ordering::SeqCst);
             tracing::warn!(?error, ?path, "could not write the avatar cache index");
         }
     }
@@ -297,39 +328,58 @@ impl Drop for Cache {
     }
 }
 
-fn index_bytes(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_file() || metadata.len() > limit {
-        return Err(std::io::Error::other("Invalid avatar cache index file."));
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or_default());
-    std::fs::File::open(path)?
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Err(std::io::Error::other("Avatar cache index is too large."));
-    }
-    Ok(bytes)
+fn publish_index(path: &Path, entries: &Index, limit: usize) -> std::io::Result<()> {
+    replace(path, |file| {
+        let mut target = std::io::BufWriter::with_capacity(64 * 1024, file);
+        serde_json::to_writer(&mut target, entries).map_err(std::io::Error::other)?;
+        target.flush()?;
+        if target.get_ref().metadata()?.len() > limit as u64 {
+            return Err(std::io::Error::other("Avatar cache index is too large."));
+        }
+        Ok(())
+    })
 }
 
-fn read_index(path: &Path) -> HashMap<Arc<str>, Entry> {
-    let mut entries: HashMap<Arc<str>, Entry> = match index_bytes(path, DEFAULT_LIMIT) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+fn read_index(path: &Path, limit: usize) -> std::io::Result<Index> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(Index::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Index::new()),
+        Err(error) => return Err(error),
+    };
+    let legacy = metadata.len() > limit as u64;
+    let max = if legacy {
+        2 * limit as u64
+    } else {
+        limit as u64
+    };
+    if metadata.len() > max {
+        return Err(std::io::Error::other("Avatar cache index is too large."));
+    }
+    let mut file = std::fs::File::open(path)?.take(max + 1);
+    let mut entries: Index = if legacy {
+        serde_json::from_reader(std::io::BufReader::new(&mut file))
+            .map_err(std::io::Error::other)?
+    } else {
+        let mut bytes = Vec::with_capacity(metadata.len() as usize + 1);
+        file.read_to_end(&mut bytes)?;
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
             tracing::warn!(
                 ?error,
                 ?path,
                 "avatar cache index unreadable, starting over"
             );
-            HashMap::new()
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-        Err(error) => {
-            tracing::warn!(?error, ?path, "could not read the avatar cache index");
-            HashMap::new()
-        }
+            Index::new()
+        })
     };
+    if file.limit() == 0 {
+        return Err(std::io::Error::other("Avatar cache index is too large."));
+    }
     entries.retain(|key, _| valid_key(key));
-    entries
+    if legacy {
+        publish_index(path, &entries, limit)?;
+    }
+    Ok(entries)
 }
 
 fn now() -> u64 {
@@ -340,12 +390,73 @@ fn now() -> u64 {
 }
 
 #[cfg(test)]
-#[test]
-fn index_reads_respect_the_exact_size_limit() -> std::io::Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join(INDEX);
-    std::fs::write(&path, b"{} ")?;
-    assert_eq!(index_bytes(&path, 3)?, b"{} ");
-    assert!(index_bytes(&path, 2).is_err());
-    Ok(())
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_removes_stale_entries_together() -> Result<(), CacheError> {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::open(dir.path().into())?.with_clock(|| 1);
+        cache.store("a@test", b"picture")?;
+        cache.store_missing("b@test")?;
+        cache.settle();
+        let cache = cache.with_clock(|| 1 + FOUND_TTL);
+        let mut expired = false;
+        for email in ["a@test", "b@test", "unknown@test"] {
+            assert_eq!(cache.lookup_in_window(email, &mut expired), Lookup::Unknown);
+        }
+        assert!(expired);
+        let path = dir.path().join(INDEX);
+        assert_eq!(read_index(&path, INDEX_LIMIT).unwrap().len(), 2);
+        cache.settle();
+        assert!(read_index(&path, INDEX_LIMIT).unwrap().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_hits_and_misses_survive_bounded_migration() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(INDEX);
+        let hit = cache_key("a@test");
+        let miss = cache_key("b@test");
+        let old = format!(
+            r#"{{"{hit}":{{"fetched_at":1,"used_at":1,"bytes":3,"missing":false}},"{miss}":{{"fetched_at":1,"used_at":1,"bytes":0,"missing":true}}}}"#
+        );
+        std::fs::write(&path, &old)?;
+        let limit = old.len() - 1;
+        let entries = read_index(&path, limit)?;
+        assert_eq!(entries[&hit].bytes, 3);
+        assert!(entries[&miss].missing);
+        let size = std::fs::metadata(&path)?.len() as usize;
+        assert!(size <= limit);
+        assert_eq!(read_index(&path, size)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_migration_never_replaces_the_original() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(INDEX);
+        let mut entries = Index::new();
+        entries.insert(
+            cache_key("hit"),
+            Entry {
+                fetched_at: u64::MAX,
+                used_at: u64::MAX,
+                bytes: u64::MAX,
+                missing: false,
+            },
+        );
+        publish_index(&path, &entries, INDEX_LIMIT)?;
+        let original = std::fs::read(&path)?;
+        for limit in [original.len() - 1, 16] {
+            assert!(read_index(&path, limit).is_err());
+            assert_eq!(std::fs::read(&path)?, original);
+        }
+        let invalid = b"{broken json";
+        std::fs::write(&path, invalid)?;
+        assert!(read_index(&path, invalid.len() - 1).is_err());
+        assert_eq!(std::fs::read(&path)?, invalid);
+        Ok(())
+    }
 }

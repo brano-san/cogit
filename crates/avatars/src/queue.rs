@@ -90,6 +90,7 @@ impl Queue {
     /// The addresses visible right now, in the order they should arrive. Anything queued
     /// and not named here is dropped: those rows have scrolled away.
     pub fn request(&self, window: &[String]) {
+        let mut expired = false;
         let (pending, idle) = {
             let mut state = self.inner.state.lock();
             state.pending.clear();
@@ -106,7 +107,7 @@ impl Queue {
                 }
                 // Known first: a noreply address is written down as missing once, not on
                 // every scroll.
-                if self.inner.cache.lookup(trimmed) != Lookup::Unknown {
+                if self.inner.cache.lookup_in_window(trimmed, &mut expired) != Lookup::Unknown {
                     continue;
                 }
                 if is_noreply(trimmed) {
@@ -121,9 +122,10 @@ impl Queue {
                 state.pending.is_empty() && state.running.is_empty(),
             )
         };
-        // Only noreply misses were stored: no download will settle to write them.
-        if idle {
+        if idle || expired {
             self.inner.cache.settle();
+        }
+        if idle {
             self.inner.idle.notify_all();
         }
         if pending {
