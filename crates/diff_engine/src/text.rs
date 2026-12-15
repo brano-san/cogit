@@ -199,18 +199,8 @@ fn diff_normalized(
         (Vec::new(), Vec::new())
     } else {
         (
-            keys(
-                old_text,
-                &old_lines,
-                options.ignore_whitespace,
-                &mut old_compact,
-            ),
-            keys(
-                new_text,
-                &new_lines,
-                options.ignore_whitespace,
-                &mut new_compact,
-            ),
+            keys(&old_lines, options.ignore_whitespace, &mut old_compact),
+            keys(&new_lines, options.ignore_whitespace, &mut new_compact),
         )
     };
     // A key never holds a newline (lines are split on it), so these match no real line.
@@ -262,6 +252,8 @@ fn diff_normalized(
     let changes =
         crate::changes::changes(&input, algorithm(options.algorithm), std::convert::identity);
     drop(input);
+    drop((old_keys, new_keys));
+    drop((old_compact, new_compact));
     if changes.is_empty() {
         return if options.ignore_whitespace == Whitespace::None {
             FileDiff::Unchanged
@@ -305,32 +297,33 @@ struct OpenEnd {
     new: bool,
 }
 
-fn split(text: &str) -> Vec<&str> {
-    use imara_diff::TokenSource;
-    let lines = lines(text);
-    if text.len() < 4096 {
-        return lines.collect();
+pub(crate) fn line_capacity(bytes: &[u8]) -> usize {
+    const SAMPLE: usize = 1024;
+    let quarter = bytes.len() / 4;
+    if quarter < SAMPLE {
+        return 0;
     }
-    let mut out = Vec::with_capacity((lines.estimate_tokens() as usize).min(text.len() / 8));
-    out.extend(lines);
+    let offset = (quarter - SAMPLE) / 2;
+    let mut count = 0;
+    for part in bytes.chunks_exact(quarter) {
+        let sample = &part[offset..offset + SAMPLE];
+        let breaks = sample.iter().filter(|&&b| b == b'\n').count();
+        if breaks == 0 {
+            return 0;
+        }
+        count += breaks;
+    }
+    (bytes.len().saturating_mul(count + 4) / (4 * SAMPLE)).min(bytes.len() / 8)
+}
+
+fn split(text: &str) -> Vec<&str> {
+    let mut out = Vec::with_capacity(line_capacity(text.as_bytes()));
+    out.extend(lines(text));
     out
 }
 
-fn keys<'a>(
-    text: &str,
-    lines: &[&'a str],
-    mode: Whitespace,
-    compact: &'a mut String,
-) -> Vec<Cow<'a, str>> {
-    if mode == Whitespace::All {
-        // As `git diff -w`: whitespace does not count even where the other line has none.
-        compact.reserve(text.len());
-        compact.extend(text.chars().filter(|&ch| ch == '\n' || !ch.is_whitespace()));
-        let mut keys = Vec::with_capacity(lines.len());
-        keys.extend(compact.split('\n').take(lines.len()).map(Cow::Borrowed));
-        return keys;
-    }
-    lines
+fn keys<'a>(lines: &[&'a str], mode: Whitespace, compact: &'a mut String) -> Vec<Cow<'a, str>> {
+    let mut keys: Vec<_> = lines
         .iter()
         .map(|line| {
             let body = strip_newline(line);
@@ -340,7 +333,42 @@ fn keys<'a>(
                 body
             })
         })
-        .collect()
+        .collect();
+    if mode == Whitespace::All {
+        // As `git diff -w`: whitespace does not count even where the other line has none.
+        let mut bytes = 0;
+        let dirty: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                let changed = if key.is_ascii() {
+                    key.bytes().any(|b| matches!(b, b' ' | b'\t'..=b'\r'))
+                } else {
+                    key.contains(char::is_whitespace)
+                };
+                if changed {
+                    bytes += key.len() + 1;
+                }
+                changed
+            })
+            .collect();
+        if bytes > 0 {
+            compact.reserve(bytes);
+            for (key, &changed) in keys.iter().zip(&dirty) {
+                if changed {
+                    compact.extend(key.chars().filter(|c| !c.is_whitespace()));
+                    compact.push('\n');
+                }
+            }
+            let targets = keys
+                .iter_mut()
+                .zip(dirty)
+                .filter_map(|(key, changed)| changed.then_some(key));
+            for (key, clean) in targets.zip(compact.split('\n')) {
+                *key = Cow::Borrowed(clean);
+            }
+        }
+    }
+    keys
 }
 
 fn lacks_final_newline(text: &str) -> bool {

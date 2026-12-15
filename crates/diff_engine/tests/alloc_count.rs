@@ -49,6 +49,94 @@ static GLOBAL: Counting = Counting;
 
 const RUNS: usize = 15;
 
+#[test]
+fn diff_allocation_limits() {
+    short_moves_share_storage_across_blank_lines();
+    short_headers_do_not_size_the_whole_line_table();
+    an_initial_bare_cr_rejects_a_large_patch_before_allocation();
+    ignoring_spaces_borrows_clean_lines();
+}
+
+fn short_moves_share_storage_across_blank_lines() {
+    let old = "    process(input);\n    process(other);\n    flush();\n\n".repeat(4_000);
+    let new = "    publish(input);\n    publish(other);\n    reset();\n\n".repeat(4_000);
+    let mut diff = diff_engine::diff_text(
+        &old,
+        &new,
+        &DiffOptions {
+            word_diff: false,
+            ..DiffOptions::default()
+        },
+    );
+    let before = ALLOCS.load(Relaxed);
+    diff_engine::detect_moves(&mut diff);
+    let allocations = ALLOCS.load(Relaxed) - before;
+    assert!(allocations < 100, "{allocations} allocations");
+}
+
+fn short_headers_do_not_size_the_whole_line_table() {
+    let large = "abcdefgh".repeat(95_000);
+    let old = format!("{}\n{large}\nend\n", "LICENSE TEXT\n".repeat(20));
+    let new = old.replace("end\n", "changed\n");
+    let options = DiffOptions {
+        word_diff: false,
+        ..DiffOptions::default()
+    };
+    for mode in [Whitespace::None, Whitespace::All] {
+        let options = DiffOptions {
+            ignore_whitespace: mode,
+            ..options.clone()
+        };
+        let before = BYTES.load(Relaxed);
+        let diff = diff_engine::diff_text(&old, &new, &options);
+        let bytes = BYTES.load(Relaxed) - before;
+        assert!(matches!(diff, diff_engine::FileDiff::Text { .. }));
+        assert!(bytes < 800_000, "{mode:?} allocated {bytes} bytes");
+    }
+}
+
+fn ignoring_spaces_borrows_clean_lines() {
+    let old: String = (0..20_000)
+        .map(|i| format!("item_{i:06}_long_name_in_sorted_table,\n"))
+        .collect();
+    let new = old.replace("item_001234", "item_00123x");
+    let options = DiffOptions {
+        ignore_whitespace: Whitespace::All,
+        word_diff: false,
+        ..DiffOptions::default()
+    };
+    let before = BYTES.load(Relaxed);
+    let diff = diff_engine::diff_text(&old, &new, &options);
+    let bytes = BYTES.load(Relaxed) - before;
+    assert!(matches!(diff, diff_engine::FileDiff::Text { .. }));
+    assert!(bytes < 3_200_000, "{bytes} bytes");
+}
+
+fn an_initial_bare_cr_rejects_a_large_patch_before_allocation() {
+    let old = format!("\r{}\n", "abcdefgh".repeat(95_000));
+    let request = diff_engine::PatchRequest {
+        path: "file.txt".into(),
+        hunks: vec![],
+        selected_deletes: vec![1],
+        selected_inserts: vec![],
+    };
+    let shape = diff_engine::PatchShape {
+        reverse: false,
+        old_exists: true,
+        new_exists: true,
+        new_mode: None,
+    };
+    let sides = diff_engine::PatchSides {
+        old: old.as_bytes(),
+        new: b"",
+    };
+    let before = ALLOCS.load(Relaxed);
+    let result = diff_engine::build_patch(&request, shape, sides);
+    let allocations = ALLOCS.load(Relaxed) - before;
+    assert_eq!(result, Err(diff_engine::PatchError::BareCarriageReturn));
+    assert_eq!(allocations, 0);
+}
+
 fn measure<T: std::fmt::Debug>(what: &str, mut work: impl FnMut() -> T) {
     let (allocs, bytes) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
     let answer = std::hint::black_box(work());

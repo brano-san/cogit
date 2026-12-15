@@ -62,18 +62,16 @@ pub fn detect_line_ending(text: &str) -> LineEnding {
 /// numbers must be the ones blame and `log -L` use.
 #[must_use]
 pub fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains('\r') {
+    if !text.contains('\r') || !text.contains("\r\n") {
         return std::borrow::Cow::Borrowed(text);
     }
-    let mut parts = text.split("\r\n");
-    let first = parts.next().unwrap_or_default();
-    if first.len() == text.len() {
-        return std::borrow::Cow::Borrowed(text);
-    }
+    let mut parts = text.split('\r');
     let mut out = String::with_capacity(text.len());
-    out.push_str(first);
+    out.push_str(parts.next().unwrap_or_default());
     for part in parts {
-        out.push('\n');
+        if !part.starts_with('\n') {
+            out.push('\r');
+        }
         out.push_str(part);
     }
     std::borrow::Cow::Owned(out)
@@ -104,6 +102,15 @@ mod tests {
     #[test]
     fn normalization_turns_crlf_into_lf_and_keeps_a_lone_cr() {
         assert_eq!(normalize_line_endings("a\r\nb\rc\nd"), "a\nb\rc\nd");
+    }
+
+    #[test]
+    fn adjacent_and_trailing_carriage_returns_keep_their_own_bytes() {
+        assert_eq!(normalize_line_endings("\r\r\nβ\r\n\r"), "\r\nβ\n\r");
+        assert!(matches!(
+            normalize_line_endings("x\r\rβ\r"),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     #[test]

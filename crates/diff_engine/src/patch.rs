@@ -89,15 +89,16 @@ struct Line<'a> {
 
 /// Split where the diff split, after CRLF and LF; a lone CR is refused.
 fn split_lines(bytes: &[u8]) -> Result<Vec<Line<'_>>, PatchError> {
-    let capacity =
-        bytes.iter().filter(|&&b| b == b'\n').count() + usize::from(!bytes.ends_with(b"\n"));
-    let mut lines = Vec::with_capacity(capacity);
+    let mut lines = Vec::new();
     let mut start = 0;
     for (at, &byte) in bytes.iter().enumerate() {
         if byte == b'\r' && bytes.get(at + 1) != Some(&b'\n') {
             return Err(PatchError::BareCarriageReturn);
         }
         if byte == b'\n' {
+            if start == 0 {
+                lines.reserve(crate::text::line_capacity(bytes));
+            }
             let cr = at > start && bytes[at - 1] == b'\r';
             let end = if cr { at - 1 } else { at };
             lines.push(Line {

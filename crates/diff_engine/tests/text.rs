@@ -335,6 +335,24 @@ fn ignoring_trailing_whitespace_hides_a_whitespace_only_edit() {
 }
 
 #[test]
+fn borrowed_and_compacted_keys_keep_the_last_newline_distinct() {
+    let options = DiffOptions {
+        ignore_whitespace: diff_engine::Whitespace::All,
+        ..DiffOptions::default()
+    };
+    let old = "clean\na\u{b}b\n\t\nnext\nc\u{2002}d\nlast";
+    let new = "clean\nab\n\nnext\ncd\nla st";
+    assert!(matches!(
+        diff_text(old, new, &options),
+        FileDiff::WhitespaceOnly
+    ));
+    assert!(matches!(
+        diff_text(old, &format!("{new}\n"), &options),
+        FileDiff::Text { .. }
+    ));
+}
+
+#[test]
 fn ignoring_all_whitespace_survives_reindentation() {
     let options = DiffOptions {
         ignore_whitespace: diff_engine::Whitespace::All,
