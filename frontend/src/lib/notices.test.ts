@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("$lib/ipc/bindings", () => ({ commands: {}, events: {} }));
 
-const { placesShown, PLACES_SHOWN, pushError, errorNotice } = await import("./notices");
+const { commandNotice, placesShown, PLACES_SHOWN, pushError, errorNotice } = await import("./notices");
 const { CogitError } = await import("$lib/ipc");
 
 const places = (count: number) =>
@@ -17,6 +17,31 @@ const error = (key: string, body: string, record?: number) => ({
   report: body,
   repeats: 1,
   ...(record === undefined ? {} : { record }),
+});
+
+describe("commandNotice", () => {
+  const run = {
+    id: 8, operation: "Fetch", summary: "Failed", command: "git fetch", repo: "/work/repo", exitCode: 1,
+  };
+  const header = "Command: git fetch\nExit code: 1\nRepository: repo\n";
+
+  it.each([20_001, 200_000])("copies both complete streams of %i lines", (count) => {
+    const stream = (marker: string) =>
+      "line\n".repeat(10_000) + marker + "\n" + "tail\n".repeat(count - 10_001);
+    const stderr = stream("fatal: middle");
+    const stdout = stream("result");
+    const notice = commandNotice({ ...run, stdout, stderr });
+    expect(notice.output).toBeUndefined();
+    expect(notice.outputLines).toBe(count * 2 + 1);
+    expect(notice.report).toBe(header + "\nstderr\n" + stderr + "stdout\n" + stdout.slice(0, -1));
+  });
+
+  it("keeps copy formatting separate from the inline output", () => {
+    const notice = commandNotice({ ...run, stdout: " \n", stderr: "one\r\n\r\ntwo \r\n\r\n" });
+    expect(notice.output).toBe("one\r\n\r\ntwo");
+    expect(notice.report).toBe(header + "\none\n\ntwo \n");
+    expect(commandNotice({ ...run, stdout: " ", stderr: "" }).report).toBe(header);
+  });
 });
 
 describe("placesShown", () => {

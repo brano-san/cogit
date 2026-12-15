@@ -1,6 +1,6 @@
 import { CogitError, type GitCommandError, type GitError, type GitOutput } from "$lib/ipc";
 import { FIX_GIT, TRUST_DIRECTORY, type HealthAction, type HealthPlace, type HealthWarning } from "$lib/health";
-import { logLines } from "$lib/output-highlight";
+import { logContent } from "$lib/output-highlight";
 
 /** `info` is how an operation the user started ended; it never counts as an error. */
 export type NoticeSeverity = "error" | "warning" | "info";
@@ -55,14 +55,18 @@ export function commandReport(run: CommandRun): string {
     facts.push(`Started: ${new Date(run.startedAtMs).toLocaleString()}`);
   }
   facts.push(`Repository: ${repoNameOf(run.repo)}`);
-  return [...facts, "", ...logLines(run.stdout, run.stderr).map((line) => line.text)].join("\n");
+  facts.push("");
+  const { text } = logContent(run.stdout, run.stderr);
+  if (text) facts.push(text);
+  return facts.join("\n");
 }
 
 export function commandNotice(
   run: CommandRun & Pick<GitCommandError, "id" | "operation" | "summary">,
 ): Notice {
-  const text = [run.stderr, run.stdout].filter((part) => part.trim() !== "").join("\n");
-  const lines = text === "" ? 0 : text.trimEnd().split("\n").length;
+  const text = [run.stderr, run.stdout].filter((part) => part.trim() !== "").join("\n").trimEnd();
+  let lines = text === "" ? 0 : 1;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) lines++;
   const notice: Notice = {
     key: `command:${run.id}`,
     severity: "error",
@@ -73,7 +77,7 @@ export function commandNotice(
     repeats: 1,
   };
   if (lines > OUTPUT_LINES_SHOWN) notice.outputLines = lines;
-  else if (lines > 0) notice.output = text.trimEnd();
+  else if (lines > 0) notice.output = text;
   return notice;
 }
 

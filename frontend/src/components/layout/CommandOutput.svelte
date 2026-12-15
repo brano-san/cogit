@@ -7,7 +7,7 @@
   import { splitLinks } from "$lib/links";
   import { revealOnDesktop } from "$lib/ipc/file-menus";
   import { asCogitError, commandReport, repoNameOf } from "$lib/notices";
-  import { findMatches, logLines } from "$lib/output-highlight";
+  import { findMatches, indexOutput } from "$lib/output-highlight";
   import { isEditable, ownSelectAll } from "$lib/select-all";
   import { outputKey } from "$lib/output-keys";
   import { foreign, ON_MAC, primary } from "$lib/platform";
@@ -52,7 +52,7 @@
   const FONT = { min: 10, max: 20, step: 1 };
   const WRAP_MAX = 5_000;
 
-  const lines = $derived(logLines(entry.stdout, entry.stderr));
+  const lines = $derived(indexOutput(entry.stdout, entry.stderr));
   /** Above the raw output, never instead of it: what to do when no credentials could be asked for. */
   const noPrompt = $derived(entry.credentialTrouble === "noPrompt");
   const failed = $derived(accent === undefined ? entry.severity === "failure" : !accent);
@@ -81,7 +81,7 @@
   const cursor = $derived(hits.length === 0 ? null : (hits[at % hits.length] ?? null));
   /** Wrapping gives every line its own height, which is the one thing virtualization
       cannot have. Past this many lines the toggle stays off rather than risk the DOM. */
-  const canWrap = $derived(lines.length <= WRAP_MAX);
+  const canWrap = $derived(lines.starts.length <= WRAP_MAX);
 
   function viewport() {
     return { width: window.innerWidth, height: window.innerHeight };
@@ -284,15 +284,17 @@
       >
         {#if wrap && canWrap}
           <div class="flowed" role="list" aria-label="Output">
-            {#each lines as line, index (index)}
+            {#each lines.starts as _, index (index)}
+              {@const line = lines.lineAt(index)}
               <div class="ln flow {line.kind}" class:hit={hitSet.has(index)} class:cursor={index === cursor}>
                 {@render linked(line.text)}
               </div>
             {/each}
           </div>
         {:else}
-          <VirtualList items={lines} rowHeight={ROW} buffer={20} reveal={cursor} label="Output">
-            {#snippet row(line, index)}
+          <VirtualList items={lines.starts} rowHeight={ROW} buffer={20} reveal={cursor} label="Output">
+            {#snippet row(_, index)}
+              {@const line = lines.lineAt(index)}
               <div
                 class="ln {line.kind}"
                 class:hit={hitSet.has(index)}

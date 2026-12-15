@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLine, findMatches, highlightStream, logLines } from "./output-highlight";
+import { classifyLine, findMatches, highlightStream, indexOutput, logLines } from "./output-highlight";
 
 describe("classifyLine", () => {
   it("calls an error an error", () => {
@@ -124,6 +124,31 @@ describe("logLines", () => {
   it("keeps every line of a long log", () => {
     const log = Array.from({ length: 20_000 }, (_, i) => `line ${i}`).join("\n");
     expect(logLines(log, "")).toHaveLength(20_000);
+  });
+
+  it("can open and search a stream larger than the JS argument limit", () => {
+    const text = "line\n".repeat(100_000) + "fatal: middle\n" + "tail\n".repeat(99_999);
+    const rows = indexOutput("result", text);
+    expect(rows.starts).toHaveLength(200_003);
+    expect(findMatches(rows, "middle")).toEqual([100_001]);
+    expect(rows.lineAt(100_001).kind).toBe("error");
+    expect(rows.lineAt(200_001).kind).toBe("label");
+    expect(rows.lineAt(200_002).text).toBe("result");
+    expect(logLines("", text)).toHaveLength(200_000);
+  });
+
+  it("distinguishes labels from matching data and keeps blank lines", () => {
+    const rows = indexOutput("stdout\n\n", "stderr\r\n\r\n");
+    expect(rows.starts.map((_, at) => rows.lineAt(at))).toEqual([
+      { kind: "label", text: "stderr" },
+      { kind: "plain", text: "stderr" },
+      { kind: "plain", text: "" },
+      { kind: "label", text: "stdout" },
+      { kind: "plain", text: "stdout" },
+      { kind: "plain", text: "" },
+    ]);
+    expect(findMatches(rows, "STDOUT")).toEqual([3, 4]);
+    expect(indexOutput("", "  ").starts).toEqual([]);
   });
 });
 
