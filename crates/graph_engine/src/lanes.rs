@@ -15,7 +15,7 @@ pub fn layout<I: CommitId>(
     if cursor.lookahead == 0 {
         return commits.iter().map(|node| place(node, cursor)).collect();
     }
-    push(commits.to_vec(), cursor)
+    collect_rows(commits.iter().cloned(), cursor)
 }
 
 /// Streams a chunk. Knowing how long a line is needs `lookahead` commits ahead, so that
@@ -25,7 +25,15 @@ pub fn push<I: CommitId>(
     commits: Vec<CommitNode<I>>,
     cursor: &mut LayoutCursor<I>,
 ) -> Vec<GraphRow> {
-    let mut rows = Vec::with_capacity(commits.len());
+    collect_rows(commits.into_iter(), cursor)
+}
+
+fn collect_rows<I: CommitId>(
+    commits: impl ExactSizeIterator<Item = CommitNode<I>>,
+    cursor: &mut LayoutCursor<I>,
+) -> Vec<GraphRow> {
+    let withheld = cursor.lookahead.saturating_sub(cursor.pending.len());
+    let mut rows = Vec::with_capacity(commits.len().saturating_sub(withheld));
     push_into(commits, cursor, &mut rows);
     rows
 }
@@ -39,6 +47,10 @@ pub fn push_into<I: CommitId>(
     if cursor.lookahead == 0 {
         rows.extend(commits.into_iter().map(|node| place(&node, cursor)));
         return;
+    }
+    let commits = commits.into_iter();
+    if cursor.pending.capacity() == 0 && commits.size_hint().0 >= cursor.lookahead {
+        cursor.pending.reserve(cursor.lookahead.saturating_add(1));
     }
     for node in commits {
         cursor.pending.push_back(node);
@@ -390,6 +402,17 @@ fn ends_of<I: CommitId>(cursor: &mut LayoutCursor<I>, oid: &I) -> u32 {
     if next.oid == *oid {
         return cursor.next_row;
     }
+    if cursor.indexed == 0
+        && let Some(offset) = cursor
+            .pending
+            .iter()
+            .take(16)
+            .position(|node| node.oid == *oid)
+    {
+        return cursor
+            .next_row
+            .saturating_add(u32::try_from(offset).unwrap_or(u32::MAX));
+    }
     for (index, node) in cursor.pending.iter().enumerate().skip(cursor.indexed) {
         let row = cursor
             .next_row
@@ -402,6 +425,26 @@ fn ends_of<I: CommitId>(cursor: &mut LayoutCursor<I>, oid: &I) -> u32 {
 
 fn far(end: u32, row: u32, limit: usize) -> bool {
     limit > 0 && (end == u32::MAX || end.saturating_sub(row) as usize > limit)
+}
+
+#[test]
+fn a_nearby_merge_does_not_index_the_whole_pending_window() {
+    let nodes = (0..101).map(|oid| CommitNode {
+        oid,
+        parents: if oid == 0 {
+            smallvec::smallvec![7, 1]
+        } else {
+            smallvec::smallvec![oid + 1]
+        },
+        hidden: Vec::new(),
+    });
+    let mut cursor = LayoutCursor::with_mainline(Some(0)).with_long_links(100);
+    let mut rows = Vec::new();
+    push_into(nodes, &mut cursor, &mut rows);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(cursor.lanes[0].ends, 7);
+    assert_eq!(cursor.lanes[1].ends, 1);
+    assert!(cursor.ahead.len() <= 7);
 }
 
 /// A commit nobody was waiting for. Its first parent already awaited: right beside that

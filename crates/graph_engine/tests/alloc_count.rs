@@ -66,6 +66,45 @@ fn counted<R>(run: impl FnOnce() -> R) -> (R, u64, u64) {
     (out, n, b)
 }
 
+#[test]
+fn pending_rows_do_not_allocate_output_or_copy_the_entire_slice() {
+    let commits: Vec<_> = (0..10000)
+        .map(|oid| CommitNode {
+            oid,
+            parents: [oid + 1].into_iter().collect(),
+            hidden: Vec::new(),
+        })
+        .collect();
+    let mut cursor = LayoutCursor::default().with_long_links(100);
+    let first = push(commits[..100].to_vec(), &mut cursor);
+    assert_eq!(first.capacity(), 0);
+    let (rows, _, bytes) = counted(|| graph_engine::layout(&commits[100..], &mut cursor));
+    assert_eq!(rows.len(), 9900);
+    assert!(bytes < 1000000, "{bytes} bytes");
+}
+
+#[test]
+fn styled_paint_reuses_the_node_and_group_storage() {
+    let commits: Vec<_> = (0..10000)
+        .map(|oid| CommitNode {
+            oid,
+            parents: [oid + 1].into_iter().collect(),
+            hidden: Vec::new(),
+        })
+        .collect();
+    let rows = push(commits, &mut LayoutCursor::with_mainline(Some(0)));
+    let spec = graph_engine::PaintSpec {
+        ancestry_of: Some(0),
+        ..Default::default()
+    };
+    let parents: Vec<Vec<Option<u32>>> = Vec::new();
+    let (paint, _, bytes) = counted(|| graph_engine::paint(&rows, &parents, &|_| None, &spec));
+    assert_eq!(paint.node_style[0], 0);
+    assert_eq!(paint.node_style[1], graph_engine::PAINT_DIM);
+    assert_eq!(paint.segment_lane, vec![0; 19999]);
+    assert!(bytes < 370000, "{bytes} bytes");
+}
+
 fn nodes(log: &str) -> Vec<CommitNode> {
     log.lines()
         .map(|line| {

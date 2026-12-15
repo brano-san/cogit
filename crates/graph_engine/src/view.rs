@@ -23,6 +23,7 @@ enum Claim {
 pub struct ViewFilter<I = String> {
     expanded: HashSet<I>,
     claims: HashMap<I, Claim>,
+    sole_visible: Option<I>,
     hidden: HashMap<u32, u32>,
     grown: BTreeSet<u32>,
     rows: u32,
@@ -33,6 +34,7 @@ impl<I> Default for ViewFilter<I> {
         Self {
             expanded: HashSet::new(),
             claims: HashMap::new(),
+            sole_visible: None,
             hidden: HashMap::new(),
             grown: BTreeSet::new(),
             rows: 0,
@@ -59,7 +61,16 @@ impl<I: Clone + Eq + Hash> ViewFilter<I> {
         I: Borrow<Q>,
         Q: ?Sized + Eq + Hash,
     {
-        match self.claims.remove(oid) {
+        let claim = if let Some(next) = &self.sole_visible {
+            if next.borrow() != oid {
+                return false;
+            }
+            self.sole_visible = None;
+            Some(Claim::Visible)
+        } else {
+            self.claims.remove(oid)
+        };
+        match claim {
             None => return false,
             Some(Claim::Folded(row)) => {
                 *self.hidden.entry(row).or_default() += 1;
@@ -86,8 +97,14 @@ impl<I: Clone + Eq + Hash> ViewFilter<I> {
                 }
             }
         }
-        self.claims
-            .extend(parents.iter().cloned().map(|id| (id, Claim::Visible)));
+        if self.claims.is_empty()
+            && let [parent] = parents.as_slice()
+        {
+            self.sole_visible = Some(parent.clone());
+        } else {
+            self.claims
+                .extend(parents.iter().cloned().map(|id| (id, Claim::Visible)));
+        }
         true
     }
 
@@ -100,4 +117,26 @@ impl<I: Clone + Eq + Hash> ViewFilter<I> {
             })
             .collect()
     }
+}
+
+#[test]
+fn a_single_visible_chain_needs_no_hash_entries() {
+    let mut view = ViewFilter::collapse_merged([0], []);
+    for oid in 0..100 {
+        assert!(view.admit(&oid, &mut smallvec::smallvec![oid + 1]));
+        assert!(view.claims.is_empty());
+        assert!(!view.admit(&-1, &mut smallvec::smallvec![oid + 1]));
+    }
+    let mut copy = view.clone();
+    assert!(copy.admit(&100, &mut smallvec::smallvec![101, 102]));
+    assert!(!copy.admit(&102, &mut smallvec::smallvec![101]));
+    assert!(copy.admit(&101, &mut crate::Parents::new()));
+    assert_eq!(
+        copy.take_folds(),
+        [Fold {
+            row: 100,
+            hidden: 1
+        }]
+    );
+    assert!(view.admit(&100, &mut crate::Parents::new()));
 }

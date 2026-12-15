@@ -69,6 +69,7 @@ struct Group {
     child: u32,
     own: bool,
     end: u32,
+    style: (u8, bool),
 }
 
 #[derive(Debug, Default)]
@@ -108,6 +109,7 @@ impl<const STYLED: bool> Trace<STYLED> {
             child,
             own,
             end: NONE,
+            style: (0, false),
         });
         index(self.groups.len() - 1)
     }
@@ -177,6 +179,29 @@ fn trace<const STYLED: bool>(
         middle.clear();
         let first = trace.segment_group.len();
         trace.segment_first.push(index(first));
+        if let [incoming] = above.as_mut_slice()
+            && *incoming != NONE
+            && row.lane == 0
+            && let [top, bottom] = row.segments.as_slice()
+            && top.span == Span::Top
+            && bottom.span == Span::Bottom
+            && !top.arrow
+            && !bottom.arrow
+            && top.from == 0
+            && top.to == 0
+            && bottom.from == 0
+            && bottom.to == 0
+        {
+            let lane = trace.lane_of(*incoming);
+            if STYLED {
+                trace.groups[*incoming as usize].end = r;
+            }
+            let outgoing = trace.open(lane, r, true);
+            trace.node_lane.push(lane);
+            trace.segment_group.extend([*incoming, outgoing]);
+            *incoming = outgoing;
+            continue;
+        }
         trace.segment_group.resize(first + row.segments.len(), NONE);
         let into_node = |s: &Segment| s.span == Span::Top && s.to == row.lane;
 
@@ -468,7 +493,7 @@ pub fn paint(
         let segments = trace.segment_group.len();
         return trace.finish(vec![0; rows.len()], vec![0; segments]);
     }
-    let trace = trace::<true>(rows, parents, row_of);
+    let mut trace = trace::<true>(rows, parents, row_of);
     let mut claimed = chains(rows, parents, &spec.tips);
     if spec.varying {
         varying(rows, parents, &mut claimed);
@@ -503,21 +528,17 @@ pub fn paint(
         let lit = kin_of(child) != 0 && parent.map_or(kin_of(child) >= CHOSEN, |p| kin_of(p) != 0);
         (slot, lit)
     };
-    let mut groups: Vec<(u8, bool)> = trace
-        .groups
-        .iter()
-        .map(|g| {
-            if g.child == NONE {
-                (0, g.end != NONE && kin_of(g.end) != 0)
-            } else {
-                edge(g.child, g.own, g.end)
-            }
-        })
-        .collect();
+    for g in &mut trace.groups {
+        g.style = if g.child == NONE {
+            (0, g.end != NONE && kin_of(g.end) != 0)
+        } else {
+            edge(g.child, g.own, g.end)
+        };
+    }
     for &(group, child, own) in &trace.joins {
         let end = trace.groups[group as usize].end;
         let (slot, lit) = edge(child, own, end);
-        let style = &mut groups[group as usize];
+        let style = &mut trace.groups[group as usize].style;
         if style.0 & PAINT_SLOT == 0 {
             style.0 |= slot;
         }
@@ -525,17 +546,11 @@ pub fn paint(
     }
 
     let dim = |lit: bool| if kin.is_some() && !lit { PAINT_DIM } else { 0 };
-    let node_style = (0..rows.len())
-        .map(|row| {
-            let row = index(row);
-            slot_of(row) | dim(kin_of(row) != 0)
-        })
-        .collect();
     let mut segment_style: Vec<u8> = trace
         .segment_group
         .iter()
         .map(|&group| {
-            let (slot, lit) = groups[group as usize];
+            let (slot, lit) = trace.groups[group as usize].style;
             slot | dim(lit)
         })
         .collect();
@@ -544,5 +559,12 @@ pub fn paint(
         let (slot, lit) = edge(child, own, end);
         segment_style[segment] = slot | dim(lit);
     }
-    trace.finish(node_style, segment_style)
+    if let Some(kin) = kin {
+        for (style, k) in claimed.iter_mut().zip(kin) {
+            if k == 0 {
+                *style |= PAINT_DIM;
+            }
+        }
+    }
+    trace.finish(claimed, segment_style)
 }
