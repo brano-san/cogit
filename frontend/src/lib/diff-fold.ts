@@ -304,6 +304,24 @@ export function missingLines(entries: readonly FoldEntry[]): boolean {
 /** How long the change a jump lands on stays lit. Must match `.line.flash` in DiffView. */
 export const FLASH_MS = 600;
 
+export function changeFrame() {
+  let pending: number | undefined;
+  function cancel() {
+    if (pending !== undefined) cancelAnimationFrame(pending);
+    pending = undefined;
+  }
+  return {
+    cancel,
+    request(run: () => void) {
+      cancel();
+      pending = requestAnimationFrame(() => {
+        pending = undefined;
+        run();
+      });
+    },
+  };
+}
+
 /** The changes Previous and Next go to; one that does not exist turns its button off. */
 export interface ChangeSteps {
   prev: number;

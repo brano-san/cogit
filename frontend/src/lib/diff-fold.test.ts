@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DiffRow, Hunk } from "./ipc/bindings";
 import {
   revealLead,
   revealTop,
+  changeFrame,
   changeSteps,
   foldContext,
   foldDiff,
@@ -14,6 +15,32 @@ import {
   type FoldEntry,
   type Gap,
 } from "./diff-fold";
+
+it("replaces a pending jump and cancels its next frame when the diff closes", () => {
+  const queue = new Map<number, () => void>();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => {
+    queue.set(id, fn);
+    return id++;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (frame: number) => queue.delete(frame));
+  try {
+    const frame = changeFrame();
+    const stale = vi.fn();
+    frame.request(stale);
+    frame.request(() => frame.request(stale));
+    expect([...queue.keys()]).toEqual([1]);
+    const run = queue.get(1)!;
+    queue.delete(1);
+    run();
+    expect([...queue.keys()]).toEqual([2]);
+    frame.cancel();
+    expect(queue.size).toBe(0);
+    expect(stale).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 const c = (old: number, next: number, text = `    line ${old}`): DiffRow => ({
   kind: "context",

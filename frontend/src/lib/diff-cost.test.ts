@@ -27,6 +27,18 @@ it("shares unchanged pane rows without losing shifted line numbers", () => {
   expect(alignModel(shifted).left[0]?.kind).toBe("filler");
 });
 
+it("aligns a split diff without requesting unified rows and reuses them on demand", () => {
+  const model = buildBlocks(entries(rows));
+  const read = vi.spyOn(model, "unified", "get");
+  const aligned = alignModel(model);
+  expect(aligned.left[0]?.kind).toBe("filler");
+  expect(read).not.toHaveBeenCalled();
+  const unified = aligned.unified;
+  expect(unified).toBe(model.unified);
+  expect(unified).toHaveLength(n);
+  expect(unified[0]).toMatchObject({ type: "insert", old: null, new: 1 });
+});
+
 it("reads each added line number once for both panes and its key after opening the block", () => {
   let reads = 0;
   const added = rows.map(row => ({ ...row, get new() { reads++; return row.new; } }));

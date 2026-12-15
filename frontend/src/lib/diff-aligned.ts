@@ -47,5 +47,5 @@ export function alignModel(model: BlockModel): BlockModel {
     const rows = left.length - row;
     return { ...b, leftRow: row, leftRows: rows, rightRow: row, rightRows: rows };
   });
-  return { ...model, blocks, left, right };
+  return { blocks, left, right, get unified() { return model.unified; }, moves: model.moves };
 }

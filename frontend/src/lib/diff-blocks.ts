@@ -112,11 +112,44 @@ interface Segment {
 const NO_WORDS: Range[] = [];
 Object.freeze(NO_WORDS);
 
+function unifiedRows(blocks: Block[], left: PaneRow[], right: PaneRow[], count: number): UnifiedRow[] {
+  const rows = new Array<UnifiedRow>(count);
+  let at = 0;
+  for (const b of blocks) {
+    if (b.gap) {
+      rows[at++] = left[b.leftRow] as PaneGap;
+      continue;
+    }
+    if (b.kind === "equal") {
+      for (let k = 0; k < b.unifiedRows; k++) {
+        const old = left[b.leftRow + k] as PaneLine;
+        const next = right[b.rightRow + k] as PaneLine;
+        rows[at++] = {
+          kind: "line", type: "context", old: old.line, new: next.line, text: old.text,
+          block: b.id, blockKind: b.kind, moveId: null, noNewline: old.noNewline, key: null, inline: old.inline,
+        };
+      }
+      continue;
+    }
+    for (let k = 0; k < b.unifiedRows; k++) {
+      const old = k < b.leftRows ? left[b.leftRow + k] as PaneLine : null;
+      const next = old ? null : right[b.rightRow + k - b.leftRows] as PaneLine;
+      const line = old ?? next!;
+      rows[at++] = {
+        kind: "line", text: line.text, block: b.id, blockKind: b.kind, moveId: line.moveId,
+        noNewline: line.noNewline, inline: line.inline, type: old ? "delete" : "insert",
+        old: old?.line ?? null, new: next?.line ?? null, key: line.key,
+      };
+    }
+  }
+  return rows;
+}
+
 export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions = {}): BlockModel {
   const blocks: Block[] = [];
   const left: PaneRow[] = [];
   const right: PaneRow[] = [];
-  const unified: UnifiedRow[] = [];
+  let unifiedCount = 0;
   const moves = new Map<number, MovePair>();
   let leftNext = 1;
   let rightNext = 1;
@@ -133,7 +166,7 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
       leftRows: 0,
       rightRow: right.length,
       rightRows: 0,
-      unifiedRow: unified.length,
+      unifiedRow: unifiedCount,
       unifiedRows: 0,
       moveId,
       hunk,
@@ -146,7 +179,8 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
   const close = (b: Block) => {
     b.leftRows = left.length - b.leftRow;
     b.rightRows = right.length - b.rightRow;
-    b.unifiedRows = unified.length - b.unifiedRow;
+    b.unifiedRows = b.kind === "equal" ? b.leftRows : b.leftRows + b.rightRows;
+    unifiedCount += b.unifiedRows;
   };
 
   let equal: Block | null = null;
@@ -167,10 +201,6 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
     (deleting ? b.keys.deletes : b.keys.inserts).push(key);
     (deleting ? left : right).push({
       kind: "line", text, block, blockKind: kind, moveId, noNewline, inline, line, key,
-    });
-    unified.push({
-      kind: "line", text, block, blockKind: kind, moveId, noNewline, inline,
-      type: row.kind, old: deleting ? line : null, new: deleting ? null : line, key,
     });
   };
 
@@ -208,12 +238,10 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
           for (let i = 0; i < b.leftRows; i++) {
             const ranges = out.left[i]!;
             (left[b.leftRow + i] as PaneLine).inline = ranges;
-            (unified[b.unifiedRow + i] as UnifiedLine).inline = ranges;
           }
           for (let i = 0; i < b.rightRows; i++) {
             const ranges = out.right[i]!;
             (right[b.rightRow + i] as PaneLine).inline = ranges;
-            (unified[b.unifiedRow + b.leftRows + i] as UnifiedLine).inline = ranges;
           }
         }
       }
@@ -245,7 +273,6 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
       const gap: PaneGap = { kind: "gap", gap: g, block: b.id };
       left.push(gap);
       right.push(gap);
-      unified.push(gap);
       close(b);
       leftNext = g.oldFrom + g.hidden;
       rightNext = g.newFrom + g.hidden;
@@ -259,18 +286,19 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
         rightNext = row.new;
         equal = open("equal", entry.block);
       }
-      const common = {
+      const line: PaneLine = {
+        kind: "line",
+        line: row.old,
+        text: row.text,
         block: equal.id,
-        blockKind: "equal" as const,
+        blockKind: "equal",
         moveId: null,
         noNewline: row.noNewline ?? false,
         key: null,
         inline: NO_WORDS,
       };
-      const line: PaneLine = { kind: "line", line: row.old, text: row.text, ...common };
       left.push(line);
       right.push(row.old === row.new ? line : { ...line, line: row.new });
-      unified.push({ kind: "line", type: "context", old: row.old, new: row.new, text: row.text, ...common });
       equal.leftLen++;
       equal.rightLen++;
       leftNext = row.old + 1;
@@ -287,7 +315,14 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
   }
   flushRun();
   closeEqual();
-  return { blocks, left, right, unified, moves: [...moves.values()] };
+  let unified: UnifiedRow[] | undefined;
+  return {
+    blocks, left, right,
+    get unified() {
+      return unified ??= unifiedRows(blocks, left, right, unifiedCount);
+    },
+    moves: [...moves.values()],
+  };
 }
 
 /** The change keys of every block cut from one fold-block (`Block.hunk`): what a hunk

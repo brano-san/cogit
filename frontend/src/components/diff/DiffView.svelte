@@ -13,9 +13,9 @@
   import { DiffPaneEditor, type RowExtents } from "$lib/diff-pane-editor";
   import { splitRows, toneOf, unifiedRows, type RowLook } from "$lib/diff-edit-rows";
   import { diffEdit } from "$stores/diff-edit.svelte";
-  import type { SearchRow } from "$lib/diff-rows";
+  import { searchablePanes } from "$lib/diff-rows";
   import { diffTokens, paneTokens, unifiedTokens } from "$lib/diff-highlight";
-  import { FLASH_MS, changeSteps, foldDiff, missingLines, navState, revealLead, revealRange, stepsAround, type ChangeSteps, type Gap, type LineRange } from "$lib/diff-fold";
+  import { FLASH_MS, changeFrame, changeSteps, foldDiff, missingLines, navState, revealLead, revealRange, stepsAround, type ChangeSteps, type Gap, type LineRange } from "$lib/diff-fold";
   import {
     buildBlocks,
     changeRow,
@@ -261,6 +261,15 @@
   /** The blocks of the change a jump landed on, lit briefly so the eye finds them (F-541). */
   let flash = $state<{ from: number; to: number } | null>(null);
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  const flashFrame = changeFrame();
+  const revealFrame = changeFrame();
+
+  function cancelChange() {
+    flashFrame.cancel();
+    revealFrame.cancel();
+    clearTimeout(flashTimer);
+    revealing = null;
+  }
 
   function flashChange(index: number) {
     const change = changeList[index];
@@ -268,7 +277,7 @@
     clearTimeout(flashTimer);
     flash = null;
     // A frame without the class, so the same rows lit again start their fade over.
-    requestAnimationFrame(() => {
+    flashFrame.request(() => {
       flash = { ...change };
       flashTimer = setTimeout(() => (flash = null), FLASH_MS);
     });
@@ -343,18 +352,9 @@
 
   /** Only code is searchable: a hit on a fold would scroll to nothing useful. Side by side
       a row index is a row of that side's own pane. */
-  const searchTexts = $derived.by<SearchRow[]>(() => {
-    if (mode === "unified") {
-      return model.unified.map((row) => [row.kind === "line" ? row.text : null, null]);
-    }
-    const text = (row: PaneRow | undefined) => (row?.kind === "line" ? row.text : null);
-    return Array.from({ length: Math.max(model.left.length, model.right.length) }, (_, i) => [
-      text(model.left[i]),
-      text(model.right[i]),
-    ]);
-  });
+  const searchTexts = () => searchablePanes(model, mode === "unified");
 
-  const find = new DiffSearch(() => searchTexts);
+  const find = new DiffSearch(searchTexts);
 
   /** Twenty is not enough: `offsetWidth` is whole pixels, and the error adds up per character. */
   const PROBE = "0".repeat(100);
@@ -379,8 +379,13 @@
   });
   /** Visual rows of the rows drawn, by index; they win over the estimate. Kept for one model,
       one width per pane and one font. */
-  const measured = { unified: new Map<number, number>(), left: new Map<number, number>(), right: new Map<number, number>() };
-  let measuredFor: readonly unknown[] = [];
+  const measured = $derived.by(() => {
+    void model;
+    void codeWidth;
+    if (mode === "split") void rightWidth;
+    void estimate;
+    return { unified: new Map<number, number>(), left: new Map<number, number>(), right: new Map<number, number>() };
+  });
   /** Each side's own visual rows the geometry was built from, to tell a measurement that differs. */
   let counted: { unified: Uint32Array | null; left: Uint32Array | null; right: Uint32Array | null } = {
     unified: null,
@@ -429,7 +434,7 @@
     void measuredVersion;
     const plain = {
       key: [model, mode, sideLayout] as readonly unknown[],
-      unified: uniformRows(model.unified.length, ROW_HEIGHT),
+      unified: uniformRows(mode === "unified" ? model.unified.length : 0, ROW_HEIGHT),
       left: uniformRows(model.left.length, ROW_HEIGHT),
       right: uniformRows(model.right.length, ROW_HEIGHT),
       leftCounts: null as Uint32Array | null,
@@ -445,11 +450,6 @@
     const est = estimate;
     const rightCode = mode === "split" ? rightWidth : codeWidth;
     if (!est || codeWidth <= 0 || rightCode <= 0) return plain;
-    const key = [model, codeWidth, rightCode, est];
-    if (key.some((part, i) => part !== measuredFor[i])) {
-      measuredFor = key;
-      for (const map of Object.values(measured)) map.clear();
-    }
     if (mode === "unified") {
       const unified = rowCounts(model.unified, codeWidth, est, measured.unified);
       counted = { unified: editor ? null : unified, left: null, right: null };
@@ -651,7 +651,7 @@
     const hit = find.current;
     if (!hit) return;
     scrollToRow(hit.index, hit.side);
-    const text = searchTexts[hit.index]?.[hit.side === "left" ? 0 : 1];
+    const text = searchTexts().textAt(hit.index, hit.side === "left" ? 0 : 1);
     if (wrap || text === null || text === undefined || charWidth === 0) return;
     const from = textColumns(text.slice(0, hit.from)) * charWidth;
     const to = textColumns(text.slice(0, hit.to)) * charWidth;
@@ -818,15 +818,18 @@
         return;
       }
       placeChange(index);
-      requestAnimationFrame(again);
+      revealFrame.request(again);
     };
-    requestAnimationFrame(again);
+    revealFrame.request(again);
   }
 
   /** The user's own scroll ends a reveal still being held; a key the diff took (a jump, in
       the window's capture phase) does not. */
   function release(event: Event) {
-    if (!event.defaultPrevented) revealing = null;
+    if (!event.defaultPrevented) {
+      revealFrame.cancel();
+      revealing = null;
+    }
   }
 
   function jump(delta: number) {
@@ -920,7 +923,7 @@
     pendingDiscard = null;
     sideways = 0;
     flash = null;
-    revealing = null;
+    cancelChange();
     for (const el of [unifiedEl, leftEl, rightEl]) if (el) el.scrollTop = 0;
     opening = true;
   });
@@ -936,7 +939,10 @@
     if (starts.length > 0) untrack(() => reveal(0));
   });
 
-  $effect(() => () => clearTimeout(flashTimer));
+  $effect(() => () => {
+    cancelChange();
+    find.close();
+  });
 
   /** A new diff, a new layout or a resized view: the arrows follow what is on screen. */
   $effect(() => {

@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { expandedContext, searchRows, stepHit } from "./diff-rows";
+import { buildBlocks } from "./diff-blocks";
+import { alignModel } from "./diff-aligned";
+import { expandedContext, searchablePanes, searchRows, stepHit } from "./diff-rows";
+
+it("reads split, aligned and unified search cells without copying the pane text", () => {
+  const model = buildBlocks([
+    { kind: "row", block: 0, row: { kind: "delete", text: "old", old: 1, inline: [] } },
+    { kind: "row", block: 0, row: { kind: "insert", text: "one", new: 1, inline: [] } },
+    { kind: "row", block: 0, row: { kind: "insert", text: "two", new: 2, inline: [] } },
+  ]);
+  for (const panes of [model, alignModel(model)]) {
+    const split = searchablePanes(panes, false);
+    expect(split.textAt(1, 0)).toBeNull();
+    expect(searchRows(split, "o")).toEqual(searchRows([["old", "one"], [null, "two"]], "o"));
+    const unified = searchablePanes(panes, true);
+    expect(searchRows(unified, "o")).toEqual(searchRows([["old", null], ["one", null], ["two", null]], "o"));
+  }
+});
 
 describe("expandedContext", () => {
   it("adds a screenful of lines", () => {
@@ -16,6 +33,13 @@ describe("expandedContext", () => {
 });
 
 describe("searching inside a diff", () => {
+  it("visits all left matches before the same matches on the right", () => {
+    const hits = searchRows([["a A", "a A"], [null, null], [null, "a"]], "a");
+    expect(hits.map(hit => [hit.index, hit.side, hit.from])).toEqual([
+      [0, "left", 0], [0, "left", 2], [0, "right", 0], [0, "right", 2], [2, "right", 0],
+    ]);
+  });
+
   it("finds nothing for an empty query", () => {
     expect(searchRows([["alpha", "beta"]], "")).toEqual([]);
     expect(searchRows([["alpha", "beta"]], "   ")).toEqual([]);

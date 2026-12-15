@@ -97,6 +97,18 @@ describe("wrapCount", () => {
 });
 
 describe("advanceTable and WrapEstimate", () => {
+  it("uses the same fractional advances across fast lines, tabs and surrogate pairs", () => {
+    const measure = (c: string) => c === "\u0301" ? 0 : (c.codePointAt(0)! % 23 + 1) / 3;
+    const est = new WrapEstimate(advanceTable(measure));
+    const scalar = advanceTable(measure);
+    const lines = ["e\u0301 a 中文".repeat(36), "a😀\t".repeat(90), "\udfffab".repeat(18), "b".repeat(48)];
+    for (const width of [50.99, 65.2, 1, 2000, 60, 85.75]) {
+      for (const line of lines) {
+        expect(est.rows(line, width)).toBe(wrapCount(line, width, c => scalar(c)));
+      }
+    }
+  });
+
   it("measures each character once", () => {
     const measure = vi.fn((text: string) => text.length * 7);
     const advance = advanceTable(measure);

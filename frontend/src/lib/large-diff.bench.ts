@@ -2,6 +2,7 @@ import { it } from "vitest";
 import { foldDiff } from "./diff-fold";
 import { buildBlocks } from "./diff-blocks";
 import { alignModel } from "./diff-aligned";
+import { searchablePanes, searchRows } from "./diff-rows";
 import { blockInline } from "./diff-inline";
 import { mergePieces } from "./highlight";
 import type { DiffRow } from "./ipc";
@@ -27,6 +28,8 @@ it("diff preparation", { timeout: 30000 }, async ({ bench }) => {
     alignModel(buildBlocks(foldDiff(input)));
   }).run(options);
   await bench("20k alignment only", () => { alignModel(model); }).run(options);
+  await bench("20k unified", () => { void buildBlocks(foldDiff(input)).unified; }).run(options);
+  await bench("20k dense search", () => { searchRows(searchablePanes(model, false), "e"); }).run(options);
   await bench("20k plain pieces", () => {
     for (const row of rows) if (row.kind === "context") mergePieces(row.text, [], []);
   }).run(options);

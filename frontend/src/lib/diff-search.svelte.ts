@@ -1,4 +1,4 @@
-import { searchRows, stepHit, type SearchHit, type SearchRow } from "$lib/diff-rows";
+import { searchRows, stepHit, type SearchHit, type SearchRows } from "$lib/diff-rows";
 
 /** The scan walks every row of the file. At typing speed that is a frame lost per letter
     on a large diff, so the search runs on what was typed a moment ago. */
@@ -24,7 +24,7 @@ export class DiffSearch {
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Replaced by the constructor; the derived fields below are declared after it and
       TypeScript wants it to hold something by then. */
-  #rows: () => readonly SearchRow[] = () => [];
+  #rows: () => SearchRows = () => [];
 
   /** The search table is not asked for, nor built, while nothing is searched for. */
   readonly hits: readonly SearchHit[] = $derived.by(() => {
@@ -34,18 +34,7 @@ export class DiffSearch {
   });
   readonly current: SearchHit | null = $derived(this.hits[this.#at] ?? null);
 
-  readonly #spans: Map<string, [number, number][]> = $derived.by(() => {
-    const byCell = new Map<string, [number, number][]>();
-    for (const hit of this.hits) {
-      const key = `${hit.index}:${hit.side}`;
-      const spans = byCell.get(key) ?? [];
-      spans.push([hit.from, hit.to]);
-      byCell.set(key, spans);
-    }
-    return byCell;
-  });
-
-  constructor(rows: () => readonly SearchRow[]) {
+  constructor(rows: () => SearchRows) {
     this.#rows = rows;
   }
 
@@ -94,8 +83,22 @@ export class DiffSearch {
   }
 
   spansFor(index: number, side: "left" | "right"): readonly [number, number][] {
-    if (this.#spans.size === 0) return NO_SPANS;
-    return this.#spans.get(`${index}:${side}`) ?? NO_SPANS;
+    const hits = this.hits;
+    let low = 0;
+    let high = hits.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const hit = hits[mid]!;
+      if (hit.index < index || (hit.index === index && hit.side === "left" && side === "right")) low = mid + 1;
+      else high = mid;
+    }
+    let spans: [number, number][] | undefined;
+    for (let i = low; i < hits.length; i++) {
+      const hit = hits[i]!;
+      if (hit.index !== index || hit.side !== side) break;
+      (spans ??= []).push([hit.from, hit.to]);
+    }
+    return spans ?? NO_SPANS;
   }
 
   /** The one hit the counter is pointing at, told apart from the rest it looks like. */

@@ -93,6 +93,22 @@ describe("DiffSearch", () => {
     expect(find.spansFor(0, "right")).toEqual([]);
   });
 
+  it("locates just the requested cell among dense two-sided hits", () => {
+    const find = search(Array.from({ length: 20000 }, () => ["a a", "ba"] as const));
+    find.setQuery("a");
+    vi.advanceTimersByTime(SETTLE_MS);
+    const hits = find.hits;
+    expect(hits.length).toBe(60000);
+    let reads = 0;
+    const first = hits[0]!;
+    Object.defineProperty(first, "from", { get() { reads++; return 0; } });
+    expect(find.spansFor(19999, "right")).toEqual([[1, 2]]);
+    expect(find.spansFor(10000, "left")).toEqual([[0, 1], [2, 3]]);
+    expect(find.spansFor(20000, "left")).toEqual([]);
+    expect(reads).toBe(0);
+    expect(find.spansFor(0, "left")).toEqual([[0, 1], [2, 3]]);
+  });
+
   it("marks only the hit the counter points at", () => {
     const find = search([["beta and beta", null]]);
     find.setQuery("beta");

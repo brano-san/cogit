@@ -108,6 +108,7 @@ export type Advance = (code: number) => number;
 
 /** Rounding of the fractional advances added up: a row that fits to a hundredth fits. */
 const SLACK = 0.01;
+const glyphWidths = new WeakMap<Advance, Float32Array>();
 
 /** Visual rows of `text` in a column `width` pixels wide: every character boundary may break,
     a row takes characters while they fit, a tab runs to the next stop from the row's start. */
@@ -121,13 +122,30 @@ function measureRows(text: string, width: number, advance: Advance, tabSize: num
   let tab = 0;
   let rows = 1;
   let x = 0;
+  const limit = width + SLACK;
+  const widths = text.length >= 48 && text[0] !== "\t" ? glyphWidths.get(advance) : undefined;
+  if (widths && !/[\t\ud800-\udbff]/.test(text)) {
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      const known = widths[code]!;
+      const w = known >= 0 ? known : advance(code);
+      total += w;
+      if (x + w > limit && x > 0 && w > 0) {
+        rows++;
+        x = 0;
+      }
+      x += w;
+    }
+    totals?.set(text, total);
+    return rows;
+  }
   for (let i = 0; i < text.length; i++) {
     const code = text.codePointAt(i)!;
     if (code > 0xffff) i++;
     if (code === 9 && !tab) tab = tabSize * advance(32);
     let w = code === 9 ? (tab > 0 ? tab - (x % tab) : 0) : advance(code);
     if (totals) total += code === 9 ? tab : w;
-    if (x > 0 && w > 0 && x + w > width + SLACK) {
+    if (x + w > limit && x > 0 && w > 0) {
       rows += 1;
       x = 0;
       if (code === 9) w = tab;
@@ -142,7 +160,7 @@ function measureRows(text: string, width: number, advance: Advance, tabSize: num
 export function advanceTable(measure: (text: string) => number): Advance {
   const bmp = new Float32Array(0x10000).fill(-1);
   const astral = new Map<number, number>();
-  return (code) => {
+  const advance: Advance = (code) => {
     if (code < 0x10000) {
       const known = bmp[code]!;
       if (known >= 0) return known;
@@ -154,6 +172,8 @@ export function advanceTable(measure: (text: string) => number): Advance {
     if (w === undefined) astral.set(code, (w = measure(String.fromCodePoint(code))));
     return w;
   };
+  glyphWidths.set(advance, bmp);
+  return advance;
 }
 
 const MAX_TEXTS = 200_000;
