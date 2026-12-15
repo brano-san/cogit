@@ -123,6 +123,7 @@ impl AppState {
         };
 
         let Ok(handle) = git_engine::RepoHandle::open_root(&open.root) else {
+            self.handles.forget(open.id);
             row.missing = true;
             return row;
         };
@@ -141,7 +142,7 @@ impl AppState {
         }
         (row.ahead, row.behind) = handle.head_divergence().unwrap_or_default();
         if let Ok(status) = self
-            .walked_at(&handle)
+            .walked(open.id)
             .map(|files| files.state.status)
             .inspect_err(logged("repository row: status"))
         {

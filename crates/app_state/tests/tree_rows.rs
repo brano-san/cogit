@@ -24,6 +24,32 @@ fn a_quiet_repository_is_read_once_however_often_the_panel_asks() {
 }
 
 #[test]
+fn overview_and_health_share_the_registered_repository() {
+    let (state, repo, fixture) = opened();
+    assert!(!state.overviews()[0].missing);
+    assert_eq!(state.repositories_opened(), 1);
+    state.health(repo).unwrap();
+    assert_eq!(state.repositories_opened(), 1);
+    drop(fixture);
+    state.forget_row(repo);
+    assert!(state.overviews()[0].missing);
+    assert_eq!(state.repositories_held(), 0);
+}
+
+#[test]
+fn a_cached_submodule_with_a_removed_gitfile_is_missing() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let root = f.path().join("vendor/lib");
+    let state = AppState::new();
+    let repo = state.register(root.clone(), "lib".into());
+    state.repo_status(repo).unwrap();
+    assert!(!state.overviews()[0].missing);
+    std::fs::remove_file(root.join(".git")).unwrap();
+    state.forget_row(repo);
+    assert!(state.overviews()[0].missing);
+}
+
+#[test]
 fn cached_and_rebuilt_rows_with_matching_names_stay_in_open_order() {
     let (state, first, _fixture) = opened();
     let second = test_fixtures::linear(1).unwrap();
