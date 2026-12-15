@@ -292,7 +292,7 @@ class GraphStore {
           fresh.generation = progress.generation;
           fresh.total = progress.total;
           fresh.complete = progress.isLast;
-          const { workingTree } = progress as typeof progress & { workingTree?: GraphRow | null };
+          const { workingTree } = progress;
           if (workingTree !== undefined) {
             fresh.treePending = null;
             fresh.tree = workingTree;
