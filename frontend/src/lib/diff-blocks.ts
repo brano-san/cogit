@@ -153,6 +153,27 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
   let run: Segment[] = [];
   let runHunk = 0;
 
+  const append = (b: Block, row: Del | Ins) => {
+    const kind = b.kind;
+    const deleting = row.kind === "delete";
+    const line = deleting ? row.old : row.new;
+    const key = deleting ? `d:${line}` : `i:${line}`;
+    const text = row.text;
+    const block = b.id;
+    const moveId = row.moveId ?? null;
+    const noNewline = row.noNewline ?? false;
+    // Moved lines keep the engine's own ranges; the block-level pass is for `changed`.
+    const inline = kind === "moved" ? ([...(row.inline ?? [])] as Range[]) : NO_WORDS;
+    (deleting ? b.keys.deletes : b.keys.inserts).push(key);
+    (deleting ? left : right).push({
+      kind: "line", text, block, blockKind: kind, moveId, noNewline, inline, line, key,
+    });
+    unified.push({
+      kind: "line", text, block, blockKind: kind, moveId, noNewline, inline,
+      type: row.kind, old: deleting ? line : null, new: deleting ? null : line, key,
+    });
+  };
+
   const flushRun = () => {
     if (!run.length) return;
     for (const seg of run) {
@@ -168,30 +189,8 @@ export function buildBlocks(entries: readonly FoldEntry[], opts: InlineOptions =
       const b = open(kind, runHunk, moveId);
       if (seg.dels[0]) b.leftStart = seg.dels[0].old;
       if (seg.inss[0]) b.rightStart = seg.inss[0].new;
-      const common = (row: Del | Ins) => ({
-        kind: "line" as const,
-        text: row.text,
-        block: b.id,
-        blockKind: kind,
-        moveId: row.moveId ?? null,
-        noNewline: row.noNewline ?? false,
-        // Moved lines keep the engine's own ranges; the block-level pass is for `changed`.
-        inline: moved ? ([...(row.inline ?? [])] as Range[]) : NO_WORDS,
-      });
-      for (const row of seg.dels) {
-        const key = `d:${row.old}`;
-        b.keys.deletes.push(key);
-        const fields = common(row);
-        left.push({ ...fields, line: row.old, key });
-        unified.push({ ...fields, type: "delete", old: row.old, new: null, key });
-      }
-      for (const row of seg.inss) {
-        const key = `i:${row.new}`;
-        b.keys.inserts.push(key);
-        const fields = common(row);
-        right.push({ ...fields, line: row.new, key });
-        unified.push({ ...fields, type: "insert", old: null, new: row.new, key });
-      }
+      for (const row of seg.dels) append(b, row);
+      for (const row of seg.inss) append(b, row);
       b.leftLen = seg.dels.length;
       b.rightLen = seg.inss.length;
       leftNext = b.leftStart + b.leftLen;

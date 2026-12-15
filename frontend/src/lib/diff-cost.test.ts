@@ -27,6 +27,16 @@ it("shares unchanged pane rows without losing shifted line numbers", () => {
   expect(alignModel(shifted).left[0]?.kind).toBe("filler");
 });
 
+it("reads each added line number once for both panes and its key after opening the block", () => {
+  let reads = 0;
+  const added = rows.map(row => ({ ...row, get new() { reads++; return row.new; } }));
+  const model = buildBlocks(entries(added));
+  expect(reads).toBe(n + 1);
+  expect(model.right.at(-1)).toMatchObject({ line: n, key: `i:${n}` });
+  expect(model.unified.at(-1)).toMatchObject({ old: null, new: n, key: `i:${n}` });
+  expect(model.blocks[0]?.keys.inserts.at(-1)).toBe(`i:${n}`);
+});
+
 it("navigates ordered starts and rejects a partial file without scanning to the end", () => {
   let reads = 0;
   const starts = new Proxy(Array.from({ length: n }, (_, i) => i*2), {
