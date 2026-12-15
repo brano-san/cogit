@@ -10,9 +10,9 @@ function golden(): ArrayBuffer {
 }
 
 describe("graph window format", () => {
-  it.each([[1, 40], [6, 8], [6, 128]] as const)(
+  it.each([[1, 40, [24, 24]], [6, 8, [24]], [6, 128, [24, 24, 24, 24, 24, 8]]] as const)(
     "bounds decoding with %i lanes and %i CJK rows read out of 128",
-    (lanes, read) => {
+    (lanes, read, pages) => {
       const rows = 128;
       const summary = "修正提交摘要文本内容".repeat(2);
       const text = new TextEncoder().encode((summary + "John Doeuser@example.test").repeat(rows));
@@ -25,6 +25,10 @@ describe("graph window format", () => {
       const starts = new Uint32Array(bytes, first, rows + 1);
       const fields = new Uint32Array(bytes, offsets, 3 * rows + 1);
       new Uint16Array(bytes, layout + rows * 2, rows).fill(lanes);
+      const from = new Uint16Array(bytes, layout + rows * 4, segments);
+      const to = new Uint16Array(bytes, layout + rows * 4 + segments * 2, segments);
+      new Uint8Array(bytes, layout + rows * 6 + segments * 5, segments).fill(2);
+      for (let i = 0; i < segments; i++) from[i] = to[i] = i % lanes;
       for (let i = 0; i < rows; i++) {
         starts[i + 1] = (i + 1) * lanes;
         const start = fields[3 * i]!;
@@ -34,15 +38,45 @@ describe("graph window format", () => {
       const block = decodeWindow(bytes)!;
       const decode = vi.spyOn(TextDecoder.prototype, "decode");
       try {
+        block.oid(0);
+        expect(decode).toHaveBeenCalledOnce();
+        const lanesInOrder = Array.from({ length: lanes }, (_, j) => j);
         for (let i = 0; i < read; i++) {
-          expect(block.entry(i).commit).toMatchObject({ summary, authorName: "John Doe", authorEmail: "user@example.test" });
+          const entry = block.entry(i);
+          expect(entry.commit).toMatchObject({ summary, authorName: "John Doe", authorEmail: "user@example.test" });
+          expect(entry.layout.segments.map((s) => s.from)).toEqual(lanesInOrder);
         }
-        expect(decode.mock.calls.map(([input]) => input?.byteLength)).toEqual([rows * 40, text.length]);
+        expect(decode.mock.calls.map(([input]) => input?.byteLength)).toEqual([rows * 40, ...pages.map((n) => n * 85)]);
       } finally {
         decode.mockRestore();
       }
     },
   );
+
+  it("reuses text pages across jumps between ASCII, UTF-8 and a short last page", () => {
+    const rows = 49;
+    const fields = Array.from({ length: rows }, (_, i) =>
+      [i < 24 ? "fix " + i : "修正 🦀 " + i, "A" + i, i + "@example.test", i === 47 ? "Élodie" : ""],
+    );
+    const text = new TextEncoder().encode(fields.flat().join(""));
+    const start = 32 + 8 * rows + 8 * (rows + 1);
+    const bytes = new ArrayBuffer(start + 4 * (rows * 4 + 1) + rows * (10 + 40) + text.length);
+    new Uint32Array(bytes, 0, 8).set([3, 0, rows, rows, 3, 0, text.length, 40]);
+    const offsets = new Uint32Array(bytes, start, rows * 4 + 1);
+    fields.flat().forEach((value, i) => offsets[i + 1] = offsets[i]! + Buffer.byteLength(value));
+    new Uint8Array(bytes, bytes.byteLength - text.length).set(text);
+    const block = decodeWindow(bytes)!;
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      for (const i of [48, 24, 0, 47, 23, 24]) {
+        const [summary, authorName, authorEmail, committer] = fields[i]!;
+        expect(block.entry(i).commit).toMatchObject({ summary, authorName, authorEmail, committerIdentity: committer || undefined });
+      }
+      expect(decode).toHaveBeenCalledTimes(4);
+    } finally {
+      decode.mockRestore();
+    }
+  });
 
   it("decodes a text column on first use and maps byte offsets to UTF-16 in either row order", () => {
     const load = (fields: string[]) => {

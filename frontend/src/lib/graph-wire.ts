@@ -26,32 +26,37 @@ const SPANS: readonly Segment["span"][] = ["top", "bottom", "through"];
 const THROUGH = SPANS.indexOf("through");
 const utf8 = new TextDecoder();
 const MAX_COLUMN_BYTES = 32 * 1024;
+const TEXT_PAGE_ROWS = 24;
 const NO_LINKS: GraphRow["links"] = [];
 Object.freeze(NO_LINKS);
 
 type View<T> = new (buffer: ArrayBuffer, offset: number, length: number) => T;
 
-function decodeTextColumn(bytes: Uint8Array, starts: Uint32Array) {
-  if (bytes.length > MAX_COLUMN_BYTES) return null;
-  const text = utf8.decode(bytes);
-  if (text.length === bytes.length) return { text, offsets: starts };
+function decodeTextPage(bytes: Uint8Array, starts: Uint32Array, first: number, last: number) {
+  const offset = starts[first]!;
+  const end = starts[last]!;
+  if (bytes.length > MAX_COLUMN_BYTES || end > bytes.length) return null;
+  const text = utf8.decode(bytes.subarray(offset, end));
+  if (text.length === end - offset) return { text, offsets: starts, first: 0, offset };
   if (text.includes("\uFEFF") || text.includes("\uFFFD")) return null;
 
-  const offsets = new Uint32Array(starts.length);
-  let byte = 0;
-  let units = 0;
-  for (let i = 1; i < starts.length; i++) {
-    const end = starts[i]!;
-    if (end > bytes.length) return null;
-    while (byte < end) {
-      const lead = bytes[byte]!;
-      byte += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
-      units += lead < 0xf0 ? 1 : 2;
+  const offsets = new Array<number>(last - first + 1);
+  offsets[0] = 0;
+  let byte = offset;
+  let extraBytes = 0;
+  for (let i = first + 1; i <= last; i++) {
+    const stop = starts[i]!;
+    if (stop > end) return null;
+    while (byte < stop) {
+      const lead = bytes[byte++]!;
+      if (lead < 0x80) continue;
+      byte += lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+      extraBytes += lead < 0xe0 ? 1 : 2;
     }
-    if (byte !== end) return null;
-    offsets[i] = units;
+    if (byte !== stop) return null;
+    offsets[i - first] = stop - offset - extraBytes;
   }
-  return units === text.length ? { text, offsets } : null;
+  return end - offset - extraBytes === text.length ? { text, offsets, first, offset: 0 } : null;
 }
 
 /** The window as it crosses `postMessage`: base64 of the columns (R-194). */
@@ -98,13 +103,12 @@ export function decodeWindow(buffer: ArrayBuffer): GraphBlock | null {
   const linkOids = take(Uint8Array, links * oidBytes!);
   const text = take(Uint8Array, textBytes!);
 
-  let strings: ReturnType<typeof decodeTextColumn> | undefined;
-  const field = (row: number, which: number) => {
-    if (strings === undefined) strings = decodeTextColumn(text, textAt);
-    const i = row * fields + which;
-    return strings
-      ? strings.text.slice(strings.offsets[i], strings.offsets[i + 1])
-      : utf8.decode(text.subarray(textAt[i], textAt[i + 1]));
+  type TextPage = ReturnType<typeof decodeTextPage>;
+  const pages = new Array<TextPage>(Math.ceil(rows! / TEXT_PAGE_ROWS));
+  const field = (page: TextPage, i: number) => {
+    if (!page) return utf8.decode(text.subarray(textAt[i], textAt[i + 1]));
+    const index = i - page.first;
+    return page.text.slice(page.offsets[index]! - page.offset, page.offsets[index + 1]! - page.offset);
   };
   const decoded: GraphEntry[] = [];
   const through: Segment[] = [];
@@ -133,8 +137,10 @@ export function decodeWindow(buffer: ArrayBuffer): GraphBlock | null {
     entry(row) {
       const known = decoded[row];
       if (known) return known;
-      const drawn: Segment[] = [];
-      for (let s = firstSegment[row]!; s < firstSegment[row + 1]!; s++) {
+      const first = firstSegment[row]!;
+      const end = firstSegment[row + 1]!;
+      const drawn = new Array<Segment>(end - first);
+      for (let s = first; s < end; s++) {
         const bits = segmentFlags[s]!;
         const source = from[s]!;
         const color = segmentColour[s]!;
@@ -145,29 +151,37 @@ export function decodeWindow(buffer: ArrayBuffer): GraphBlock | null {
             straight = Object.freeze({ from: source, to: source, span: "through", primary, color, arrow: false });
             through[source] = straight;
           }
-          drawn.push(straight);
+          drawn[s - first] = straight;
           continue;
         }
-        drawn.push({
+        drawn[s - first] = {
           from: source,
           to: to[s]!,
           span: SPANS[bits & 3]!,
           primary,
           color,
           arrow: (bits & 8) !== 0,
-        });
+        };
       }
       const far: GraphRow["links"] = firstLink[row] === firstLink[row + 1] ? NO_LINKS : [];
       for (let l = firstLink[row]!; l < firstLink[row + 1]!; l++) {
         far.push({ segment: linkSegment[l]!, oid: utf8.decode(linkOids.subarray(l * oidBytes!, (l + 1) * oidBytes!)) });
       }
+      const index = Math.floor(row / TEXT_PAGE_ROWS);
+      let page = pages[index];
+      if (page === undefined) {
+        const top = index * TEXT_PAGE_ROWS;
+        const bottom = Math.min(top + TEXT_PAGE_ROWS, rows!);
+        page = pages[index] = decodeTextPage(text, textAt, top * fields, bottom * fields);
+      }
+      const fieldStart = row * fields;
       const entry: GraphEntry = {
         commit: {
           oid: oid(row),
-          summary: field(row, 0),
-          authorName: field(row, 1),
-          authorEmail: field(row, 2),
-          committerIdentity: hasCommitter ? field(row, 3) || undefined : undefined,
+          summary: field(page, fieldStart),
+          authorName: field(page, fieldStart + 1),
+          authorEmail: field(page, fieldStart + 2),
+          committerIdentity: hasCommitter ? field(page, fieldStart + 3) || undefined : undefined,
           timestamp: time[row]!,
           tzOffsetMinutes: zone[row]!,
         },
