@@ -15,7 +15,13 @@ fn millis(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }
 
-pub fn call(label: &str, elapsed: Duration, ok: bool) {
+pub fn call(label: &str, elapsed: Duration, failed: Option<&git_engine::GitError>) {
+    let ok = failed.is_none();
+    if let Some(err) = failed {
+        // What the page was told, so an `ok=false` below can be read on its own (R-1014).
+        tracing::warn!(op = label, ms = millis(elapsed), error = %err, "ipc command failed");
+    }
+
     // Every command, however fast. The profile stream below has a floor so that scrolling
     // cannot bury the file, but diagnosing a freeze needs the calls that returned quickly
     // just as much as the one that did not. Default target, so `Log level` governs it.
@@ -105,4 +111,52 @@ pub fn processes(totals: &crate::webview_memory::Totals) {
         rss_kib = totals.rss_kib,
         largest_kib = totals.largest_kib,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // Logs of 0.13–0.15: `op="open_submodule" ms=800 ok=false` and nothing more (R-1014).
+    #[test]
+    fn a_failed_command_says_why() {
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let err = git_engine::GitError::Unavailable("the agent of Ubuntu exited".to_owned());
+        tracing::subscriber::with_default(subscriber, || {
+            super::call(
+                "open_submodule",
+                std::time::Duration::from_millis(800),
+                Some(&err),
+            );
+            super::call("status", std::time::Duration::from_millis(1), None);
+        });
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let failed: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("ipc command failed"))
+            .collect();
+        assert_eq!(failed.len(), 1, "{text}");
+        assert!(
+            failed[0].contains("open_submodule")
+                && failed[0].contains("the agent of Ubuntu exited"),
+            "{text}"
+        );
+    }
 }

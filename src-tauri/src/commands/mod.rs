@@ -75,7 +75,7 @@ where
     let joined = tokio::task::spawn_blocking(work)
         .await
         .map_err(|err| GitError::Internal(format!("{label} task failed: {err}")))?;
-    crate::profile::call(label, started.elapsed(), joined.is_ok());
+    crate::profile::call(label, started.elapsed(), joined.as_ref().err());
     joined
 }
 
