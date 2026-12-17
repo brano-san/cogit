@@ -686,6 +686,33 @@ fn a_lost_agent_is_told_and_a_refresh_starts_it_again() {
     assert_eq!(state.repo_status(repo).unwrap().unstaged, 1);
 }
 
+// Logs of 0.13.6 and 0.14.0: `agent lost … exit code 1073807364` at ERROR a moment before
+// `cogit stopped`, when Windows ended the session and took wsl.exe first (R-1013).
+#[test]
+fn an_agent_ended_with_the_session_is_not_lost() {
+    let f = changed();
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), f.path())
+        .unwrap()
+        .repo;
+    let mut events = state.subscribe();
+    state.end_of_session(true);
+    kill(state.agent_process_id(repo).unwrap());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    while std::time::Instant::now() < deadline {
+        match events.try_recv() {
+            Ok(app_state::AppEvent::Backend {
+                state: app_state::BackendState::Lost { reason },
+                ..
+            }) => panic!("told of a loss at the end of the session: {reason}"),
+            Ok(_) => {}
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs WSL with git and a musl cogit-agent in COGIT_AGENT_BIN; distro in COGIT_TEST_DISTRO"]
 fn a_repository_in_wsl_opens_through_its_agent() {

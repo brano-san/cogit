@@ -663,7 +663,9 @@ impl Agent {
                 let _ = spawned.child.kill();
             }
             let (_, told) = spawned.finish();
-            if !left.load(Ordering::Acquire) {
+            if left.load(Ordering::Acquire) {
+                tracing::info!(reason = told, "agent ended");
+            } else {
                 tracing::error!(reason = told, "agent lost");
                 on_lost(told);
             }
@@ -1274,6 +1276,15 @@ impl AppState {
     #[must_use]
     pub fn is_remote(&self, repo: RepoId) -> bool {
         self.remotes.read().contains_key(&repo)
+    }
+
+    /// Windows is ending the session and takes `wsl.exe` and `ssh.exe` down on its own; an
+    /// agent gone from now on is not lost (R-1013). `false`: another program refused, the
+    /// session goes on.
+    pub fn end_of_session(&self, ending: bool) {
+        for agent in self.agents.lock().values() {
+            agent.leaving.store(ending, Ordering::Release);
+        }
     }
 
     pub(crate) fn budget_on_agents(&self, bytes: usize) {

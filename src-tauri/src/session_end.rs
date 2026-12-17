@@ -6,7 +6,7 @@ use tauri_specta::Event as _;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{WM_NCDESTROY, WM_QUERYENDSESSION};
+use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_NCDESTROY, WM_QUERYENDSESSION};
 use windows_core::HSTRING;
 
 const SUBCLASS_ID: usize = 0x00c0_917e;
@@ -66,6 +66,16 @@ unsafe extern "system" fn subclass(
                 return LRESULT(0);
             }
             let _ = unsafe { ShutdownBlockReasonDestroy(hwnd) };
+            // Windows takes wsl.exe and ssh.exe down next; their agents are not lost (R-1013).
+            if let Some(context) = context.app.try_state::<crate::AppContext>() {
+                context.state.end_of_session(true);
+            }
+        }
+        WM_ENDSESSION if wparam.0 == 0 => {
+            let context = unsafe { &*(data as *const Context) };
+            if let Some(context) = context.app.try_state::<crate::AppContext>() {
+                context.state.end_of_session(false);
+            }
         }
         WM_NCDESTROY => unsafe {
             let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID);
