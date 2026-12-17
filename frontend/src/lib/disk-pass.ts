@@ -21,6 +21,39 @@ export interface DiskPassContext {
   reselectCommit: (repo: RepoId) => void;
   loadGraph: (repo: RepoId) => Promise<void>;
   freshened: (panels: PanelId[]) => void;
+  /** One line per pass: what started it and where its time went (R-1016). */
+  report?: (line: string) => void;
+  now?: () => number;
+}
+
+/** Steps in the order they ran, each with its milliseconds. */
+class Steps {
+  readonly #now: () => number;
+  readonly #started: number;
+  #at: number;
+  #done: string[] = [];
+
+  constructor(now: () => number) {
+    this.#now = now;
+    this.#started = now();
+    this.#at = this.#started;
+  }
+
+  start(): void {
+    this.#at = this.#now();
+  }
+
+  end(name: string): void {
+    this.#done.push(`${name} ${Math.round(this.#now() - this.#at)}`);
+    this.#at = this.#now();
+  }
+
+  line(kinds: ReadonlySet<ChangeKind>, finished: boolean): string {
+    const total = Math.round(this.#now() - this.#started);
+    const what = [...kinds].join(",");
+    const how = finished ? `in ${total}ms` : `left after ${total}ms`;
+    return `disk pass ${what} ${how}: ${this.#done.join(", ")}`;
+  }
 }
 
 /** One answer to a burst of watcher events. The refs are read without the repository going
@@ -29,8 +62,6 @@ export interface DiskPassContext {
     waiting for the file list and the status (doc/12-risks.md, R-316). */
 export async function runDiskPass(context: DiskPassContext, kinds: ReadonlySet<ChangeKind>): Promise<void> {
   const id = context.repo();
-  const epoch = context.epoch();
-  const left = () => context.epoch() !== epoch;
   const plan = planFor(kinds);
   if (!id) return;
 
@@ -38,36 +69,63 @@ export async function runDiskPass(context: DiskPassContext, kinds: ReadonlySet<C
   if (plan.hooks && context.hooksOpen()) context.refreshHooks(id);
   if (!plan.cascade) return;
 
+  const steps = new Steps(context.now ?? (() => performance.now()));
+  const finished = await cascade(context, id, kinds, plan, steps);
+  context.report?.(steps.line(kinds, finished));
+}
+
+async function cascade(
+  context: DiskPassContext,
+  id: RepoId,
+  kinds: ReadonlySet<ChangeKind>,
+  plan: ReturnType<typeof planFor>,
+  steps: Steps,
+): Promise<boolean> {
+  const epoch = context.epoch();
+  const left = () => context.epoch() !== epoch;
+
   let graphLoad: Promise<void> | undefined;
   if (plan.refs) {
     context.resetProtection();
     await context.refreshRefs();
-    if (left()) return;
+    steps.end("refs");
+    if (left()) return false;
     graphLoad = context.loadGraph(id);
   }
   context.freshened(["repositories", "refs"]);
 
   let state: WorkingState | null = null;
   if (plan.worktree && !context.commitSelected()) {
+    steps.start();
     state = await context.loadWorktree(id);
-    if (left()) return;
+    steps.end("files");
+    if (left()) return false;
     context.freshened(["files", "commit"]);
   }
   context.refreshWorktrees(id);
 
   // The file list above carried the counters; without it `afterMutation` reads them.
   // `git stash` in a terminal moves only refs/stash: Stashes and Lost Commits read it too.
+  steps.start();
   await context.afterMutation(state, plan.refs || kinds.has("config") || kinds.has("stash"));
-  if (left()) return;
+  steps.end("after");
+  if (left()) return false;
   context.freshened(["files", "commit"]);
-  if (plan.worktree || plan.refs) await context.refreshDiff();
-  if (left()) return;
+  if (plan.worktree || plan.refs) {
+    await context.refreshDiff();
+    steps.end("diff");
+  }
+  if (left()) return false;
   context.freshened(["diff"]);
 
   if (plan.authors) {
     context.reselectCommit(id);
     graphLoad ??= context.loadGraph(id);
   }
+  // What the graph still held the pass after everything else was in.
+  steps.start();
   await graphLoad;
+  steps.end("graph");
   context.freshened(["graph", "refs"]);
+  return true;
 }

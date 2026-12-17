@@ -31,6 +31,46 @@ export function stallReport(cause: string, gaps: number[], breakdown?: Breakdown
   return report;
 }
 
+/** The fields of a `long-animation-frame` entry the report reads (Chromium, so WebView2). */
+export interface LongFrame {
+  duration: number;
+  blockingDuration: number;
+  startTime: number;
+  renderStart: number;
+  styleAndLayoutStart: number;
+  scripts: readonly {
+    invoker: string;
+    invokerType: string;
+    duration: number;
+    sourceURL: string;
+    sourceFunctionName: string;
+    sourceCharPosition: number;
+    forcedStyleAndLayoutDuration: number;
+  }[];
+}
+
+/** What ran in a frame that held the main thread: the watchdog only knows that it was held. */
+export function longFrameReport(frame: LongFrame): string {
+  const end = frame.startTime + frame.duration;
+  const after = (at: number) => (at > 0 ? Math.round(end - at) : 0);
+  let report =
+    `long frame ${Math.round(frame.duration)}ms (blocking ${Math.round(frame.blockingDuration)}ms, ` +
+    `render ${after(frame.renderStart)}ms, style/layout ${after(frame.styleAndLayoutStart)}ms)`;
+  if (frame.scripts.length === 0) return `${report}; no script`;
+  const scripts = [...frame.scripts].sort((a, b) => b.duration - a.duration).slice(0, 3);
+  report += "; scripts: ";
+  report += scripts
+    .map((script) => {
+      const file = script.sourceURL.split("/").pop() ?? "";
+      const where = file ? ` at ${file}:${script.sourceCharPosition}` : "";
+      const name = script.sourceFunctionName ? ` ${script.sourceFunctionName}` : "";
+      const forced = script.forcedStyleAndLayoutDuration >= 1 ? `, forced layout ${Math.round(script.forcedStyleAndLayoutDuration)}ms` : "";
+      return `${Math.round(script.duration)}ms ${script.invokerType} ${script.invoker}${name}${where}${forced}`;
+    })
+    .join("; ");
+  return report;
+}
+
 export function describeTarget(target: EventTarget | null): string {
   const parts: string[] = [];
   let el = target instanceof Element ? target : null;
@@ -108,9 +148,24 @@ export function watchFrameStalls(target: Window, log: (message: string) => void)
     log(`main thread blocked ${Math.round(late)}ms; last input ${lastInput()}`);
   }, WATCHDOG_MS);
 
+  // Frames that held the thread past the watchdog's limit, with the scripts that ran in them.
+  let longFrames: PerformanceObserver | null = null;
+  if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) {
+    let lastLong = -Infinity;
+    longFrames = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as unknown as LongFrame[]) {
+        if (entry.duration < BLOCKED_MS || document.hidden || entry.startTime - lastLong < QUIET_MS) continue;
+        lastLong = entry.startTime;
+        log(`${longFrameReport(entry)}; last input ${lastInput()}`);
+      }
+    });
+    longFrames.observe({ type: "long-animation-frame", buffered: false });
+  }
+
   const kinds = ["pointerdown", "pointermove", "wheel", "keydown", "resize"] as const;
   for (const kind of kinds) target.addEventListener(kind, sample, { capture: true, passive: true });
   return () => {
+    longFrames?.disconnect();
     clearInterval(watchdog);
     lastTarget = null;
     document.removeEventListener("visibilitychange", onvisibility);

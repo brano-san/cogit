@@ -1,7 +1,9 @@
 import { decodeBase64Window } from "$lib/graph-wire";
 import { Channel } from "@tauri-apps/api/core";
 
-import { commands, events } from "./bindings";
+import { commands as untimed, events } from "./bindings";
+import { timedCommands } from "$lib/ipc-timing";
+import { trace } from "$lib/trace";
 import type { WorktreeBranch } from "./bindings";
 import { counted } from "$lib/listener-count";
 import { sshHost } from "$lib/ssh-repositories";
@@ -69,6 +71,8 @@ import type {
   SpellLanguage,
   IgnoreDraft,
 } from "./bindings";
+
+const commands = timedCommands(untimed, (line) => trace("ipc", line, "warn"));
 
 export type {
   AiChunk,

@@ -116,3 +116,45 @@ describe("answering watcher events", () => {
     expect(t.log).toContain("afterMutation");
   });
 });
+
+// 0.14.0: a pass every 0.3 s until exit, and the log said neither what started each one nor
+// where its time went (R-1016).
+describe("timing a pass", () => {
+  it("writes one line with what changed and the time of each step", async () => {
+    const lines: string[] = [];
+    let now = 0;
+    const slow = (ms: number) => () => {
+      now += ms;
+      return Promise.resolve();
+    };
+    const { context: ctx } = context({
+      refreshRefs: slow(40),
+      loadWorktree: () => {
+        now += 300;
+        return Promise.resolve(STATE);
+      },
+      afterMutation: slow(20),
+      refreshDiff: slow(5),
+      report: (line) => lines.push(line),
+      now: () => now,
+    });
+    await runDiskPass(ctx, kinds("refs", "workingTree"));
+    expect(lines).toEqual(["disk pass refs,workingTree in 365ms: refs 40, files 300, after 20, diff 5, graph 0"]);
+  });
+
+  it("names a pass that ended early because another repository came up", async () => {
+    const lines: string[] = [];
+    let epoch = 1;
+    const { context: ctx } = context({
+      epoch: () => epoch,
+      refreshRefs: () => {
+        epoch = 2;
+        return Promise.resolve();
+      },
+      report: (line) => lines.push(line),
+      now: () => 0,
+    });
+    await runDiskPass(ctx, kinds("refs"));
+    expect(lines).toEqual(["disk pass refs left after 0ms: refs 0"]);
+  });
+});

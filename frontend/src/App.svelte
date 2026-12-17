@@ -1413,6 +1413,7 @@ ${event.error}`,
         loadGraph: (id) => graph.load(id, graph.query),
         // What changed again while the pass read stays marked for the pass after it.
         freshened: (panels) => (stale = freshen(stale, panels, arrived())),
+        report: (line) => trace("disk", line),
       },
       kinds,
     );
