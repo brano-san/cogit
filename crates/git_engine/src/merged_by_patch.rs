@@ -13,6 +13,7 @@ const BATCH: usize = 256;
 /// Past these the cache starts over rather than grow for as long as the app runs.
 const KINDS_KEPT: usize = 20_000;
 const PATCHES_KEPT: usize = 200_000;
+const CACHE_MAGIC: &[u8; 8] = b"COGMRG01";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +61,117 @@ impl MergeCache {
         self.kinds.extend(other.kinds);
         self.patches.extend(other.patches);
         self.trim();
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.kinds.len() + self.patches.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// For the disk, which outlives the run (R-1010): SHA-1 ids only, the rest is left out.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let sha1 = |id: &ObjectId| id.kind() == gix::hash::Kind::Sha1;
+        let kinds: Vec<_> = self
+            .kinds
+            .iter()
+            .filter(|((tip, target), _)| sha1(tip) && sha1(target))
+            .collect();
+        let patches: Vec<_> = self
+            .patches
+            .iter()
+            .filter(|(patch, id)| {
+                id.as_ref().is_none_or(sha1)
+                    && match patch {
+                        Patch::Commit(commit) => sha1(commit),
+                        Patch::Squash { base, tip } => sha1(base) && sha1(tip),
+                    }
+            })
+            .collect();
+        let mut bytes = Vec::with_capacity(16 + kinds.len() * 41 + patches.len() * 62);
+        bytes.extend_from_slice(CACHE_MAGIC);
+        bytes.extend_from_slice(&u32::try_from(kinds.len()).unwrap_or(0).to_le_bytes());
+        for ((tip, target), kind) in kinds.iter().take(u32::MAX as usize) {
+            bytes.extend_from_slice(tip.as_bytes());
+            bytes.extend_from_slice(target.as_bytes());
+            bytes.push(match kind {
+                MergeKind::Merged => 0,
+                MergeKind::Squash => 1,
+                MergeKind::Rebase => 2,
+                MergeKind::NotMerged => 3,
+                MergeKind::NotChecked => 4,
+            });
+        }
+        bytes.extend_from_slice(&u32::try_from(patches.len()).unwrap_or(0).to_le_bytes());
+        for (patch, id) in patches.iter().take(u32::MAX as usize) {
+            match patch {
+                Patch::Commit(commit) => {
+                    bytes.push(0);
+                    bytes.extend_from_slice(commit.as_bytes());
+                }
+                Patch::Squash { base, tip } => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(base.as_bytes());
+                    bytes.extend_from_slice(tip.as_bytes());
+                }
+            }
+            match id {
+                Some(id) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(id.as_bytes());
+                }
+                None => bytes.push(0),
+            }
+        }
+        bytes
+    }
+
+    /// `None` for bytes that are not exactly what [`Self::encode`] writes.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut rest = bytes.strip_prefix(CACHE_MAGIC.as_slice())?;
+        let mut take = |n: usize| {
+            let (head, tail) = rest.split_at_checked(n)?;
+            rest = tail;
+            Some(head)
+        };
+        let count = |raw: &[u8]| Some(u32::from_le_bytes(raw.try_into().ok()?) as usize);
+        let oid = |raw: &[u8]| ObjectId::try_from(raw).ok();
+        let mut cache = Self::default();
+        for _ in 0..count(take(4)?)? {
+            let (tip, target) = (oid(take(20)?)?, oid(take(20)?)?);
+            let kind = match take(1)?[0] {
+                0 => MergeKind::Merged,
+                1 => MergeKind::Squash,
+                2 => MergeKind::Rebase,
+                3 => MergeKind::NotMerged,
+                4 => MergeKind::NotChecked,
+                _ => return None,
+            };
+            cache.kinds.insert((tip, target), kind);
+        }
+        for _ in 0..count(take(4)?)? {
+            let patch = match take(1)?[0] {
+                0 => Patch::Commit(oid(take(20)?)?),
+                1 => Patch::Squash {
+                    base: oid(take(20)?)?,
+                    tip: oid(take(20)?)?,
+                },
+                _ => return None,
+            };
+            let id = match take(1)?[0] {
+                0 => None,
+                1 => Some(oid(take(20)?)?),
+                _ => return None,
+            };
+            cache.patches.insert(patch, id);
+        }
+        rest.is_empty().then_some(cache)
     }
 
     fn trim(&mut self) {
@@ -437,6 +549,42 @@ mod tests {
 
     fn id(n: u8) -> ObjectId {
         ObjectId::from_bytes_or_panic(&[n; 20])
+    }
+
+    fn filled() -> MergeCache {
+        let mut cache = MergeCache::default();
+        cache.kinds.insert((id(1), id(2)), MergeKind::Squash);
+        cache.kinds.insert((id(3), id(2)), MergeKind::NotChecked);
+        cache.patches.insert(Patch::Commit(id(4)), Some(id(5)));
+        cache.patches.insert(Patch::Commit(id(6)), None);
+        cache.patches.insert(
+            Patch::Squash {
+                base: id(7),
+                tip: id(8),
+            },
+            Some(id(9)),
+        );
+        cache
+    }
+
+    #[test]
+    fn a_cache_read_back_from_its_bytes_is_the_same() {
+        let cache = filled();
+        let back = MergeCache::decode(&cache.encode()).unwrap();
+        assert_eq!(back.kinds, cache.kinds);
+        assert_eq!(back.patches, cache.patches);
+        assert_eq!(back.len(), 5);
+    }
+
+    #[test]
+    fn damaged_bytes_read_as_nothing() {
+        let bytes = filled().encode();
+        assert!(MergeCache::decode(&bytes[..bytes.len() - 1]).is_none());
+        assert!(MergeCache::decode(&[bytes.as_slice(), &[0]].concat()).is_none());
+        let mut other = bytes.clone();
+        other[0] ^= 1;
+        assert!(MergeCache::decode(&other).is_none());
+        assert!(MergeCache::decode(&[]).is_none());
     }
 
     #[test]

@@ -127,6 +127,55 @@ fn branch_merges_marks_the_squash_merged_branch() {
     assert_eq!(topic.kind, git_engine::MergeKind::Squash);
 }
 
+// The first open of dtv_device in a run spent 7.7 s on these marks, every run (R-1010).
+#[test]
+fn branch_merges_judged_once_are_kept_for_the_next_run() {
+    let f = squashed_and_cleaned_up();
+    let cache = tempfile::tempdir().unwrap();
+    let launch = || {
+        let state = AppState::new();
+        state.use_merge_cache(cache.path().to_path_buf());
+        let repo = state.open_repository(f.path()).unwrap().repo;
+        (state, repo)
+    };
+
+    let (state, repo) = launch();
+    let first = state.branch_merges(repo).unwrap();
+    drop(state);
+    app_state::wait_for_merge_cache_writes();
+
+    let files: Vec<_> = std::fs::read_dir(cache.path().join("merges"))
+        .unwrap()
+        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(files.len(), 1);
+    let kept = git_engine::MergeCache::decode(&files[0]).unwrap();
+    assert!(!kept.is_empty());
+
+    let (state, repo) = launch();
+    assert_eq!(state.branch_merges(repo).unwrap(), first);
+}
+
+#[test]
+fn a_damaged_cache_file_is_judged_again() {
+    let f = squashed_and_cleaned_up();
+    let cache = tempfile::tempdir().unwrap();
+    let state = AppState::new();
+    state.use_merge_cache(cache.path().to_path_buf());
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let first = state.branch_merges(repo).unwrap();
+    drop(state);
+    app_state::wait_for_merge_cache_writes();
+    for entry in std::fs::read_dir(cache.path().join("merges")).unwrap() {
+        std::fs::write(entry.unwrap().path(), b"COGMRG01garbage").unwrap();
+    }
+
+    let state = AppState::new();
+    state.use_merge_cache(cache.path().to_path_buf());
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    assert_eq!(state.branch_merges(repo).unwrap(), first);
+}
+
 fn names(merged: Vec<git_engine::BranchMerge>) -> Vec<String> {
     merged.into_iter().map(|branch| branch.name).collect()
 }

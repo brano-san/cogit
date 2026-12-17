@@ -163,17 +163,18 @@ impl FileKey {
         let mut temp = tempfile::NamedTempFile::new_in(dir)?;
         temp.write_all(&bytes)?;
         temp.persist(&self.path).map_err(|err| err.error)?;
-        trim(dir, limit)
+        trim(dir, "topo", limit)
     }
 }
 
-fn trim(dir: &Path, limit: u64) -> io::Result<()> {
+/// Drops the least recently used `<sha256>.<extension>` files until the rest fit `limit`.
+pub(crate) fn trim(dir: &Path, extension: &str, limit: u64) -> io::Result<()> {
     let mut files = Vec::new();
     let mut size = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "topo")
+        if path.extension().is_none_or(|ext| ext != extension)
             || !path
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -193,7 +194,7 @@ fn trim(dir: &Path, limit: u64) -> io::Result<()> {
         }
         match fs::remove_file(path) {
             Ok(()) => size -= len,
-            Err(err) => tracing::warn!(?err, context = "evicting topology cache"),
+            Err(err) => tracing::warn!(?err, extension, context = "evicting a cache file"),
         }
     }
     Ok(())

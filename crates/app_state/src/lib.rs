@@ -92,6 +92,7 @@ pub use hosting::{CiCheck, CiState, CiStatus};
 pub use hosting::{HostingAccount, HostingMatch, HostingProvider};
 pub use hosting_accounts::{HostingAccounts, HostingError, NewHostingAccount, hosting_proxy};
 pub use journal::{CommandNotice, CommandRow, command_log_text, command_rows, is_warning, record};
+pub use merges::wait_for_merge_cache_writes;
 pub type NetworkRun<'a> = network::NetworkRun;
 pub use password_store::{StoreError, StoreState};
 pub use patches::read_patch_file;
@@ -312,6 +313,7 @@ pub struct AppState {
     graph_generation: parking_lot::Mutex<GraphGeneration>,
     graph: Arc<RwLock<graph_cache::GraphCache>>,
     topology: std::sync::OnceLock<topology::Store>,
+    merge_store: std::sync::OnceLock<std::path::PathBuf>,
     reachable: parking_lot::Mutex<HashMap<RepoId, git_engine::Reachable>>,
     /// Merged-by-patch answers per repository (F-949); taken out while a scan runs.
     merges: parking_lot::Mutex<HashMap<RepoId, git_engine::MergeCache>>,
@@ -385,6 +387,7 @@ impl AppState {
             graph_generation: parking_lot::Mutex::default(),
             graph: Arc::new(RwLock::new(graph_cache::GraphCache::default())),
             topology: std::sync::OnceLock::new(),
+            merge_store: std::sync::OnceLock::new(),
             reachable: parking_lot::Mutex::new(HashMap::new()),
             merges: parking_lot::Mutex::new(HashMap::new()),
             merge_scan: AtomicU32::new(0),

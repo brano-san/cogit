@@ -17,6 +17,7 @@ fn main() -> ExitCode {
     app_state::install_agent_logging();
     let state = Arc::new(AppState::new());
     if let Some(home) = std::env::home_dir().filter(|home| home.is_absolute()) {
+        state.use_merge_cache(home.join(".cache/cogit"));
         state.use_topology_cache(home.join(".cache/cogit"));
     }
     let input = BufReader::new(io::stdin());

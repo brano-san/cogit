@@ -655,7 +655,10 @@ pub fn run() -> anyhow::Result<()> {
             app_state::provide_agent_binary(include_bytes!(env!("COGIT_AGENT_EMBED")));
             let state = Arc::new(AppState::new());
             match commands::avatars::cache_dir(app.handle()) {
-                Ok(dir) => state.use_topology_cache(dir),
+                Ok(dir) => {
+                    state.use_merge_cache(dir.clone());
+                    state.use_topology_cache(dir);
+                }
                 Err(err) => tracing::warn!(?err, context = "topology cache directory"),
             }
             state.ask_host_keys_here();
