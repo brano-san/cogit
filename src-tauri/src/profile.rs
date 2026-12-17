@@ -37,6 +37,13 @@ pub fn call(label: &str, elapsed: Duration, failed: Option<&git_engine::GitError
     tracing::info!(target: "cogit::profile", kind = "ipc", op = label, ms = millis(elapsed), ok);
 }
 
+/// A write waited this long for the writes before it in its repository's lane (R-1016).
+pub fn queued(label: &str, waited: Duration) {
+    if waited >= FLOOR {
+        tracing::info!(target: "cogit::profile", kind = "queue", op = label, ms = millis(waited));
+    }
+}
+
 /// Reported by the frontend: the interval between a click and the screen showing its result.
 pub fn ui(label: &str, elapsed_ms: u64, detail: &str) {
     tracing::info!(target: "cogit::profile", kind = "ui", op = label, ms = elapsed_ms, detail);
@@ -115,31 +122,30 @@ pub fn processes(totals: &crate::webview_memory::Totals) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
-
-    #[derive(Clone, Default)]
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-    impl Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().write(buf)
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
+    // A write waits behind the writes before it in its repository's lane; the time it runs
+    // said nothing about that wait (R-1016).
+    #[test]
+    fn a_write_that_waited_for_its_turn_says_how_long() {
+        let text = test_fixtures::captured_logs(|| {
+            super::queued("checkout", std::time::Duration::from_millis(1200));
+            super::queued("commit", std::time::Duration::from_millis(3));
+        });
+        let lines: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("kind=\"queue\""))
+            .collect();
+        assert_eq!(lines.len(), 1, "{text}");
+        assert!(
+            lines[0].contains("op=\"checkout\"") && lines[0].contains("ms=1200"),
+            "{text}"
+        );
     }
 
     // Logs of 0.13–0.15: `op="open_submodule" ms=800 ok=false` and nothing more (R-1014).
     #[test]
     fn a_failed_command_says_why() {
-        let sink = Sink::default();
-        let writer = sink.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .finish();
         let err = git_engine::GitError::Unavailable("the agent of Ubuntu exited".to_owned());
-        tracing::subscriber::with_default(subscriber, || {
+        let text = test_fixtures::captured_logs(|| {
             super::call(
                 "open_submodule",
                 std::time::Duration::from_millis(800),
@@ -147,7 +153,6 @@ mod tests {
             );
             super::call("status", std::time::Duration::from_millis(1), None);
         });
-        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
         let failed: Vec<_> = text
             .lines()
             .filter(|line| line.contains("ipc command failed"))

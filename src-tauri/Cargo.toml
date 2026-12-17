@@ -81,6 +81,7 @@ portable = []
 
 [dev-dependencies]
 tempfile.workspace = true
+test_fixtures.workspace = true
 
 [lints]
 workspace = true

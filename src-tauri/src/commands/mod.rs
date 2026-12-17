@@ -126,7 +126,9 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, GitError> + Send + 'static,
 {
+    let queued = std::time::Instant::now();
     let permit = state.enqueue(repo, kind, title).await;
+    crate::profile::queued(label, queued.elapsed());
     blocking_write(label, permit, None, work).await
 }
 

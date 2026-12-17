@@ -62,11 +62,13 @@ where
     T: Send + 'static,
     F: FnOnce(NetworkStop) -> Result<T, GitError> + Send + 'static,
 {
+    let queued = std::time::Instant::now();
     let permit = if cancellable {
         state.enqueue_cancellable(repo, kind, title).await
     } else {
         state.enqueue(repo, kind, title).await
     };
+    crate::profile::queued(label, queued.elapsed());
     let run = cancellable.then(|| state.network_stop(permit.id()));
     let stop = run.as_ref().map(|run| run.token()).unwrap_or_default();
     super::blocking_write(label, permit, run, move || work(stop)).await
