@@ -887,6 +887,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tauri-specta",
  "tempfile",
+ "test_fixtures",
  "tokio",
  "tracing",
  "tracing-appender",
@@ -6737,6 +6738,8 @@ version = "0.15.2"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -78,16 +78,59 @@ pub(crate) fn call_name(request: &serde_json::Value) -> String {
     }
 }
 
+struct Running {
+    op: String,
+    peak: usize,
+}
+
+/// The calls the agent is serving now, each with the most that ran at once while it did.
+static RUNNING: parking_lot::Mutex<Vec<(u64, Running)>> = parking_lot::Mutex::new(Vec::new());
+static NEXT_CALL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Runs one call of the agent and logs it when it was slow.
 pub(crate) fn timed<T, E>(op: &str, serve: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    timed_over(op, SLOW_CALL, serve)
+}
+
+fn timed_over<T, E>(
+    op: &str,
+    slow: std::time::Duration,
+    serve: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let id = NEXT_CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let beside = {
+        let mut running = RUNNING.lock();
+        let beside: Vec<&str> = running.iter().map(|(_, call)| call.op.as_str()).collect();
+        let beside = beside.join(",");
+        running.push((
+            id,
+            Running {
+                op: op.to_owned(),
+                peak: 0,
+            },
+        ));
+        let count = running.len();
+        for (_, call) in running.iter_mut() {
+            call.peak = call.peak.max(count);
+        }
+        beside
+    };
     let started = std::time::Instant::now();
     let outcome = serve();
     let elapsed = started.elapsed();
-    if elapsed >= SLOW_CALL {
+    let peak = {
+        let mut running = RUNNING.lock();
+        let at = running.iter().position(|(each, _)| *each == id);
+        at.map_or(1, |at| running.swap_remove(at).1.peak)
+    };
+    if elapsed >= slow {
+        // `beside`: what was running when this one came in; `peak`: most at once, this included.
         tracing::warn!(
             op,
             ms = elapsed.as_millis(),
             ok = outcome.is_ok(),
+            peak,
+            beside,
             "slow agent call"
         );
     }
@@ -97,6 +140,31 @@ pub(crate) fn timed<T, E>(op: &str, serve: impl FnOnce() -> Result<T, E>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 0.15.1: `show_repository` 8.7 s while `worktrees`, `lost_commits` and `branch_merges`
+    // ran in the same agent; whether they were the cause was a guess (R-1016).
+    #[test]
+    fn a_slow_call_names_the_calls_beside_it() {
+        let text = test_fixtures::captured_logs(|| {
+            let _ = timed_over("Repo.worktrees", std::time::Duration::ZERO, || {
+                timed_over("Show", std::time::Duration::ZERO, || Ok::<(), ()>(()))
+            });
+        });
+        let show = text
+            .lines()
+            .find(|line| line.contains("op=\"Show\""))
+            .unwrap_or_default();
+        assert!(show.contains("peak=2"), "{text}");
+        assert!(show.contains("beside=\"Repo.worktrees\""), "{text}");
+        let outer = text
+            .lines()
+            .find(|line| line.contains("op=\"Repo.worktrees\""))
+            .unwrap_or_default();
+        assert!(
+            outer.contains("peak=2") && outer.contains("beside=\"\""),
+            "{text}"
+        );
+    }
 
     #[test]
     fn a_call_is_named_by_its_variant_and_a_repository_call_by_its_method() {

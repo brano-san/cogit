@@ -23,6 +23,32 @@ pub type Result<T> = std::result::Result<T, FixtureError>;
 
 /// A temporary folder under the real path of the temp dir: git lists folders by real path,
 /// and a runner's `RUNNER~1` (8.3) or a symlinked temp dir is a second spelling of it.
+/// What `run` logged on this thread, as the log file would hold it, without the time.
+#[must_use]
+pub fn captured_logs(run: impl FnOnce()) -> String {
+    use std::sync::{Arc, Mutex};
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let sink = Sink::default();
+    let writer = sink.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .without_time()
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let bytes = sink.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 pub fn tempdir() -> std::io::Result<TempDir> {
     let base = std::env::temp_dir();
     let real = std::fs::canonicalize(&base).unwrap_or(base);
