@@ -116,6 +116,7 @@
   import { openReview } from "$lib/review-open";
   import WorktreesPanel from "$components/panels/WorktreesPanel.svelte";
   import { hasStale, linkedCount, othersToWatch, pruneAllButton, removable } from "$lib/worktree-list";
+  import { repeatAfter, revisitDelay } from "$lib/revisit";
   import { fileFormat, shortOid } from "$lib/format";
   import { checkedIds, disabledIds, rememberCommand, type PaletteCommand } from "$lib/palette";
   import type { Context } from "$lib/availability";
@@ -4242,16 +4243,16 @@ ${event.error}`,
   );
 
   /** The other worktrees' folders have no watcher: their marks are read again when the
-      window comes back and once a minute while there are any. */
+      window comes back and, while it has focus, once a minute or less often when a read
+      costs more (R-1008). */
   const worktreesUnwatched = $derived(othersToWatch(worktrees.entries));
-  function revisitWorktrees() {
+  async function revisitWorktrees(): Promise<void> {
     const id = repository.current?.repo;
-    if (id && worktreesUnwatched) void worktrees.refresh(id);
+    if (id && worktreesUnwatched) await worktrees.refresh(id);
   }
   $effect(() => {
     if (!worktreesUnwatched) return;
-    const timer = setInterval(revisitWorktrees, 60_000);
-    return () => clearInterval(timer);
+    return repeatAfter(revisitWorktrees, () => !document.hidden && document.hasFocus(), revisitDelay);
   });
   $effect(() => {
     if (!settings.current.pollClosed) return;
@@ -4470,7 +4471,7 @@ ${event.error}`,
   {onkeydown}
   onfocus={() => {
     repoPulse.revisit();
-    revisitWorktrees();
+    void revisitWorktrees();
   }}
 />
 
