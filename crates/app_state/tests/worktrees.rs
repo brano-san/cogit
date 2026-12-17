@@ -40,7 +40,6 @@ fn only_the_original_leftover_is_eligible_for_cleanup() {
         let f = test_fixtures::with_worktree().unwrap();
         let (state, owner) = open(&f);
         let path = linked(&state, owner).path;
-        let gitfile = std::path::Path::new(&path).join(".git");
         #[cfg(windows)]
         let created = std::fs::metadata(&path).unwrap().created().unwrap();
         let stuck = stick(&f, &path);
@@ -51,7 +50,9 @@ fn only_the_original_leftover_is_eligible_for_cleanup() {
         }
         assert!(removed.is_err());
         assert_eq!(state.worktrees(owner).unwrap().len(), 1);
-        assert!(!gitfile.exists());
+        // git empties the folder in readdir order, which ext4 takes from the volume's hash
+        // seed: `.git` goes before the stuck folder on one machine and after it on another.
+        // Either way the folder is a leftover, by identity or by its orphaned `.git` file.
         assert!(state.worktree_leftover(owner, &path).unwrap());
         if replace {
             std::fs::rename(&path, format!("{path}-saved")).unwrap();
