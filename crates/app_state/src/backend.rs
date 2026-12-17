@@ -1008,6 +1008,15 @@ pub fn serve_agent(
     request: Value,
     call: &agent::Call,
 ) -> Result<agent::Json, agent::Json> {
+    let op = crate::agent_log::call_name(&request);
+    crate::agent_log::timed(&op, || serve_request(state, request, call))
+}
+
+fn serve_request(
+    state: &AppState,
+    request: Value,
+    call: &agent::Call,
+) -> Result<agent::Json, agent::Json> {
     let request: Request = serde_json::from_value(request).map_err(|err| {
         to_raw(&GitError::Internal(format!(
             "not a request of this agent: {err}"

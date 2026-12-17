@@ -53,9 +53,63 @@ pub(crate) fn relay(host: &str, line: &str) -> bool {
     level <= Level::WARN
 }
 
+/// Calls the agent took longer than this over are logged there with their own time, so
+/// the window's `slow ipc command` splits into the agent's share and the wire's (R-1011).
+const SLOW_CALL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// `Show`, `Repo.worktrees`: the variant of a request, and the method of a repository call.
+pub(crate) fn call_name(request: &serde_json::Value) -> String {
+    fn named(value: &serde_json::Value) -> Option<(&str, Option<&serde_json::Value>)> {
+        match value {
+            serde_json::Value::String(name) => Some((name, None)),
+            serde_json::Value::Object(map) if map.len() == 1 => map
+                .iter()
+                .next()
+                .map(|(name, inner)| (name.as_str(), Some(inner))),
+            _ => None,
+        }
+    }
+    match named(request) {
+        Some(("Repo", Some(inner))) => {
+            named(inner).map_or_else(|| "Repo".to_owned(), |(method, _)| format!("Repo.{method}"))
+        }
+        Some((name, _)) => name.to_owned(),
+        None => "?".to_owned(),
+    }
+}
+
+/// Runs one call of the agent and logs it when it was slow.
+pub(crate) fn timed<T, E>(op: &str, serve: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    let started = std::time::Instant::now();
+    let outcome = serve();
+    let elapsed = started.elapsed();
+    if elapsed >= SLOW_CALL {
+        tracing::warn!(
+            op,
+            ms = elapsed.as_millis(),
+            ok = outcome.is_ok(),
+            "slow agent call"
+        );
+    }
+    outcome
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_is_named_by_its_variant_and_a_repository_call_by_its_method() {
+        use serde_json::json;
+        assert_eq!(call_name(&json!({"Show": {"repo": 1}})), "Show");
+        assert_eq!(call_name(&json!("CheckConnection")), "CheckConnection");
+        assert_eq!(
+            call_name(&json!({"Repo": {"worktrees": [3]}})),
+            "Repo.worktrees"
+        );
+        assert_eq!(call_name(&json!({"Repo": "stashes"})), "Repo.stashes");
+        assert_eq!(call_name(&json!(null)), "?");
+    }
 
     #[test]
     fn a_log_line_gives_its_level_and_the_rest() {
