@@ -45,6 +45,7 @@ specta.workspace = true
 specta-typescript.workspace = true
 
 anyhow.workspace = true
+backtrace.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true

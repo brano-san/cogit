@@ -28,11 +28,57 @@ pub fn install_panic_hook(log_dir: &Path) {
     let previous = std::panic::take_hook();
 
     std::panic::set_hook(Box::new(move |info| {
-        let backtrace = std::backtrace::Backtrace::force_capture();
-        write_panic(&path, &format!("{info}\n{backtrace}"));
+        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+        let mut frames = Vec::new();
+        backtrace::trace(|frame| {
+            let base = frame.module_base_address().map_or(0, |base| base as usize);
+            frames.push((frame.ip() as usize, base));
+            true
+        });
+        let modules = module_files(&frames);
+        let thread = std::thread::current();
+        let report = app_state::logging::panic_report(&app_state::logging::PanicContext {
+            at: &app_state::logging::utc_now(),
+            version: env!("CARGO_PKG_VERSION"),
+            thread: thread.name().unwrap_or("unnamed"),
+            message: &info.to_string(),
+            backtrace: &backtrace,
+            frames: &frames,
+            modules: &modules,
+        });
+        write_panic(&path, &report);
         tracing::error!(panic = %info, "panic");
         previous(info);
     }));
+}
+
+/// SAFETY: a base taken from a live frame is a loaded module's `HMODULE`; the buffer is ours.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn module_files(frames: &[(usize, usize)]) -> Vec<(usize, String)> {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+    let mut bases: Vec<usize> = frames
+        .iter()
+        .map(|&(_, base)| base)
+        .filter(|&base| base != 0)
+        .collect();
+    bases.sort_unstable();
+    bases.dedup();
+    bases
+        .into_iter()
+        .filter_map(|base| {
+            let mut name = [0u16; 512];
+            let len =
+                unsafe { GetModuleFileNameW(Some(HMODULE(base as *mut _)), &mut name) } as usize;
+            (len > 0).then(|| (base, String::from_utf16_lossy(&name[..len])))
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn module_files(_: &[(usize, usize)]) -> Vec<(usize, String)> {
+    Vec::new()
 }
 
 fn write_panic(path: &Path, report: &str) {
@@ -42,7 +88,7 @@ fn write_panic(path: &Path, report: &str) {
         .append(true)
         .open(path)
     {
-        let _ = writeln!(file, "--- {report}");
+        let _ = write!(file, "{report}");
         let _ = file.flush();
     }
 }
@@ -68,4 +114,37 @@ pub fn init(log_dir: &Path, config_dir: &Path) -> anyhow::Result<(WorkerGuard, P
         .init();
 
     Ok((guard, path))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_panic_leaves_its_time_version_thread_and_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = std::panic::take_hook();
+        super::install_panic_hook(dir.path());
+        let _ = std::thread::Builder::new()
+            .name("doomed".into())
+            .spawn(|| panic!("on purpose"))
+            .unwrap()
+            .join();
+        let _ours = std::panic::take_hook();
+        std::panic::set_hook(before);
+        let text = std::fs::read_to_string(dir.path().join("panic.log")).unwrap();
+        assert!(text.starts_with("--- 20"), "{text}");
+        assert!(
+            text.contains(concat!(
+                " cogit ",
+                env!("CARGO_PKG_VERSION"),
+                ", thread doomed\n"
+            )),
+            "{text}"
+        );
+        assert!(text.contains("on purpose"), "{text}");
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.file_name().unwrap().to_string_lossy();
+        if cfg!(windows) {
+            assert!(text.contains(&format!("{exe}+0x")), "{text}");
+        }
+    }
 }

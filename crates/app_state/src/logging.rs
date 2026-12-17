@@ -213,3 +213,49 @@ pub fn read_log_level(config_dir: &Path) -> Option<String> {
         .to_owned();
     LEVELS.contains(&level.as_str()).then_some(level)
 }
+
+/// Now, as `2026-12-18T10:00:00Z`.
+#[must_use]
+pub fn utc_now() -> String {
+    jiff::Timestamp::now()
+        .round(jiff::Unit::Second)
+        .map_or_else(|_| String::new(), |at| at.to_string())
+}
+
+/// What panic.log keeps of one panic (R-1012).
+#[derive(Debug)]
+pub struct PanicContext<'a> {
+    pub at: &'a str,
+    pub version: &'a str,
+    pub thread: &'a str,
+    pub message: &'a str,
+    pub backtrace: &'a str,
+    /// Instruction pointer and the base of the module holding it, 0 when unknown.
+    pub frames: &'a [(usize, usize)],
+    /// Module bases and their files.
+    pub modules: &'a [(usize, String)],
+}
+
+/// Release builds are stripped, so the backtrace names few frames; the offsets in a module
+/// can still be looked up in the build's PDB or map.
+#[must_use]
+pub fn panic_report(panic: &PanicContext<'_>) -> String {
+    use std::fmt::Write as _;
+    let mut text = format!(
+        "--- {} cogit {}, thread {}\n{}\n{}\nframes as module+offset:\n",
+        panic.at, panic.version, panic.thread, panic.message, panic.backtrace
+    );
+    for (index, &(ip, base)) in panic.frames.iter().enumerate() {
+        let module = panic
+            .modules
+            .iter()
+            .find(|(known, _)| *known == base)
+            .and_then(|(_, file)| file.rsplit(['\\', '/']).next());
+        let _ = match (base, module) {
+            (0, _) => writeln!(text, "{index:>4}: {ip:#x}"),
+            (_, Some(name)) => writeln!(text, "{index:>4}: {name}+{:#x}", ip.wrapping_sub(base)),
+            (_, None) => writeln!(text, "{index:>4}: {base:#x}+{:#x}", ip.wrapping_sub(base)),
+        };
+    }
+    text
+}

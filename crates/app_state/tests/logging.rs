@@ -309,3 +309,34 @@ fn a_session_that_never_rolled_is_its_first_part() {
 
     assert_eq!(app_state::logging::latest_part(&first), first);
 }
+
+// panic.log of 27.11: four tao panics with no time, no version, no thread, and frames named
+// after whatever export of cogit.exe lay nearest (`tree_sitter_cpp`) or `<unknown>` (R-1012).
+#[test]
+fn a_panic_report_says_when_where_and_at_which_offsets() {
+    let report = app_state::logging::panic_report(&app_state::logging::PanicContext {
+        at: "2026-11-27T16:21:11Z",
+        version: "0.13.4",
+        thread: "main",
+        message: "panicked at runner.rs:246:18:\nre-entrant",
+        backtrace: "   0: <unknown>",
+        frames: &[
+            (0x1_4000_1234, 0x1_4000_0000),
+            (0x7ffa_0000_0010, 0x7ffa_0000_0000),
+            (0x55, 0),
+        ],
+        modules: &[(
+            0x1_4000_0000,
+            "C:\\Program Files\\Cogit\\cogit.exe".to_owned(),
+        )],
+    });
+    assert_eq!(
+        report,
+        "--- 2026-11-27T16:21:11Z cogit 0.13.4, thread main\n\
+         panicked at runner.rs:246:18:\nre-entrant\n   0: <unknown>\n\
+         frames as module+offset:\n\
+         \u{20}  0: cogit.exe+0x1234\n\
+         \u{20}  1: 0x7ffa00000000+0x10\n\
+         \u{20}  2: 0x55\n"
+    );
+}

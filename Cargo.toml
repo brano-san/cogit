@@ -66,6 +66,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
 # Local time for the log file names; already locked, via the log rotator it replaced.
 jiff = "0.2.37"
+# Frame addresses and module bases for panic.log, which a stripped release cannot name (R-1012).
+backtrace = "0.3"
 
 # --- git ---
 # Default features omit everything we need; see doc/02-tech-stack.md and doc/12-risks.md (D-05).
@@ -158,6 +160,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Shutdown",
     # A job per child process, so Stop reaches what Git's bash started (crates/git_engine/src/children.rs).
     "Win32_System_JobObjects",
+    # Module files of the frames in panic.log (src-tauri/src/logging.rs).
+    "Win32_System_LibraryLoader",
     "Win32_Security",
     # Toasts when an operation ends in the background (src-tauri/src/notify).
     "Data_Xml_Dom",
