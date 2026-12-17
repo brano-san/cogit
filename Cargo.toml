@@ -29,7 +29,7 @@ tokio = { version = "1.53", features = [
   "macros",
 ] }
 rayon = "1.12"
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 # --- errors ---
 thiserror = "2.0"
