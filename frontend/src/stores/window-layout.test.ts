@@ -95,3 +95,33 @@ it("persists the clamped left column width and restores it in a fresh store", as
   await restored.load();
   expect(restored.fractions.leftColumn).toBe(0.7);
 });
+
+// Log of 17.12: a splitter drag wrote settings.json 43 times in one second (R-1015).
+it("writes a splitter drag once, after it stops, and at once when asked to", async () => {
+  vi.useFakeTimers();
+  try {
+    const store = new LayoutStore(() => DEFAULT_SETTINGS.activeLayout);
+    await store.load();
+    let writes = 0;
+    const set = file.set.bind(file);
+    file.set = (key, value) => {
+      writes += 1;
+      return set(key, value);
+    };
+    for (let step = 0; step < 60; step += 1) {
+      store.set("graph", 0.4 + step / 1000);
+      await vi.advanceTimersByTimeAsync(16);
+    }
+    expect(writes).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(writes).toBe(1);
+
+    store.set("graph", 0.6);
+    await store.saved();
+    expect(writes).toBe(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(writes).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

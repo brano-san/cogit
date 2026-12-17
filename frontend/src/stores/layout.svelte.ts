@@ -26,11 +26,14 @@ function stored(): unknown {
   }
 }
 
+/** Quiet time after the last change of a splitter before the layout is written. */
+const PERSIST_AFTER_MS = 400;
+
 export class LayoutStore {
   #profiles = $state(windowProfiles(null, null));
   #maximized = $state<Partial<Record<LayoutProfile, PanelId | null>>>({});
   #writes: Promise<void> = Promise.resolve();
-  #revision = 0;
+  #pending: ReturnType<typeof setTimeout> | null = null;
   #available = false;
   active = $state<PerspectiveId>("main");
 
@@ -127,15 +130,25 @@ export class LayoutStore {
     this.persist();
   }
 
+  /** Writes what is still waiting for a drag to stop, then waits for every write. */
   saved(): Promise<void> {
+    this.#flush();
     return this.#writes;
   }
 
+  /** A drag calls this on every move; the file is written once it stops (R-1015). */
   private persist(): void {
     if (!this.#available) return;
-    const revision = ++this.#revision;
+    if (this.#pending !== null) clearTimeout(this.#pending);
+    this.#pending = setTimeout(() => this.#flush(), PERSIST_AFTER_MS);
+  }
+
+  #flush(): void {
+    if (this.#pending === null) return;
+    clearTimeout(this.#pending);
+    this.#pending = null;
     this.#writes = this.#writes.then(async () => {
-      if (revision === this.#revision) await writeKey(PROFILE_KEY, $state.snapshot(this.#profiles));
+      await writeKey(PROFILE_KEY, $state.snapshot(this.#profiles));
     }).catch((err) => errors.report(err, "Could not save the window layout"));
   }
 }
