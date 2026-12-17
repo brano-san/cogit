@@ -14,6 +14,7 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() != Some("serve") {
         return ExitCode::from(2);
     }
+    app_state::install_agent_logging();
     let state = Arc::new(AppState::new());
     if let Some(home) = std::env::home_dir().filter(|home| home.is_absolute()) {
         state.use_topology_cache(home.join(".cache/cogit"));

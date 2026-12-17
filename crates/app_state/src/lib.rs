@@ -1,5 +1,6 @@
 mod agent_events;
 mod agent_lines;
+mod agent_log;
 mod agent_wire;
 mod ai_commit;
 mod avatars;
@@ -72,6 +73,7 @@ mod rows;
 mod staging;
 
 pub use agent_events::forward_agent_events;
+pub use agent_log::install_agent_logging;
 pub use ai_commit::{
     AiCommitError, AiKeyInput, AiKeyState, AiMessage, AiMessageRequest, staged_of,
 };

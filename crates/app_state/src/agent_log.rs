@@ -1,0 +1,138 @@
+//! The agent's own log reaches the window's log through its stderr: it had no subscriber,
+//! so what its watcher, registry and reads logged was lost (logs of 0.14.0, R-1009).
+
+use tracing::Level;
+
+/// Installed by `cogit-agent serve`: lines without time (the window stamps them), no colors.
+pub fn install_agent_logging() {
+    let filter = tracing_subscriber::EnvFilter::new("info,ureq=off,ureq_proto=off");
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .without_time()
+        .with_ansi(false)
+        .with_target(true)
+        .try_init();
+}
+
+/// A line of the agent's log: its level and the rest, `target: message fields`.
+pub(crate) fn parse(line: &str) -> Option<(Level, &str)> {
+    let trimmed = line.trim_start();
+    let (word, rest) = trimmed.split_once(' ')?;
+    let level = match word {
+        "ERROR" => Level::ERROR,
+        "WARN" => Level::WARN,
+        "INFO" => Level::INFO,
+        "DEBUG" => Level::DEBUG,
+        "TRACE" => Level::TRACE,
+        _ => return None,
+    };
+    let (target, _) = rest.split_once(": ")?;
+    let is_target = !target.is_empty()
+        && target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':');
+    is_target.then_some((level, rest))
+}
+
+/// Writes one stderr line of the agent into this log. Returns whether the line is worth
+/// keeping for the message shown when the agent dies: a warning, an error or anything that
+/// is not the log at all, such as a panic.
+pub(crate) fn relay(host: &str, line: &str) -> bool {
+    let Some((level, rest)) = parse(line) else {
+        tracing::warn!(host, line, "agent stderr");
+        return true;
+    };
+    match level {
+        Level::ERROR => tracing::error!(target: "cogit::agent", host, "{rest}"),
+        Level::WARN => tracing::warn!(target: "cogit::agent", host, "{rest}"),
+        Level::INFO => tracing::info!(target: "cogit::agent", host, "{rest}"),
+        Level::DEBUG => tracing::debug!(target: "cogit::agent", host, "{rest}"),
+        Level::TRACE => tracing::trace!(target: "cogit::agent", host, "{rest}"),
+    }
+    level <= Level::WARN
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_line_gives_its_level_and_the_rest() {
+        assert_eq!(
+            parse(" INFO fs_watcher::watcher: watched path changed kind=WorkingTree"),
+            Some((
+                Level::INFO,
+                "fs_watcher::watcher: watched path changed kind=WorkingTree"
+            ))
+        );
+        assert_eq!(
+            parse("ERROR app_state::backend: agent serve error=x"),
+            Some((Level::ERROR, "app_state::backend: agent serve error=x"))
+        );
+    }
+
+    #[test]
+    fn anything_else_is_not_the_log() {
+        for line in [
+            "thread 'main' panicked at src/x.rs:1:1:",
+            "INFO",
+            "INFO no target here",
+            "WARNING: something: else",
+            "<3>WSL (12) ERROR: CreateProcessCommon:559: execvpe failed",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn only_warnings_errors_and_foreign_lines_are_last_words() {
+        assert!(!relay(
+            "Ubuntu",
+            " INFO app_state::watching: showing a repository"
+        ));
+        assert!(!relay("Ubuntu", "DEBUG gix: something: x"));
+        assert!(relay(
+            "Ubuntu",
+            " WARN fs_watcher::watcher: the file watcher lost events"
+        ));
+        assert!(relay("Ubuntu", "ERROR app_state::backend: agent serve"));
+        assert!(relay("Ubuntu", "thread 'main' panicked at src/x.rs:1:1:"));
+    }
+
+    #[test]
+    fn the_agent_writes_what_the_window_reads() {
+        use std::io::Write;
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone, Default)]
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+        impl Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap_or_else(|e| e.into_inner()).write(buf)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .without_time()
+            .with_ansi(false)
+            .with_target(true)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(kind = "WorkingTree", "watched path changed");
+            tracing::warn!("lost events");
+        });
+        let text = String::from_utf8(sink.0.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .unwrap_or_default();
+        let parsed: Vec<_> = text
+            .lines()
+            .filter_map(parse)
+            .map(|(level, _)| level)
+            .collect();
+        assert_eq!(parsed, [Level::INFO, Level::WARN], "{text}");
+    }
+}

@@ -534,7 +534,9 @@ impl Agent {
                 }
                 let line = String::from_utf8_lossy(&raw).trim_end().to_owned();
                 raw.clear();
-                tracing::warn!(host = label, line, "agent stderr");
+                if !crate::agent_log::relay(&label, &line) {
+                    continue;
+                }
                 let mut words = heard.lock();
                 if words.lines.len() == LAST_WORDS {
                     words.lines.pop_front();
