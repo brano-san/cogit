@@ -142,22 +142,40 @@ impl RepoHandle {
 
         // Each status walks a whole tree; side by side, the list costs the slowest (R-788).
         let mut entries: Vec<WorktreeEntry> = if full {
-            found
+            let started = std::time::Instant::now();
+            let described: Vec<(WorktreeEntry, Option<std::time::Duration>)> = found
                 .par_iter()
                 .map(|item| match &item.folder {
                     Some(path) => {
                         let counts = known(&normalise(path));
-                        Self::describe(
+                        let walk = std::time::Instant::now();
+                        let entry = Self::describe(
                             path.clone(),
                             item.is_main,
                             item.locked.clone(),
                             &here,
                             counts,
-                        )
+                        );
+                        (entry, counts.is_none().then(|| walk.elapsed()))
                     }
-                    None => item.gone(),
+                    None => (item.gone(), None),
                 })
-                .collect()
+                .collect();
+            let walked = described.iter().filter(|(_, walk)| walk.is_some()).count();
+            let slowest = described
+                .iter()
+                .filter_map(|(entry, walk)| walk.map(|walk| (walk, entry.path.as_str())))
+                .max_by_key(|(walk, _)| *walk);
+            // Per call, not per tree: which tree is slow, and whether the counts were kept (R-1016).
+            tracing::info!(
+                listed = described.len(),
+                walked,
+                slowest_ms = slowest.map_or(0, |(walk, _)| walk.as_millis()),
+                slowest = slowest.map_or("", |(_, path)| path),
+                elapsed_ms = started.elapsed().as_millis(),
+                "worktrees walked"
+            );
+            described.into_iter().map(|(entry, _)| entry).collect()
         } else {
             found
                 .iter()

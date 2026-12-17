@@ -14,8 +14,10 @@ impl AppState {
     pub fn show_repository(&self, repo: Option<RepoId>) {
         let started = std::time::Instant::now();
         self.worktree_counts.lock().clear();
+        let lock;
         let left: Vec<fs_watcher::RepoWatcher> = {
             let mut watchers = self.watchers.write();
+            lock = started.elapsed();
             *self.shown.lock() = repo;
             let kept = {
                 let mut recent = self.recently_shown.lock();
@@ -34,8 +36,11 @@ impl AppState {
             others.iter().filter_map(|id| watchers.remove(id)).collect()
         };
         let stopped = left.len();
+        let step = std::time::Instant::now();
         // Outside the lock: dropping one joins the thread that delivers its events (R-126).
         drop(left);
+        let stop = step.elapsed();
+        let step = std::time::Instant::now();
         let remote = repo.filter(|repo| self.is_remote(*repo));
         let watched_again = repo
             .filter(|_| remote.is_none())
@@ -43,11 +48,17 @@ impl AppState {
         if let Some(repo) = repo.filter(|_| !watched_again) {
             self.forget_row(repo);
         }
+        let watch = step.elapsed();
+        let step = std::time::Instant::now();
         self.show_on_agents(repo);
         tracing::info!(
             repo = repo.map(|repo| repo.0),
             stopped,
             watched_again,
+            lock_ms = lock.as_millis(),
+            stop_ms = stop.as_millis(),
+            watch_ms = watch.as_millis(),
+            agents_ms = step.elapsed().as_millis(),
             elapsed_ms = started.elapsed().as_millis(),
             "showing a repository"
         );

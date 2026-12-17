@@ -742,3 +742,28 @@ fn a_repository_opened_through_a_symlink_is_listed_by_its_real_path() {
     assert_eq!(main.path, real);
     assert!(main.is_current, "{found:?}");
 }
+
+// 0.15.1: `worktrees` took 1.6–20 s over 29 worktrees, and the log could not say whether one
+// tree or all of them were slow, nor how many were walked rather than remembered (R-1016).
+#[test]
+fn listing_logs_how_many_trees_it_walked_and_the_slowest() {
+    let f = test_fixtures::with_worktree().unwrap();
+    let repo = git_engine::RepoHandle::open(f.path()).unwrap();
+    let main = git_engine::slash_path(&portable::real_path(repo.root()));
+    let text = test_fixtures::captured_logs(|| {
+        repo.worktrees_known(&|path| (path == main).then_some((0, 0)))
+            .unwrap();
+    });
+    let line = text
+        .lines()
+        .find(|line| line.contains("worktrees walked"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(
+        line.contains("listed=2") && line.contains("walked=1"),
+        "{line}"
+    );
+    assert!(
+        line.contains("slowest_ms=") && line.contains("slowest="),
+        "{line}"
+    );
+}

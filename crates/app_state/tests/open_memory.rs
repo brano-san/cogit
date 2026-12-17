@@ -118,3 +118,19 @@ fn one_open_large_repository_costs() {
         mib(private4, private0)
     );
 }
+
+// 0.15.1: showing dtv_device took 8.7 s in its agent, and nothing said in which step (R-1016).
+#[test]
+fn showing_a_repository_logs_the_time_of_each_step() {
+    let f = test_fixtures::linear(2).unwrap();
+    let state = app_state::AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let text = test_fixtures::captured_logs(|| state.show_repository(Some(repo)));
+    let line = text
+        .lines()
+        .find(|line| line.contains("showing a repository"))
+        .unwrap_or_else(|| panic!("{text}"));
+    for step in ["lock_ms=", "stop_ms=", "watch_ms=", "agents_ms="] {
+        assert!(line.contains(step), "{line}");
+    }
+}
