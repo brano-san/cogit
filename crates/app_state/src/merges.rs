@@ -62,7 +62,7 @@ impl AppState {
             .chain_update(b"merges\0")
             .chain_update(common.as_os_str().as_encoded_bytes())
             .finalize();
-        Some(dir.join(format!("{hash:x}.merges")))
+        Some(dir.join(format!("{}.merges", crate::hex::encode(&hash))))
     }
 }
 

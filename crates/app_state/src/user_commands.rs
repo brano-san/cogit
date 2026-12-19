@@ -127,7 +127,7 @@ fn io_error(err: std::io::Error) -> GitError {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::hex::encode(&Sha256::digest(bytes))
 }
 
 fn load_bytes(path: &Path) -> Result<Option<Vec<u8>>, GitError> {

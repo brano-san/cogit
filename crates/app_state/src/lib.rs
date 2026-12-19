@@ -21,6 +21,7 @@ mod graph_layout;
 pub mod graph_overlay;
 pub mod graph_wire;
 mod handles;
+mod hex;
 mod hooking;
 mod host_keys;
 mod host_memory;

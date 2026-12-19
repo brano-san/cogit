@@ -14,7 +14,7 @@ pub(crate) fn inside_agent() -> bool {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::hex::encode(&Sha256::digest(bytes))
 }
 
 pub(crate) fn command(

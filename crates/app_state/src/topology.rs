@@ -107,7 +107,7 @@ impl FileKey {
             .chain_update(common.as_os_str().as_encoded_bytes())
             .finalize();
         Self {
-            path: dir.join(format!("{hash:x}.topo")),
+            path: dir.join(format!("{}.topo", crate::hex::encode(&hash))),
             key: hash.into(),
         }
     }

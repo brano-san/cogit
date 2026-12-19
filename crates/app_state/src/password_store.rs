@@ -232,7 +232,7 @@ impl PasswordStore {
     }
 
     fn write_new(&self, password: Option<&str>, plain: &[u8]) -> Result<(), StoreError> {
-        let salt = hex(&random::<16>()?);
+        let salt = crate::hex::encode(&random::<16>()?);
         let key = derive(password.unwrap_or(""), &salt, KDF)?;
         self.write(password.is_some(), KDF, &salt, &key, plain)?;
         *self.open.lock() = Some(Open { key, salt });
@@ -253,20 +253,20 @@ impl PasswordStore {
             master_password,
             kdf,
             salt: salt.to_owned(),
-            nonce: hex(&nonce),
+            nonce: crate::hex::encode(&nonce),
             data: String::new(),
         };
         let aad = file.aad();
         let sealed = XChaCha20Poly1305::new(key.into())
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: plain,
                     aad: &aad,
                 },
             )
             .map_err(|err| StoreError::Damaged(err.to_string()))?;
-        file.data = hex(&sealed);
+        file.data = crate::hex::encode(&sealed);
         let bytes =
             serde_json::to_vec_pretty(&file).map_err(|err| StoreError::Damaged(err.to_string()))?;
         replace(&self.path, &bytes)?;
@@ -297,7 +297,7 @@ impl PasswordStore {
 fn derive(password: &str, salt: &str, kdf: Kdf) -> Result<Zeroizing<[u8; 32]>, StoreError> {
     let params = Params::new(kdf.memory_kib, kdf.iterations, kdf.lanes, Some(32))
         .map_err(|err| StoreError::Damaged(err.to_string()))?;
-    let salt = unhex(salt).ok_or_else(|| StoreError::Damaged("salt".to_owned()))?;
+    let salt = crate::hex::decode(salt).ok_or_else(|| StoreError::Damaged("salt".to_owned()))?;
     let mut key = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(password.as_bytes(), &salt, key.as_mut())
@@ -306,11 +306,11 @@ fn derive(password: &str, salt: &str, kdf: Kdf) -> Result<Zeroizing<[u8; 32]>, S
 }
 
 fn decrypt(file: &File, key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, ()> {
-    let nonce = unhex(&file.nonce).filter(|n| n.len() == 24).ok_or(())?;
-    let data = unhex(&file.data).ok_or(())?;
+    let nonce = crate::hex::decode(&file.nonce).ok_or(())?;
+    let data = crate::hex::decode(&file.data).ok_or(())?;
     XChaCha20Poly1305::new(key.into())
         .decrypt(
-            XNonce::from_slice(&nonce),
+            &XNonce::try_from(nonce.as_slice()).map_err(|_| ())?,
             Payload {
                 msg: &data,
                 aad: &file.aad(),
@@ -325,20 +325,6 @@ fn random<const N: usize>() -> Result<[u8; N], StoreError> {
     getrandom::fill(&mut bytes)
         .map_err(|err| StoreError::Io(std::io::Error::other(err.to_string())))?;
     Ok(bytes)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
-        .collect()
 }
 
 /// A temporary file beside it, then a rename: a crash leaves the old store or the new one,
@@ -384,6 +370,34 @@ mod tests {
 
     fn reopen(store: &PasswordStore) -> PasswordStore {
         PasswordStore::new(store.path().to_path_buf())
+    }
+
+    /// Written by Cogit 0.15 (argon2 0.5, chacha20poly1305 0.10): a crate update must keep
+    /// opening it, or every saved sign-in is lost.
+    const WRITTEN_BY_0_15: &str = r#"{
+  "version": 1,
+  "masterPassword": true,
+  "kdf": {
+    "memoryKib": 65536,
+    "iterations": 3,
+    "lanes": 1
+  },
+  "salt": "3d29301cbb398c261d8720381673c783",
+  "nonce": "4bc3c19a33726cf4815037b2a93720273cfccaa165a460b7",
+  "data": "752d3755ac8720bf403d2b2f7dc57d3b54db6607b74ab06346ca8b7417a09d864ec15cf183c758475ec3da"
+}"#;
+
+    #[test]
+    fn a_file_an_earlier_release_wrote_still_opens() {
+        let (_dir, store) = store();
+        std::fs::write(store.path(), WRITTEN_BY_0_15).unwrap();
+
+        assert!(!store.unlock("wrong").unwrap());
+        assert!(store.unlock("correct horse").unwrap());
+        assert_eq!(
+            store.read().unwrap().as_slice(),
+            br#"{"token":"kept since 0.15"}"#
+        );
     }
 
     #[test]
