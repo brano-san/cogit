@@ -27,7 +27,7 @@ pub fn start_label() -> String {
     // The pid: two instances started in one second must not share a name.
     format!(
         "{}_{}",
-        jiff::Zoned::now().strftime("%Y-%m-%d_%H-%M-%S"),
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S"),
         std::process::id()
     )
 }

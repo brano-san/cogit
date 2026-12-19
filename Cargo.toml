@@ -66,8 +66,8 @@ tauri-plugin-single-instance = "2.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
-# Local time for the log file names; already locked, via the log rotator it replaced.
-jiff = "0.2.37"
+# Local time for the log file names. The major gix-date uses, so one copy is built.
+jiff = "1.1"
 # Frame addresses and module bases for panic.log, which a stripped release cannot name (R-1012).
 backtrace = "0.3"
 
