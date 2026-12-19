@@ -35,6 +35,7 @@ windows-registry.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 test_fixtures.workspace = true
 tempfile.workspace = true
 

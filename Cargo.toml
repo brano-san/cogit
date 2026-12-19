@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "src-tauri"]
+# Nightly-only cargo-fuzz targets with their own lockfile (doc/16-fuzzing.md).
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.15.4"
@@ -179,6 +181,8 @@ spellbook = "0.4"
 # --- dev / testing ---
 insta = "1.48"
 tempfile = "3.27"
+# Property tests: the same invariants the fuzz targets check, on stable in every run.
+proptest = { version = "1.9", default-features = false, features = ["std"] }
 
 # --- internal crates ---
 agent = { path = "crates/agent" }
