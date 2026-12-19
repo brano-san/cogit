@@ -77,6 +77,7 @@ required-features = ["bindings"]
 # Builds the export-bindings helper (pre-commit, CLAUDE.md).
 bindings = []
 # The portable build: the data folder beside the binary, no updater, no legacy migration.
+# Only for local runs and tests: the release flips the marker in a copy instead (portable_mode.rs).
 portable = []
 
 [dev-dependencies]

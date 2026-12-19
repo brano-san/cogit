@@ -49,13 +49,26 @@ test('release builds the checked commit and stops on a moved tag before running 
   assert.match(publish.slice(0, publish.indexOf('node ../scripts')), /EXPECTED: \$\{\{ needs\.meta\.outputs\.commit \}\}[\s\S]*git rev-parse HEAD\)" = "\$EXPECTED"/);
 });
 
-test('the Windows signing certificate is imported after both builds and its temporary file always removed', () => {
+test('the Windows signing certificate is imported after the build and its temporary file always removed', () => {
   const imported = release.indexOf('Import-PfxCertificate');
-  for (const step of ['Build the portable executable', 'Build the installed executable']) {
+  for (const step of ['Build the executable', 'Make the portable executable']) {
     assert.ok(release.indexOf(step) >= 0 && release.indexOf(step) < imported);
   }
   assert.ok(imported < release.indexOf('Sign and zip the portable'));
   assert.match(release, /finally \{\s+Remove-Item -LiteralPath \$pfx/);
+});
+
+test('each platform builds the program once and flags copies as portable before signing or packing them', () => {
+  const build = release.slice(release.indexOf('  build:'), release.indexOf('  publish:'));
+  assert.equal(build.match(/npm run tauri build/g)?.length, 1);
+  assert.doesNotMatch(build, /--features portable/);
+  const windows = build.indexOf('mark-portable.mjs portable/Cogit/cogit.exe');
+  assert.ok(build.indexOf('cp target/release/cogit.exe portable') < windows);
+  assert.ok(windows < build.indexOf('Bundle installers and packages'));
+  assert.ok(windows < build.indexOf('Sign and zip the portable'));
+  const linux = build.indexOf('mark-portable.mjs target/release/cogit\n');
+  assert.ok(build.indexOf('--bundles deb') < linux);
+  assert.ok(linux < build.indexOf('--bundles appimage'));
 });
 
 test('signed Windows uploads check the archived portable application and selected installers', () => {

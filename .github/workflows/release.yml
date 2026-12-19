@@ -206,22 +206,22 @@ jobs:
             echo "PLAIN_CONF=$(native "$RUNNER_TEMP/plain.conf.json")"
           } >> "$GITHUB_ENV"
 
-      # The portable exe is built first, without the bundler and with the `portable` feature: the
-      # binary itself knows it is portable (data in Cogit-data beside it, no updater), so the zip
-      # needs no marker file. The bundler patches its bundle type (nsis/msi) into
-      # target/release/cogit.exe, so the installers are built after it, without the feature.
-      - name: Build the portable executable (Windows)
+      # One build per platform: the fat-LTO link is most of it. The portable binaries are copies
+      # with their flag byte flipped (scripts/ci/mark-portable.mjs, portable_mode.rs).
+      - name: Build the executable
+        shell: bash
+        run: npm run tauri build -- --ci --no-bundle --config "$RELEASE_CONF"
+
+      # Copied before the bundler patches its bundle type (nsis/msi) into target/release/cogit.exe:
+      # the portable exe keeps none, as a build without the bundler would. Signed below.
+      - name: Make the portable executable (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          npm run tauri build -- --ci --no-bundle --features portable --config "$PLAIN_CONF"
           mkdir -p portable/Cogit
           cp target/release/cogit.exe portable/Cogit/cogit.exe
+          node scripts/ci/mark-portable.mjs portable/Cogit/cogit.exe
           cp LICENSE portable/Cogit/LICENSE
-
-      - name: Build the installed executable
-        shell: bash
-        run: npm run tauri build -- --ci --no-bundle --config "$RELEASE_CONF"
 
       - name: Import the code-signing certificate
         if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
@@ -328,13 +328,15 @@ jobs:
           xcrun stapler validate "$dmg"
           spctl --assess --type open --context context:primary-signature "$dmg"
 
-      # The AppImage is the portable Linux build, so it is a second build of the same code with
-      # the `portable` feature (data in Cogit-data next to the .AppImage; no in-app updater, hence
-      # no updater signature). The deb above stays a normal install.
-      - name: Build the portable AppImage (Linux)
+      # The AppImage is the portable Linux build: the same binary with its portable flag set (data
+      # in Cogit-data next to the .AppImage; no in-app updater, hence no updater signature). The
+      # deb above is already packed, so it stays a normal install.
+      - name: Bundle the portable AppImage (Linux)
         if: runner.os == 'Linux'
         shell: bash
-        run: npm run tauri build -- --ci --bundles appimage --features portable --config "$PLAIN_CONF"
+        run: |
+          node scripts/ci/mark-portable.mjs target/release/cogit
+          node node_modules/@tauri-apps/cli/tauri.js bundle --ci --bundles appimage --config "$PLAIN_CONF"
 
       - name: Collect and rename
         shell: bash
