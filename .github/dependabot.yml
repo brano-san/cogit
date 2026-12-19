@@ -36,6 +36,6 @@ updates:
 
   # Actions are pinned by SHA; Dependabot moves the pins. The composite action needs its own entry.
   - package-ecosystem: github-actions
-    directories: ["/", "/.github/actions/setup"]
+    directories: ["/", "/.github/actions/setup", "/.github/actions/musl"]
     schedule:
       interval: weekly
