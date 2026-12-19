@@ -5,6 +5,7 @@ import {
   GC_LOST,
   GC_PRUNE,
   MAINTENANCE,
+  PRUNE_WORKTREES,
   RUN_GC,
   WRITE_COMMIT_GRAPH,
   gcOptions,
@@ -107,6 +108,18 @@ describe("groupFindings", () => {
     const gone = groupFindings([worktree("E:/Work/wt/.git", false)], "repo")[0]!;
     expect(foreign.fixes.join(" ")).toContain("git worktree repair");
     expect(gone.fixes.join(" ")).toContain("git worktree prune");
+    expect(gone.action?.id).toBe(PRUNE_WORKTREES);
+    expect(foreign.action).toBeUndefined();
+  });
+
+  it("lists every missing worktree but prunes each location once", () => {
+    const at = (module: string, target: string): HealthFinding => ({
+      module, issue: { kind: "danglingWorktree", name: "wt", target, foreign: false },
+    });
+    const [warning] = groupFindings([at("sub", "/a/.git"), at("sub", "/b/.git"), at("", "/c/.git")], "repo");
+    expect(warning!.places.map((place) => place.detail)).toEqual(["/a/.git", "/b/.git", "/c/.git"]);
+    expect(warning!.action?.targets).toEqual(["sub", ""]);
+    expect(warning!.action?.label).toBe("Prune (2)…");
   });
 
   it("shows where each broken path points, next to the place it belongs to", () => {

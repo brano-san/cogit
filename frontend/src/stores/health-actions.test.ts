@@ -10,6 +10,7 @@ const ipc = vi.hoisted(() => ({
   fetchRemote: vi.fn(),
   listRemotes: vi.fn(),
   repoRefs: vi.fn(),
+  pruneWorktrees: vi.fn(),
 }));
 vi.mock("$lib/ipc", () => ipc);
 vi.mock("$lib/settings-file", () => ({}));
@@ -165,4 +166,33 @@ it("asks about only overlapping locks before GC and does not start GC on approva
   confirmation.answer(true);
   await run;
   expect(ipc.runMaintenance.mock.calls.map(args => args.slice(0, 2))).toEqual([[21, "clearCommitGraphLock"]]);
+});
+
+it("asks before pruning, lists every missing worktree, and prunes once per location", async () => {
+  const gone = (module: string, target: string) => ({
+    module, issue: { kind: "danglingWorktree", name: "wt", target, foreign: false },
+  });
+  const action = await checked(gone(first.module, "/a/.git"), gone(first.module, "/b/.git"), gone("", "/c/.git"));
+  expect(action.targets).toEqual([first.module, ""]);
+  const run = actions.run(action);
+  await vi.waitFor(() => expect(confirmation.open).toBeTruthy());
+  expect(confirmation.open?.message).toContain("git worktree prune in each of the 2 locations");
+  expect(confirmation.open?.items).toEqual([
+    `dtv_device [${first.module}] — /a/.git`, `dtv_device [${first.module}] — /b/.git`, "dtv_device — /c/.git",
+  ]);
+  expect(ipc.pruneWorktrees).not.toHaveBeenCalled();
+  confirmation.answer(true);
+  await run;
+  expect(ipc.pruneWorktrees.mock.calls).toEqual([[21], [11]]);
+  expect(host.refresh).toHaveBeenCalledWith(11, [21, 11], "prune-worktrees");
+  expect(host.success).toHaveBeenCalledWith("Missing worktrees pruned");
+});
+
+it("prunes nothing when the confirmation is canceled", async () => {
+  const action = await checked({ module: "", issue: { kind: "danglingWorktree", name: "wt", target: "/c/.git", foreign: false } });
+  const run = actions.run(action);
+  await vi.waitFor(() => expect(confirmation.open).toBeTruthy());
+  confirmation.answer(false);
+  await run;
+  expect(ipc.pruneWorktrees).not.toHaveBeenCalled();
 });

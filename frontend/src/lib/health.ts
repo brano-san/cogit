@@ -36,6 +36,8 @@ export const RUN_GC = "run-gc";
 export const WRITE_COMMIT_GRAPH = "write-commit-graph";
 export const CLEAR_GC_LOCK = "clear-gc-lock";
 export const CLEAR_COMMIT_GRAPH_LOCK = "clear-commit-graph-lock";
+/** Runs `git worktree prune` once in each location; lists every worktree it forgets. */
+export const PRUNE_WORKTREES = "prune-worktrees";
 
 /** The confirmation a maintenance button asks before it runs (E2). */
 export const MAINTENANCE: Record<string, { task: MaintenanceTask; question: string; done: string }> = {
@@ -439,8 +441,19 @@ function describe(issue: HealthIssue): Omit<HealthWarning, "id" | "places"> {
               "forgets it; nothing on disk is touched.",
             docs: DOCS.worktree,
             fixes: ["git worktree prune"],
+            action: { id: PRUNE_WORKTREES, label: "Prune…", targets: [] },
           };
   }
+}
+
+/** What Prune on the missing-worktree warning asks before it runs. */
+export function pruneQuestion(locations: number): string {
+  const where = locations === 1 ? "" : ` in each of the ${locations} locations`;
+  return (
+    `Run git worktree prune${where}? Git forgets the listed worktrees whose folders are gone: ` +
+    "only its own records of them are deleted. No branch, commit or working file is touched, " +
+    "and locked worktrees are kept."
+  );
 }
 
 /** One warning per problem, however many repositories and submodules share it. */
@@ -460,17 +473,17 @@ export function groupFindings(findings: readonly HealthFinding[], repoName: stri
 
     const held = byId.get(id);
     if (held) {
-      if (held.action) seen.add(key);
+      if (held.action && held.action.id !== PRUNE_WORKTREES) seen.add(key);
       if (finding.issue.kind === "unsafeDirectory" && !held.action?.unavailable) {
         held.fixes.push(trustCommand(finding.issue.path));
       }
       held.places.push(place);
-      held.action?.targets.push(finding.module);
+      if (held.action && !held.action.targets.includes(finding.module)) held.action.targets.push(finding.module);
       continue;
     }
     const described = describe(finding.issue);
     if (described.action) {
-      seen.add(key);
+      if (described.action.id !== PRUNE_WORKTREES) seen.add(key);
       described.action.targets.push(finding.module);
     }
     byId.set(id, {

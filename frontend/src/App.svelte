@@ -292,7 +292,7 @@
   import { issueLinks } from "$stores/issue-links.svelte";
   import { errorWindow } from "$stores/error-window.svelte";
   import { notices } from "$stores/notices.svelte";
-  import { FETCH_MODULES, FIX_GIT, RUN_GC, gcOptions } from "$lib/health";
+  import { FETCH_MODULES, FIX_GIT, PRUNE_WORKTREES, RUN_GC, gcOptions } from "$lib/health";
   import { HealthActions } from "$stores/health-actions.svelte";
   import { BannerActionGuard } from "$stores/banner-actions.svelte";
   import { hooksNote, pendingHooks } from "$lib/pending-hooks";
@@ -1932,9 +1932,9 @@ ${event.error}`,
     async refresh(owner, affected, action) {
       if (action === FETCH_MODULES && submodules.owner === owner) await submodules.refresh();
       const shown = repository.current?.repo;
-      if (action === RUN_GC && shown !== undefined && affected.includes(shown)) {
-        await Promise.all([stashes.refresh(shown), recovery.refresh(shown), safety.refresh()]);
-      }
+      if (shown === undefined || !affected.includes(shown)) return;
+      if (action === RUN_GC) await Promise.all([stashes.refresh(shown), recovery.refresh(shown), safety.refresh()]);
+      else if (action === PRUNE_WORKTREES) await worktrees.refresh(shown);
     },
   });
 
