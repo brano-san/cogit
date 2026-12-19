@@ -24,6 +24,6 @@
     "release": "node scripts/build-agent.mjs --release"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.1"
+    "@tauri-apps/cli": "2.13.1"
   }
 }

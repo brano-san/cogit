@@ -48,16 +48,16 @@ specta = { version = "=2.0.0-rc.25", features = ["derive", "function"] }
 specta-typescript = "0.0.12"
 
 # --- tauri (only src-tauri consumes these; listed here for a single source of versions) ---
-tauri = { version = "2.12", features = ["specta"] }
-tauri-build = "2.7"
+tauri = { version = "2.13", features = ["specta"] }
+tauri-build = "2.8"
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 tauri-plugin-opener = "2.7"
-tauri-plugin-dialog = "2.8"
-tauri-plugin-clipboard-manager = "2.4"
-tauri-plugin-window-state = "2.5"
+tauri-plugin-dialog = "2.9"
+tauri-plugin-clipboard-manager = "2.5"
+tauri-plugin-window-state = "2.5.1"
 # No `zip`: it unpacks the legacy .zip/.tar.gz update bundles, which this app does not ship
 # (installers are signed as they are), and zip 4 carries RUSTSEC-2026 advisories.
-tauri-plugin-updater = { version = "2.13", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-process = "2.4"
 # `cogit <path>` while Cogit runs: the running window takes the path (F-946).
 tauri-plugin-single-instance = "2.5"
@@ -136,12 +136,12 @@ zeroize = "1.8"
 # required — the workspace denies `unsafe_code`, so raw Win32 was not an option (R-86).
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 # WebView2 `ProcessFailed`, so the renderer dying never shows Edge's own error page.
-# Versions must match what tauri 2.12 already resolves, or the COM types are two
+# Versions must match what tauri 2.13 already resolves, or the COM types are two
 # incompatible copies of themselves (R-88).
 webview2-com = "0.39"
 # GtkSettings of the process: the native file chooser follows the Cogit theme (Linux only).
-# The version tauri 2.12 and wry already resolve, so no second GTK is built.
-gtk = "0.18"
+# The version tauri 2.13 and wry already resolve, so no second GTK is built.
+gtk = "0.19"
 windows-core = "0.62"
 # `GetKeyState`: the accelerator event says which key, never which modifiers. The rest
 # holds a shutdown while operations run: a window subclass and the block reason (R-168).
