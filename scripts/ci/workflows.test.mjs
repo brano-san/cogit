@@ -71,6 +71,18 @@ test('each platform builds the program once and flags copies as portable before 
   assert.ok(linux < build.indexOf('--bundles appimage'));
 });
 
+test('builds start beside the agent job and wait for it only before the crate that embeds it', () => {
+  const build = release.slice(release.indexOf('  build:'), release.indexOf('  publish:'));
+  assert.match(build, /\n    needs: meta\n/);
+  assert.match(build, /actions: read/);
+  const steps = ['cargo build --locked --release --lib -p cogit --features tauri/custom-protocol',
+    'name: Wait for the agent', 'name: cogit-agent-linux-x64', 'COGIT_REQUIRE_AGENT=1', 'npm run tauri build'];
+  const at = steps.map((step) => build.indexOf(step));
+  assert.ok(at.every((index, i) => index >= 0 && (i === 0 || at[i - 1] < index)), String(at));
+  assert.match(build, /select\(\.name == "Agent \(linux-x64 musl\)"\)/);
+  assert.match(release, /\n  agent:\n    name: Agent \(linux-x64 musl\)\n/);
+});
+
 test('signed Windows uploads check the archived portable application and selected installers', () => {
   const collect = release.slice(release.indexOf('      - name: Collect and rename'));
   const verify = collect.slice(0, collect.indexOf('      - uses: actions/upload-artifact'));

@@ -102,11 +102,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Not `needs: agent`: only the last crate embeds the agent, so everything before it is built
+  # while the agent job runs, and the job waits for it just before that crate.
   build:
     name: Build (${{ matrix.name }})
-    needs: [meta, agent]
+    needs: meta
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read   # the agent job's state, while waiting for it
     # A job marked experimental may fail without blocking the release: its files are simply
     # missing from it. Flip it to false after the first green run of that platform.
     continue-on-error: ${{ matrix.experimental }}
@@ -150,6 +155,34 @@ jobs:
       - name: Tag and manifests agree
         shell: bash
         run: node scripts/ci/check-version.mjs "$VERSION"
+
+      # The command `tauri build` runs (`cargo build --bins --features tauri/custom-protocol
+      # --release`), up to the app's own library: the dependencies and every crate of ours come
+      # out the same, and only `cogit` is built again with the agent and the release config.
+      - name: Build everything but the app before the agent arrives
+        shell: bash
+        run: |
+          npm run build
+          cargo build --locked --release --lib -p cogit --features tauri/custom-protocol
+
+      - name: Wait for the agent
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          for _ in $(seq 1 270); do
+            state=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+              --jq '.jobs[] | select(.name == "Agent (linux-x64 musl)") | .status + "/" + (.conclusion // "")')
+            case "$state" in
+              completed/success) exit 0 ;;
+              completed/*) echo "::error::The agent job ended as $state"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::The agent job did not finish in 45 minutes"
+          exit 1
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
