@@ -1,0 +1,67 @@
+[package]
+name = "cogit-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "cargo-fuzz targets for the parsers, the diff, the three-way merge, line staging and the lane layout (doc/16-fuzzing.md)."
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1.4", features = ["derive"] }
+libfuzzer-sys = "0.4"
+diff_engine = { path = "../crates/diff_engine" }
+git_engine = { path = "../crates/git_engine" }
+graph_engine = { path = "../crates/graph_engine" }
+hosting = { path = "../crates/hosting" }
+
+# Its own workspace: nightly and libFuzzer stay out of the app's build and lockfile.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "diff"
+path = "fuzz_targets/diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "merge3"
+path = "fuzz_targets/merge3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patch"
+path = "fuzz_targets/patch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "redact"
+path = "fuzz_targets/redact.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "git_output"
+path = "fuzz_targets/git_output.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "graph_layout"
+path = "fuzz_targets/graph_layout.rs"
+test = false
+doc = false
+bench = false

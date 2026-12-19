@@ -1,0 +1,5 @@
+# cargo-fuzz needs nightly (-Zsanitizer, SanitizerCoverage). Pinned, so a fuzz run is
+# reproducible; bump it together with the CI workflow's cache key.
+[toolchain]
+channel = "nightly-2026-12-18"
+profile = "minimal"

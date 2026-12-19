@@ -1,0 +1,107 @@
+name: Fuzz
+
+# cargo-fuzz targets in fuzz/ (doc/16-fuzzing.md). Apart from CI and the release on purpose:
+# it runs nightly and blocks nothing. The same invariants run on stable in every CI run as
+# property tests (tests/properties.rs, tests/redaction_properties.rs).
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "900"
+        required: true
+  push:
+    branches: [master]
+    paths: ["fuzz/**", ".github/workflows/fuzz.yml"]
+
+permissions:
+  contents: read
+
+env:
+  # .cargo/config.toml points at sccache, which CI runners do not have.
+  RUSTC_WRAPPER: ""
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [diff, merge3, patch, redact, git_output, graph_layout]
+    env:
+      TARGET: ${{ matrix.target }}
+      # A push only checks that the targets still build and run; the schedule searches.
+      SECONDS_PER_TARGET: ${{ inputs.seconds || (github.event_name == 'push' && '60') || '900' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # .cargo/config.toml links Linux builds with clang + mold.
+      - name: Linker
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang mold
+
+      # fuzz/rust-toolchain.toml pins the nightly; rustup installs it on first use.
+      - name: Nightly toolchain
+        shell: bash
+        working-directory: fuzz
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz -> target
+          cache-bin: "true"
+          shared-key: fuzz
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: cargo-fuzz
+        shell: bash
+        run: command -v cargo-fuzz || cargo install cargo-fuzz --locked --version 0.13.2
+
+      # The corpus grows run by run: restored from the newest, saved under a new key.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Fuzz
+        shell: bash
+        working-directory: fuzz
+        run: |
+          mkdir -p "corpus/$TARGET"
+          cargo fuzz run -O "$TARGET" -- \
+            -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=2048 -timeout=10 -print_final_stats=1
+
+      - name: Shrink the corpus
+        if: success()
+        shell: bash
+        working-directory: fuzz
+        run: cargo fuzz cmin -O "$TARGET"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && github.ref == 'refs/heads/master'
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      # The input that failed: `cargo fuzz run <target> <file>` reproduces it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+          retention-days: 30

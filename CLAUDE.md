@@ -4,7 +4,7 @@ Git client: Rust workspace + Tauri v2 + Svelte 5. `crates/`, `frontend/` have ow
 
 ## Docs (`doc/`, RU) — read before coding
 
-Always: `00-roadmap.md` (modules, order, status), `01-architecture.md` (crate boundaries, INV-01…12). As needed: `modules/M<N>-*.md` module N; `02-tech-stack` deps; `03-git-semantics` any Git op; `04-ipc-contract` commands/events/DTOs; `07-graph-rendering` graph; `08-diff-engine` diff, patch staging, 3-way merge; `11-keybindings`; `12-risks` spec deviations (record here); `13-distribution` releases; `14-profiling`, `15-benchmark` speed; `features/` one file per shipped feature.
+Always: `00-roadmap.md` (modules, order, status), `01-architecture.md` (crate boundaries, INV-01…12). As needed: `modules/M<N>-*.md` module N; `02-tech-stack` deps; `03-git-semantics` any Git op; `04-ipc-contract` commands/events/DTOs; `07-graph-rendering` graph; `08-diff-engine` diff, patch staging, 3-way merge; `11-keybindings`; `12-risks` spec deviations (record here); `13-distribution` releases; `14-profiling`, `15-benchmark` speed; `16-fuzzing` fuzz/property tests; `features/` one file per shipped feature.
 Breaking an invariant → edit `01-architecture.md` with justification, no local exceptions.
 
 ## APIs
@@ -85,6 +85,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo deny check
 cargo insta review                             # never accept blindly
+fuzz/run-all.sh 120 [target…]                  # cargo-fuzz, Linux/WSL only (doc/16-fuzzing.md)
 cargo run -p cogit -F bindings --bin export-bindings # after command/DTO change
 npm run tauri dev | npm run tauri build
 npm --prefix frontend run check | test

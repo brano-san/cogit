@@ -90,6 +90,16 @@ test('Rust caches are saved from master pushes only, which every ref can restore
   }
 });
 
+test('the fuzz workflow runs every fuzz target and nothing waits for it', () => {
+  const fuzz = fs.readFileSync(path.join(root, 'workflows/fuzz.yml'), 'utf8');
+  const manifest = fs.readFileSync(path.join(root, '..', 'fuzz', 'Cargo.toml'), 'utf8');
+  const bins = [...manifest.matchAll(/\[\[bin\]\]\s+name = "([^"]+)"/g)].map((m) => m[1]).sort();
+  const matrix = fuzz.match(/target: \[([^\]]+)\]/)[1].split(',').map((t) => t.trim()).sort();
+  assert.deepEqual(matrix, bins);
+  assert.doesNotMatch(release, /fuzz/i);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'workflows/ci.yml'), 'utf8'), /fuzz/i);
+});
+
 test('signed Windows uploads check the archived portable application and selected installers', () => {
   const collect = release.slice(release.indexOf('      - name: Collect and rename'));
   const verify = collect.slice(0, collect.indexOf('      - uses: actions/upload-artifact'));
