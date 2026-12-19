@@ -43,7 +43,7 @@ runs:
         # quota, so v0.15.4 built every dependency cold. Releases and PRs restore master's.
         cache-save-if: ${{ github.ref == 'refs/heads/master' }}
 
-    - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+    - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
       if: inputs.nextest == 'true'
       with:
         tool: cargo-nextest
