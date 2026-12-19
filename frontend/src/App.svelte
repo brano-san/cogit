@@ -5178,7 +5178,6 @@ ${event.error}`,
       {info}
       update={lastUpdate}
       onclose={() => (aboutOpen = false)}
-      oncopy={(text) => void copyText(text)}
       onreveal={(path) => void revealPath(path)}
       onlicences={() => void showLicences()}
       oncheckupdates={() => void runUpdateCheck()}

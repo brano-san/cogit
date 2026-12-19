@@ -2,7 +2,7 @@
   import { focusListRows } from "$lib/list-keys";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
-  import { CopyFeedback } from "$lib/copy-feedback.svelte";
+  import CopyButton from "$components/common/CopyButton.svelte";
   import { commandLogText, type CommandRow } from "$lib/ipc";
   import { kindOf, output, type RowKind } from "$stores/output.svelte";
 
@@ -30,7 +30,6 @@
     output.showing = { ...output.showing, [kind]: !output.showing[kind] };
   }
 
-  const feedback = new CopyFeedback();
   let panel: HTMLElement | undefined = $state();
 
   /** Only an Esc pressed inside it: one that closes a dialog or a search is not for it. */
@@ -54,13 +53,7 @@
       >
     {/each}
     <span class="grow"></span>
-    <button
-      type="button"
-      class="btn sm"
-      onclick={() => void feedback.copy(commandLogText(output.shownEntries.map((entry) => entry.id)))}
-    >
-      {feedback.label("Copy log")}{#if feedback.state === "copied"} <Icon name="check" />{/if}
-    </button>
+    <CopyButton class="btn sm" label="Copy log" text={() => commandLogText(output.shownEntries.map((entry) => entry.id))} />
     <button type="button" class="btn sm" onclick={() => void output.clear()}>Clear</button>
     <button type="button" class="btn sm" onclick={() => (output.open = false)} title="Close (Esc)"><Icon name="close" /></button>
   </header>

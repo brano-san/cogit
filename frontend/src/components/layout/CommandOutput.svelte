@@ -3,7 +3,7 @@
   import Icon from "$components/common/Icon.svelte";
   import { NO_PROMPT_ADVICE } from "$lib/credentials";
   import VirtualList from "$components/common/VirtualList.svelte";
-  import { CopyFeedback } from "$lib/copy-feedback.svelte";
+  import CopyButton from "$components/common/CopyButton.svelte";
   import { splitLinks } from "$lib/links";
   import { revealOnDesktop } from "$lib/ipc/file-menus";
   import { asCogitError, commandReport, repoNameOf } from "$lib/notices";
@@ -71,7 +71,6 @@
   let finding = $state(false);
   let needle = $state("");
   let at = $state(0);
-  const feedback = new CopyFeedback();
   let findInput: HTMLInputElement | undefined = $state();
   let closer: HTMLButtonElement | undefined = $state();
   let frame: HTMLElement | undefined = $state();
@@ -121,9 +120,11 @@
     }, remember);
   }
 
-  async function copy() {
+  let copier: CopyButton | undefined = $state();
+
+  function copied(): string {
     const picked = window.getSelection()?.toString() ?? "";
-    await feedback.copy(picked !== "" && !allSelected ? picked : commandReport(entry));
+    return picked !== "" && !allSelected ? picked : commandReport(entry);
   }
 
   function resize(by: number) {
@@ -158,7 +159,7 @@
       finding = true;
       queueMicrotask(() => findInput?.select());
     } else if (action === "select-all") allSelected = true;
-    else if (action === "copy") void copy();
+    else if (action === "copy") copier?.copy();
     else resize(action === "bigger" ? FONT.step : -FONT.step);
   }
 
@@ -322,7 +323,7 @@
       {#if onretry}
         <button type="button" class="btn sm" onclick={onretry}>Retry</button>
       {/if}
-      <button type="button" class="btn sm" onclick={copy}>{feedback.label("Copy output")}{#if feedback.state === "copied"} <Icon name="check" />{/if}</button>
+      <CopyButton bind:this={copier} class="btn sm" label="Copy output" text={copied} />
       <button type="button" class="btn sm primary" onclick={close}>Close</button>
     </footer>
 

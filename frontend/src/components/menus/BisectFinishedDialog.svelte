@@ -1,5 +1,6 @@
 <script lang="ts">
   import Dialog from "$components/common/Dialog.svelte";
+  import CopyButton from "$components/common/CopyButton.svelte";
   import { dateTooltip } from "$lib/format";
   import type { CommitDetails } from "$lib/ipc";
 
@@ -8,12 +9,11 @@
     found: CommitDetails;
     term: string;
     busy: boolean;
-    oncopy: () => void;
     onleave: () => void;
     onclose: () => void;
   }
 
-  let { found, term, busy, oncopy, onleave, onclose }: Props = $props();
+  let { found, term, busy, onleave, onclose }: Props = $props();
 </script>
 
 <Dialog title="Bisect Finished" {onclose} onconfirm={onleave} width="min(560px, 92vw)">
@@ -37,7 +37,7 @@
   </div>
 
   {#snippet footer()}
-    <button type="button" class="btn" onclick={oncopy}>Copy ID</button>
+    <CopyButton class="btn" label="Copy ID" text={found.oid} />
     <span class="grow"></span>
     <button type="button" class="btn" onclick={onclose}>Continue Bisect</button>
     <button type="button" class="btn primary" data-autofocus disabled={busy} onclick={onleave}>

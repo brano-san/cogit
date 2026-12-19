@@ -158,11 +158,6 @@
     if (id && found) reveal(id, found);
   }
 
-  async function copyId(oid: string) {
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(oid).catch((err: unknown) => errors.report(err, "Could not copy"));
-  }
-
   /** The end of the search selects its answer, whoever took the last step (F-568). */
   let seen: { repo: string; firstBad: string | null } | null = null;
   $effect(() => {
@@ -192,7 +187,6 @@
     {found}
     term={finished.term}
     {busy}
-    oncopy={() => void copyId(found.oid)}
     onleave={() => {
       const id = repository.current?.repo;
       if (id) void reset(id);

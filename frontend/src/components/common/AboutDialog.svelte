@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "$components/common/Icon.svelte";
   import Dialog from "$components/common/Dialog.svelte";
+  import CopyButton from "$components/common/CopyButton.svelte";
   import { aboutGroups, diagnosticsText, type AboutRow, type Context } from "$lib/diagnostics";
   import { fitPath } from "$lib/truncate";
   import type { AppInfo } from "$lib/ipc";
@@ -13,16 +14,13 @@
     /** The last update check this session; null until one runs. */
     update: UpdateOutcome | null;
     onclose: () => void;
-    oncopy: (text: string) => void;
     /** Shows the file in its folder, in the system's file manager. */
     onreveal: (path: string) => void;
     onlicences: () => void;
     oncheckupdates: () => void;
   }
 
-  let { info, update, onclose, oncopy, onreveal, onlicences, oncheckupdates }: Props = $props();
-
-  const COPIED_MS = 2000;
+  let { info, update, onclose, onreveal, onlicences, oncheckupdates }: Props = $props();
 
   const context: Context = $derived({
     svelte: __SVELTE_VERSION__,
@@ -32,21 +30,11 @@
   const groups = $derived(aboutGroups(info, context));
   const site = $derived(info.repository.replace(/^https?:\/\//, ""));
 
-  let copied = $state(false);
   let closer: HTMLButtonElement | undefined = $state();
-  let timer: ReturnType<typeof setTimeout> | undefined;
 
   $effect(() => {
     closer?.focus();
   });
-  $effect(() => () => clearTimeout(timer));
-
-  function copy() {
-    oncopy(diagnosticsText(info, context));
-    copied = true;
-    clearTimeout(timer);
-    timer = setTimeout(() => (copied = false), COPIED_MS);
-  }
 
   /** The log row names the folder but reveals today's file in it. */
   function target(row: AboutRow): string {
@@ -137,9 +125,7 @@
   </div>
 
   {#snippet footer()}
-    <button type="button" class="btn" onclick={copy}>
-      {copied ? "Copied" : "Copy Diagnostics"}{#if copied} <Icon name="check" />{/if}
-    </button>
+    <CopyButton class="btn" label="Copy Diagnostics" text={() => diagnosticsText(info, context)} />
     <button type="button" class="btn primary" bind:this={closer} onclick={onclose}>Close</button>
   {/snippet}
 </Dialog>
