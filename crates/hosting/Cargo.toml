@@ -16,6 +16,7 @@ specta.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 ureq.workspace = true
+rustls.workspace = true
 
 [lints]
 workspace = true

@@ -202,7 +202,19 @@ pub fn http_config(
         .timeout_send_request(connect)
         .timeout_send_body(connect)
         .proxy(proxy)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(std::sync::Arc::new(ring()))
+                .build(),
+        )
         .build())
+}
+
+/// Deprecated for lacking post-quantum key exchange; the updater already builds ring, and
+/// aws-lc-rs would be a second TLS backend (doc/12-risks.md, R-1017).
+#[allow(deprecated)]
+fn ring() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 fn redact(proxy: &str) -> String {

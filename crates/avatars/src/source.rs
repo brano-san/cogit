@@ -60,6 +60,11 @@ impl Gravatar {
             .proxy(proxy)
             .timeout_global(Some(TIMEOUT))
             .user_agent(concat!("cogit/", env!("CARGO_PKG_VERSION")))
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .unversioned_rustls_crypto_provider(std::sync::Arc::new(ring()))
+                    .build(),
+            )
             .build();
         let agent = ureq::Agent::new_with_config(config);
         *cached = Some((target, agent.clone()));
@@ -95,6 +100,13 @@ impl Source for Gravatar {
             }
         }
     }
+}
+
+/// Deprecated for lacking post-quantum key exchange, which a public avatar does not need;
+/// the updater already builds ring, aws-lc-rs would be a second backend (R-1017).
+#[allow(deprecated)]
+fn ring() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 /// Only a 404 means "no picture". Everything else that is not a body is a bad moment,

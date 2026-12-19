@@ -115,7 +115,10 @@ encoding_rs = "0.8"
 # --- avatars ---
 # The only HTTP in the app. Everything git-related still goes through the system git
 # (doc/12-risks.md, R-67): a Gravatar lookup is not git traffic and has no credentials.
-ureq = "3.5"
+# ring, the provider reqwest (updater) already builds: ureq's default, aws-lc-rs, was a
+# second TLS backend compiled through cmake. Every agent sets it (avatars, hosting) or panics.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 md-5 = "0.11"
 
 # --- agent (M15) ---
