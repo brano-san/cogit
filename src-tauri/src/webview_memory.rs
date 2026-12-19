@@ -80,7 +80,13 @@ pub fn spawn(root: u32) {
     }
 
     tauri::async_runtime::spawn(async move {
-        let mut system = sysinfo::System::new();
+        let mut system = match sysinfo::System::new() {
+            Ok(system) => system,
+            Err(err) => {
+                tracing::error!(error = ?err, context = "webview memory probe");
+                return;
+            }
+        };
         let mut ticks = tokio::time::interval(SAMPLE_EVERY);
 
         loop {

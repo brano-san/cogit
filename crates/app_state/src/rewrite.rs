@@ -20,12 +20,20 @@ impl AppState {
     }
 
     pub(crate) fn local_remove_index_lock(&self, repo: RepoId) -> Result<(), git_engine::GitError> {
-        let mut system = sysinfo::System::new();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        let git_running = system.processes().values().any(|p| {
-            let name = p.name().to_string_lossy().to_ascii_lowercase();
-            name == "git" || name == "git.exe"
-        });
+        // Processes that cannot be listed may include git: the lock stays.
+        let git_running = match sysinfo::System::new() {
+            Ok(mut system) => {
+                system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                system.processes().values().any(|p| {
+                    let name = p.name().to_string_lossy().to_ascii_lowercase();
+                    name == "git" || name == "git.exe"
+                })
+            }
+            Err(err) => {
+                tracing::error!(error = ?err, context = "list processes before removing index.lock");
+                true
+            }
+        };
         self.handle(repo)?.remove_index_lock(git_running)
     }
 

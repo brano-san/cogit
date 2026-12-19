@@ -132,19 +132,24 @@ fn gather() -> OsInfo {
 
 #[cfg(not(windows))]
 fn gather() -> OsInfo {
+    let name = known(sysinfo::System::name(), "os name");
+    let version = known(sysinfo::System::os_version(), "os version");
     OsInfo {
-        product: unix_product(
-            std::env::consts::OS,
-            sysinfo::System::name().as_deref(),
-            sysinfo::System::os_version().as_deref(),
-        ),
+        product: unix_product(std::env::consts::OS, name.as_deref(), version.as_deref()),
         edition: None,
         release: None,
         build: None,
         revision: None,
-        kernel: sysinfo::System::kernel_version(),
+        kernel: known(sysinfo::System::kernel_version(), "kernel version"),
         arch: std::env::consts::ARCH.to_owned(),
     }
+}
+
+#[cfg(not(windows))]
+fn known(value: Result<String, sysinfo::Error>, what: &str) -> Option<String> {
+    value
+        .inspect_err(|err| tracing::error!(error = ?err, context = what))
+        .ok()
 }
 
 /// Pango style words that follow the family in `gtk-font-name`.
