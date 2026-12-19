@@ -38,6 +38,10 @@ runs:
         # Bump to drop a poisoned cache: a restored target/ whose rlibs were pruned makes clippy
         # report "can't find crate" for crates cargo thinks are fresh.
         cache-key: v2
+        # Saved from master pushes only: a tag's or a PR's cache serves no later run (each is
+        # scoped to its ref), and at ~1.6 GB a platform they pushed master's out of the 10 GB
+        # quota, so v0.15.4 built every dependency cold. Releases and PRs restore master's.
+        cache-save-if: ${{ github.ref == 'refs/heads/master' }}
 
     - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
       if: inputs.nextest == 'true'

@@ -83,6 +83,13 @@ test('builds start beside the agent job and wait for it only before the crate th
   assert.match(release, /\n  agent:\n    name: Agent \(linux-x64 musl\)\n/);
 });
 
+test('Rust caches are saved from master pushes only, which every ref can restore', () => {
+  for (const action of ['setup', 'musl']) {
+    const text = fs.readFileSync(path.join(root, 'actions', action, 'action.yml'), 'utf8');
+    assert.match(text, /cache-save-if: \$\{\{ github\.ref == 'refs\/heads\/master' \}\}/);
+  }
+});
+
 test('signed Windows uploads check the archived portable application and selected installers', () => {
   const collect = release.slice(release.indexOf('      - name: Collect and rename'));
   const verify = collect.slice(0, collect.indexOf('      - uses: actions/upload-artifact'));

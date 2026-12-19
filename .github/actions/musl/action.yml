@@ -14,3 +14,5 @@ runs:
         target: x86_64-unknown-linux-musl
         build-warnings: ""
         cache-key: musl-v1
+        # Master pushes only, as in ../setup/action.yml.
+        cache-save-if: ${{ github.ref == 'refs/heads/master' }}
