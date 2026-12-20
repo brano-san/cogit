@@ -101,6 +101,7 @@ export default defineConfig({
     sourcemap: process.env.COGIT_SOURCEMAP === "1",
     outDir: "dist",
     emptyOutDir: true,
+    chunkSizeWarningLimit: 1024,
     rollupOptions: {
       // One entry point per child window, so each survives a webview reload (T2.5).
       input: {
