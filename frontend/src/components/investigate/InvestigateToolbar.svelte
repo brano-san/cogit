@@ -79,17 +79,15 @@
   <span class="separator" aria-hidden="true"></span>
   <button
     type="button"
-    class="toggle"
+    class={["toggle", { active: session.follow }]}
     aria-pressed={session.follow}
-    class:active={session.follow}
     title="Follow the file across renames (View ▸ Follow Renames)"
     onclick={() => void session.setFollow(!session.follow)}>Follow renames</button
   >
   <button
     type="button"
-    class="toggle"
+    class={["toggle", { active: session.ignoreWhitespace }]}
     aria-pressed={session.ignoreWhitespace}
-    class:active={session.ignoreWhitespace}
     title="Blame past whitespace-only changes (View ▸ Ignore Whitespace Changes)"
     onclick={() => void session.setIgnoreWhitespace(!session.ignoreWhitespace)}
     >Ignore whitespace</button
@@ -103,7 +101,7 @@
         type="button"
         role="tab"
         aria-selected={session.perspective === perspective.id}
-        class:active={session.perspective === perspective.id}
+        class={{ active: session.perspective === perspective.id }}
         title="{perspective.hint} ({perspective.shortcut})"
         onclick={() => session.setPerspective(perspective.id)}>{perspective.label}</button
       >

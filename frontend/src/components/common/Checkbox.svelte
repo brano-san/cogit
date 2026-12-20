@@ -38,7 +38,7 @@
   }: Props = $props();
 </script>
 
-<label class="checkbox" class:disabled class:wide {title}>
+<label class={["checkbox", { disabled, wide }]} {title}>
   {#if tri}
     <input class="native" type="checkbox" {disabled} {tabindex} aria-label={ariaLabel} {@attach fromAction(triState, () => tri)} />
   {:else}

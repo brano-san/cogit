@@ -144,8 +144,7 @@
         {#if "kind" in entry && entry.kind === "dir"}
           {const group = $derived(entry)}
           <div
-            class="folder"
-            class:striped={striped(at, stripes)}
+            class={["folder", { striped: striped(at, stripes) }]}
             style:top="{at * uiMetricsStore.listRow}px"
             role="button"
             aria-expanded={group.open}
@@ -168,11 +167,12 @@
           {const file = $derived("kind" in entry ? entry.file : entry)}
           <button
             type="button"
-            class="row {file.status}"
-            class:nested
-            class:striped={striped(at, stripes)}
-            class:selected={selected === file.path}
-            class:marked={marked.has(file.path)}
+            class={["row", file.status, {
+              nested,
+              striped: striped(at, stripes),
+              selected: selected === file.path,
+              marked: marked.has(file.path),
+            }]}
             style:top="{at * uiMetricsStore.listRow}px"
             data-path={file.path}
             onclick={(event) => {
@@ -218,8 +218,7 @@
               {const state = $derived(fileState(file, sideOfRow(file.indexState, side)))}
               <span class="cell change">
                 <span
-                  class="state truncate"
-                  class:danger={state.tone === "danger"}
+                  class={["state truncate", { danger: state.tone === "danger" }]}
                   title={state.tooltip + indexNote(file.indexState)}>{state.text}</span
                 >
                 {#if remoteOps.lockOwner(file.path) !== undefined}

@@ -34,9 +34,7 @@
   {#snippet row(line, at)}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
-      class="line"
-      class:current={at === cursor}
-      class:changed={highlighted.has(line.oid)}
+      class={["line", { current: at === cursor, changed: highlighted.has(line.oid) }]}
       style:top="{at * ROW_HEIGHT}px"
       role="option"
       tabindex="-1"

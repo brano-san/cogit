@@ -45,7 +45,7 @@
           type="button"
           role="tab"
           aria-selected={provider === entry.id}
-          class:active={provider === entry.id}
+          class={{ active: provider === entry.id }}
           disabled={hosting.busy}
           onclick={() => (provider = entry.id)}>{entry.label}</button
         >

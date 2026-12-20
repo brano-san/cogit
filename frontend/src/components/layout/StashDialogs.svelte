@@ -56,8 +56,7 @@
       {#each STASH_BUTTONS as entry (entry.mode)}
         <button
           type="button"
-          class="btn"
-          class:primary={entry.mode === "all"}
+          class={["btn", { primary: entry.mode === "all" }]}
           disabled={problem !== null}
           title={entry.hint}
           onclick={() => create(entry.mode)}>{entry.label}</button

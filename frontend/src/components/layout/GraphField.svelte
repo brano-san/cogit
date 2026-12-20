@@ -94,9 +94,8 @@
     <div class="columns" role="list" aria-label="Graph columns, in order" {@attach fromAction(pointerDrag, () => columnDrag)}>
       {#each rows as row, index (row.id)}
         <div
-          class="column"
+          class={["column", { over: over === index }]}
           role="listitem"
-          class:over={over === index}
           data-drag={index}
           data-drop={index}
         >
@@ -137,10 +136,10 @@
   </div>
 {:else if field.key === "graphTimeFormat"}
   <div class="row choice nested" role="radiogroup" aria-label={field.label} aria-disabled={disabled}>
-    <span class:off={disabled}>{field.label}</span>
+    <span class={{ off: disabled }}>{field.label}</span>
     <div class="options">
       {#each TIME_FORMATS as [id, example] (id)}
-        <span class:off={disabled}>
+        <span class={{ off: disabled }}>
           <Radio name="graphTimeFormat" checked={value.graphTimeFormat === id} {disabled} onchange={() => onset("graphTimeFormat", id)}>
             <span class="mono">{example}</span>
           </Radio>

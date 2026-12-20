@@ -169,8 +169,7 @@
         {const status = $derived(section.kind ? statuses[section.kind] : "")}
         <!-- svelte-ignore a11y_role_has_required_aria_props (aria-checked supports mixed tree selection) -->
         <div
-          class="row group"
-          class:current={at === active}
+          class={["row group", { current: at === active }]}
           role="treeitem"
           aria-level={1}
           aria-expanded={expanded}
@@ -212,10 +211,11 @@
         {const selected = $derived(scan.chosen.has(hit.root))}
         {const status = $derived(hit.alreadyOpen ? statuses.open : hit.bare ? statuses.bare : "")}
         <div
-          class="row repository"
-          class:nested={parent !== null}
-          class:current={at === active}
-          class:checked={selected}
+          class={["row repository", {
+            nested: parent !== null,
+            current: at === active,
+            checked: selected,
+          }]}
           role={parent === null ? "option" : "treeitem"}
           aria-level={parent === null ? undefined : 2}
           aria-checked={parent === null || hit.alreadyOpen ? undefined : selected}

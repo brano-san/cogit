@@ -50,7 +50,7 @@
               submit();
             }
           }}
-          class:chosen={chosen === index}
+          class={{ chosen: chosen === index }}
           onclick={() => (chosen = index)}
           ondblclick={() => {
             chosen = index;

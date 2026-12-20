@@ -75,7 +75,7 @@
   }
 </script>
 
-<div class="filter" class:active>
+<div class={["filter", { active }]}>
   {#if active}
     <span class="count tabular">{matches ?? 0}</span>
   {/if}

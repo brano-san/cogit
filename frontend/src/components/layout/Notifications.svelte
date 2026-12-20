@@ -115,7 +115,7 @@
       {/if}
 
       {#if places.shown.length > 0}
-        <ul class="places" class:scroll={expanded}>
+        <ul class={["places", { scroll: expanded }]}>
           {#each places.shown as place, index (index)}
             <li>
               <span class="place">{#if place.scope}<span class="hint">{place.scope} · </span>{/if}<bdi>{place.label}</bdi></span>

@@ -204,9 +204,7 @@
         event.clipboardData.setData("text/plain", commandReport(entry));
       }
     }}
-    class="window"
-    class:warned={!failed}
-    class:docked
+    class={["window", { warned: !failed, docked }]}
     role="dialog"
     tabindex="-1"
     aria-label={heading}
@@ -270,8 +268,7 @@
            of them (doc/12-risks.md, R-90). -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        class="out"
-        class:picked={allSelected}
+        class={["out", { picked: allSelected }]}
         style:font-size="{font}px"
         onpointerdown={() => (allSelected = false)}
       >
@@ -279,7 +276,7 @@
           <div class="flowed" role="list" aria-label="Output">
             {#each lines.starts as _, index (index)}
               {const line = $derived(lines.lineAt(index))}
-              <div class="ln flow {line.kind}" class:hit={hitSet.has(index)} class:cursor={index === cursor}>
+              <div class={["ln flow", line.kind, { hit: hitSet.has(index), cursor: index === cursor }]}>
                 {@render linked(line.text)}
               </div>
             {/each}
@@ -289,9 +286,7 @@
             {#snippet row(_, index)}
               {const line = $derived(lines.lineAt(index))}
               <div
-                class="ln {line.kind}"
-                class:hit={hitSet.has(index)}
-                class:cursor={index === cursor}
+                class={["ln", line.kind, { hit: hitSet.has(index), cursor: index === cursor }]}
                 style:top="{index * ROW}px"
               >
                 {@render linked(line.text)}
@@ -305,9 +300,8 @@
     <footer>
       <button
         type="button"
-        class="btn sm"
+        class={["btn sm", { on: wrap }]}
         onclick={() => (wrap = !wrap)}
-        class:on={wrap}
         aria-pressed={wrap}
         disabled={!canWrap}
         title={canWrap

@@ -86,9 +86,8 @@
 <div class="patterns" bind:this={root}>
   <button
     type="button"
-    class="lens"
+    class={["lens", { open }]}
     bind:this={lens}
-    class:open
     aria-haspopup="menu"
     aria-expanded={open}
     title="Remembered filters"
@@ -105,7 +104,7 @@
         type="button"
         role="menuitem"
         aria-disabled={rememberOff !== null}
-        class:dead={rememberOff !== null}
+        class={{ dead: rememberOff !== null }}
         title={rememberOff ?? "Keep the text in the field for later"}
         onclick={rememberNow}>Remember Pattern</button
       >
@@ -113,7 +112,7 @@
         type="button"
         role="menuitem"
         aria-disabled={forgetOff !== null}
-        class:dead={forgetOff !== null}
+        class={{ dead: forgetOff !== null }}
         title={forgetOff ?? "Drop the text in the field from the remembered ones"}
         onclick={forgetNow}>Forget Pattern</button
       >

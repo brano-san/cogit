@@ -115,8 +115,7 @@
         <div class="group">{group.title}</div>
         {#each group.items as item (item.kind + item.label + item.oid)}
           <div
-            class="row"
-            class:active={rows.indexOf(item) === cursor}
+            class={["row", { active: rows.indexOf(item) === cursor }]}
             role="button"
             tabindex="-1"
             onmouseenter={() => (cursor = rows.indexOf(item))}

@@ -177,7 +177,7 @@
   <div class="top">
     <ul class="list" aria-label="User commands">
       {#each commands as command, at (command.id)}
-        <li class="command-row" class:selected={at === index}>
+        <li class={["command-row", { selected: at === index }]}>
           <Checkbox
             checked={marked.includes(command.id)}
             ariaLabel={`Select ${command.name} for export`}
@@ -186,7 +186,7 @@
           <button
             type="button"
             aria-current={at === index ? "true" : undefined}
-            class:bad={commandProblem(command) !== null}
+            class={{ bad: commandProblem(command) !== null }}
             onclick={() => (picked = command.id)}>{command.name || "(no name)"}</button
           >
         </li>

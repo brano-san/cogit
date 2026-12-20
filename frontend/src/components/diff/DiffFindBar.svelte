@@ -30,7 +30,7 @@
 <div class="find">
   <input
     bind:this={box}
-    class:missing={find.missing}
+    class={{ missing: find.missing }}
     value={find.query}
     oninput={(event) => find.setQuery(event.currentTarget.value)}
     type="search"

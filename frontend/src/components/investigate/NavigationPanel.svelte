@@ -106,8 +106,7 @@
           {const selected = $derived(index === session.selectedItem)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
-            class="row"
-            class:selected
+            class={["row", { selected }]}
             role="option"
             aria-selected={selected}
             tabindex="-1"

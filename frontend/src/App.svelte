@@ -4553,10 +4553,11 @@ ${event.error}`,
       style:flex={shown.diff || topRow ? `0 1 ${fractions.leftColumn * 100}%` : "1 1 auto"}
     >
       <div
-        hidden={!reposColumn} class="repos-column"
-        class:grow={!shown.refs}
-        class:with-repos={shown.repositories}
-        class:with-worktrees={shown.worktrees}
+        hidden={!reposColumn} class={["repos-column", {
+          grow: !shown.refs,
+          "with-repos": shown.repositories,
+          "with-worktrees": shown.worktrees,
+        }]}
         bind:this={reposColumnEl}
         style:flex={shown.refs ? `0 0 ${fractions.repositories * 100}%` : undefined}
       >
@@ -4612,8 +4613,7 @@ ${event.error}`,
       />
       {/if}
       <div
-        hidden={!shown.worktrees} class="pane worktrees-pane"
-        class:grow={!shown.repositories}
+        hidden={!shown.worktrees} class={["pane worktrees-pane", { grow: !shown.repositories }]}
         style:flex={shown.repositories ? `0 1 ${fractions.worktreesHeight * leftColumnHeight}px` : undefined}
         role="region"
         aria-label={PANEL_TITLES.worktrees}
@@ -4631,15 +4631,13 @@ ${event.error}`,
               {const pruneAll = $derived(pruneAllButton(worktrees.entries))}
               <button
                 type="button"
-                class="btn sm worktrees-more"
-                class:shown={worktreesFolded}
+                class={["btn sm worktrees-more", { shown: worktreesFolded }]}
                 title="Worktree actions"
                 aria-label="Worktree actions"
                 onclick={(event) => void worktreeActions?.headerMenu(event.currentTarget)}><Icon name="more" /></button
               >
               <span
-                class="worktrees-wide"
-                class:folded={worktreesFolded}
+                class={["worktrees-wide", { folded: worktreesFolded }]}
                 aria-hidden={worktreesFolded}
                 {@attach (node) => foldActions(node, (folded) => (worktreesFolded = folded))}
               >
@@ -4730,8 +4728,7 @@ ${event.error}`,
     />
     {/if}
     <div
-      hidden={!(topRow || shown.diff)} class="right-area"
-      class:diff-beside={diffBeside}
+      hidden={!(topRow || shown.diff)} class={["right-area", { "diff-beside": diffBeside }]}
       bind:clientWidth={rightAreaWidth}
       style:min-width={shown.graph ? (filesColumn ? `calc(${graphMin} + var(--files-column-min) + var(--w-splitter))` : graphMin) : undefined}
       bind:clientHeight={rightAreaHeight}
@@ -4743,8 +4740,7 @@ ${event.error}`,
         style:min-height={shown.graph ? GRAPH_PANEL_MIN_HEIGHT : undefined}
       >
         <div
-          hidden={!shown.graph} class="pane"
-          class:grow={!shown.files}
+          hidden={!shown.graph} class={["pane", { grow: !shown.files }]}
           style:flex={shown.files ? `0 1 ${fractions.graph * 100}%` : undefined}
           style:min-width={graphMin}
           style:min-height={GRAPH_PANEL_MIN_HEIGHT}
@@ -4808,15 +4804,13 @@ ${event.error}`,
         <!-- Basis 0, not auto: the table inside (Show directories drops the Path column) must not
              move the split with the Graph panel. -->
         <div
-          hidden={!filesColumn} class="files-column"
+          hidden={!filesColumn} class={["files-column", { grow: !shown.graph }]}
           bind:this={filesColumnEl}
           bind:clientHeight={filesColumnHeight}
-          class:grow={!shown.graph}
           style:flex={shown.graph ? `1 1 0` : undefined}
         >
         <div
-          hidden={!shown.files} class="pane"
-          class:grow={!(shown.commit && onWorkingTree)}
+          hidden={!shown.files} class={["pane", { grow: !(shown.commit && onWorkingTree) }]}
           style:flex={shown.commit && onWorkingTree ? "1 1 0" : undefined}
           role="region"
           aria-label={PANEL_TITLES.files}
@@ -4871,8 +4865,7 @@ ${event.error}`,
         />
         {/if}
 
-        <div hidden={!(shown.commit && onWorkingTree)} class="pane commit-pane" role="region"
-          class:grow={!shown.files}
+        <div hidden={!(shown.commit && onWorkingTree)} class={["pane commit-pane", { grow: !shown.files }]} role="region"
           style:flex={shown.files ? `0 1 ${fractions.commitHeight * rightAreaHeight}px` : undefined}
           aria-label={PANEL_TITLES.commit}
           onpointerdown={() => (focused = "commit")}>

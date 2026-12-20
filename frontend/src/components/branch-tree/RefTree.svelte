@@ -302,10 +302,11 @@
     {const tick = $derived(rowTick(node, visible, ticks))}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
-      class="row {node.kind}"
-      class:striped={striped(at, stripes)}
-      class:selected={sel.ids.has(node.id)}
-      class:over={dragOver.target !== null && dragOver.target === nodeDrag(node)}
+      class={["row", node.kind, {
+        striped: striped(at, stripes),
+        selected: sel.ids.has(node.id),
+        over: dragOver.target !== null && dragOver.target === nodeDrag(node),
+      }]}
       style:padding-left="calc(var(--tree-base) + {node.depth} * var(--tree-step))"
       role="treeitem"
       aria-level={sibling.level}
@@ -351,8 +352,7 @@
 
       <button
         type="button"
-        class="label truncate shrink-last"
-        class:current={node.current}>{node.label}</button
+        class={["label truncate shrink-last", { current: node.current }]}>{node.label}</button
       >
 
       {#if ciShown && node.branch && shown(ciStatus.statuses.get(node.branch.oid))}

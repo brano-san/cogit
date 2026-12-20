@@ -83,7 +83,7 @@
     </ul>
 
     {#if list === null}
-      <div class="checking" class:tall={entry.dirty}>
+      <div class={["checking", { tall: entry.dirty }]}>
         <SkeletonRows rows={entry.dirty ? 4 : 1} />
         <p class="sub caption">Checking uncommitted changes…</p>
       </div>

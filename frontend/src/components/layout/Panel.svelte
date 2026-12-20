@@ -51,8 +51,8 @@
   $effect(() => () => dot.dispose());
 </script>
 
-<section class="panel" class:editor={surface === "editor"} class:active aria-busy={view === "opening"}>
-  <header class="panel-header" class:active>
+<section class={["panel", { editor: surface === "editor", active }]} aria-busy={view === "opening"}>
+  <header class={["panel-header", { active }]}>
     <h2 class="panel-title">
       {title}{#if ready && count}&nbsp;<span title={countTitle}>({count}{#if busy}<span title="Loading the rest">…</span>{/if})</span>{/if}
     </h2>

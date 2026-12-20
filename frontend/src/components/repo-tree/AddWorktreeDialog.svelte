@@ -169,7 +169,7 @@
 </script>
 
 {#snippet preview()}
-  <div class="preview" class:bad={baseShown?.problem}>
+  <div class={["preview", { bad: baseShown?.problem }]}>
     {#if base.trim() === ""}
       <!-- Nothing to say yet; the footer asks for a base. -->
     {:else if baseShown === null}

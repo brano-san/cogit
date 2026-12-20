@@ -16,7 +16,7 @@
   let { value, options, onchange, label, disabled = false }: Props = $props();
 </script>
 
-<span class="select" class:disabled>
+<span class={["select", { disabled }]}>
   <select
     {value}
     {disabled}

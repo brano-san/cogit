@@ -7,7 +7,7 @@
   let { open = false }: Props = $props();
 </script>
 
-<svg class="caret" class:open viewBox="0 0 10 10" aria-hidden="true"
+<svg class={["caret", { open }]} viewBox="0 0 10 10" aria-hidden="true"
   ><path d="M2 3.5 5 6.5 8 3.5" /></svg
 >
 

@@ -161,12 +161,12 @@
 
 <svelte:window onpointerdown={outside} onresize={close} />
 
-<div class="combo" class:disabled bind:this={anchor} bind:clientWidth={fieldWidth}>
+<div class={["combo", { disabled }]} bind:this={anchor} bind:clientWidth={fieldWidth}>
   <input
     bind:this={input}
     type="text"
     role="combobox"
-    class:muted={!editing && matched?.display !== undefined}
+    class={{ muted: !editing && matched?.display !== undefined }}
     aria-label={label}
     title={tip ?? shown}
     aria-expanded={open}
@@ -233,9 +233,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
           id="{id}-{row.index}"
-          class="option"
-          class:active={row.index === active}
-          class:chosen={option.value === value}
+          class={["option", { active: row.index === active, chosen: option.value === value }]}
           role="option"
           tabindex="-1"
           aria-selected={option.value === value}
@@ -247,7 +245,7 @@
             if (!option.disabled) active = row.index;
           }}
         >
-          <span class="name" class:off={option.disabled}>{truncateMiddle(option.label, LABEL_CHARS)}</span>
+          <span class={["name", { off: option.disabled }]}>{truncateMiddle(option.label, LABEL_CHARS)}</span>
           {#if option.reason}
             <span class="note">{option.reason}</span>
           {:else if option.hint}

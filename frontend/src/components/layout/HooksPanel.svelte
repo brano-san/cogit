@@ -159,7 +159,7 @@
         <div class="group">Present</div>
         {#each present as hook (hook.name)}
           <div class="row">
-            <span class="name" class:off={hook.state === "disabled"}>{hook.name}</span>
+            <span class={["name", { off: hook.state === "disabled" }]}>{hook.name}</span>
             <button type="button" class="btn" title="Save this hook as a preset"
               onclick={() => onexport(hook.name)}>Save as preset</button
             >
@@ -195,7 +195,7 @@
   {/if}
 
   {#if lastRun}
-    <div class="result" class:failed={lastRun.exitCode !== null && lastRun.exitCode !== 0}>
+    <div class={["result", { failed: lastRun.exitCode !== null && lastRun.exitCode !== 0 }]}>
       <div class="summary">
         <strong>{lastRun.name}</strong>
         {lastRun.exitCode === null ? "stopped" : `exited ${lastRun.exitCode}`} after {lastRun.durationMs} ms

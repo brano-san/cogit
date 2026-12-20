@@ -466,9 +466,7 @@
           {#snippet row(node)}
             <!-- `holds`: the heading of the page shown, so a closed one still says where it is. -->
             <span
-              class="title truncate"
-              class:heading={!node.leaf}
-              class:holds={current?.parent === node.id}>{node.title}</span
+              class={["title truncate", { heading: !node.leaf, holds: current?.parent === node.id }]}>{node.title}</span
             >
           {/snippet}
         </Tree>
@@ -478,7 +476,7 @@
       </div>
     </nav>
 
-    <section class="content" class:fill={current !== undefined && fillsPane(current)}>
+    <section class={["content", { fill: current !== undefined && fillsPane(current) }]}>
       <h3>{current?.title ?? "Preferences"}</h3>
 
       {#if current}
@@ -1080,7 +1078,7 @@
                 {const who = $derived(known.keyPath ?? known.username ?? "(token)")}
                 <li>
                   <span class="grow truncate mono" title={known.host}>{known.host}</span>
-                  <span class="user truncate" class:mono={known.keyPath !== null} title={known.keyPath ?? known.username ?? "Access token"}
+                  <span class={["user truncate", { mono: known.keyPath !== null }]} title={known.keyPath ?? known.username ?? "Access token"}
                     >{who}</span
                   >
                   <button
@@ -1156,7 +1154,7 @@
                   >
                 </li>
                 {#if checked && checked.state !== "checking"}
-                  <li class="checked" class:failed={checked.state === "failed"} role="status">
+                  <li class={["checked", { failed: checked.state === "failed" }]} role="status">
                     {checked.state === "ok" ? `Token works: signed in as ${checked.login}` : checked.error}
                   </li>
                 {/if}

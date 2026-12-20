@@ -190,8 +190,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="toolbar"
-  class:crowded
+  class={["toolbar", { crowded }]}
   bind:this={root}
   oncontextmenu={(event) => {
     event.preventDefault();
@@ -210,10 +209,7 @@
           <!-- The tip sits on the slot: a disabled button takes no pointer events, and the
                reason it is off is what the tip then says. -->
           <div
-            class="slot"
-            class:disabled
-            class:pressed={open === action.id}
-            class:busy={busy.has(action.id)}
+            class={["slot", { disabled, pressed: open === action.id, busy: busy.has(action.id) }]}
             aria-busy={busy.has(action.id)}
             data-tip={tipOf(action)}
             data-tip-hint={shortcut}
@@ -269,8 +265,7 @@
     <div class="overflow">
       <button
         type="button"
-        class="more"
-        class:pressed={open === "overflow"}
+        class={["more", { pressed: open === "overflow" }]}
         aria-haspopup="menu"
         aria-expanded={open === "overflow"}
         title="More actions"

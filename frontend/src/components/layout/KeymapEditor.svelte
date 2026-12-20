@@ -108,14 +108,13 @@
 
   <div class="rows">
     {#each shown as binding (binding.id)}
-      <div class="row" class:clash={clashes[binding.id] !== undefined || dead(keys[binding.id] ?? "")}>
+      <div class={["row", { clash: clashes[binding.id] !== undefined || dead(keys[binding.id] ?? "") }]}>
         <span class="section">{binding.section}</span>
         <span class="label truncate">{binding.label}</span>
         <button
           type="button"
-          class="keys"
+          class={["keys", { capturing: capturing === binding.id }]}
           disabled={onMac && fixedMacCommand(binding.id)}
-          class:capturing={capturing === binding.id}
           onclick={() => startOrStop(binding.id)}
           onkeydown={(event) => capturing === binding.id && capture(event, binding.id)}
           onblur={() => capturing === binding.id && (capturing = null)}

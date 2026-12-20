@@ -46,11 +46,12 @@
     {const where = $derived(worktreeWhere(entry))}
     {const counts = $derived(compactCounts(entry))}
     <div
-      class="row"
-      class:striped={striped(at, stripes)}
-      class:selected={selected === entry.path}
-      class:current={entry.isCurrent}
-      class:missing={entry.missing}
+      class={["row", {
+        striped: striped(at, stripes),
+        selected: selected === entry.path,
+        current: entry.isCurrent,
+        missing: entry.missing,
+      }]}
       role="option"
       aria-selected={selected === entry.path}
       tabindex="0"

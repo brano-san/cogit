@@ -85,9 +85,7 @@
     <div class="list" bind:this={list}>
       {#each shown as command, index (command.id)}
         <div
-          class="row"
-          class:active={index === cursor}
-          class:blocked={Boolean(command.unavailable)}
+          class={["row", { active: index === cursor, blocked: Boolean(command.unavailable) }]}
           role="button"
           aria-pressed={command.checked}
           tabindex="-1"

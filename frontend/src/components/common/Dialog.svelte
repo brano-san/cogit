@@ -153,7 +153,7 @@
     </button>
   </header>
 
-  <div class="body" class:flush>{@render children()}</div>
+  <div class={["body", { flush }]}>{@render children()}</div>
 
   {#if footer}
     <footer>{@render footer()}</footer>

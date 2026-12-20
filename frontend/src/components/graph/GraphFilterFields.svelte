@@ -11,9 +11,7 @@
     <span class="cell">
       <button
         type="button"
-        class="field"
-        class:on={on.has(field)}
-        class:slow={isSlowField(field)}
+        class={["field", { on: on.has(field), slow: isSlowField(field) }]}
         aria-pressed={on.has(field)}
         title={FIELD_LABELS[field].title}
         onclick={() => graphFilter.toggle(field)}>{FIELD_LABELS[field].label}</button

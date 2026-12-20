@@ -417,7 +417,7 @@
               {:else}
                 <button type="button" class="head-button" onclick={() => sortBy(key as SortKey)}>
                   {title}
-                  {#if sortKey === key}<span class="arrow" class:flipped={!descending}><Caret /></span>{/if}
+                  {#if sortKey === key}<span class={["arrow", { flipped: !descending }]}><Caret /></span>{/if}
                 </button>
               {/if}
               {#if key === "name" || key === "state"}
@@ -440,7 +440,7 @@
             {#snippet row(file, at)}
               {const parts = $derived(splitPath(file.path))}
               {const state = $derived(fileState(file, stateSide(mode, file.path, worktree.staged, worktree.unstaged)))}
-              <div class="row" data-key-index={at} style:top="{at * 24}px" class:on={ticked.has(file.path)}>
+              <div class={["row", { on: ticked.has(file.path) }]} data-key-index={at} style:top="{at * 24}px">
                 <span class="cell check"
                   ><Checkbox
                     checked={ticked.has(file.path)}
@@ -452,7 +452,7 @@
                   <FileStateIcon mode={file.mode} state={state.icon} />
                   <span class="truncate">{parts.name}</span>
                 </span>
-                <span class="cell state truncate" class:danger={state.tone === "danger"} title={state.tooltip}
+                <span class={["cell state truncate", { danger: state.tone === "danger" }]} title={state.tooltip}
                   >{state.text}</span
                 >
                 <span class="cell dir truncate" title={parts.directory}>{parts.directory}</span>
@@ -476,7 +476,7 @@
         bind:value={message}
         aria-label="Commit message"
         spellcheck="false"
-        class:commit-message-guides={guides !== null}
+        class={{ "commit-message-guides": guides !== null }}
         style:background-position={guides?.position}
         {@attach spellField(() => message)}
       ></textarea>
@@ -577,7 +577,7 @@
             role="option" data-key-row
             data-key-label={entry.summary}
             aria-selected={chosen === entry.oid}
-            class:on={chosen === entry.oid}
+            class={{ on: chosen === entry.oid }}
             onclick={() => (chosen = entry.oid)}
             ondblclick={() => {
               useMessage(fullMessage(entry));

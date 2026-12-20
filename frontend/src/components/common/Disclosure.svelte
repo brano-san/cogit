@@ -12,7 +12,7 @@
 </script>
 
 {#snippet glyph()}
-  <svg class="glyph" class:open viewBox="0 0 10 10" aria-hidden="true"
+  <svg class={["glyph", { open }]} viewBox="0 0 10 10" aria-hidden="true"
     ><path d="M3 1.5 7.5 5 3 8.5Z" /></svg
   >
 {/snippet}

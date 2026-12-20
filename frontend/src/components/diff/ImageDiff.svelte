@@ -25,7 +25,7 @@
     <span class="sizes tabular">{imageSizes(oldSize, newSize, before, after)}</span>
     <span class="grow"></span>
     {#each [["side", "Side by side"], ["swipe", "Swipe"], ["onion", "Onion skin"]] as [id, label] (id)}
-      <button type="button" class="btn sm" class:active={mode === id} onclick={() => (mode = id as Mode)}>
+      <button type="button" class={["btn sm", { active: mode === id }]} onclick={() => (mode = id as Mode)}>
         {label}
       </button>
     {/each}

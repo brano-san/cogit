@@ -386,7 +386,7 @@
   {/if}
 
   {#if query !== null && contents}
-    <p class="summary" class:error={contents.error !== null} role="status">
+    <p class={["summary", { error: contents.error !== null }]} role="status">
       {contentStatus(contents, shownCount)}
     </p>
   {/if}
@@ -413,8 +413,7 @@
           <div class="column-header">
             <button
               type="button"
-              class="column"
-              class:sorted={filesView.sort.key === key}
+              class={["column", { sorted: filesView.sort.key === key }]}
               title={sortLabel(key)}
               aria-label={sortLabel(key)}
               onclick={() => filesView.setSort(nextSort(filesView.sort, key))}

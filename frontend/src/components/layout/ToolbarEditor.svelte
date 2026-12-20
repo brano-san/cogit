@@ -77,7 +77,7 @@
               type="button"
               role="option" data-key-row
               aria-selected={pick === entry.id}
-              class:selected={pick === entry.id}
+              class={{ selected: pick === entry.id }}
               onclick={() => (pick = entry.id)}
               ondblclick={() => add(entry.id)}>{entry.label}</button
             >
@@ -123,8 +123,7 @@
               type="button"
               role="option" data-key-row
               aria-selected={selected === index}
-              class:selected={selected === index}
-              class:separator={entry === SEPARATOR}
+              class={{ selected: selected === index, separator: entry === SEPARATOR }}
               onclick={() => (shownAt = index)}
               ondblclick={() => remove(index)}>{labelOf(entry)}</button
             >

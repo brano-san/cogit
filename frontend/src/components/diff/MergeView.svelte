@@ -165,7 +165,7 @@
 <div class="merge">
   <div class="bar">
     <span class="path mono truncate">{path}</span>
-    <span class="count" class:clean={left === 0}>{conflictsLeftLabel(left)}</span>
+    <span class={["count", { clean: left === 0 }]}>{conflictsLeftLabel(left)}</span>
     {#if auto > 0}
       <span class="auto" title="Taken without asking; look before you commit">
         {auto} resolved automatically{parsed > 0 ? `, ${parsed} by the parser` : ""} — worth a look
@@ -203,11 +203,12 @@
     <VirtualList items={rows} reveal={at} label="Merge preview" rowHeight={ROW} {geometry} ondrawn={() => untrack(measureRows)}>
       {#snippet row(entry, index)}
         <div
-          class="line"
-          class:wrapped={geometry !== null}
-          class:conflict={entry.conflict}
-          class:auto={entry.origin !== null && entry.origin !== "unchanged"}
-          class:here={at !== null && entry.region === rows[at]?.region}
+          class={["line", {
+            wrapped: geometry !== null,
+            conflict: entry.conflict,
+            auto: entry.origin !== null && entry.origin !== "unchanged",
+            here: at !== null && entry.region === rows[at]?.region,
+          }]}
           data-wrap={geometry !== null ? index : undefined}
           style:top="{geometry ? geometry.top(index) : index * ROW}px"
           style:height={geometry ? `${geometry.height(index)}px` : undefined}

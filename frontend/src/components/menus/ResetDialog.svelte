@@ -47,9 +47,7 @@
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
     <button
       type="button"
-      class="btn"
-      class:primary={!chosen?.destructive}
-      class:warning={chosen?.destructive}
+      class={["btn", { primary: !chosen?.destructive, warning: chosen?.destructive }]}
       onclick={() => onreset(mode)}
     >
       {chosen?.destructive ? "Reset Hard…" : "Reset"}

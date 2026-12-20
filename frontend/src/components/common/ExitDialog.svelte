@@ -95,9 +95,7 @@
     {#each buttons as button (button.action)}
       <button
         type="button"
-        class="btn"
-        class:primary={button.tone === "primary"}
-        class:warning={button.tone === "warning"}
+        class={["btn", { primary: button.tone === "primary", warning: button.tone === "warning" }]}
         disabled={button.disabled}
         data-autofocus={button.action === defaultAction(variant) ? "" : undefined}
         bind:this={elements[button.action]}

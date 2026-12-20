@@ -87,8 +87,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   bind:this={element}
-  class="splitter {direction}"
-  class:dragging
+  class={["splitter", direction, { dragging }]}
   role="separator"
   tabindex="0"
   aria-label={label}

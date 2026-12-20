@@ -49,8 +49,7 @@
 <div class="nav">
   <button
     type="button"
-    class="tool"
-    class:dead={homeOff !== null}
+    class={["tool", { dead: homeOff !== null }]}
     aria-disabled={homeOff !== null}
     title={homeTitle}
     aria-label={homeTitle}
@@ -60,8 +59,7 @@
   </button>
   <button
     type="button"
-    class="tool"
-    class:dead={!graphNav.canGoBack}
+    class={["tool", { dead: !graphNav.canGoBack }]}
     aria-disabled={!graphNav.canGoBack}
     title={graphNav.canGoBack ? "Back to the selection before" : "Nothing selected before"}
     aria-label="Back"

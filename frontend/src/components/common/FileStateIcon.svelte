@@ -20,8 +20,7 @@
 </script>
 
 <svg
-  class="icon {state}"
-  class:overlay-only={overlayOnly}
+  class={["icon", state, { "overlay-only": overlayOnly }]}
   viewBox="0 0 16 16"
   role="img"
   aria-label={label}

@@ -87,7 +87,7 @@
     </span>
   {/if}
 
-  <div class="field" class:broken>
+  <div class={["field", { broken }]}>
     <input
       bind:this={box}
       type="search"
@@ -108,8 +108,7 @@
     >
     <button
       type="button"
-      class="chip"
-      class:dead={contentsReason !== null}
+      class={["chip", { dead: contentsReason !== null }]}
       aria-pressed={view.contents && contentsReason === null}
       aria-disabled={contentsReason !== null}
       title={contentsReason ?? "Search in file contents"}
@@ -122,8 +121,7 @@
 
   <button
     type="button"
-    class="tool"
-    class:dead={splitReason !== null}
+    class={["tool", { dead: splitReason !== null }]}
     aria-pressed={view.separateIndex && splitReason === null}
     aria-disabled={splitReason !== null}
     title={splitReason ?? "Separate Working Tree and Index"}
@@ -146,7 +144,7 @@
     <Icon name={LAYOUT_GLYPH[layout.icon]} />
   </button>
   <!-- Slides in beside Show directories and out again; the buttons after it move with it. -->
-  <span class="fold-all" class:shown={foldAll} aria-hidden={!foldAll}>
+  <span class={["fold-all", { shown: foldAll }]} aria-hidden={!foldAll}>
     <button
       type="button"
       class="tool"
@@ -164,8 +162,7 @@
   {#each switches as item (item.slot)}
     <button
       type="button"
-      class="tool"
-      class:dead={item.reason !== null}
+      class={["tool", { dead: item.reason !== null }]}
       aria-pressed={item.reason === null && view[item.key]}
       aria-disabled={item.reason !== null}
       aria-label={item.title}
@@ -207,7 +204,7 @@
           <button
             type="button"
             role="menuitemcheckbox"
-            class:dead={column.reason !== null}
+            class={{ dead: column.reason !== null }}
             aria-checked={column.checked}
             aria-disabled={column.reason !== null}
             title={column.reason ?? `Show the ${column.label} column`}

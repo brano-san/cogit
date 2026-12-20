@@ -105,7 +105,7 @@
   </div>
 
   {#if scan.error}
-    <div class="scan-error" class:standalone={rows.length === 0} role="alert">
+    <div class={["scan-error", { standalone: rows.length === 0 }]} role="alert">
       <Icon name="error" />
       <div>
         <strong>Could not complete the scan</strong>

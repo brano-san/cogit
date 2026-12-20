@@ -116,8 +116,7 @@
       {#each entries as entry (entry.id)}
         <button
           type="button"
-          class="row {entry.kind}"
-          class:on={entry.id === current?.id}
+          class={["row", entry.kind, { on: entry.id === current?.id }]}
           aria-current={entry.id === current?.id}
           title={entry.summary}
           onclick={() => (selected = entry.id)}

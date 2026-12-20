@@ -9,7 +9,7 @@
   let { kind = "check", checked }: Props = $props();
 </script>
 
-<span class="mark {kind}" class:checked aria-hidden="true"
+<span class={["mark", kind, { checked }]} aria-hidden="true"
   >{#if checked && kind === "check"}<Icon name="check" />{/if}</span
 >
 

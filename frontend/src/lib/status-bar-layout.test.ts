@@ -23,14 +23,14 @@ function px(value: string | undefined): number {
 
 describe("status bar layout", () => {
   it("draws the problems mark as an icon, not as a font glyph", () => {
-    const button = /<button[^>]*class="[^"]*\boutput\b[^"]*"[\s\S]*?<\/button>/.exec(SOURCE)?.[0];
+    const button = /<button[^>]*class=(?:\{\[)?"[^"]*\boutput\b[^"]*"[\s\S]*?<\/button>/.exec(SOURCE)?.[0];
     expect(button).toBeDefined();
     expect(button).toContain("<svg");
     expect(button).not.toMatch(/[☀-➿]/);
   });
 
   it("centres every footer button's content in a box no taller than the bar", () => {
-    const buttons = [...SOURCE.matchAll(/<button[^>]*class="([^"]*)"/g)].map((match) => match[1]!);
+    const buttons = [...SOURCE.matchAll(/<button[^>]*class=(?:\{\[)?"([^"]*)"/g)].map((match) => match[1]!);
     expect(buttons.length).toBeGreaterThanOrEqual(2);
     for (const classes of buttons) expect(classes.split(" ")).toContain("foot-button");
 

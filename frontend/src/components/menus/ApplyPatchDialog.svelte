@@ -140,7 +140,7 @@
           {#each rows as row (row.label)}
             <div class="row">
               <span class="grow mono path" title={row.label}>{row.label}</span>
-              <span class="counts mono" class:binary={row.binary}>{row.counts}</span>
+              <span class={["counts mono", { binary: row.binary }]}>{row.counts}</span>
             </div>
           {/each}
         </div>

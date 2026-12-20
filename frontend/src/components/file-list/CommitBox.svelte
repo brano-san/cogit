@@ -220,7 +220,7 @@
     aria-busy={ai.streaming}
     readonly={ai.streaming}
     spellcheck="false"
-    class:commit-message-guides={guides !== null}
+    class={{ "commit-message-guides": guides !== null }}
     style:background-position={guides?.position}
     {@attach spellField(() => message)}
   ></textarea>

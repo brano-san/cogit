@@ -282,12 +282,11 @@
       </div>
     </div>
     <div class="status-line">
-      <span class="status truncate" class:stale title={status?.text}>{status?.text ?? ""}</span>
+      <span class={["status truncate", { stale }]} title={status?.text}>{status?.text ?? ""}</span>
       <button
         type="button"
         bind:this={fetchButton}
-        class="btn sm"
-        class:primary={stale}
+        class={["btn sm", { primary: stale }]}
         title="Fetch {choice.remote} and read again"
         disabled={fetching}
         onclick={() => void fetchRemote()}

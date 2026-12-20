@@ -79,7 +79,7 @@
           data-key-row={file.path}
           data-key-label={file.path}
           onclick={(event) => { if (event.detail === 0) void session.navigate({ path: file.path, rev: session.location.rev, line: null }); }}
-          class:investigated={file.path === session.location.path}
+          class={{ investigated: file.path === session.location.path }}
           title="Double-click to investigate this file at this commit"
           ondblclick={() =>
             void session.navigate({ path: file.path, rev: session.location.rev, line: null })}

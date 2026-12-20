@@ -62,8 +62,7 @@
 <div class="options" bind:this={root}>
   <button
     type="button"
-    class="tool"
-    class:open
+    class={["tool", { open }]}
     bind:this={button}
     aria-haspopup="menu"
     aria-expanded={open}

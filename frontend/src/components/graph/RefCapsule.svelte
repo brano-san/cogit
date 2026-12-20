@@ -51,7 +51,7 @@
   {#if parts.remote}
     {const remote = $derived(parts.remote)}
     <!-- The branch colour stays on the local part: the prefix in remote colours, `=` olive. -->
-    <span class="capsule {label.kind} joined" class:holds={label.worktree} data-tip-wide>
+    <span class={["capsule", label.kind, "joined", { holds: label.worktree }]} data-tip-wide>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <span class="prefix" title={[`Name: ${remote.text}`, commit].filter(Boolean).join("\n")} data-ref={labelDrag(remote)} oncontextmenu={menu(remote)} ondblclick={activate(remote)}
         >{label.prefix}</span
@@ -72,8 +72,7 @@
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <span
-      class="capsule {label.kind}"
-      class:holds={label.worktree}
+      class={["capsule", label.kind, { holds: label.worktree }]}
       title={localTip}
       data-tip-wide={label.kind === "stash" ? undefined : ""}
       data-ref={labelDrag(label)}

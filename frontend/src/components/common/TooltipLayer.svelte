@@ -127,8 +127,7 @@
 {#if shown}
   <div
     bind:this={bubble}
-    class="bubble"
-    class:wide={shown.wide}
+    class={["bubble", { wide: shown.wide }]}
     role="tooltip"
     style:left="{placed?.left ?? 0}px"
     style:top="{placed?.top ?? 0}px"

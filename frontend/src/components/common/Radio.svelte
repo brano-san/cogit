@@ -16,7 +16,7 @@
   let { checked, name, label, disabled = false, onchange, children }: Props = $props();
 </script>
 
-<label class="radio" class:disabled>
+<label class={["radio", { disabled }]}>
   <input class="native" type="radio" {name} {checked} {disabled} onchange={() => onchange()} />
   <span class="dot" aria-hidden="true"></span>
   {#if children}{@render children()}{:else if label}<span>{label}</span>{/if}

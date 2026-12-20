@@ -49,7 +49,7 @@
       remoteAhead: repoPulse.remoteAhead.has(root),
     }))}
     {const tip = $derived(syncTooltip(sync))}
-    <div class="tab" class:active={root === active} class:over={root === over} class:closed={!entry} data-drop={root}
+    <div class={["tab", { active: root === active, over: root === over, closed: !entry }]} data-drop={root}
       data-tip={tip || root} data-tip-context={tip ? root : undefined}
       role="presentation" oncontextmenu={(event) => {
         event.preventDefault();

@@ -20,9 +20,7 @@
 {#each actions as action, i (i)}
   <button
     type="button"
-    class="btn"
-    class:primary={action.primary && !destructive}
-    class:danger={action.primary && destructive}
+    class={["btn", { primary: action.primary && !destructive, danger: action.primary && destructive }]}
     data-autofocus={focus === i || undefined}
     title={action.tip}
     disabled={action.disabled}

@@ -111,7 +111,7 @@
         type="button"
         role="tab"
         aria-selected={tab === "login"}
-        class:active={tab === "login"}
+        class={{ active: tab === "login" }}
         disabled={fixed && request.ssh}
         onclick={() => (tab = "login")}>Login + Password/Token</button
       >
@@ -119,7 +119,7 @@
         type="button"
         role="tab"
         aria-selected={tab === "ssh"}
-        class:active={tab === "ssh"}
+        class={{ active: tab === "ssh" }}
         disabled={fixed && !request.ssh}
         onclick={() => (tab = "ssh")}>SSH Key</button
       >

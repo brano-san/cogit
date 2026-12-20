@@ -61,7 +61,7 @@
   <div class="form" bind:this={form}>
     <ol class="steps">
       {#each CLONE_PAGES as page, index (page)}
-        <li class:current={wizard.page === page}>{index + 1}. {PAGE_TITLES[page]}</li>
+        <li class={{ current: wizard.page === page }}>{index + 1}. {PAGE_TITLES[page]}</li>
       {/each}
     </ol>
 

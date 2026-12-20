@@ -136,7 +136,7 @@
   </span>
 {/if}
 {#if settings.current.graphCiStatus && shown(ci)}<CiBadge status={ci} />{/if}
-{#if detachedHere}<HereMark />{/if}<span class="summary truncate" class:head>{entry.commit.summary}</span>
+{#if detachedHere}<HereMark />{/if}<span class={["summary truncate", { head }]}>{entry.commit.summary}</span>
 </span>
 {#each cells as cell, at (cell)}
   {#if cell === "author"}
@@ -153,8 +153,7 @@
     {/if}
   {:else if cell === "time"}
     <span
-      class="date time tabular truncate"
-      class:last={at === cells.length - 1}
+      class={["date time tabular truncate", { last: at === cells.length - 1 }]}
       style:flex-basis="calc({timeColumn}px + var(--sp-2))"
       title={dateTooltip(entry.commit.timestamp, entry.commit.tzOffsetMinutes)}
       >{graphTime(entry.commit.timestamp, entry.commit.tzOffsetMinutes, now, timeFormat, datePattern)}</span
@@ -162,8 +161,7 @@
   {:else if cell === "overlap"}
     {const row = $derived(overlap.rowOf(entry.commit.oid, selection.oid))}
     <span
-      class="overlap {row?.overlap ?? 'none'}"
-      class:base={row?.isBase}
+      class={["overlap", row?.overlap ?? 'none', { base: row?.isBase }]}
       style:flex-basis="{COLUMN_WIDTH.overlap}px"
       title={row ? overlapTooltip(row.shared, row.sharedTotal) : ""}
     >

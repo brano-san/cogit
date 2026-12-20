@@ -77,9 +77,7 @@
   <div class="list" {@attach fromAction(pointerDrag, () => entryDrag)}>
     {#each plan as entry, index (entry.oid)}
       <div
-        class="row"
-        class:dropped={entry.action === "drop"}
-        class:over={over === index}
+        class={["row", { dropped: entry.action === "drop", over: over === index }]}
         data-drag={index}
         data-drop={index}
       >

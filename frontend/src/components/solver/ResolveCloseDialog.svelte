@@ -25,9 +25,7 @@
   {#snippet footer()}
     {#each question.choices as { choice, label } (choice)}
       <button
-        class="btn"
-        class:primary={choice === question.primary}
-        class:warning={choice === "discard"}
+        class={["btn", { primary: choice === question.primary, warning: choice === "discard" }]}
         type="button"
         data-autofocus={choice === question.primary ? true : undefined}
         onclick={() => onanswer(choice)}>{label}</button

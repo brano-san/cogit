@@ -48,14 +48,13 @@
 </script>
 
 <span
-  class="kind {kind}"
-  class:changed
+  class={["kind", kind, { changed }]}
   title={title === null ? undefined : title ?? KIND_LABELS[kind]}
   role="img"
   aria-label={changed ? `${KIND_LABELS[kind]} with uncommitted changes` : KIND_LABELS[kind]}
 >
   <svg viewBox="0 0 16 16" aria-hidden="true">
-    <path class:disk={disks} class:solid={kind === "directory"} d={shape.d} />
+    <path class={{ disk: disks, solid: kind === "directory" }} d={shape.d} />
     {#if shape.line}<path d={shape.line} />{/if}
   </svg>
 </span>

@@ -109,8 +109,7 @@
         <button
           type="button"
           role="tab"
-          class="tab"
-          class:active={tab === id}
+          class={["tab", { active: tab === id }]}
           aria-selected={tab === id}
           onclick={() => (tab = id)}
         >

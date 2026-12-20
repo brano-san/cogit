@@ -138,7 +138,7 @@
         bind:value={base}
         onchange={() => { if (config && validUrl) onchange({ ...config, baseUrl: base.trim() }); }}
       />
-      <p class="hint detail" id="ai-base-hint" class:invalid={!validUrl}>
+      <p class={["hint detail", { invalid: !validUrl }]} id="ai-base-hint">
         {#if !validUrl}
           Enter an HTTP or HTTPS URL without credentials, a query, or a fragment.
         {:else if config.provider === "openai"}

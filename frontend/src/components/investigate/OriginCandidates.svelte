@@ -49,7 +49,7 @@
         <li
           role="option"
           aria-selected={index === session.chosen}
-          class:chosen={index === session.chosen}
+          class={{ chosen: index === session.chosen }}
           onclick={() => session.choose(index)}
           ondblclick={() => void session.goDeeper(index)}
           title="Double-click to go deeper"

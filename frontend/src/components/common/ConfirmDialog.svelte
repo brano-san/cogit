@@ -93,9 +93,7 @@
     {/if}
     <button
       type="button"
-      class="btn"
-      class:primary={!warning}
-      class:warning
+      class={["btn", { primary: !warning, warning }]}
       data-autofocus={!warning || undefined}
       onclick={() => accept()}
     >

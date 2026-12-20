@@ -29,8 +29,7 @@
 
 <button
   type="button"
-  class={cls}
-  class:failed={feedback.state === "failed"}
+  class={[cls, { failed: feedback.state === "failed" }]}
   aria-label={shown}
   title={icon ? shown : undefined}
   onclick={copy}

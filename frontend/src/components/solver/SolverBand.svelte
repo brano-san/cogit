@@ -31,9 +31,7 @@
     {/each}
     {#each connectors as c (c.id)}
       <path
-        class="edge {tone(c.id) ?? 'plain'}"
-        class:open={open.has(c.id)}
-        class:current={current === c.id}
+        class={["edge", tone(c.id) ?? 'plain', { open: open.has(c.id), current: current === c.id }]}
         d={c.edges}
       ></path>
     {/each}

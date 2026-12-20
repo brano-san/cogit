@@ -293,11 +293,12 @@
     {const nodeRoot = $derived(moduleRoot(root, node.key))}
     {const sync = $derived(nodeSync(root, owned, node.key, inside.above.has(node.key)))}
     <div
-      class="row module {node.module.state}"
-      class:opened={opened && moduleMemory.moduleOpen(nodeRoot)}
-      class:striped={striped(start + index, stripes)}
-      class:selected={owned && submodules.open === node.key}
-      class:menu={repoMenuRow.key === nodeRoot}
+      class={["row module", node.module.state, {
+        opened: opened && moduleMemory.moduleOpen(nodeRoot),
+        striped: striped(start + index, stripes),
+        selected: owned && submodules.open === node.key,
+        menu: repoMenuRow.key === nodeRoot,
+      }]}
       role="button"
       tabindex="0"
       data-key-row={node.key}
@@ -354,9 +355,10 @@
         <!-- A section like Local Branches; dropping on it takes a group or a repository
              out of every folder, to the top level. -->
         <div
-          class="group heading"
-          class:striped={striped(starts[at] ?? 0, stripes)}
-          class:over={over === UNGROUPED}
+          class={["group heading", {
+            striped: striped(starts[at] ?? 0, stripes),
+            over: over === UNGROUPED,
+          }]}
           role="button"
           tabindex="0"
           data-drop={UNGROUPED}
@@ -372,9 +374,7 @@
       {:else if row.kind === "group"}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-          class="group"
-          class:striped={striped(starts[at] ?? 0, stripes)}
-          class:over={over === row.id}
+          class={["group", { striped: striped(starts[at] ?? 0, stripes), over: over === row.id }]}
           role="button"
           tabindex="0"
           data-drag={GROUP_DRAG + row.id}
@@ -418,18 +418,19 @@
         {const availability = $derived(rowAvailability(backends.get(row.root), !!entry, disconnected, sync.missing))}
         {#if listed && entry}
       <div
-        class="row"
+        class={["row", {
+          striped: striped(starts[at] ?? 0, stripes),
+          selected: active?.valueOf() === entry.repo.valueOf(),
+          menu: repoMenuRow.key === entry.root,
+          "holds-worktree": worktrees.ownerRoot === entry.root,
+          marked: marked.paths.has(entry.root),
+          missing: entry.missing && availability !== "not connected",
+        }]}
         data-drag={REPO_DRAG + entry.root}
         data-drop={row.group}
         data-key-row={entry.root}
         data-key-label={listed.name}
         style:padding-left="calc(var(--tree-base) + {row.depth} * var(--tree-step))"
-        class:striped={striped(starts[at] ?? 0, stripes)}
-        class:selected={active?.valueOf() === entry.repo.valueOf()}
-        class:menu={repoMenuRow.key === entry.root}
-        class:holds-worktree={worktrees.ownerRoot === entry.root}
-        class:marked={marked.paths.has(entry.root)}
-        class:missing={entry.missing && availability !== "not connected"}
         role="button"
         tabindex="0"
         title={entry.root}
@@ -468,9 +469,10 @@
       {@render moduleTree(entry.root, ownsTree(entry), row.depth, (starts[at] ?? 0) + 1)}
         {:else if listed}
           <div
-            class="row closed"
-            class:striped={striped(starts[at] ?? 0, stripes)}
-            class:menu={repoMenuRow.key === listed.root}
+            class={["row closed", {
+              striped: striped(starts[at] ?? 0, stripes),
+              menu: repoMenuRow.key === listed.root,
+            }]}
             data-drag={REPO_DRAG + listed.root}
             data-drop={row.group}
             data-key-row={listed.root}

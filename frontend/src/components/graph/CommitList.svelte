@@ -897,8 +897,7 @@
         {#if workingTreeRow && range.start <= wtAt && wtAt < range.end}
           <button
             type="button"
-            class="row header"
-            class:selected={selection.oid === null && stashView.contents === null}
+            class={["row header", { selected: selection.oid === null && stashView.contents === null }]}
             style:top="{(wtAt - range.start) * rowHeight}px"
             style:padding-left="{headerX}px"
             title="Show the working tree in Files and Diff"
@@ -913,10 +912,11 @@
 
         {#each virtualRows as row, index (index)}
           <div
-            class="row virtual {row.kind}"
-            class:over={row.kind === "todo" && dragOver.target === `step:${row.step}`}
+            class={["row virtual", row.kind, {
+              over: row.kind === "todo" && dragOver.target === `step:${row.step}`,
+              striped: stripes && striped(wtAt + HEADER_ROWS + index),
+            }]}
             data-ref={row.kind === "todo" && ondrop ? `step:${row.step}` : undefined}
-            class:striped={stripes && striped(wtAt + HEADER_ROWS + index)}
             style:top="{(wtAt + HEADER_ROWS + index - range.start) * rowHeight}px"
             style:padding-left="{headerX}px"
           >
@@ -932,14 +932,15 @@
             ? hoverDetails.trailers
             : undefined)}
           <div
-            class="row"
+            class={["row", {
+              striped: stripes && striped(item.listRow),
+              "bisect-current": look?.row === "current",
+              "bisect-found": look?.row === "found",
+              selected: picks.ids.has(item.entry.commit.oid) || comparedFrom === item.entry.commit.oid,
+              over: dragOver.target === `commit:${item.entry.commit.oid}`,
+              faded: faded.has(item.entry.commit.oid),
+            }]}
             data-ref={ondrop ? `commit:${item.entry.commit.oid}` : undefined}
-            class:striped={stripes && striped(item.listRow)}
-            class:bisect-current={look?.row === "current"}
-            class:bisect-found={look?.row === "found"}
-            class:selected={picks.ids.has(item.entry.commit.oid) || comparedFrom === item.entry.commit.oid}
-            class:over={dragOver.target === `commit:${item.entry.commit.oid}`}
-            class:faded={faded.has(item.entry.commit.oid)}
             style:top="{(item.listRow - range.start) * rowHeight}px"
             style:padding-left="{rowTextX(item.entry.layout.width, clipX)}px"
             role="listitem"

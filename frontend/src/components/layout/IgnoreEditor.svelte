@@ -207,7 +207,7 @@
           type="button"
           role="tab"
           aria-selected={active === file.scope}
-          class:active={active === file.scope}
+          class={{ active: active === file.scope }}
           title={file.path}
           onclick={() => (active = file.scope)}
           >{tabLabel(file)}{#if changed(file)}<span class="dot" aria-label="changed"> •</span>{/if}</button
@@ -281,7 +281,7 @@
                   <ul>
                     {#each group.hits as hit (hit.path)}
                       {const shown = $derived(nameOf(hit.path))}
-                      <li class="hit" class:tracked={hit.tracked} title={hit.path} oncontextmenu={(event) => void menu(event, group, hit)}>
+                      <li class={["hit", { tracked: hit.tracked }]} title={hit.path} oncontextmenu={(event) => void menu(event, group, hit)}>
                         <span class="name truncate mono">{shown.name}</span>
                         <span class="folder truncate">{shown.folder}</span>
                         {#if hit.tracked}<span class="badge" title="Tracked: an ignore rule does not untrack a file">tracked</span>{/if}

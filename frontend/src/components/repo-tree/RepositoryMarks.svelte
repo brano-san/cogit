@@ -12,7 +12,7 @@
   }: { sync: RowSync; kind?: "repository" | "submodule"; gutter?: boolean; tooltip?: boolean } = $props();
 </script>
 
-<span class="repo-icon" class:gutter>
+<span class={["repo-icon", { gutter }]}>
   <KindIcon {kind} title={tooltip ? syncTooltip(sync) || undefined : null} changed={sync.dirty === true} />
   {#if sync.conflicted}<FileStateIcon state="conflicted" overlayOnly label="Unresolved merge conflicts" />{/if}
   {#if sync.ahead > 0}

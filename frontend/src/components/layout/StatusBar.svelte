@@ -48,8 +48,7 @@
 <footer class="status-bar">
   <button
     type="button"
-    class="foot-button output"
-    class:problems={problems > 0}
+    class={["foot-button output", { problems: problems > 0 }]}
     onclick={() => onproblems?.()}
     title="Show Output"
     aria-label="Show Output"
@@ -104,7 +103,7 @@
   <span class="item activity {activity.tone}" role="status" title={activity.label}>
     {#if activity.busy}
       <!-- Determinate while the step says how far it is, else a sweep: an operation is under way. -->
-      <span class="bar" class:sweep={activity.fraction === null} aria-hidden="true">
+      <span class={["bar", { sweep: activity.fraction === null }]} aria-hidden="true">
         <span class="fill" style:width={activity.fraction === null ? undefined : `${activity.fraction * 100}%`}></span>
       </span>
     {/if}

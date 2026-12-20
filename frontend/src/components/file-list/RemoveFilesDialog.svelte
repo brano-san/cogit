@@ -62,7 +62,7 @@
   {#snippet footer()}
     <span class="grow"></span>
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn" class:primary={!deleteLocal} class:warning={deleteLocal} disabled={chosen.length === 0} onclick={submit}>
+    <button type="button" class={["btn", { primary: !deleteLocal, warning: deleteLocal }]} disabled={chosen.length === 0} onclick={submit}>
       Remove
     </button>
   {/snippet}

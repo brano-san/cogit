@@ -129,9 +129,7 @@
           {const gone = $derived(isUnavailable(state))}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
-            class="row"
-            class:selected={current}
-            class:gone
+            class={["row", { selected: current, gone }]}
             role="option"
             aria-selected={current}
             aria-label={note ? `${row.name}, ${row.path}, ${note}` : `${row.name}, ${row.path}`}

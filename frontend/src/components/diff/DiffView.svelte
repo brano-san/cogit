@@ -1175,10 +1175,11 @@
   <span class="code mono {tone}"
     ><span class="text"
       >{#each mergePieces(row.text, paneLine(side, row), row.inline, find.spansFor(index, side)) as piece, i (i)}<span
-          class={piece.cls}
-          class:word={piece.changed}
-          class:hit={piece.hit}
-          class:current={find.isCurrent(index, side, piece.start)}>{piece.text}</span
+          class={[piece.cls, {
+            word: piece.changed,
+            hit: piece.hit,
+            current: find.isCurrent(index, side, piece.start),
+          }]}>{piece.text}</span
         >{/each}</span
     ></span
   >
@@ -1201,9 +1202,7 @@
     {:else}
       {const tone = $derived(toneOf(row.blockKind, side === "left", true))}
       <div
-        class="line"
-        class:wrapped={wrap}
-        class:flash={flashed(row)}
+        class={["line", { wrapped: wrap, flash: flashed(row) }]}
         style:top="{at.top(index)}px"
         style:height={wrap ? `${at.height(index)}px` : undefined}
         data-line={side === "right" ? row.line : undefined}
@@ -1228,10 +1227,11 @@
   <span class="code mono {tone}"
     ><span class="text"
       >{#each mergePieces(row.text, unifiedTokens(tokens, row), row.inline, find.spansFor(index, "left")) as piece, i (i)}<span
-          class={piece.cls}
-          class:word={piece.changed}
-          class:hit={piece.hit}
-          class:current={find.isCurrent(index, "left", piece.start)}>{piece.text}</span
+          class={[piece.cls, {
+            word: piece.changed,
+            hit: piece.hit,
+            current: find.isCurrent(index, "left", piece.start),
+          }]}>{piece.text}</span
         >{/each}</span
     ></span
   >
@@ -1240,9 +1240,7 @@
 {#snippet unifiedRow(row: UnifiedLine, index: number)}
   {const tone = $derived(toneOf(row.blockKind, row.type === "delete"))}
   <div
-    class="line"
-    class:wrapped={wrap}
-    class:flash={flashed(row)}
+    class={["line", { wrapped: wrap, flash: flashed(row) }]}
     style:top="{geo.unified.top(index)}px"
     style:height={wrap ? `${geo.unified.height(index)}px` : undefined}
     data-line={row.type === "delete" ? undefined : (row.new ?? undefined)}
@@ -1490,8 +1488,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
-          class="divider"
-          class:dragging={dragShare !== null}
+          class={["divider", { dragging: dragShare !== null }]}
           role="separator"
           tabindex="0"
           aria-label="Width of the old and the new side"

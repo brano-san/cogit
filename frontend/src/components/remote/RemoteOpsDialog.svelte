@@ -97,7 +97,7 @@
 
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn" class:primary={!spec.destructive} class:warning={spec.destructive} onclick={submit}>
+    <button type="button" class={["btn", { primary: !spec.destructive, warning: spec.destructive }]} onclick={submit}>
       {spec.confirm}
     </button>
   {/snippet}

@@ -21,7 +21,7 @@
       <EmptyState title="Nothing destructive has happened in this repository yet." />
     {:else}
       {#each entries as entry (entry.id)}
-        <div class="row" class:spent={!entry.undoable}>
+        <div class={["row", { spent: !entry.undoable }]}>
           <span class="what truncate" title={entry.description}>{entry.description}</span>
           {#if entry.undoable}
             <button type="button" class="btn" disabled={busy} onclick={() => onundo(entry)}>Undo</button>

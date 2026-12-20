@@ -153,11 +153,7 @@
           {const marker = $derived(markerOf(tables, line))}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
-            class="line"
-            class:selected
-            class:block={inBlock(index)}
-            class:own={own.has(index)}
-            class:first
+            class={["line", { selected, block: inBlock(index), own: own.has(index), first }]}
             role="option"
             aria-selected={selected}
             tabindex="-1"
@@ -168,9 +164,7 @@
               >{first && commit ? (commit.uncommitted ? "·······" : shortOid(commit.oid)) : ""}</span
             >
             <span
-              class="marker mono"
-              class:added={marker.endsWith("+")}
-              class:merge={marker.startsWith("M")}
+              class={["marker mono", { added: marker.endsWith("+"), merge: marker.startsWith("M") }]}
               title={marker.endsWith("+") ? "Added" : "Modified"}>{marker}</span
             >
             <span class="author truncate" title={commit?.author}

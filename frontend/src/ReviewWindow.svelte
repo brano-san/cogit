@@ -181,8 +181,7 @@
                 {const picked = $derived(commit === null ? review.commit === null : review.commit === commit.oid)}
                 <button
                   type="button"
-                  class="row commit" data-key-index={index}
-                  class:selected={picked}
+                  class={["row commit", { selected: picked }]} data-key-index={index}
                   style:top="{index * uiMetricsStore.listRow}px"
                   onclick={() => void review.selectCommit(commit?.oid ?? null)}
                   title={commit ? `${commit.summary}\n${commit.author.name}, ${date(commit.author.timestamp, commit.author.tzOffsetMinutes)}` : "Every change of the branch"}
@@ -231,8 +230,7 @@
                   {const state = $derived(fileState(file, "commit"))}
                   <button
                     type="button"
-                    class="row file" data-key-index={index}
-                    class:selected={review.selected === file.path}
+                    class={["row file", { selected: review.selected === file.path }]} data-key-index={index}
                     style:top="{index * uiMetricsStore.listRow}px"
                     title={file.oldPath ? `${state.tooltip}: ${file.oldPath} → ${file.path}` : `${state.tooltip}: ${file.path}`}
                     onclick={() => review.select(file.path)}
@@ -296,8 +294,7 @@
           {#snippet row(ref, index)}
             <button
               type="button"
-              class="row" data-key-index={index}
-              class:selected={review.base === ref}
+              class={["row", { selected: review.base === ref }]} data-key-index={index}
               style:top="{index * uiMetricsStore.listRow}px"
               title={ref}
               onclick={() => chooseBase(ref)}

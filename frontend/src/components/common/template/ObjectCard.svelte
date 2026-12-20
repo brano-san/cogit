@@ -32,7 +32,7 @@
 <dl class="card">
   {#each rows as row (row.label)}
     <dt>{row.label}</dt>
-    <dd class:mono={row.mono} class:clamped={row.clamp} style:--lines={row.clamp} {@attach (node) => clampTip(node, row.value)}>
+    <dd class={{ mono: row.mono, clamped: row.clamp }} style:--lines={row.clamp} {@attach (node) => clampTip(node, row.value)}>
       {row.value}
     </dd>
   {/each}

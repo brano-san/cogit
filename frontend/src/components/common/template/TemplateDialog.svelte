@@ -45,7 +45,7 @@
   surface="var(--bg-elevated)"
   inset="var(--sp-6)"
 >
-  <div class="stack" class:fill>{@render children()}</div>
+  <div class={["stack", { fill }]}>{@render children()}</div>
 
   {#snippet footer()}
     {#if status}<span class="status" role="alert">{status}</span>{/if}
