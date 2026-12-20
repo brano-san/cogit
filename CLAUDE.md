@@ -36,7 +36,7 @@ gix, imara-diff, keyring, similar, Svelte 5, Tauri v2 broke APIs in 2025–26; t
 - UI never blocked >50 ms.
 - One op queue per repo: writes ordered, reads parallel + cancellable, nothing dropped.
 - Send only visible; virtualize; dedupe refresh cascades.
-- Speed change: benchmark before/after; no gain → revert.
+- Speed change: benchmark before/after; no gain → keep the better code (fewer smells, follows recommendations, less code).
 
 ## Graph (authoritative; sync `07-graph-rendering.md` in same commit)
 
