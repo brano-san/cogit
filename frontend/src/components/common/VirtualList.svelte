@@ -121,7 +121,7 @@
   <div class="rows" style:height="{total}px">
     {#each shown as at (at)}
       <!-- A derived per row: new items with the same object at this index draw nothing. -->
-      {@const item = items[at] as T}
+      {const item = $derived(items[at] as T)}
       {@render row(item, at)}
     {/each}
   </div>

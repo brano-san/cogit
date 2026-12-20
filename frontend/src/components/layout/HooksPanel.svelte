@@ -116,7 +116,7 @@
         <span role="columnheader" aria-label="Actions"></span>
       </div>
       {#each presets as entry (entry.id)}
-        {@const problems = presetProblems(entry)}
+        {const problems = $derived(presetProblems(entry))}
         <div class="prow" role="row">
           <span class="pname" role="cell">
             {entry.name}

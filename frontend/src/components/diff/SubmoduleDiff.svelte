@@ -49,7 +49,7 @@
       It has never been checked out, so its commits are not here to show.
     </p>
     {#if oninit}
-      {@const initialize = oninit}
+      {const initialize = $derived(oninit)}
       <button type="button" class="btn" disabled={init.busy} onclick={() => void init.run(initialize)}>
         {init.busy ? "Initializing…" : "Initialize this submodule"}
       </button>

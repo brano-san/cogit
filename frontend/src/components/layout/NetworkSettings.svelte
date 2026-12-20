@@ -58,7 +58,7 @@
   <p class="hint">Reading the global Git config…</p>
 {:else}
   {#each (gitConfig ? GIT_FIELDS : NETWORK_FIELDS) as field (field.key)}
-    {@const control = field.control}
+    {const control = $derived(field.control)}
     {#if control.kind === "bool"}
       <div class="row check">
         <Checkbox checked={ticked(field, valueOf(field))} label={field.label} onchange={(checked) => void write(field, checked)} />

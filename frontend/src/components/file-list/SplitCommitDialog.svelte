@@ -134,8 +134,8 @@
         <div class="list">
           <div class="caption">Blocks{file.note ? ` · ${file.note}` : ""}</div>
           {#snippet blockRow(label: string, at: number)}
-            {@const key = blockKey(file.path, file.whole ? null : at)}
-            {@const owner = ownerOf(draft, key)}
+            {const key = $derived(blockKey(file.path, file.whole ? null : at))}
+            {const owner = $derived(ownerOf(draft, key))}
             <div class="positioned assignment" data-key-index={at} style:top={`${at * rowHeight}px`} style:height={`${rowHeight}px`}>
               <Checkbox
                 checked={isAssigned(draft, key) && owner === draft.active}

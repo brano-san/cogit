@@ -147,10 +147,10 @@
     <div class="lines key-list" tabindex="0" role="listbox" aria-label="Lines with their origin" {onkeydown}>
       <VirtualList items={tables.lines} rowHeight={ROW} reveal={session.selectedLine}>
         {#snippet row(line: OriginLine, index: number)}
-          {@const commit = commitOf(tables, line)}
-          {@const first = startsRun(index)}
-          {@const selected = index === session.selectedLine}
-          {@const marker = markerOf(tables, line)}
+          {const commit = $derived(commitOf(tables, line))}
+          {const first = $derived(startsRun(index))}
+          {const selected = $derived(index === session.selectedLine)}
+          {const marker = $derived(markerOf(tables, line))}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
             class="line"

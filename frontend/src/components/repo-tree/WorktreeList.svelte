@@ -43,8 +43,8 @@
 <!-- svelte-ignore a11y_interactive_supports_focus -->
 <div class="list key-list" role="listbox" aria-label="Worktrees" bind:this={list} {onkeydown}>
   {#each rows as entry, at (entry.path)}
-    {@const where = worktreeWhere(entry)}
-    {@const counts = compactCounts(entry)}
+    {const where = $derived(worktreeWhere(entry))}
+    {const counts = $derived(compactCounts(entry))}
     <div
       class="row"
       class:striped={striped(at, stripes)}
@@ -89,7 +89,7 @@
       <!-- Only where there is something to press: an empty overlay painted the row's hover
            over the end of the counters and hid the last of them. -->
       {#if entry.missing}
-      {@const blocked = pruneBlocked(entry)}
+      {const blocked = $derived(pruneBlocked(entry))}
       <span class="actions">
         <button
           type="button"

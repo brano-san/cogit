@@ -237,7 +237,7 @@
   {/if}
 {:else if typeof value[field.key as keyof Settings] === "boolean"}
   <!-- Every on/off setting of the graph is a checkbox: a list of keys here left new ones without one. -->
-  {@const key = field.key as BooleanKey}
+  {const key = $derived(field.key as BooleanKey)}
   <div class="row check">
     <Checkbox
       checked={value[key]}

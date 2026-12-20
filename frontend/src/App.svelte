@@ -4628,7 +4628,7 @@ ${event.error}`,
         >
           {#snippet actions()}
             {#if repo}
-              {@const pruneAll = pruneAllButton(worktrees.entries)}
+              {const pruneAll = $derived(pruneAllButton(worktrees.entries))}
               <button
                 type="button"
                 class="btn sm worktrees-more"

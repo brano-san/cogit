@@ -78,7 +78,7 @@
 </script>
 
 {#if conflicts.path && conflicts.autoResolved(conflicts.path)}
-  {@const shown = conflicts.path}
+  {const shown = $derived(conflicts.path)}
   <p class="rerere" role="status">
     rerere resolved this file as the same conflict was resolved before. Check it, then mark it resolved.
     <Button onclick={() => conflicts.forget(shown)}>Forget Resolution</Button>

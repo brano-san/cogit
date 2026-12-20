@@ -41,7 +41,7 @@
   {#if button}
     <div class="ui">
       {#each connectors as c (c.id)}
-        {@const y = button === "ours" ? c.anchor.left : c.anchor.right}
+        {const y = $derived(button === "ours" ? c.anchor.left : c.anchor.right)}
         {#if y !== null && show(c.id)}
           <button
             type="button"

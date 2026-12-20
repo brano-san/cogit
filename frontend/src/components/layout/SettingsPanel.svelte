@@ -559,7 +559,7 @@
                 />
               </div>
             {:else if field.key === "uiFontSize" || field.key === "diffFontSize" || field.key === "uiZoom"}
-              {@const key = field.key}
+              {const key = $derived(field.key)}
               <div class="row">
                 {@render caption(field)}
                 <Select
@@ -618,7 +618,7 @@
                 />
               </div>
             {:else if field.key === "autoStash" || field.key === "rebaseAutoStash" || field.key === "warnModules" || field.key === "pollClosed" || field.key === "idleGc" || field.key === "compareWorking" || field.key === "askMaster" || field.key === "highlightCurrent" || field.key === "spellEnUs" || field.key === "spellRuRu"}
-              {@const key = field.key}
+              {const key = $derived(field.key)}
               <div class="row check">
                 <Checkbox checked={draft[key]} onchange={(checked) => set(key, checked)} label={field.label} />
               </div>
@@ -686,12 +686,12 @@
                 {/if}
               </div>
             {:else if field.key === "mergeRules" || field.key === "diffRules"}
-              {@const key = field.key}
-              {@const rules = draft[key]}
+              {const key = $derived(field.key)}
+              {const rules = $derived(draft[key])}
               <div class="row">
                 {@render caption(field)}
                 {#each rules as rule, i}
-                  {@const patch = (change: Partial<typeof rule>) => set(key, rules.map((r, j) => i === j ? { ...r, ...change } : r))}
+                  {const patch = $derived((change: Partial<typeof rule>) => set(key, rules.map((r, j) => i === j ? { ...r, ...change } : r)))}
                   <div class="path">
                     <input class="text" aria-label="File patterns" placeholder="*.txt;*.md" value={rule.patterns} oninput={e => patch({ patterns: e.currentTarget.value })} />
                     <Select value={rule.kind} label="Tool type"
@@ -737,7 +737,7 @@
                 />
               </div>
             {:else if field.key === "diffExternalTool" || field.key === "externalEditor"}
-              {@const key = field.key}
+              {const key = $derived(field.key)}
               <div class="row">
                 {@render caption(field)}
                 <div class="path">
@@ -752,7 +752,7 @@
                 </div>
               </div>
             {:else if field.key === "diffExternalToolArgs" || field.key === "externalEditorArgs" || field.key === "commitPrefixTemplate"}
-              {@const key = field.key}
+              {const key = $derived(field.key)}
               <div class="row">
                 {@render caption(field)}
                 <input
@@ -779,7 +779,7 @@
                 <Checkbox checked={draft.messageGuides} onchange={(checked) => set("messageGuides", checked)} label={field.label} title={field.hint} />
               </div>
             {:else if field.key === "messageSubjectColumn" || field.key === "messageBodyColumn"}
-              {@const key = field.key}
+              {const key = $derived(field.key)}
               <label class="row">
                 {@render caption(field)}
                 <input
@@ -917,7 +917,7 @@
                 />
               </div>
             {:else if field.key === "suppressions"}
-              {@const choices = suppressedChoices(draft.confirmExit, ignored, draft.confirmLocalCheckout)}
+              {const choices = $derived(suppressedChoices(draft.confirmExit, ignored, draft.confirmLocalCheckout))}
               <!-- A description above the list, full width: in the label column it wrapped mid-quote. -->
               <p class="lead" id="suppressed-title">{field.label}.</p>
               {#if choices.length === 0}
@@ -1077,7 +1077,7 @@
             <ul class="suppressed" aria-labelledby="sign-ins-title">
               <li class="head"><span class="grow">Host</span><span class="user">User or key</span><span class="action"></span></li>
               {#each credentials.known as known (known.host + (known.keyPath ?? ""))}
-                {@const who = known.keyPath ?? known.username ?? "(token)"}
+                {const who = $derived(known.keyPath ?? known.username ?? "(token)")}
                 <li>
                   <span class="grow truncate mono" title={known.host}>{known.host}</span>
                   <span class="user truncate" class:mono={known.keyPath !== null} title={known.keyPath ?? known.username ?? "Access token"}
@@ -1132,7 +1132,7 @@
                 ></span><span class="action"></span>
               </li>
               {#each hosting.accounts as account (account.id)}
-                {@const checked = hosting.checked[account.id]}
+                {const checked = $derived(hosting.checked[account.id])}
                 <li>
                   <span class="provider">{providerLabel(account.provider)}</span>
                   <span class="grow truncate mono" title={serverOf(account)}>{serverOf(account)}</span>
@@ -1243,7 +1243,7 @@
   <AccentColorDialog title="Custom Color" value={selectedColor.slice(0, 7)} onclose={() => editingColor = false} onselect={changeColor} />
 {/if}
 {#if accentEditor}
-  {@const { theme, color } = accentEditor}
+  {const { theme, color } = $derived(accentEditor)}
   <AccentColorDialog value={color} onclose={() => (accentEditor = null)} onselect={(next) => {
     setAccent(theme, next);
     accentEditor = null;

@@ -295,11 +295,11 @@
   {onkeydown}
 >
   {#each drawn as at, i (nodes[at]!.id)}
-    {@const node = nodes[at]!}
-    {@const sibling = siblingAt(at)}
-    {@const skipped = at - (drawn[i - 1] ?? -1) - 1}
+    {const node = $derived(nodes[at]!)}
+    {const sibling = $derived(siblingAt(at))}
+    {const skipped = $derived(at - (drawn[i - 1] ?? -1) - 1)}
     {#if skipped > 0}<div aria-hidden="true" style:height="{skipped * rowHeight}px"></div>{/if}
-    {@const tick = rowTick(node, visible, ticks)}
+    {const tick = $derived(rowTick(node, visible, ticks))}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="row {node.kind}"

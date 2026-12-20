@@ -163,10 +163,10 @@
   <VirtualList items={rows} {rowHeight} {reveal} ondrawn={syncDescendant}>
     {#snippet row(item, at)}
       {#if item.kind === "group"}
-        {@const { section, expanded } = item}
-        {@const roots = section.hits.filter((hit) => !hit.alreadyOpen).map((hit) => hit.root)}
-        {@const state = groupState(roots)}
-        {@const status = section.kind ? statuses[section.kind] : ""}
+        {const { section, expanded } = $derived(item)}
+        {const roots = $derived(section.hits.filter((hit) => !hit.alreadyOpen).map((hit) => hit.root))}
+        {const state = $derived(groupState(roots))}
+        {const status = $derived(section.kind ? statuses[section.kind] : "")}
         <!-- svelte-ignore a11y_role_has_required_aria_props (aria-checked supports mixed tree selection) -->
         <div
           class="row group"
@@ -208,9 +208,9 @@
           </button>
         </div>
       {:else}
-        {@const { hit, parent } = item}
-        {@const selected = scan.chosen.has(hit.root)}
-        {@const status = hit.alreadyOpen ? statuses.open : hit.bare ? statuses.bare : ""}
+        {const { hit, parent } = $derived(item)}
+        {const selected = $derived(scan.chosen.has(hit.root))}
+        {const status = $derived(hit.alreadyOpen ? statuses.open : hit.bare ? statuses.bare : "")}
         <div
           class="row repository"
           class:nested={parent !== null}

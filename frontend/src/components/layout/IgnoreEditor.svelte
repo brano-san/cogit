@@ -249,7 +249,7 @@
         {:else if preview}
           <ul class="groups">
             {#each groups as group (group.key)}
-              {@const open = !folded.has(group.key)}
+              {const open = $derived(!folded.has(group.key))}
               <li>
                 <div
                   class="rule"
@@ -280,7 +280,7 @@
                 {#if open}
                   <ul>
                     {#each group.hits as hit (hit.path)}
-                      {@const shown = nameOf(hit.path)}
+                      {const shown = $derived(nameOf(hit.path))}
                       <li class="hit" class:tracked={hit.tracked} title={hit.path} oncontextmenu={(event) => void menu(event, group, hit)}>
                         <span class="name truncate mono">{shown.name}</span>
                         <span class="folder truncate">{shown.folder}</span>

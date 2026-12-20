@@ -1210,7 +1210,7 @@
 {/if}
 
 {#if refDialogs.applyStash}
-  {@const applyRepo = repoId()}
+  {const applyRepo = $derived(repoId())}
   {#if applyRepo}
     <ApplyStashDialog
       repo={applyRepo}
@@ -1245,7 +1245,7 @@
 {/if}
 
 {#if refDialogs.reflog}
-  {@const reflogRepo = repoId()}
+  {const reflogRepo = $derived(repoId())}
   {#if reflogRepo}
     <BranchReflogDialog
       repo={reflogRepo}

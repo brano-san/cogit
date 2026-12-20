@@ -26,7 +26,7 @@
   <div class="gutter mono">
     <div style:transform="translateY({-top}px)">
       {#each lines as _, at (at)}
-        {@const mark = markOf(at + 1)}
+        {const mark = $derived(markOf(at + 1))}
         <div class={mark?.cls} title={mark?.title}>{at + 1}</div>
       {/each}
     </div>

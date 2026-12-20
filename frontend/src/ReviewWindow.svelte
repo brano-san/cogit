@@ -178,7 +178,7 @@
             </div>
             <VirtualList items={commitRows} label="Commits of the branch">
               {#snippet row(commit, index)}
-                {@const picked = commit === null ? review.commit === null : review.commit === commit.oid}
+                {const picked = $derived(commit === null ? review.commit === null : review.commit === commit.oid)}
                 <button
                   type="button"
                   class="row commit" data-key-index={index}
@@ -228,7 +228,7 @@
             {:else}
               <VirtualList items={review.shown} label="Changed files">
                 {#snippet row(file, index)}
-                  {@const state = fileState(file, "commit")}
+                  {const state = $derived(fileState(file, "commit"))}
                   <button
                     type="button"
                     class="row file" data-key-index={index}

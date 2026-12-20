@@ -65,9 +65,9 @@
 </script>
 
 {#if notice}
-  {@const expanded = expandedFor === notice.places}
-  {@const places = placesShown(notice.places ?? [], expanded)}
-  {@const blocked = noticeBlocker(notice, !!onaction, progress, places.more)}
+  {const expanded = $derived(expandedFor === notice.places)}
+  {const places = $derived(placesShown(notice.places ?? [], expanded))}
+  {const blocked = $derived(noticeBlocker(notice, !!onaction, progress, places.more))}
   <section
     {@attach navigate}
     bind:this={panel}
@@ -157,7 +157,7 @@
     {#if blocked}<div class="blocked" role="status">{blocked}</div>{/if}
     <footer>
       {#if notice.record !== undefined}
-        {@const record = notice.record}
+        {const record = $derived(notice.record)}
         <button type="button" class="btn sm" disabled={!onshowoutput} onclick={() => onshowoutput?.(record)}>
           {onshowoutput ? "Show Output" : "Output in main window"}
         </button>
@@ -172,7 +172,7 @@
         <button type="button" class="btn sm" onclick={() => notices.dismiss()}>Close</button>
       {/if}
       {#if notice.action}
-        {@const action = notice.action}
+        {const action = $derived(notice.action)}
         <button type="button" class="btn sm primary" disabled={!!blocked} onclick={() => { retainFocus(); onaction?.(action); }}>{action.label}</button>
       {/if}
     </footer>

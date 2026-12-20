@@ -182,7 +182,7 @@
 {/if}
 
 {#if finished}
-  {@const found = finished.commit}
+  {const found = $derived(finished.commit)}
   <BisectFinishedDialog
     {found}
     term={finished.term}

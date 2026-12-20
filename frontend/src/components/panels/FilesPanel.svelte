@@ -172,7 +172,7 @@
   {#if history.kind === "none"}
     <FileList sections={[{ files: [] }]} empty={nothing} disabled visible={!showTree} activePanel={activePanel && !showTree} />
   {:else if history.kind === "stash" && stashView.contents}
-    {@const parts = stashView.contents}
+    {const parts = $derived(stashView.contents)}
     <FileList
       visible={!showTree}
       activePanel={activePanel && !showTree}

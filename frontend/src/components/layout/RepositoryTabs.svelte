@@ -39,16 +39,16 @@
 
 <div class="tabs" role="tablist" aria-label="Repositories" bind:this={strip} {@attach fromAction(pointerDrag, () => drag)}>
   {#each session.repositories as root (root)}
-    {@const entry = byRoot.get(root)}
-    {@const name = listedName(repoList.list, root, entry ?? null)}
-    {@const sync = rowSync({
+    {const entry = $derived(byRoot.get(root))}
+    {const name = $derived(listedName(repoList.list, root, entry ?? null))}
+    {const sync = $derived(rowSync({
       overview: entry ? freshOverview(entry, repository.current, repository.statusKnown ? null : entry) : null,
       owned: !!entry && repository.current?.repo === entry.repo,
       pulse: repoPulse.pulses.get(root),
       fetchFailed: repoPulse.unknown.has(root),
       remoteAhead: repoPulse.remoteAhead.has(root),
-    })}
-    {@const tip = syncTooltip(sync)}
+    }))}
+    {const tip = $derived(syncTooltip(sync))}
     <div class="tab" class:active={root === active} class:over={root === over} class:closed={!entry} data-drop={root}
       data-tip={tip || root} data-tip-context={tip ? root : undefined}
       role="presentation" oncontextmenu={(event) => {

@@ -103,7 +103,7 @@
             <span class="truncate">{item.path}</span>
           </div>
         {:else}
-          {@const selected = index === session.selectedItem}
+          {const selected = $derived(index === session.selectedItem)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
             class="row"
@@ -125,7 +125,7 @@
               <span class="author"></span>
               <span class="date muted">uncommitted</span>
             {:else}
-              {@const note = renamed(item)}
+              {const note = $derived(renamed(item))}
               <span class="hash mono">{shortOid(item.row.oid)}</span>
               <canvas
                 class="graph"

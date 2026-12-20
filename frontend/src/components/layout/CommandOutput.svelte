@@ -278,7 +278,7 @@
         {#if wrap && canWrap}
           <div class="flowed" role="list" aria-label="Output">
             {#each lines.starts as _, index (index)}
-              {@const line = lines.lineAt(index)}
+              {const line = $derived(lines.lineAt(index))}
               <div class="ln flow {line.kind}" class:hit={hitSet.has(index)} class:cursor={index === cursor}>
                 {@render linked(line.text)}
               </div>
@@ -287,7 +287,7 @@
         {:else}
           <VirtualList items={lines.starts} rowHeight={ROW} buffer={20} reveal={cursor} label="Output">
             {#snippet row(_, index)}
-              {@const line = lines.lineAt(index)}
+              {const line = $derived(lines.lineAt(index))}
               <div
                 class="ln {line.kind}"
                 class:hit={hitSet.has(index)}

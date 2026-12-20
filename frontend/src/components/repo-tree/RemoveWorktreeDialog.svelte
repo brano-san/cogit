@@ -91,7 +91,7 @@
       <h4>Uncommitted changes ({list.length})</h4>
       <ul class="changes">
         {#each list.slice(0, SHOWN) as file (file.path)}
-          {@const state = fileState(file, "worktree")}
+          {const state = $derived(fileState(file, "worktree"))}
           <li>
             <FileStateIcon mode={file.mode} state={state.icon} />
             <span class="mono truncate">{file.path}</span>

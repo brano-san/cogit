@@ -927,10 +927,10 @@
         {/each}
 
         {#each visible as item (item.entry.commit.oid)}
-          {@const look = looks.get(item.entry.commit.oid)}
-          {@const trailers = hoverDetails && hoverDetails.repo === graph.rowsRepo && hoverDetails.oid === item.entry.commit.oid
+          {const look = $derived(looks.get(item.entry.commit.oid))}
+          {const trailers = $derived(hoverDetails && hoverDetails.repo === graph.rowsRepo && hoverDetails.oid === item.entry.commit.oid
             ? hoverDetails.trailers
-            : undefined}
+            : undefined)}
           <div
             class="row"
             data-ref={ondrop ? `commit:${item.entry.commit.oid}` : undefined}

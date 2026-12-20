@@ -142,7 +142,7 @@
   <VirtualList items={rows} label={title ?? "Files"} {reveal}>
     {#snippet row(entry, at)}
         {#if "kind" in entry && entry.kind === "dir"}
-          {@const group = entry}
+          {const group = $derived(entry)}
           <div
             class="folder"
             class:striped={striped(at, stripes)}
@@ -165,7 +165,7 @@
             <span class="count">{group.count}</span>
           </div>
         {:else}
-          {@const file = "kind" in entry ? entry.file : entry}
+          {const file = $derived("kind" in entry ? entry.file : entry)}
           <button
             type="button"
             class="row {file.status}"
@@ -204,8 +204,8 @@
               />
               <span class="truncate shrink-last" title={absolutePath(file.path)}>{fileName(file.path)}</span>
               {#if file.oldPath}
-                {@const oldName = fileName(file.oldPath)}
-                {@const source = oldName === fileName(file.path) ? directoryOf(file.oldPath) || "(root)" : oldName}
+                {const oldName = $derived(fileName(file.oldPath))}
+                {const source = $derived(oldName === fileName(file.path) ? directoryOf(file.oldPath) || "(root)" : oldName)}
                 <span class="from truncate shrink-first" title="from {file.oldPath}"
                   >← {source}{file.similarity !== null ? ` ${file.similarity}%` : ""}</span
                 >
@@ -215,7 +215,7 @@
               <span class="cell truncate">{extensionOf(file.path)}</span>
             {/if}
             {#if shows.has("change")}
-              {@const state = fileState(file, sideOfRow(file.indexState, side))}
+              {const state = $derived(fileState(file, sideOfRow(file.indexState, side)))}
               <span class="cell change">
                 <span
                   class="state truncate"

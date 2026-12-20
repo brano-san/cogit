@@ -135,7 +135,7 @@
 
   <div class="detail">
     {#if current && record && record.id === current.id}
-      {@const output = record.shown}
+      {const output = $derived(record.shown)}
       {#if output === "gone"}
         <section class="gone">
           <h2>{current.title}</h2>

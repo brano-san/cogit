@@ -262,7 +262,7 @@
 
 <!-- Push and pull sit on the corners of the icon; uncommitted changes fill it red (R-353). -->
 {#snippet topDisclosure(root: string, owned: boolean, closed = false)}
-  {@const open = owned ? !submodules.folded : moduleMemory.isOpen(root)}
+  {const open = $derived(owned ? !submodules.folded : moduleMemory.isOpen(root))}
   <Disclosure
     empty={owned ? submodules.top.length === 0 : !moduleForest.hasModules(root)}
     {open}
@@ -281,17 +281,17 @@
 <!-- `opened`: the repository is open; a submodule of it reads bold like its name once it was
      opened itself, closed until then like a repository at launch (R-791). -->
 {#snippet moduleTree(root: string, owned: boolean, depth: number, start: number, opened = true)}
-  {@const children = owned ? submodules.children : (moduleForest.trees.get(root) ?? new Map())}
-  {@const toggle = (node: ModuleRow) =>
-    void (owned ? submodules.toggle(node) : moduleForest.toggle(root, node))}
-  {@const open = (node: ModuleRow) => (owned ? onopenmodule(node) : onopenforeignmodule(root, node))}
-  {@const inside = conflictsIn(root, owned)}
+  {const children = $derived(owned ? submodules.children : (moduleForest.trees.get(root) ?? new Map()))}
+  {const toggle = $derived((node: ModuleRow) =>
+    void (owned ? submodules.toggle(node) : moduleForest.toggle(root, node)))}
+  {const open = $derived((node: ModuleRow) => (owned ? onopenmodule(node) : onopenforeignmodule(root, node)))}
+  {const inside = $derived(conflictsIn(root, owned))}
   {#each moduleRowsOf(root, owned) as node, index (node.key)}
-    {@const parts = splitModulePath(node.path)}
-    {@const folder = parts.dir.replace(/[/\\]$/, "")}
-    {@const hint = moduleHint(node.module)}
-    {@const nodeRoot = moduleRoot(root, node.key)}
-    {@const sync = nodeSync(root, owned, node.key, inside.above.has(node.key))}
+    {const parts = $derived(splitModulePath(node.path))}
+    {const folder = $derived(parts.dir.replace(/[/\\]$/, ""))}
+    {const hint = $derived(moduleHint(node.module))}
+    {const nodeRoot = $derived(moduleRoot(root, node.key))}
+    {const sync = $derived(nodeSync(root, owned, node.key, inside.above.has(node.key)))}
     <div
       class="row module {node.module.state}"
       class:opened={opened && moduleMemory.moduleOpen(nodeRoot)}
@@ -395,8 +395,8 @@
           <span class="truncate">{row.name} ({row.count})</span>
         </div>
       {:else}
-        {@const listed = byRoot.get(row.root)}
-        {@const entry =
+        {const listed = $derived(byRoot.get(row.root))}
+        {const entry = $derived(
           listed?.overview &&
           freshOverview(
             listed.overview,
@@ -405,16 +405,17 @@
             // overview is newer than a background pulse from before the open, so keep
             // its dirty mark instead of briefly clearing the icon until that read ends.
             repository.statusKnown ? null : listed.overview,
-          )}
-        {@const sync = rowSync({
+          )
+        )}
+        {const sync = $derived(rowSync({
           overview: entry ?? null,
           owned: entry !== undefined && entry !== null && active?.valueOf() === entry.repo.valueOf(),
           pulse: repoPulse.pulses.get(row.root),
           fetchFailed: repoPulse.unknown.has(row.root),
           remoteAhead: repoPulse.remoteAhead.has(row.root),
           conflictedBelow: conflictsIn(row.root, ownsTree(listed?.overview ?? null)).any,
-        })}
-        {@const availability = rowAvailability(backends.get(row.root), !!entry, disconnected, sync.missing)}
+        }))}
+        {const availability = $derived(rowAvailability(backends.get(row.root), !!entry, disconnected, sync.missing))}
         {#if listed && entry}
       <div
         class="row"

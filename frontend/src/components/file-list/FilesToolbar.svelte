@@ -81,7 +81,7 @@
 
 <div class="bar" role="toolbar" aria-label="File list options">
   {#if hidden !== null}
-    {@const said = `${hidden} file${hidden === 1 ? "" : "s"} hidden`}
+    {const said = $derived(`${hidden} file${hidden === 1 ? "" : "s"} hidden`)}
     <span class="note" title="{said}: files of this revision the list does not show">
       <span class="count tabular">{hidden}</span><span class="words truncate">&nbsp;file{hidden === 1 ? "" : "s"} hidden</span>
     </span>

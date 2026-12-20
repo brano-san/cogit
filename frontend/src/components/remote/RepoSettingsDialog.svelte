@@ -132,7 +132,7 @@
         {#each shown as field (field.key)}
           <div class="row">
             {#if field.control.kind === "text" || field.control.kind === "path"}
-              {@const control = field.control}
+              {const control = $derived(field.control)}
               <label class="text">
                 <span class="label">{field.label}</span>
                 <span class="path">
@@ -157,7 +157,7 @@
                 </span>
               </label>
             {:else if field.control.kind === "bool"}
-              {@const control = field.control}
+              {const control = $derived(field.control)}
               <Checkbox
                 checked={isOn(current(field), control)}
                 label={field.label}

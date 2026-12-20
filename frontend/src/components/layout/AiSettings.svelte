@@ -122,7 +122,7 @@
     <Select value={config?.provider ?? "off"} options={providers} label="Provider" onchange={select} disabled={changing || testing} />
 
     {#if config}
-      {@const provider = AI_PROVIDERS[config.provider]}
+      {const provider = $derived(AI_PROVIDERS[config.provider])}
 
       <label for="ai-base">Base URL</label>
       <input

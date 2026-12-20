@@ -44,7 +44,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <ul class="key-list" role="listbox" aria-label="Origin candidates" tabindex="0" {onkeydown}>
       {#each session.report.candidates as candidate, index (index)}
-        {@const words = describeCandidate(candidate, blockPath)}
+        {const words = $derived(describeCandidate(candidate, blockPath))}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
           role="option"

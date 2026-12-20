@@ -49,7 +49,7 @@
 
 {#snippet capsule()}
   {#if parts.remote}
-    {@const remote = parts.remote}
+    {const remote = $derived(parts.remote)}
     <!-- The branch colour stays on the local part: the prefix in remote colours, `=` olive. -->
     <span class="capsule {label.kind} joined" class:holds={label.worktree} data-tip-wide>
       <!-- svelte-ignore a11y_no_static_element_interactions -->

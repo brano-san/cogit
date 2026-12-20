@@ -1189,7 +1189,7 @@
      taller line opposite. `data-wrap` is what `measureRows` reads. -->
 {#snippet pane(side: PaneSide, rows: PaneRow[], range: { start: number; end: number }, at: RowGeometry)}
   {#each rows.slice(range.start, range.end) as row, k (range.start + k)}
-    {@const index = range.start + k}
+    {const index = $derived(range.start + k)}
     {#if row.kind === "gap"}
       <div class="line" style:top="{at.top(index)}px">
         <DiffFold {...foldProps(row.gap, hunkBelow(rows, index), side)} />
@@ -1199,7 +1199,7 @@
         <span class="filler"></span>
       </div>
     {:else}
-      {@const tone = toneOf(row.blockKind, side === "left", true)}
+      {const tone = $derived(toneOf(row.blockKind, side === "left", true))}
       <div
         class="line"
         class:wrapped={wrap}
@@ -1238,7 +1238,7 @@
 {/snippet}
 
 {#snippet unifiedRow(row: UnifiedLine, index: number)}
-  {@const tone = toneOf(row.blockKind, row.type === "delete")}
+  {const tone = $derived(toneOf(row.blockKind, row.type === "delete"))}
   <div
     class="line"
     class:wrapped={wrap}
@@ -1264,7 +1264,7 @@
   <div class="bar">
     {#if showPath}<span class="path mono truncate">{path}{dirty ? " *" : ""}</span>{:else}<span class="grow"></span>{/if}
     {#if diff.kind === "text"}
-      {@const eol = eolLabel(diff.eol, diff.oldTotal, diff.newTotal)}
+      {const eol = $derived(eolLabel(diff.eol, diff.oldTotal, diff.newTotal))}
       {#if eol.warn}
         <span class="badge-warning" title={eol.title}>{eol.text}</span>
       {:else}
@@ -1313,7 +1313,7 @@
     <!-- The right side is the file itself, so nothing opens it elsewhere. Where it cannot be
          edited, Save is off and says why. -->
     {#if edit && diff.kind === "text"}
-      {@const refused = diffEdit.isFor(path) ? diffEdit.refused : null}
+      {const refused = $derived(diffEdit.isFor(path) ? diffEdit.refused : null)}
       <button
         type="button"
         class="btn sm"
@@ -1438,7 +1438,7 @@
           ></div>
         {:else}
           {#each model.unified.slice(unifiedRange.start, unifiedRange.end) as row, k (unifiedRange.start + k)}
-            {@const index = unifiedRange.start + k}
+            {const index = $derived(unifiedRange.start + k)}
             {#if row.kind === "gap"}
               <div class="line" style:top="{geo.unified.top(index)}px">
                 <DiffFold {...foldProps(row.gap, hunkBelow(model.unified, index), "both")} />
@@ -1521,7 +1521,7 @@
         </svg>
         <div class="band-ui">
           {#each links as link (link.block + ":" + link.kind + ":" + link.moveId)}
-            {@const block = model.blocks[link.block]!}
+            {const block = $derived(model.blocks[link.block]!)}
             {#if link.kind !== "moved" && bandActions}
               {#if link.kind === "changed"}
                 {#if link.anchor.center !== null}

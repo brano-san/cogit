@@ -86,8 +86,8 @@
 </script>
 
 {#if folds}
-  {@const hidden = graphOverlays.foldAt(entry.layout.row)}
-  {@const open = graphFolds.expanded.has(entry.commit.oid)}
+  {const hidden = $derived(graphOverlays.foldAt(entry.layout.row))}
+  {const open = $derived(graphFolds.expanded.has(entry.commit.oid))}
   {#if hidden > 0 || open}
     <FoldToggle {open} {hidden} ontoggle={() => graphFolds.toggle(entry.commit.oid)} />
   {/if}
@@ -160,7 +160,7 @@
       >{graphTime(entry.commit.timestamp, entry.commit.tzOffsetMinutes, now, timeFormat, datePattern)}</span
     >
   {:else if cell === "overlap"}
-    {@const row = overlap.rowOf(entry.commit.oid, selection.oid)}
+    {const row = $derived(overlap.rowOf(entry.commit.oid, selection.oid))}
     <span
       class="overlap {row?.overlap ?? 'none'}"
       class:base={row?.isBase}

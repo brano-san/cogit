@@ -73,7 +73,7 @@
     <header>Changed files <span class="muted tabular">{files.length}</span></header>
     <ul class="key-list">
       {#each files as file (file.path)}
-        {@const state = fileState(file, "commit")}
+        {const state = $derived(fileState(file, "commit"))}
         <li><button
           type="button"
           data-key-row={file.path}

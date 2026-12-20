@@ -229,7 +229,7 @@
       {#if row.kind === "group"}
         <div class="group" role="presentation">{row.title}</div>
       {:else}
-        {@const option = row.option}
+        {const option = $derived(row.option)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
           id="{id}-{row.index}"

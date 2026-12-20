@@ -438,8 +438,8 @@
         {:else}
           <VirtualList items={rows} rowHeight={24} label="Files to commit">
             {#snippet row(file, at)}
-              {@const parts = splitPath(file.path)}
-              {@const state = fileState(file, stateSide(mode, file.path, worktree.staged, worktree.unstaged))}
+              {const parts = $derived(splitPath(file.path))}
+              {const state = $derived(fileState(file, stateSide(mode, file.path, worktree.staged, worktree.unstaged)))}
               <div class="row" data-key-index={at} style:top="{at * 24}px" class:on={ticked.has(file.path)}>
                 <span class="cell check"
                   ><Checkbox
@@ -607,7 +607,7 @@
   {/if}
 
   {#if question}
-    {@const asked = question}
+    {const asked = $derived(question)}
     <ConfirmDialog
       title={asked.title}
       message={asked.message}

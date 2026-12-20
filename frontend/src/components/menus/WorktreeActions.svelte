@@ -226,7 +226,7 @@
 </script>
 
 {#if addOpen && repository.current}
-  {@const repo = repository.current}
+  {const repo = $derived(repository.current)}
   <AddWorktreeDialog
     repo={repo.repo}
     root={addRemote ? worktrees.entries.find((entry) => entry.isCurrent)?.path ?? "" : repo.root}

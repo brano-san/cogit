@@ -123,10 +123,10 @@
         onkeydown={onlistkey}
       >
         {#each shown as row (row.path)}
-          {@const state = dialog.availability.get(row.path)}
-          {@const note = noteFor(state ?? "checking")}
-          {@const current = dialog.selected === row.path}
-          {@const gone = isUnavailable(state)}
+          {const state = $derived(dialog.availability.get(row.path))}
+          {const note = $derived(noteFor(state ?? "checking"))}
+          {const current = $derived(dialog.selected === row.path)}
+          {const gone = $derived(isUnavailable(state))}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
             class="row"

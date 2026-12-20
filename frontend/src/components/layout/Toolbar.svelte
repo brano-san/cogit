@@ -205,8 +205,8 @@
       {/if}
       <div class="group">
         {#each group as action (action.id)}
-          {@const disabled = off(action)}
-          {@const shortcut = shortcutOfAction(action, keys, ON_MAC)}
+          {const disabled = $derived(off(action))}
+          {const shortcut = $derived(shortcutOfAction(action, keys, ON_MAC))}
           <!-- The tip sits on the slot: a disabled button takes no pointer events, and the
                reason it is off is what the tip then says. -->
           <div
