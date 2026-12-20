@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const preferences = vi.hoisted(() => ({ autoStash: false }));
+vi.mock("$stores/settings.svelte", () => ({ settings: { current: preferences } }));
+
 // Each network command finishes when the test says so and hands its progress callback over.
 const running = vi.hoisted(() => new Map<string, { finish: () => void; line: (text: string) => void }>());
 
@@ -42,6 +45,7 @@ function op(key: string) {
 }
 
 beforeEach(() => {
+  preferences.autoStash = false;
   running.clear();
   network.clear();
 });
@@ -81,6 +85,13 @@ describe("two network operations at once", () => {
 });
 
 describe("a pull with local changes in the way", () => {
+  it("passes the current automatic stash preference on the first pull", async () => {
+    preferences.autoStash = true;
+    vi.mocked(ipc.pullRemote).mockResolvedValueOnce("pulled");
+    await network.pull(A, "origin");
+    expect(ipc.pullRemote).toHaveBeenLastCalledWith(A, "origin", true, expect.any(Function), null);
+  });
+
   it("asks, and on a yes pulls again with them stashed", async () => {
     vi.mocked(ipc.pullRemote).mockResolvedValueOnce("stashNeeded").mockResolvedValueOnce("pulled");
     ask.mockResolvedValueOnce(true);

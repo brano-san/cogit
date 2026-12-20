@@ -497,7 +497,7 @@
         if (oid) {
           const source = revisionOf(at, oid);
           const way = await askMerge(id, source, repository.localBranches.find((branch) => branch.isHead)?.name ?? "HEAD");
-          if (way) await attempt("Could not merge", () => mergeInto(id, { source, ...way, squash: false, message: null }));
+          if (way) await attempt("Could not merge", () => mergeInto(id, { source, ...way, squash: false, message: null }, settings.current.autoStash));
         }
         return;
       case "merge-squash":
@@ -506,12 +506,12 @@
           const into = repository.localBranches.find((branch) => branch.isHead)?.name ?? "HEAD";
           if (await confirmation.ask(squashQuestion(source, into)))
             await attempt("Could not merge", () =>
-              mergeInto(id, { source, noFastForward: false, squash: true, message: null }),
+              mergeInto(id, { source, noFastForward: false, squash: true, message: null }, settings.current.autoStash),
             );
         }
         return;
       case "cherry-pick":
-        if (oid) await attempt("Cherry-pick failed", () => cherryPick(id, [oid]));
+        if (oid) await attempt("Cherry-pick failed", () => cherryPick(id, [oid], settings.current.autoStash));
         return;
       case "revert":
         if (oid) await attempt("Revert failed", () => revertCommits(id, [oid]));

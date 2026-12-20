@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const preferences = vi.hoisted(() => ({ autoStash: false }));
+vi.mock("$stores/settings.svelte", () => ({ settings: { current: preferences } }));
+
 const saved = vi.hoisted(() => ({ value: undefined as unknown, writes: [] as unknown[] }));
 vi.mock("$lib/settings-file", () => ({
   readKey: vi.fn(async () => saved.value),
@@ -28,6 +31,7 @@ vi.mock("$lib/ipc/network-dialogs", () => ({
 const { networkDialog, networkApi } = await import("./network-dialog.svelte");
 
 beforeEach(() => {
+  preferences.autoStash = false;
   saved.value = undefined;
   saved.writes.length = 0;
   seen.labels.length = 0;
@@ -72,6 +76,15 @@ describe("Push's Advanced", () => {
 });
 
 describe("the dialogs' commands", () => {
+  it.each([[true, false], [false, true], [false, false]])("combines the preference %s and request %s", async (saved, requested) => {
+    const { pullWith } = await import("$lib/ipc/network-dialogs");
+    preferences.autoStash = saved;
+    const options = { method: "merge" as const, fetch: { tags: false, notes: false }, autostash: requested };
+    await networkApi.pullWith(1, "o", options);
+    expect(pullWith).toHaveBeenLastCalledWith(1, "o", { ...options, autostash: saved || requested }, expect.any(Function), undefined);
+    expect(options.autostash).toBe(requested);
+  });
+
   it("run as network operations the footer can name", async () => {
     await networkApi.pullWith(1, "o", { method: "merge", fetch: { tags: false, notes: false }, autostash: false });
     await networkApi.fetchWith(1, "o", { tags: false, notes: false });

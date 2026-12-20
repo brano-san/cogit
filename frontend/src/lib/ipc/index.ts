@@ -950,12 +950,8 @@ export async function showRepository(repo: RepoId | null) {
 
 export { lostCommits } from "./lost";
 
-async function automaticStash() {
-  return (await import("$stores/settings.svelte")).settings.current.autoStash;
-}
-
-export async function cherryPick(repo: RepoId, commits: string[]) {
-  return unwrap(await commands.cherryPick(repo, commits, await automaticStash()));
+export async function cherryPick(repo: RepoId, commits: string[], autostash: boolean) {
+  return unwrap(await commands.cherryPick(repo, commits, autostash));
 }
 
 export async function revertCommits(repo: RepoId, commits: string[]) {
@@ -978,12 +974,12 @@ export async function isAncestor(repo: RepoId, ancestor: string, descendant: str
   return unwrap(await commands.isAncestor(repo, ancestor, descendant));
 }
 
-export async function mergeInto(repo: RepoId, options: MergeOptions) {
-  return unwrap(await commands.merge(repo, options, await automaticStash()));
+export async function mergeInto(repo: RepoId, options: MergeOptions, autostash: boolean) {
+  return unwrap(await commands.merge(repo, options, autostash));
 }
 
-export async function mergeOctopus(repo: RepoId, options: OctopusOptions) {
-  return unwrap(await commands.mergeOctopus(repo, options, await automaticStash()));
+export async function mergeOctopus(repo: RepoId, options: OctopusOptions, autostash: boolean) {
+  return unwrap(await commands.mergeOctopus(repo, options, autostash));
 }
 
 export async function remoteUrl(repo: RepoId, name: string) {
@@ -1019,7 +1015,7 @@ export async function pullRemote(
   onLine: (line: string) => void,
   credential: SignIn | null = null,
 ) {
-  return unwrap(await commands.pull(repo, remote, autostash || await automaticStash(), credential, progressChannel(onLine)));
+  return unwrap(await commands.pull(repo, remote, autostash, credential, progressChannel(onLine)));
 }
 
 export async function pushRemote(

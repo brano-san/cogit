@@ -3,6 +3,7 @@ import type { NetworkDefaults } from "$lib/ipc/network-dialogs";
 import type { PushBranch } from "$lib/network-dialogs";
 import type { NetworkApi } from "$lib/network-flow";
 import { readKey, writeKey } from "$lib/settings-file";
+import { settings } from "$stores/settings.svelte";
 import { network } from "$stores/network.svelte";
 
 const KEY = "networkDialogs";
@@ -82,7 +83,10 @@ export const networkDialog = new NetworkDialogStore();
 /** Each command runs as a network operation: the footer names it and shows its progress. */
 export const networkApi: NetworkApi = {
   pullWith: (repo, remote, options) =>
-    network.run(repo, "Pulling", (onLine, credential) => ipc.pullWith(repo, remote, options, onLine, credential)),
+    network.run(repo, "Pulling", (onLine, credential) => {
+      const autostash = options.autostash || settings.current.autoStash;
+      return ipc.pullWith(repo, remote, { ...options, autostash }, onLine, credential);
+    }),
   fetchWith: (repo, remote, options) =>
     network.run(repo, "Fetching", (onLine, credential) => ipc.fetchWith(repo, remote, options, onLine, credential)),
   pushWith: (repo, options) => network.run(repo, "Pushing", (onLine, credential) => ipc.pushWith(repo, options, onLine, credential)),

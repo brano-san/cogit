@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { settings } from "$stores/settings.svelte";
   import { userTools } from "$stores/user-tools.svelte";
   import { commit } from "$stores/commit.svelte";
   import { withTools, otherCommit } from "$lib/user-commands";
@@ -110,7 +111,7 @@
     if (only) {
       const way = await askMerge(id, only.rev, into ?? "HEAD");
       if (!way) return;
-      await attempt("Could not merge", () => mergeInto(id, { source: only.rev, ...way, squash: false, message: null }));
+      await attempt("Could not merge", () => mergeInto(id, { source: only.rev, ...way, squash: false, message: null }, settings.current.autoStash));
       await afterRefChange(id);
       return;
     }
@@ -123,7 +124,7 @@
         sources: picked.sources.map((source) => source.rev),
         noFastForward: answer.checked,
         message,
-      }),
+      }, settings.current.autoStash),
     );
     await afterRefChange(id);
   }
@@ -198,7 +199,7 @@
     });
     if (!go) return;
     await attempt(pick ? "Cherry-pick failed" : "Revert failed", () =>
-      pick ? cherryPick(id, ordered) : revertCommits(id, ordered),
+      pick ? cherryPick(id, ordered, settings.current.autoStash) : revertCommits(id, ordered),
     );
     await afterRefChange(id);
   }

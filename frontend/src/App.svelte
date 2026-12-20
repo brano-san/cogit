@@ -1994,7 +1994,7 @@ ${event.error}`,
     const way = await askMerge(id, source, repository.localBranches.find((branch) => branch.isHead)?.name ?? "HEAD");
     if (!way) return;
     try {
-      await mergeInto(id, { source, noFastForward: way.noFastForward, squash: false, message: null });
+      await mergeInto(id, { source, noFastForward: way.noFastForward, squash: false, message: null }, settings.current.autoStash);
     } catch (err) {
       errors.report(err, "Could not merge");
     }
@@ -2557,7 +2557,7 @@ ${event.error}`,
         const source = revision(action.subject);
         const way = await askMerge(id, source, action.object);
         if (!way) return;
-        await mergeInto(id, { source, noFastForward: way.noFastForward, squash: false, message: null });
+        await mergeInto(id, { source, noFastForward: way.noFastForward, squash: false, message: null }, settings.current.autoStash);
       } else if (action.id === "rebase") {
         await rebaseOnto(id, { onto: revision(action.object), autostash: settings.current.rebaseAutoStash });
       } else if (action.id === "setUpstream") {
@@ -2568,7 +2568,7 @@ ${event.error}`,
         const message = await tagMessage(id, action.subject);
         await createTag(id, { name: action.subject, target: action.object, message, force: true });
       } else if (action.id === "cherryPick") {
-        await cherryPick(id, [action.subject]);
+        await cherryPick(id, [action.subject], settings.current.autoStash);
       }
     } catch (err) {
       errors.report(err, DROP_FAILURE[action.id]);

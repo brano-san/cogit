@@ -12,6 +12,7 @@ import {
 import { STASH_AND_PULL } from "$lib/network-flow";
 import { pullDoneText, pushDoneText } from "$lib/toolbar";
 import { confirmation } from "$stores/confirm.svelte";
+import { settings } from "$stores/settings.svelte";
 import { signedIn } from "$stores/sign-in.svelte";
 import { successToast } from "$stores/success-toast.svelte";
 
@@ -68,7 +69,7 @@ class NetworkStore {
       changes in the way of moving the branch are asked about, as the Pull dialog does. */
   async pull(repo: RepoId, remote: string): Promise<PullOutcome> {
     const run = (autostash: boolean) =>
-      this.run(repo, "Pulling", (onLine, credential) => pullRemote(repo, remote, autostash, onLine, credential));
+      this.run(repo, "Pulling", (onLine, credential) => pullRemote(repo, remote, autostash || settings.current.autoStash, onLine, credential));
     let outcome = await run(false);
     if (outcome === "stashNeeded" && (await confirmation.ask(STASH_AND_PULL))) outcome = await run(true);
     const text = pullDoneText(outcome);
