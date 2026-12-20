@@ -5,14 +5,14 @@ import { fileURLToPath, URL } from "node:url";
 import { resolve } from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { SYSTEM_THEME_QUERY, THEME_CACHE_KEY } from "./src/lib/theme-cache";
+import { SYSTEM_THEME_QUERY, THEME_CACHE_KEY } from "./src/lib/theme-cache.ts";
 import {
   THIRD_PARTY_FILE,
   bundledRoots,
   describePackage,
   renderPackages,
   type BundledPackage,
-} from "./src/lib/third-party";
+} from "./src/lib/third-party.ts";
 
 const DEV_PORT = 1420;
 
