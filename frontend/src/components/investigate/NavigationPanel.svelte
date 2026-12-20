@@ -73,11 +73,6 @@
     ratio: number;
   }
 
-  function graph(canvas: HTMLCanvasElement, drawn: Drawn) {
-    draw(canvas, drawn);
-    return { update: (next: Drawn) => draw(canvas, next) };
-  }
-
   function onkeydown(event: KeyboardEvent) {
     if (foreign(event, ON_MAC)) return;
     const target = navigationTarget(session.items, session.selectedItem, pressOf(event, ON_MAC),
@@ -124,7 +119,7 @@
               <canvas
                 class="graph"
                 height={ROW}
-                use:graph={{ row: WORKING_TREE, width: lanes, ratio, hollow: true }}
+                {@attach (canvas) => draw(canvas, { row: WORKING_TREE, width: lanes, ratio, hollow: true })}
               ></canvas>
               <span class="summary working">Working Tree</span>
               <span class="author"></span>
@@ -135,7 +130,7 @@
               <canvas
                 class="graph"
                 height={ROW}
-                use:graph={{ row: item.graph, width: lanes, ratio, hollow: item.row.parents.length > 1 }}
+                {@attach (canvas) => draw(canvas, { row: item.graph, width: lanes, ratio, hollow: item.row.parents.length > 1 })}
               ></canvas>
               <span class="summary truncate" title={item.row.summary}
                 >{item.row.summary}{#if note}<span class="note">{note}</span>{/if}</span

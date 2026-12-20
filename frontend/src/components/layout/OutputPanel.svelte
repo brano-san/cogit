@@ -63,7 +63,7 @@
   {:else if output.shownEntries.length === 0}
     <EmptyState title="Nothing matches the shown kinds." />
   {:else}
-    <div class="list key-list" use:focusListRows>
+    <div class="list key-list" {@attach focusListRows}>
       <div class="line head">
         <span>Time</span>
         <span>Operation</span>

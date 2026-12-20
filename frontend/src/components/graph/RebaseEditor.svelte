@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import Icon from "$components/common/Icon.svelte";
   import { untrack } from "svelte";
   import { shortOid, shortRev } from "$lib/format";
@@ -73,7 +74,7 @@
     </p>
   {/if}
 
-  <div class="list" use:pointerDrag={entryDrag}>
+  <div class="list" {@attach fromAction(pointerDrag, () => entryDrag)}>
     {#each plan as entry, index (entry.oid)}
       <div
         class="row"

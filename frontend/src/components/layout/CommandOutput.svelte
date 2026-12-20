@@ -197,7 +197,7 @@
   <section
     bind:this={frame}
     data-select-own
-    use:ownSelectAll={() => (allSelected = true)}
+    {@attach (node) => ownSelectAll(node, () => (allSelected = true))}
     oncopy={(event) => {
       if (allSelected && event.clipboardData && !isEditable(event.target)) {
         event.preventDefault();

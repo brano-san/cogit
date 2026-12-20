@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import { prettyKeys } from "$lib/keymap";
   import Icon from "$components/common/Icon.svelte";
   import Checkbox from "$components/common/Checkbox.svelte";
@@ -90,7 +91,7 @@
 {#if field.key === "graphColumns"}
   <div class="row choice">
     <span>{field.label}</span>
-    <div class="columns" role="list" aria-label="Graph columns, in order" use:pointerDrag={columnDrag}>
+    <div class="columns" role="list" aria-label="Graph columns, in order" {@attach fromAction(pointerDrag, () => columnDrag)}>
       {#each rows as row, index (row.id)}
         <div
           class="column"

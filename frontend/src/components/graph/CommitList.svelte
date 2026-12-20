@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import { scaled } from "$lib/ui-metrics";
   import { uiMetricsStore } from "$stores/ui-metrics.svelte";
   import { untrack } from "svelte";
@@ -852,7 +853,7 @@
   <div
     class="scroll key-list"
     bind:this={scroller}
-    use:pointerDrag={commitDrag}
+    {@attach fromAction(pointerDrag, () => commitDrag)}
     {onscroll}
     {onwheel}
     {onclick}

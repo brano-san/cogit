@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import { shortOid } from "$lib/format";
   import { spellField } from "$lib/spell-field.svelte";
   import { refNameField } from "$lib/names";
@@ -79,7 +80,7 @@
         bind:this={field}
         type="text"
         bind:value={name}
-        use:refNameField
+        {@attach fromAction(refNameField, () => true)}
         oninput={() => (touched = true)}
         placeholder="v1.0"
         aria-invalid={touched && problem !== null}

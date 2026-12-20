@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import Icon from "$components/common/Icon.svelte";
   import Dialog from "$components/common/Dialog.svelte";
   import CopyButton from "$components/common/CopyButton.svelte";
@@ -90,7 +91,7 @@
                   role="link"
                   tabindex="0"
                   title={row.value}
-                  use:fitPath={row.value}
+                  {@attach fromAction(fitPath, () => row.value)}
                   onclick={() => openUnlessSelecting(row)}
                   onkeydown={(event) => event.key === "Enter" && onreveal(target(row))}
                   oncopy={(event) => copyWhole(event, row)}

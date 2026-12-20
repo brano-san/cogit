@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import { focusListRows } from "$lib/list-keys";
   import { prettyKeys } from "$lib/keymap";
   import EmptyState from "$components/common/EmptyState.svelte";
@@ -110,7 +111,7 @@
   /** Moves the node to <body>, out of any clipping or stacking ancestor. */
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
-    return { destroy: () => node.remove() };
+    return () => node.remove();
   }
 
   /** The menu is measured once it is in <body>, then placed inside the window. */
@@ -520,12 +521,12 @@
 
   {#if menuAt}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="backdrop" use:portal onclick={() => (menuAt = null)}></div>
+    <div class="backdrop" {@attach portal} onclick={() => (menuAt = null)}></div>
     <div
       class="menu"
       role="menu"
-      use:portal
-      use:place
+      {@attach portal}
+      {@attach fromAction(place)}
       style:visibility={placed ? "visible" : "hidden"}
       style:left="{placed?.left ?? 0}px"
       style:top="{placed?.top ?? 0}px"
@@ -569,7 +570,7 @@
         picking = false;
       }}
     >
-      <div class="log" role="listbox" use:focusListRows aria-label="Commits">
+      <div class="log" role="listbox" {@attach focusListRows} aria-label="Commits">
         {#each history as entry (entry.oid)}
           <button
             type="button"

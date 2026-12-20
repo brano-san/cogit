@@ -57,7 +57,7 @@
       } else if (event.key === "Enter" && event.repeat) event.preventDefault();
     }
     node.addEventListener("keydown", keydown);
-    return { destroy: () => node.removeEventListener("keydown", keydown) };
+    return () => node.removeEventListener("keydown", keydown);
   }
 
   /** The entry whose list of places was opened past the first few. */
@@ -69,7 +69,7 @@
   {@const places = placesShown(notice.places ?? [], expanded)}
   {@const blocked = noticeBlocker(notice, !!onaction, progress, places.more)}
   <section
-    use:navigate
+    {@attach navigate}
     bind:this={panel}
     class="notice {notice.severity}"
     role="alert"

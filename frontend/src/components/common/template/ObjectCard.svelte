@@ -24,19 +24,15 @@
 
   /** The tooltip only exists while the text is actually cut. */
   function clampTip(node: HTMLElement, value: string) {
-    const update = (text: string) => {
-      if (isClamped(node.scrollHeight, node.clientHeight)) node.title = text;
-      else node.removeAttribute("title");
-    };
-    update(value);
-    return { update };
+    if (isClamped(node.scrollHeight, node.clientHeight)) node.title = value;
+    else node.removeAttribute("title");
   }
 </script>
 
 <dl class="card">
   {#each rows as row (row.label)}
     <dt>{row.label}</dt>
-    <dd class:mono={row.mono} class:clamped={row.clamp} style:--lines={row.clamp} use:clampTip={row.value}>
+    <dd class:mono={row.mono} class:clamped={row.clamp} style:--lines={row.clamp} {@attach (node) => clampTip(node, row.value)}>
       {row.value}
     </dd>
   {/each}

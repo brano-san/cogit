@@ -37,10 +37,8 @@ export function foldActions(group: HTMLElement, onfold: (folded: boolean) => voi
   observer.observe(group);
   void document.fonts?.ready.then(later);
   measure();
-  return {
-    destroy() {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    },
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
   };
 }

@@ -53,7 +53,7 @@ const ownSelections = new WeakMap<Element, () => void>();
 
 export function ownSelectAll(node: HTMLElement, select: () => void) {
   ownSelections.set(node, select);
-  return { destroy: () => ownSelections.delete(node) };
+  return () => { ownSelections.delete(node); };
 }
 
 /** The text region (a diff side, the commit details) holding `node`. */

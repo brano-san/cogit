@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import RepositoryMarks from "$components/repo-tree/RepositoryMarks.svelte";
   import Disclosure from "$components/common/Disclosure.svelte";
   import KindIcon, { type Kind } from "$components/common/KindIcon.svelte";
@@ -345,7 +346,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="wrapper tree-rows key-list" bind:this={wrapper} use:pointerDrag={rowDrag} {onkeydown}>
+<div class="wrapper tree-rows key-list" bind:this={wrapper} {@attach fromAction(pointerDrag, () => rowDrag)} {onkeydown}>
 
 
     {#each rows as row, at (rowKey(row))}

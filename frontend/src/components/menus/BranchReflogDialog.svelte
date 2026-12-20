@@ -38,7 +38,7 @@
   {:else if entries.length === 0}
     <p class="why">This branch has no reflog.</p>
   {:else}
-    <ul class="list" role="listbox" use:focusListRows aria-label="Reflog entries">
+    <ul class="list" role="listbox" {@attach focusListRows} aria-label="Reflog entries">
       {#each entries as entry, index (entry.selector)}
         <li
           role="option" data-key-row

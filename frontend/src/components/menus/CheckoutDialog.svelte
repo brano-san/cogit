@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import Checkbox from "$components/common/Checkbox.svelte";
   import Dialog from "$components/common/Dialog.svelte";
   import Radio from "$components/common/Radio.svelte";
@@ -70,7 +71,7 @@
             <input
               type="text"
               bind:value={name}
-              use:refNameField
+              {@attach fromAction(refNameField, () => true)}
               aria-label="Local branch name"
               aria-invalid={shown !== null}
               aria-describedby={shown ? "checkout-name-problem" : undefined}

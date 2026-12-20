@@ -48,7 +48,7 @@
   });
 </script>
 
-<section class="panel" use:focusListRows>
+<section class="panel" {@attach focusListRows}>
   {#if session.location.rev === null}
     <EmptyState title="The working tree has no commit yet. Pick a commit in Navigation." />
   {:else if error}

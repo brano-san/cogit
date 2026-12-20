@@ -113,7 +113,7 @@ it.each([62, 42])("pages changed files by the scrolling panel height (%i px) and
   }));
   const content = { clientHeight: rows.length * 20, querySelectorAll: () => rows };
   const list = Object.assign(new EventTarget(), { clientHeight: height, querySelectorAll: content.querySelectorAll });
-  const action = focusListRows(list as unknown as HTMLElement);
+  const detach = focusListRows(list as unknown as HTMLElement);
   const key = (key: string) => list.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
   try {
     rows[0]!.focus();
@@ -128,7 +128,7 @@ it.each([62, 42])("pages changed files by the scrolling panel height (%i px) and
     expect(key("Enter")).toBe(true);
     expect(key(" ")).toBe(true);
   } finally {
-    action.destroy();
+    detach();
     vi.unstubAllGlobals();
   }
 });

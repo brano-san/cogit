@@ -116,7 +116,7 @@ export function focusListRows(element: HTMLElement) {
   const typing = new TypeAhead();
   const move = (event: KeyboardEvent) => moveFocus(element, event, typing);
   element.addEventListener("keydown", move);
-  return { destroy: () => element.removeEventListener("keydown", move) };
+  return () => element.removeEventListener("keydown", move);
 }
 
 export function groupKey(press: ListPress, open: boolean): boolean {

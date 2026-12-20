@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import Icon from "$components/common/Icon.svelte";
   import RepositoryMarks from "$components/repo-tree/RepositoryMarks.svelte";
   import { pointerDrag } from "$lib/pointer-drag";
@@ -36,7 +37,7 @@
   }
 </script>
 
-<div class="tabs" role="tablist" aria-label="Repositories" bind:this={strip} use:pointerDrag={drag}>
+<div class="tabs" role="tablist" aria-label="Repositories" bind:this={strip} {@attach fromAction(pointerDrag, () => drag)}>
   {#each session.repositories as root (root)}
     {@const entry = byRoot.get(root)}
     {@const name = listedName(repoList.list, root, entry ?? null)}

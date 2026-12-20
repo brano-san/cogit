@@ -11,7 +11,7 @@ export interface TriStateParams {
   toggle: () => CheckState;
 }
 
-type BoxElement = BoxFace & Pick<EventTarget, "addEventListener" | "removeEventListener">;
+type BoxElement = BoxFace & EventTarget;
 
 export function paint(box: BoxFace, state: CheckState): void {
   box.checked = state === "on";

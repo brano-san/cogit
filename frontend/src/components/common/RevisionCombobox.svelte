@@ -149,7 +149,7 @@
 
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
-    return { destroy: () => node.remove() };
+    return () => node.remove();
   }
 
   function outside(event: PointerEvent) {
@@ -216,7 +216,7 @@
     class="popup"
     role="listbox"
     aria-label={label}
-    use:portal
+    {@attach portal}
     bind:this={popup}
     style:visibility={placed ? "visible" : "hidden"}
     style:left="{placed?.left ?? 0}px"

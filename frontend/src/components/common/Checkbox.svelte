@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import type { Snippet } from "svelte";
   import { triState, type TriStateParams } from "$lib/tri-state-box";
 
@@ -39,7 +40,7 @@
 
 <label class="checkbox" class:disabled class:wide {title}>
   {#if tri}
-    <input class="native" type="checkbox" {disabled} {tabindex} aria-label={ariaLabel} use:triState={tri} />
+    <input class="native" type="checkbox" {disabled} {tabindex} aria-label={ariaLabel} {@attach fromAction(triState, () => tri)} />
   {:else}
     <input
       class="native"

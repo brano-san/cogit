@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import Dialog from "$components/common/Dialog.svelte";
   import Select from "$components/common/Select.svelte";
   import { promptProblem, refNameField } from "$lib/names";
@@ -58,7 +59,7 @@
         onchange={(next) => (text = next)}
       />
     {:else}
-      <input bind:this={field} type="text" bind:value={text} use:refNameField={refName} />
+      <input bind:this={field} type="text" bind:value={text} {@attach fromAction(refNameField, () => refName)} />
     {/if}
   </label>
 

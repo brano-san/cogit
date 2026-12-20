@@ -23,9 +23,9 @@ describe("config editor layout", () => {
   });
 
   it("cuts a long path in the middle and names it whole in the tooltip", () => {
-    const path = /<span[^>]*class="[^"]*\bpath\b[^"]*"[^>]*>/.exec(SOURCE)?.[0];
+    const path = /<span[^>]*class="[^"]*\bpath\b[^"]*"[\s\S]*?<\/span>/.exec(SOURCE)?.[0];
     expect(path).toBeDefined();
-    expect(path).toContain("use:fitPath={file.path}");
+    expect(path).toContain("{@attach fromAction(fitPath, () => file.path)}");
     expect(SOURCE).toMatch(/title=\{file\.path\}/);
   });
 });

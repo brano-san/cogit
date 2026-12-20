@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import { tick } from "svelte";
   import CodeArea from "$components/common/CodeArea.svelte";
   import Dialog from "$components/common/Dialog.svelte";
@@ -216,7 +217,7 @@
 
     {#if current}
       <p class="where">
-        <span class="path mono" title={current.path} use:fitPath={current.path}></span>
+        <span class="path mono" title={current.path} {@attach fromAction(fitPath, () => current.path)}></span>
         {#if !current.exists}<span class="note">— does not exist yet; Save creates it</span>{/if}
       </p>
     {/if}

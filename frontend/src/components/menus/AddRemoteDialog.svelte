@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import Checkbox from "$components/common/Checkbox.svelte";
   import Dialog from "$components/common/Dialog.svelte";
   import { refNameField } from "$lib/names";
@@ -32,7 +33,7 @@
     <label class="field">
       <span class="caption">Name</span>
       <!-- svelte-ignore a11y_autofocus -->
-      <input type="text" bind:value={name} use:refNameField autofocus spellcheck="false" aria-label="Name" />
+      <input type="text" bind:value={name} {@attach fromAction(refNameField, () => true)} autofocus spellcheck="false" aria-label="Name" />
     </label>
     <label class="field">
       <span class="caption">URL or path</span>

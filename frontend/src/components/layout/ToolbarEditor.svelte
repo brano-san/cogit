@@ -70,7 +70,7 @@
   <div class="columns">
     <section>
       <h4 id="toolbar-available">Available</h4>
-      <ul class="list" role="listbox" use:focusListRows aria-labelledby="toolbar-available">
+      <ul class="list" role="listbox" {@attach focusListRows} aria-labelledby="toolbar-available">
         {#each available as entry (entry.id)}
           <li>
             <button
@@ -116,7 +116,7 @@
 
     <section>
       <h4 id="toolbar-shown">Toolbar</h4>
-      <ul class="list" role="listbox" use:focusListRows aria-labelledby="toolbar-shown">
+      <ul class="list" role="listbox" {@attach focusListRows} aria-labelledby="toolbar-shown">
         {#each layout as entry, index (`${entry}:${index}`)}
           <li>
             <button

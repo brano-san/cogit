@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import Icon from "$components/common/Icon.svelte";
   import Disclosure from "$components/common/Disclosure.svelte";
   import KindIcon from "$components/common/KindIcon.svelte";
@@ -288,7 +289,7 @@
   aria-multiselectable="true"
   aria-label="References"
   bind:this={treeEl}
-  use:pointerDrag={branchDrag}
+  {@attach fromAction(pointerDrag, () => branchDrag)}
   onfocusin={(event) => focused = (event.target as Element).closest<HTMLElement>("[data-node]")?.dataset.node ?? null}
   onfocusout={() => focused = null}
   {onkeydown}
@@ -339,7 +340,7 @@
       <input
         type="checkbox"
         class="tick-box"
-        use:triState={{ state: tick.state, toggle: () => toggle(node.id) }}
+        {@attach fromAction(triState, () => ({ state: tick.state, toggle: () => toggle(node.id) }))}
         disabled={!tick.tickable}
         title={node.disabled}
         aria-label="Show {node.label} in the graph"

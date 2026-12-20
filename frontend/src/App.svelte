@@ -4641,7 +4641,7 @@ ${event.error}`,
                 class="worktrees-wide"
                 class:folded={worktreesFolded}
                 aria-hidden={worktreesFolded}
-                use:foldActions={(folded) => (worktreesFolded = folded)}
+                {@attach (node) => foldActions(node, (folded) => (worktreesFolded = folded))}
               >
                 <button
                   type="button"

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments";
   import CodeArea from "$components/common/CodeArea.svelte";
   import Dialog from "$components/common/Dialog.svelte";
   import { tokenizeConfigLine } from "$lib/config-syntax";
@@ -28,7 +29,7 @@
 <Dialog {title} onclose={oncancel} dirty={changed} width="min(860px, 94vw)" height="min(640px, 88vh)">
   <div class="config">
     <p class="where">
-      <span class="path mono" title={file.path} use:fitPath={file.path}></span>
+      <span class="path mono" title={file.path} {@attach fromAction(fitPath, () => file.path)}></span>
       {#if !file.exists}<span class="note">— does not exist yet; Save creates it</span>{/if}
     </p>
 
