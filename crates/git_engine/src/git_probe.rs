@@ -47,7 +47,7 @@ pub fn parse_git_version(stdout: &str) -> Option<String> {
 ///
 /// # Errors
 ///
-/// [`GitError::GitNotFound`] with the probe's reason when `program` is not a working git.
+/// [`GitError::GitNotFound`](crate::GitError::GitNotFound) with the probe's reason when `program` is not a working git.
 pub fn switch_git(program: &str, timeout: Duration) -> Result<GitProbe, crate::GitError> {
     let program = resolve_program(program);
     let probe = probe_program(&program, timeout, true);

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 /// What the snapshot does not follow by itself is the config, so every file it was read
 /// from (and the repository's own, even if absent) is stamped; [`SharedRepo::is_current`]
 /// says whether one changed. Refs, HEAD and new objects are read from disk as they are
-/// asked for; the index through [`RepoHandle::current_index`]. Nothing stays mapped between
+/// asked for; the index through `RepoHandle::current_index`. Nothing stays mapped between
 /// calls: Windows refuses to replace or delete a mapped file, and `git` rewrites
 /// `packed-refs` and deletes packs.
 pub struct SharedRepo {
