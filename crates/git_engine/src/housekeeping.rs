@@ -442,7 +442,7 @@ impl RepoHandle {
             }
         }
         if create.is_empty() {
-            return self.gc_steps(options, prune, &git_dirs, &mut on_line);
+            return self.gc_steps(options, prune, &git_dirs, &seen, &mut on_line);
         }
         let pin_args = [
             "-c",
@@ -452,7 +452,7 @@ impl RepoHandle {
             "--stdin",
         ];
         self.run_git_fed(&pin_args, create.as_bytes())?;
-        let result = self.gc_steps(options, prune, &git_dirs, &mut on_line);
+        let result = self.gc_steps(options, prune, &git_dirs, &seen, &mut on_line);
         let release = self.run_git_fed(&pin_args, delete.as_bytes());
         result.and(release.map(drop))
     }
@@ -462,6 +462,7 @@ impl RepoHandle {
         options: GcOptions,
         prune: GcPrune,
         git_dirs: &[std::path::PathBuf],
+        active: &std::collections::HashSet<gix::ObjectId>,
         on_line: &mut impl FnMut(&str),
     ) -> Result<()> {
         if options.clear_stashes {
@@ -470,7 +471,7 @@ impl RepoHandle {
         }
         if options.clear_lost_commits || options.clear_recovery_stashes {
             on_line("Checking Cogit recovery references…");
-            self.clear_gc_backups(options)?;
+            self.clear_gc_backups(options, active)?;
         }
         if options.clear_lost_commits {
             on_line("Expiring unreachable reflog entries…");
@@ -542,7 +543,11 @@ impl RepoHandle {
         Ok(())
     }
 
-    fn clear_gc_backups(&self, options: GcOptions) -> Result<()> {
+    fn clear_gc_backups(
+        &self,
+        options: GcOptions,
+        active: &std::collections::HashSet<gix::ObjectId>,
+    ) -> Result<()> {
         use crate::stash::BACKUP_REFS;
         let refs = self.read_git(&[
             "for-each-ref",
@@ -561,6 +566,16 @@ impl RepoHandle {
             let Ok(id) = gix::ObjectId::from_hex(oid.as_bytes()) else {
                 continue;
             };
+            if options.clear_recovery_stashes
+                && !active.contains(&id)
+                && self
+                    .repo
+                    .find_header(id)
+                    .is_ok_and(|h| h.kind() == gix::object::Kind::Tree)
+            {
+                let _ = writeln!(delete, "delete {name} {oid}");
+                continue;
+            }
             let Some(commit) = self
                 .repo
                 .find_object(id)

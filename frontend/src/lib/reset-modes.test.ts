@@ -10,9 +10,10 @@ describe("RESET_CHOICES", () => {
     for (const choice of RESET_CHOICES) expect(choice.explanation.length).toBeGreaterThan(30);
   });
 
-  it("asks for confirmation only before a hard reset", () => {
+  it("asks for confirmation before Hard and Merge", () => {
     expect(RESET_CHOICES.filter((choice) => choice.destructive).map((choice) => choice.mode)).toEqual([
       "hard",
+      "merge",
     ]);
   });
 

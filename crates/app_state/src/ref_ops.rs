@@ -42,50 +42,58 @@ impl AppState {
             short(&before)
         );
 
-        let status = handle.status()?;
-        let stashed = if mode == ResetMode::Hard
-            && (status.staged > 0 || status.unstaged > 0 || status.conflicted > 0)
-        {
-            handle
-                .backup_before_reset(&format!("cogit: before hard reset to {}", short(rev)))
-                .map_err(|err| crate::backup_failed("resetting", &err))?
-        } else {
-            None
-        };
-
-        // `reset --hard` overwrites untracked and ignored files the target tracks.
-        let kept = if mode == ResetMode::Hard {
-            let collide = handle.untracked_in(rev, &[])?;
-            let oids = handle
-                .keep_files(&collide)
-                .map_err(|err| crate::backup_failed("resetting", &err))?;
-            collide.into_iter().zip(oids).collect()
-        } else {
-            Vec::new()
-        };
-
-        if let Err(err) = handle.reset(rev, mode) {
-            if let Some(oid) = &stashed {
-                // The reset never happened, so the work goes back where it was.
-                match handle.stash_apply(oid) {
-                    Ok(()) => handle.forget_backup(oid),
-                    Err(restore) => {
-                        tracing::error!(error = ?restore, context = "could not restore the pre-reset backup");
+        let target = handle.reset_target(rev)?;
+        let git_engine::ResetBackup {
+            index,
+            kept,
+            stash: stashed,
+        } = handle.backup_reset(mode, &target)?;
+        if let Err(err) = handle.reset(&target, mode) {
+            let tip = crate::safety::tip_of(&handle, branch.as_deref());
+            let unchanged = tip.as_deref() == Some(&before);
+            if mode == ResetMode::Soft && unchanged {
+                return Err(err);
+            }
+            let mut kept = kept;
+            if unchanged {
+                kept.retain(|(path,id)|!matches!(handle.worktree_identity(path),Ok(Some(current)) if current==*id));
+            }
+            let at_target = mode == ResetMode::Soft || handle.verify_reset_index(&target).is_ok();
+            if unchanged && !at_target && kept.is_empty() && stashed.is_none() {
+                if let Some(tree) = &index {
+                    if handle.index_matches_tree(tree) {
+                        self.unpin(&handle, repo, tree, None);
+                        return Err(err);
                     }
+                } else if handle.verify_reset_index(&before).is_ok() {
+                    return Err(err);
                 }
             }
-            return Err(err);
+            let note = crate::safety::reset_backups(index.as_deref(), stashed.as_deref(), &kept);
+            let after = tip.filter(|s| at_target && (s == &target || s == &before));
+            let restore_checkout = unchanged && target != before;
+            self.record(
+                repo,
+                format!("Recover failed reset of {from}. {note}"),
+                Recovery::Reset {
+                    branch,
+                    oid: before,
+                    mode,
+                    index,
+                    stash: stashed,
+                    kept,
+                    after,
+                    index_at: restore_checkout.then_some(target),
+                },
+            );
+            return Err(crate::safety::with_recovery(err, &note));
         }
-        // A reset to where HEAD already was, with nothing stashed, has nothing to undo.
-        let moved = match handle.head()? {
-            git_engine::Head::Branch { oid, .. } | git_engine::Head::Detached { oid } => {
-                oid != before
-            }
-            git_engine::Head::Unborn { .. } => true,
-        };
-        let recovery = if moved || stashed.is_some() || !kept.is_empty() {
+        let moved = before != target;
+        let recovery = if moved || index.is_some() || stashed.is_some() || !kept.is_empty() {
             Recovery::Reset {
-                after: crate::safety::tip_of(&handle, branch.as_deref()),
+                after: Some(target),
+                index_at: None,
+                index,
                 branch,
                 oid: before,
                 mode,

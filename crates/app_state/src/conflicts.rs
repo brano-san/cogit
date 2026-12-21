@@ -7,7 +7,16 @@ use crate::{AppState, Recovery, RepoId, backup_failed};
 fn keep_for_undo(
     handle: &git_engine::RepoHandle,
     path: &str,
+    expected: Option<&git_engine::ConflictStages>,
 ) -> Result<Option<String>, git_engine::GitError> {
+    let stages = handle.conflict_stages(path)?;
+    if expected.is_some_and(|expected| *expected != stages)
+        || (stages.base.is_none() && stages.ours.is_none() && stages.theirs.is_none())
+    {
+        return Err(git_engine::GitError::InvalidState(format!(
+            "{path} changed since it was opened: reload it"
+        )));
+    }
     handle
         .keep_worktree_file(path)
         .map_err(|err| backup_failed("resolving", &err))
@@ -57,9 +66,22 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
-        let kept = keep_for_undo(&handle, path)?;
+        let kept = keep_for_undo(&handle, path, expected)?;
         let taken = format!("{side:?}").to_lowercase();
         let description = format!("Take {taken} for {path}");
+        if let Some(stages) = handle.gitlink_stages(path)? {
+            handle.resolve_with(path, side, expected)?;
+            self.record(
+                repo,
+                description,
+                Recovery::Gitlink {
+                    path: path.to_owned(),
+                    index: handle.index_identity(path)?,
+                    stages,
+                },
+            );
+            return Ok(());
+        }
         let done = handle.resolve_with(path, side, expected);
         self.record_what_was_done(repo, &handle, description, path, kept, done)
     }
@@ -73,7 +95,7 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
-        let kept = keep_for_undo(&handle, path)?;
+        let kept = keep_for_undo(&handle, path, expected)?;
         let done = handle.resolve_with_text(path, text, expected);
         self.record_what_was_done(repo, &handle, format!("Resolve {path}"), path, kept, done)
     }
@@ -87,7 +109,7 @@ impl AppState {
         expected: Option<&git_engine::ConflictStages>,
     ) -> Result<(), git_engine::GitError> {
         let handle = self.handle(repo)?;
-        let kept = keep_for_undo(&handle, path)?;
+        let kept = keep_for_undo(&handle, path, expected)?;
         let done = handle.save_conflict_text(path, text, expected);
         self.record_what_was_done(repo, &handle, format!("Save {path}"), path, kept, done)
     }
@@ -105,17 +127,22 @@ impl AppState {
         done: Result<(), git_engine::GitError>,
     ) -> Result<(), git_engine::GitError> {
         if let Err(err) = &done {
+            if matches!(err, git_engine::GitError::InvalidState(_)) {
+                return done;
+            }
             let settled = handle
                 .conflicted_paths()
                 .is_ok_and(|paths| !paths.iter().any(|p| p == path));
-            let rewritten = handle.keep_worktree_file(path).ok() != Some(kept.clone());
+            let rewritten = handle
+                .keep_worktree_file(path)
+                .is_ok_and(|after| after != kept);
             if !settled && !rewritten {
                 return done;
             }
             tracing::warn!(error = ?err, path, "a resolution failed halfway; Undo is kept");
         }
-        self.record_resolution(repo, description, path, kept);
-        done
+        let recorded = self.record_resolution(repo, description, path, kept);
+        done.and(recorded)
     }
 
     pub(crate) fn record_resolution(
@@ -124,11 +151,17 @@ impl AppState {
         description: String,
         path: &str,
         kept: Option<String>,
-    ) {
+    ) -> Result<(), git_engine::GitError> {
+        let handle = self.handle(repo)?;
+        let stages = handle.conflict_stages(path)?;
         let recovery = Recovery::Resolution {
+            after: handle.worktree_identity(path)?,
+            index: handle.index_identity(path)?,
+            resolved: stages.ours.is_none() && stages.theirs.is_none() && stages.base.is_none(),
             path: path.to_owned(),
             kept,
         };
         self.record(repo, description, recovery);
+        Ok(())
     }
 }

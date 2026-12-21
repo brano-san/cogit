@@ -518,3 +518,73 @@ fn a_split_that_fails_before_the_rebase_aborts_no_rebase() {
     );
     assert_eq!(f.oid("HEAD").unwrap(), target);
 }
+
+#[test]
+fn replay_guard_allows_unrelated_ignored_build_output() {
+    let f = wide();
+    let split = f.oid("HEAD").unwrap();
+    f.commit_file(3, ".gitignore", "target/\n").unwrap();
+    for i in 0..512 {
+        f.write_file(&format!("target/debug/deps/out{i}"), "build")
+            .unwrap();
+    }
+    let tree = tree_of(&f, "HEAD");
+    open(&f)
+        .split_off(&split, &["a.txt".into()], "part", true)
+        .unwrap();
+    assert_eq!(tree_of(&f, "HEAD"), tree);
+    assert_eq!(read(&f, "target/debug/deps/out511"), "build");
+}
+
+fn replay_blocked(path: &str, obstruction: &str, ignore: bool) {
+    let f = wide();
+    let split = f.oid("HEAD").unwrap();
+    f.commit_file(3, path, "temporary").unwrap();
+    f.git(&["rm", "--", path]).unwrap();
+    f.commit_staged(4, "remove temporary file").unwrap();
+    if ignore {
+        f.commit_file(5, ".gitignore", &format!("{obstruction}\n"))
+            .unwrap();
+    }
+    f.write_file(obstruction, "keep me").unwrap();
+    let before = f.oid("HEAD").unwrap();
+    let err = open(&f)
+        .split_off(&split, &["a.txt".into()], "part", true)
+        .unwrap_err();
+    let entry = obstruction
+        .split_once('/')
+        .map_or(obstruction, |(dir, _)| dir);
+    assert!(err.to_string().contains(entry), "{err:?}");
+    assert_eq!(f.oid("HEAD").unwrap(), before);
+    assert_eq!(read(&f, obstruction), "keep me");
+}
+
+#[test]
+fn replay_guard_names_an_ignored_intermediate_file() {
+    replay_blocked("generated.txt", "generated.txt", true);
+}
+
+#[test]
+fn replay_guard_names_a_file_blocking_a_directory() {
+    replay_blocked("assets/icon", "assets", false);
+}
+
+#[test]
+fn replay_guard_names_a_collapsed_directory() {
+    replay_blocked("cache/item", "cache/item", true);
+}
+
+#[test]
+fn cr2_replay_allows_ignored_sibling() {
+    let f = wide();
+    let split = f.oid("HEAD").unwrap();
+    f.commit_file(3, "cache/item", "temporary").unwrap();
+    f.git(&["rm", "cache/item"]).unwrap();
+    f.commit_staged(4, "remove").unwrap();
+    f.commit_file(5, ".gitignore", "cache/").unwrap();
+    f.write_file("cache/other", "local").unwrap();
+    open(&f)
+        .split_off(&split, &["a.txt".into()], "part", true)
+        .unwrap();
+    assert_eq!(read(&f, "cache/other"), "local");
+}

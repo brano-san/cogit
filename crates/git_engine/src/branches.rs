@@ -152,7 +152,16 @@ impl RepoHandle {
                 ])
                 .map(drop);
         }
-        self.move_branch_back(name, to)
+        if matches!(self.head()?, crate::Head::Branch { name: current, .. } if current == name) {
+            self.verify_reset_index(from)?;
+            return self.move_branch_back(name, to);
+        }
+        if self.worktree_holding(name)?.is_some() {
+            return Err(GitError::InvalidState(format!(
+                "{name} is checked out in another working tree."
+            )));
+        }
+        self.put_branch_back(name, from, to)
     }
 
     /// Moves `name` back to a commit its reflog remembers; returns where it was.

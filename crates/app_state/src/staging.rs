@@ -79,13 +79,34 @@ impl AppState {
         let known = handle.submodule_paths();
         let (modules, files): (Vec<String>, Vec<String>) =
             paths.iter().cloned().partition(|path| known.contains(path));
+        let mixed = !files.is_empty();
+        if mixed {
+            self.discard_files(repo, &handle, files)?;
+        }
         if !modules.is_empty() {
-            handle.submodule_op(git_engine::SubmoduleOp::Reset, &modules)?;
+            handle
+                .submodule_op(git_engine::SubmoduleOp::Reset, &modules)
+                .map_err(|err| {
+                    if mixed {
+                        crate::operation_context(
+                            err,
+                            "Ordinary files were discarded. Some submodules may still need to be reset.",
+                        )
+                    } else {
+                        err
+                    }
+                })?;
             self.record(repo, format!("Reset {}", named(&modules)), Recovery::None);
         }
-        if files.is_empty() {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    fn discard_files(
+        &self,
+        repo: RepoId,
+        handle: &git_engine::RepoHandle,
+        files: Vec<String>,
+    ) -> Result<(), git_engine::GitError> {
         let paths = &handle.with_unstaged_rename_sources(&files)?;
         if matches!(handle.head()?, git_engine::Head::Unborn { .. }) {
             let kept = handle
@@ -117,7 +138,13 @@ impl AppState {
         };
 
         // A stash of paths takes their staged side too, and only the unstaged one goes.
-        let staged = handle.staged_in_stash(&oid, &taken)?;
+        let staged = handle.staged_in_stash(&oid, &taken).inspect_err(|_| {
+            self.record(
+                repo,
+                format!("Restore files after incomplete discard ({oid})"),
+                Recovery::Stash { oid: oid.clone() },
+            );
+        })?;
         if staged.is_empty() {
             self.record(
                 repo,
@@ -176,9 +203,10 @@ impl AppState {
         } else {
             None
         };
+        let pending = crate::safety::Pending::capture(&handle);
         let oid = handle.commit(request)?;
         if finishing {
-            self.settle_moves(repo);
+            self.settle_moves(repo, pending, false);
         }
         if let Some((branch, was)) = replaced {
             self.record(
@@ -191,6 +219,8 @@ impl AppState {
                     stash: None,
                     kept: Vec::new(),
                     after: Some(oid.clone()),
+                    index: None,
+                    index_at: None,
                 },
             );
         }

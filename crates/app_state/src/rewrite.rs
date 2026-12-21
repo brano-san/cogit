@@ -10,7 +10,10 @@ enum Replay {
 impl AppState {
     pub(crate) fn local_abort_operation(&self, repo: RepoId) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
-        self.handle(repo)?.abort_operation()?;
+        let handle = self.handle(repo)?;
+        let pending = crate::safety::Pending::capture(&handle);
+        handle.abort_operation()?;
+        self.settle_moves(repo, pending, true);
         self.record(
             repo,
             "Abort the operation in progress".to_owned(),
@@ -23,11 +26,8 @@ impl AppState {
         // Processes that cannot be listed may include git: the lock stays.
         let git_running = match sysinfo::System::new() {
             Ok(mut system) => {
-                system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-                system.processes().values().any(|p| {
-                    let name = p.name().to_string_lossy().to_ascii_lowercase();
-                    name == "git" || name == "git.exe"
-                })
+                let count = system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                lock_in_use(count, &system)
             }
             Err(err) => {
                 tracing::error!(error = ?err, context = "list processes before removing index.lock");
@@ -42,8 +42,10 @@ impl AppState {
         repo: RepoId,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
-        self.handle(repo)?.continue_operation()?;
-        self.settle_moves(repo);
+        let handle = self.handle(repo)?;
+        let pending = crate::safety::Pending::capture(&handle);
+        handle.continue_operation()?;
+        self.settle_moves(repo, pending, false);
         Ok(())
     }
 
@@ -298,7 +300,11 @@ impl AppState {
 
     pub(crate) fn local_skip_operation(&self, repo: RepoId) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
-        self.handle(repo)?.skip_operation()
+        let handle = self.handle(repo)?;
+        let pending = crate::safety::Pending::capture(&handle);
+        handle.skip_operation()?;
+        self.settle_moves(repo, pending, false);
+        Ok(())
     }
 
     pub(crate) fn local_cherry_pick(
@@ -388,4 +394,23 @@ pub(crate) fn backup_rollback(
     } else {
         handle.backup_paths(paths, message)
     }
+}
+
+fn lock_in_use(count: usize, system: &sysinfo::System) -> bool {
+    let pid = sysinfo::Pid::from_u32(std::process::id());
+    if count == 0 || system.process(pid).is_none() {
+        tracing::error!(count, ?pid, "incomplete process list; keeping index.lock");
+        return true;
+    }
+    system.processes().values().any(|p| {
+        let name = p.name().to_string_lossy().to_ascii_lowercase();
+        name == "git" || name == "git.exe"
+    })
+}
+
+#[test]
+fn incomplete_scan_keeps_index_lock() {
+    let empty = sysinfo::System::new().unwrap();
+    assert!(lock_in_use(0, &empty));
+    assert!(lock_in_use(1, &empty));
 }

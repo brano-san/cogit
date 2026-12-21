@@ -116,7 +116,7 @@ impl Target {
 #[derive(Debug)]
 pub(crate) struct OwnedChild {
     pub(crate) target: Target,
-    stdin: Option<std::process::ChildStdin>,
+    pub(crate) stdin: Option<std::process::ChildStdin>,
     stdout: Option<std::process::ChildStdout>,
     stderr: Option<std::process::ChildStderr>,
 }

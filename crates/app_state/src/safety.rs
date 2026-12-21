@@ -13,6 +13,11 @@ use std::sync::atomic::Ordering;
     rename_all_fields = "camelCase"
 )]
 pub enum Recovery {
+    Gitlink {
+        path: String,
+        index: String,
+        stages: String,
+    },
     Stash {
         oid: String,
     },
@@ -38,6 +43,9 @@ pub enum Recovery {
     Resolution {
         path: String,
         kept: Option<String>,
+        after: Option<String>,
+        index: String,
+        resolved: bool,
     },
     /// Files deleted to the bin, each kept in the object store: undo writes them back.
     Files {
@@ -77,6 +85,8 @@ pub enum Recovery {
         branch: Option<String>,
         oid: String,
         mode: git_engine::ResetMode,
+        index_at: Option<String>,
+        index: Option<String>,
         stash: Option<String>,
         /// Untracked files the reset overwrote, kept in the object store.
         kept: Vec<(String, String)>,
@@ -148,11 +158,25 @@ impl Before {
     }
 
     /// A plain `git rebase` (also under pull and Split) honors `rebase.updateRefs`.
+    pub(crate) fn pull(
+        handle: &git_engine::RepoHandle,
+        method: git_engine::PullMethod,
+    ) -> Result<Self, git_engine::GitError> {
+        match method {
+            git_engine::PullMethod::Merge => Self::head(handle),
+            git_engine::PullMethod::Rebase => Self::with_branches(handle),
+        }
+    }
+
     pub(crate) fn with_branches(
         handle: &git_engine::RepoHandle,
     ) -> Result<Self, git_engine::GitError> {
         let head = handle.head()?;
-        let tips = local_tips(handle).unwrap_or_default();
+        let tips = if handle.updates_rebase_refs() {
+            local_tips(handle).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Ok(Self { head, tips })
     }
 }
@@ -175,27 +199,34 @@ fn stacked_since(
     finished: bool,
 ) -> Vec<StackedMove> {
     let others = tips.into_iter().filter(|(name, _)| name != current);
-    if !finished {
-        return others
-            .map(|(name, oid)| StackedMove {
-                name,
-                oid,
-                after: None,
-            })
-            .collect();
-    }
-    let now: std::collections::HashMap<String, String> =
-        local_tips(handle).unwrap_or_default().into_iter().collect();
-    others
-        .filter_map(|(name, oid)| {
-            let after = now.get(&name).filter(|tip| **tip != oid)?.clone();
-            Some(StackedMove {
-                name,
-                oid,
-                after: Some(after),
-            })
+    let mut stacked: Vec<_> = others
+        .map(|(name, oid)| StackedMove {
+            name,
+            oid,
+            after: None,
         })
-        .collect()
+        .collect();
+    if finished {
+        confirm_stacked(handle, &mut stacked);
+    }
+    stacked
+}
+
+fn confirm_stacked(handle: &git_engine::RepoHandle, stacked: &mut Vec<StackedMove>) {
+    if stacked.is_empty() {
+        return;
+    }
+    let moves = handle
+        .stacked_by_last_rebase()
+        .inspect_err(|err| tracing::error!(?err, "cannot verify secondary branch movements"))
+        .unwrap_or_default();
+    stacked.retain_mut(|moved| {
+        moved.after = moves
+            .iter()
+            .find(|m| m.branch == moved.name && m.before == moved.oid)
+            .map(|m| m.after.clone());
+        moved.after.is_some()
+    });
 }
 
 impl Recovery {
@@ -207,9 +238,12 @@ impl Recovery {
             | Self::Worktree { stash: oid, .. } => {
                 vec![oid.as_str()]
             }
-            Self::Rollback { stash, .. } | Self::Reset { stash, .. } => {
-                stash.as_deref().into_iter().collect()
-            }
+            Self::Reset { stash, index, .. } => stash
+                .iter()
+                .chain(index.iter())
+                .map(String::as_str)
+                .collect(),
+            Self::Rollback { stash, .. } => stash.as_deref().into_iter().collect(),
             Self::DroppedStash { entry } => vec![entry.oid.as_str()],
             Self::Branch { oid, .. } | Self::Tag { oid, .. } => vec![oid.as_str()],
             _ => Vec::new(),
@@ -262,6 +296,32 @@ pub struct SafetyEntry {
 pub(crate) struct Undoable {
     pub(crate) entry: SafetyEntry,
     recovery: Recovery,
+    pending: Option<Pending>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pending {
+    state: git_engine::RepoState,
+    original: Option<String>,
+    merge: Option<String>,
+    rebase: Option<(String, String, String, std::time::SystemTime)>,
+}
+
+impl Pending {
+    pub(crate) fn capture(handle: &git_engine::RepoHandle) -> Option<Self> {
+        let state = handle.state().ok()?;
+        let rebase = if state == git_engine::RepoState::Rebasing {
+            Some(handle.rebase_identity()?)
+        } else {
+            None
+        };
+        state.is_interrupted_operation().then(|| Self {
+            rebase,
+            state,
+            original: handle.orig_head(),
+            merge: handle.merge_head().map(|id| id.to_string()),
+        })
+    }
 }
 
 impl AppState {
@@ -273,7 +333,16 @@ impl AppState {
             .read()
             .iter()
             .filter(|held| repos.contains(&held.entry.repo))
-            .flat_map(|held| held.recovery.kept_blobs().into_iter().map(str::to_owned))
+            .flat_map(|held| {
+                let mut objects = held.recovery.kept_blobs();
+                if let Recovery::Reset {
+                    index: Some(tree), ..
+                } = &held.recovery
+                {
+                    objects.push(tree);
+                }
+                objects.into_iter().map(str::to_owned)
+            })
             .collect()
     }
 
@@ -312,10 +381,11 @@ impl AppState {
         oid: &str,
         except: Option<u32>,
     ) {
+        let lane = self.lane_of(repo);
         let shared = self.safety.read().iter().any(|held| {
-            held.entry.repo == repo
-                && Some(held.entry.id) != except
+            Some(held.entry.id) != except
                 && held.recovery.backups().contains(&oid)
+                && (held.entry.repo == repo || self.lane_of(held.entry.repo) == lane)
         });
         if !shared {
             handle.forget_backup(oid);
@@ -392,7 +462,27 @@ impl AppState {
                     .map_err(|err| crate::backup_failed("undoing the discard of", &err))?;
                 handle.stash_apply(stash)?;
             }
-            Recovery::Resolution { path, kept } => handle.unresolve(path, kept.as_deref())?,
+            Recovery::Gitlink {
+                path,
+                index,
+                stages,
+            } => handle.restore_gitlink(path, index, stages)?,
+            Recovery::Resolution {
+                path,
+                kept,
+                after,
+                index,
+                resolved,
+            } => {
+                if handle.index_identity(path)? != *index
+                    || handle.worktree_identity(path)? != *after
+                {
+                    return Err(git_engine::GitError::InvalidState(format!(
+                        "{path} changed since the conflict was saved. Undo would overwrite later edits."
+                    )));
+                }
+                handle.unresolve(path, kept.as_deref(), *resolved)?;
+            }
             Recovery::Files { kept } => handle.write_back(kept)?,
             Recovery::Discarded { kept, left } => handle.write_back_over(kept, left)?,
             Recovery::StashPaths { head, kept, left } => {
@@ -419,26 +509,39 @@ impl AppState {
             } => {
                 wait_for_the_operation(&handle)?;
                 let tip = tip_of(&handle, Some(name));
-                ensure_unmoved(&handle, name, tip.as_deref(), after.as_deref())?;
+                let external = tip.as_deref().filter(|tip| {
+                    after.is_none()
+                        && held.pending.as_ref().is_some_and(|p| {
+                            p.state == git_engine::RepoState::Merging
+                                && p.merge
+                                    .as_deref()
+                                    .is_some_and(|other| handle.matches_merge(tip, oid, other))
+                        })
+                });
+                ensure_unmoved(&handle, name, tip.as_deref(), after.as_deref().or(external))?;
                 // Checked before anything moves: a refusal leaves every branch as it is.
                 // Unsettled (`after: None`) are not known to have moved; deleted stay so.
                 let mut others = Vec::new();
                 for moved in stacked.iter().filter(|moved| moved.after.is_some()) {
-                    let Some(now) = tip_of(&handle, Some(&moved.name)) else {
-                        continue;
-                    };
+                    if handle.worktree_holding(&moved.name)?.is_some()
+                        || matches!(handle.head()?, git_engine::Head::Branch { name, .. } if name == moved.name)
+                    {
+                        return Err(git_engine::GitError::InvalidState(format!(
+                            "{} is checked out. Switch away from it before undoing the rebase.",
+                            moved.name
+                        )));
+                    }
+                    let now = handle.branch_tip(&moved.name)?;
                     ensure_unmoved(&handle, &moved.name, Some(&now), moved.after.as_deref())?;
                     others.push((moved, now));
                 }
                 if let Some(tip) = tip.as_deref() {
                     handle.undo_branch_move(name, tip, oid)?;
-                } else {
-                    handle.move_branch_back(name, oid)?;
                 }
                 let mut undone = Vec::new();
                 let mut failed = None;
                 for (moved, now) in others {
-                    match handle.move_branch_back(&moved.name, &moved.oid) {
+                    match handle.put_branch_back(&moved.name, &now, &moved.oid) {
                         Ok(()) => undone.push(StackedMove {
                             name: moved.name.clone(),
                             oid: now,
@@ -459,6 +562,8 @@ impl AppState {
                 branch,
                 oid,
                 mode,
+                index_at,
+                index,
                 stash,
                 kept,
                 after,
@@ -471,14 +576,59 @@ impl AppState {
                     tip.as_deref(),
                     after.as_deref(),
                 )?;
+                let backups = reset_backups(index.as_deref(), stash.as_deref(), kept);
                 undo_reset(
                     &handle,
-                    branch.as_deref(),
+                    branch.as_deref().zip(after.as_deref()),
                     oid,
                     *mode,
-                    stash.as_deref(),
-                    kept,
-                )?;
+                    index_at.as_deref(),
+                    index.is_some() || stash.is_some() || !kept.is_empty(),
+                    tip.as_deref() == Some(oid),
+                )
+                .map_err(|err| with_recovery(err, &backups))?;
+                let checkpoint = |remaining: Recovery| {
+                    if let Some(item) = self
+                        .safety
+                        .write()
+                        .iter_mut()
+                        .find(|h| h.entry.id == held.entry.id)
+                    {
+                        item.recovery = remaining;
+                        item.entry.description = format!("Finish restoring reset. {backups}");
+                    }
+                };
+                if let Err(err) = (|| {
+                    if let Some(tree) = index {
+                        handle.run_git(&["read-tree", tree])?;
+                    }
+                    if let Some(saved) = stash {
+                        handle.stash_apply(saved)?;
+                    }
+                    Ok::<(), git_engine::GitError>(())
+                })() {
+                    let mut remaining = held.recovery.clone();
+                    if let Recovery::Reset {
+                        after, index_at, ..
+                    } = &mut remaining
+                    {
+                        *after = Some(oid.clone());
+                        *index_at = None;
+                    }
+                    checkpoint(remaining);
+                    return Err(with_recovery(err, &backups));
+                }
+                for (i, pair) in kept.iter().enumerate() {
+                    if let Err(err) = handle.write_back(std::slice::from_ref(pair)) {
+                        checkpoint(Recovery::Files {
+                            kept: kept[i..].to_vec(),
+                        });
+                        for id in held.recovery.backups() {
+                            self.unpin(&handle, repo, id, Some(held.entry.id));
+                        }
+                        return Err(with_recovery(err, &backups));
+                    }
+                }
                 self.record_undone(repo, &handle, branch.as_deref(), tip, oid, Vec::new());
             }
             Recovery::Tag { name, oid } => handle.create_tag(&git_engine::TagRequest {
@@ -560,9 +710,20 @@ impl AppState {
         );
         // Checked under the journal's lock: close clears the journal after unregistering,
         // so an entry is either cleared by it or never pushed.
+        let pending = if matches!(recovery, Recovery::Moved { after: None, .. }) {
+            self.handle(repo)
+                .ok()
+                .and_then(|handle| Pending::capture(&handle))
+        } else {
+            None
+        };
         let mut safety = self.safety.write();
         if self.repos.read().contains_key(&repo) {
-            safety.push(Undoable { entry, recovery });
+            safety.push(Undoable {
+                entry,
+                recovery,
+                pending,
+            });
         } else {
             tracing::info!(
                 repo = repo.0,
@@ -588,22 +749,25 @@ fn wait_for_the_operation(handle: &git_engine::RepoHandle) -> Result<(), git_eng
 /// A hard reset's stash was taken on the old tip, so it goes back once HEAD is there.
 fn undo_reset(
     handle: &git_engine::RepoHandle,
-    branch: Option<&str>,
+    branch: Option<(&str, &str)>,
     oid: &str,
     mode: git_engine::ResetMode,
-    stash: Option<&str>,
-    kept: &[(String, String)],
+    index_at: Option<&str>,
+    saved: bool,
+    same_tip: bool,
 ) -> Result<(), git_engine::GitError> {
     use git_engine::{Head, ResetMode};
     let on_it = match (handle.head()?, branch) {
-        (Head::Branch { name, .. }, Some(branch)) => name == branch,
+        (Head::Branch { name, .. }, Some((branch, _))) => name == branch,
         (Head::Detached { .. }, None) => true,
         _ => false,
     };
-    match (on_it, branch, stash.is_some() || !kept.is_empty()) {
+    match (on_it, branch, saved) {
         (true, ..) => {}
-        (false, Some(branch), false) => return handle.move_branch_back(branch, oid),
-        (false, Some(branch), true) => {
+        (false, Some((branch, after)), false) => {
+            return handle.undo_branch_move(branch, after, oid);
+        }
+        (false, Some((branch, _)), true) => {
             return Err(git_engine::GitError::InvalidState(format!(
                 "check out {branch} to undo its reset: the changes it saved belong there"
             )));
@@ -619,11 +783,19 @@ fn undo_reset(
         ResetMode::Soft | ResetMode::Mixed => mode,
         ResetMode::Hard | ResetMode::Keep | ResetMode::Merge => ResetMode::Keep,
     };
-    handle.reset(oid, back)?;
-    if let Some(stash) = stash {
-        handle.stash_apply(stash)?;
+    if mode != ResetMode::Soft {
+        handle.verify_reset_index(index_at.unwrap_or("HEAD"))?;
     }
-    handle.write_back(kept)
+    if let Some(target) = index_at {
+        if back == ResetMode::Mixed {
+            handle.run_git(&["read-tree", oid])?;
+        } else {
+            handle.run_git(&["read-tree", "-m", "-u", target, oid])?;
+        }
+    } else if !same_tip {
+        handle.reset(oid, back)?;
+    }
+    Ok(())
 }
 
 /// Where the branch is now; HEAD's commit for `None`.
@@ -648,7 +820,9 @@ fn ensure_unmoved(
     after: Option<&str>,
 ) -> Result<(), git_engine::GitError> {
     let (Some(tip), Some(after)) = (tip, after) else {
-        return Ok(());
+        return Err(git_engine::GitError::InvalidState(format!(
+            "Cannot verify where {label} ended up. Undo would risk losing later commits."
+        )));
     };
     if tip == after {
         return Ok(());
@@ -665,7 +839,10 @@ fn ensure_unmoved(
 impl AppState {
     /// A finished merge or rebase commits outside the journal's sight: the entry waiting
     /// for it learns where the branch ended up.
-    pub(crate) fn settle_moves(&self, repo: RepoId) {
+    pub(crate) fn settle_moves(&self, repo: RepoId, pending: Option<Pending>, aborted: bool) {
+        let Some(pending) = pending else {
+            return;
+        };
         let Ok(handle) = self.handle(repo) else {
             return;
         };
@@ -673,36 +850,59 @@ impl AppState {
         // last); the entry keeps `after: None` until a commit or Continue finishes it.
         if handle
             .state()
-            .is_ok_and(|state| state.is_interrupted_operation())
+            .ok()
+            .is_none_or(|state| state.is_interrupted_operation())
         {
             return;
         }
-        let mut safety = self.safety.write();
-        let waiting = safety.iter_mut().rev().find(|held| {
-            held.entry.repo == repo && matches!(held.recovery, Recovery::Moved { after: None, .. })
-        });
-        if let Some(Undoable {
-            recovery:
-                Recovery::Moved {
-                    name,
-                    after,
-                    stacked,
-                    ..
-                },
-            ..
-        }) = waiting
-        {
-            *after = tip_of(&handle, Some(name));
-            if !stacked.is_empty() {
-                let now: std::collections::HashMap<String, String> = local_tips(&handle)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect();
-                stacked.retain_mut(|moved| {
-                    moved.after = now.get(&moved.name).cloned();
-                    moved.after.as_ref().is_some_and(|tip| *tip != moved.oid)
-                });
+        let waiting = {
+            let journal = self.safety.read();
+            let mut matching = journal
+                .iter()
+                .filter(|held| held.entry.repo == repo && held.pending.as_ref() == Some(&pending));
+            let first = matching.next().cloned();
+            if matching.next().is_some() {
+                return;
             }
+            first
+        };
+        let Some(mut updated) = waiting else {
+            return;
+        };
+        updated.pending = None;
+        if aborted {
+            updated.entry.undoable = false;
+            updated.recovery = Recovery::None;
+        } else if let Recovery::Moved {
+            name,
+            after,
+            stacked,
+            oid,
+        } = &mut updated.recovery
+        {
+            if pending
+                .rebase
+                .as_ref()
+                .is_some_and(|(owner, original, onto, _)| {
+                    *owner != format!("refs/heads/{name}")
+                        || original != oid
+                        || !handle.rebase_finished(name, oid, onto)
+                })
+                || !matches!(handle.head(),Ok(git_engine::Head::Branch{name:current,..}) if current==*name)
+            {
+                return;
+            }
+            *after = tip_of(&handle, Some(name));
+            confirm_stacked(&handle, stacked);
+            updated.entry.description.push_str(&also_moved(stacked));
+        }
+        let mut safety = self.safety.write();
+        if let Some(waiting) = safety.iter_mut().find(|held| {
+            held.entry.id == updated.entry.id
+                && held.entry.undoable
+                && held.pending.as_ref() == Some(&pending)
+        }) {
+            *waiting = updated;
         }
     }
 
@@ -719,6 +919,9 @@ impl AppState {
         let (Some(branch), Some(was)) = (branch, was) else {
             return;
         };
+        if was == now && stacked.is_empty() {
+            return;
+        }
         self.record(
             repo,
             format!(
@@ -793,5 +996,33 @@ fn also_moved(stacked: &[StackedMove]) -> String {
         String::new()
     } else {
         format!(" (also moved {})", names.join(", "))
+    }
+}
+
+pub(crate) fn reset_backups(
+    index: Option<&str>,
+    stash: Option<&str>,
+    kept: &[(String, String)],
+) -> String {
+    let mut notes = Vec::new();
+    if let Some(tree) = index {
+        notes.push(format!("Saved index: {tree} (git read-tree {tree})."));
+    }
+    if let Some(id) = stash {
+        notes.push(format!(
+            "Saved changes: {id} (git stash apply --index {id})."
+        ));
+    }
+    for (path, id) in kept {
+        notes.push(format!("{path}: git cat-file blob {id}"));
+    }
+    notes.join(" ")
+}
+
+pub(crate) fn with_recovery(err: git_engine::GitError, note: &str) -> git_engine::GitError {
+    if note.is_empty() {
+        err
+    } else {
+        crate::operation_context(err, note)
     }
 }

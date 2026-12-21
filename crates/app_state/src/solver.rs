@@ -117,9 +117,21 @@ impl AppState {
         let kept = handle
             .keep_worktree_file(path)
             .map_err(|err| crate::backup_failed("marking", &err))?;
+        let gitlink = handle.gitlink_stages(path)?;
         handle.mark_resolved(path)?;
-        self.record_resolution(repo, format!("Mark {path} resolved"), path, kept);
-        Ok(())
+        if let Some(stages) = gitlink {
+            self.record(
+                repo,
+                format!("Mark {path} resolved"),
+                crate::Recovery::Gitlink {
+                    path: path.to_owned(),
+                    index: handle.index_identity(path)?,
+                    stages,
+                },
+            );
+            return Ok(());
+        }
+        self.record_resolution(repo, format!("Mark {path} resolved"), path, kept)
     }
 }
 

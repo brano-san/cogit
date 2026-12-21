@@ -2325,6 +2325,7 @@ export type IndexEditorSides = {
 	index: string | null,
 	worktree: string | null,
 	binary: boolean,
+	indexIdentity?: string | null,
 };
 
 export type IndexFlag = "assumeUnchanged" | "skipWorktree";

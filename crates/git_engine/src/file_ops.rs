@@ -19,6 +19,8 @@ pub struct IndexEditorSides {
     pub index: Option<String>,
     pub worktree: Option<String>,
     pub binary: bool,
+    #[serde(default)]
+    pub index_identity: Option<String>,
 }
 
 fn as_text(bytes: Option<Vec<u8>>) -> std::result::Result<Option<String>, ()> {
@@ -93,22 +95,36 @@ impl RepoHandle {
         Ok(())
     }
 
+    fn editor_worktree(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        if !self.is_bare() {
+            crate::atomic_file::editor_path(self.root(), path)?;
+        }
+        self.blob_on_disk(path)
+    }
+
     pub fn index_editor_sides(&self, path: &str) -> Result<IndexEditorSides> {
         let head = match self.head()? {
             Head::Unborn { .. } => None,
             _ => self.blob_at("HEAD", path)?,
         };
+        let identity = self.index_identity(path)?;
         let sides = (
             as_text(head),
             as_text(self.blob_in_index(path)?),
-            as_text(self.blob_on_disk(path)?),
+            as_text(self.editor_worktree(path)?),
         );
+        if identity != self.index_identity(path)? {
+            return Err(GitError::InvalidState(format!(
+                "{path} changed while opening the Index Editor. Open it again."
+            )));
+        }
         match sides {
             (Ok(head), Ok(index), Ok(worktree)) => Ok(IndexEditorSides {
                 head,
                 index,
                 worktree,
                 binary: false,
+                index_identity: Some(format!("{path}\0{identity}")),
             }),
             _ => Ok(IndexEditorSides {
                 binary: true,
@@ -140,31 +156,76 @@ impl RepoHandle {
     /// holds, ignored ones too: what `reset --hard` or `restore` to `rev` would overwrite.
     pub fn untracked_in(&self, rev: &str, paths: &[String]) -> Result<Vec<String>> {
         // `-z`: without it a non-ASCII name comes back quoted and escaped.
-        let base = [
-            "diff",
-            "--cached",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            "--diff-filter=D",
-            rev,
-        ];
-        let mut found = Vec::new();
+        let mut found = std::collections::BTreeSet::new();
+        let mut scan = |batch: &[String]| -> Result<()> {
+            for cached in [true, false] {
+                let mut args = vec![
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    "--no-renames",
+                    "--diff-filter=DT",
+                ];
+                if cached {
+                    args.push("--cached");
+                }
+                args.extend([rev, "--"]);
+                args.extend(batch.iter().map(String::as_str));
+                let bytes = self.run_git_bytes_literal(&args)?;
+                let names = std::str::from_utf8(&bytes).map_err(|_| GitError::InvalidState(
+                    "A path that could be overwritten is not valid UTF-8. Move the file or rename it before continuing.".into()
+                ))?;
+                found.extend(names.split_terminator('\0').map(str::to_owned));
+            }
+            Ok(())
+        };
         if paths.is_empty() {
-            found.extend(crate::surgery::nul_separated(
-                &self.read_git_literal(&base)?,
-            ));
+            scan(paths)?;
         }
         for batch in crate::runner::command_line_batches(paths) {
-            let mut args = base.to_vec();
-            args.push("--");
-            args.extend(batch.iter().map(String::as_str));
-            found.extend(crate::surgery::nul_separated(
-                &self.read_git_literal(&args)?,
-            ));
+            scan(batch)?;
         }
-        found.retain(|path| self.root().join(path).symlink_metadata().is_ok());
-        Ok(found)
+        let index = self.current_index()?;
+        let mut seen = std::collections::HashSet::new();
+        let mut collisions = std::collections::BTreeSet::new();
+        for path in found {
+            for end in path.match_indices('/').map(|(i, _)| i).chain([path.len()]) {
+                let prefix = &path[..end];
+                if seen.contains(prefix) {
+                    continue;
+                }
+                let meta = match self.root().join(prefix).symlink_metadata() {
+                    Ok(meta) => meta,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(err) => return Err(err.into()),
+                };
+                if meta.is_dir() && end != path.len() {
+                    seen.insert(prefix.to_owned());
+                    continue;
+                }
+                if meta.is_dir() {
+                    let others =
+                        self.run_git_bytes_literal(&["ls-files", "--others", "-z", "--", prefix])?;
+                    if others.is_empty()
+                        && index
+                            .prefixed_entries(format!("{prefix}/").as_str().into())
+                            .is_some()
+                    {
+                        break;
+                    }
+                } else if index.entry_by_path(prefix.into()).is_some() {
+                    break;
+                }
+                if !meta.is_file() {
+                    return Err(GitError::InvalidState(format!(
+                        "{prefix} blocks the checkout and cannot be backed up as a regular file"
+                    )));
+                }
+                collisions.insert(prefix.to_owned());
+                break;
+            }
+        }
+        Ok(collisions.into_iter().collect())
     }
 
     /// What `keep_files` kept, written back — never over a file that is there again.
@@ -259,6 +320,155 @@ impl RepoHandle {
             .map(drop)
     }
 
+    fn update_editor_index(&self, path: &str, identity: &str, args: &[&str]) -> Result<()> {
+        let index = self.repo.index_path();
+        let lock = index.with_extension("lock");
+        std::fs::File::create_new(&lock)?;
+        let _lock = crate::commit_write::Scratch(lock);
+        let scratch = crate::commit_write::Scratch::beside_index(self, "editor");
+        let actual = if index.try_exists()? {
+            let fresh = self
+                .repo
+                .open_index()
+                .map_err(|err| GitError::InvalidState(format!("Cannot verify the index: {err}")))?;
+            std::fs::copy(&index, &scratch.0)?;
+            Self::entry_identity(&fresh, path)
+        } else {
+            String::new()
+        };
+        if actual != identity {
+            return Err(GitError::InvalidState(format!(
+                "{path} changed in the index. Reload the Index Editor before saving."
+            )));
+        }
+        self.run_git_indexed(&scratch.0, args, None)?;
+        std::fs::rename(&scratch.0, &index)?;
+        Ok(())
+    }
+
+    pub fn save_editor_pair(
+        &self,
+        path: &str,
+        index: Option<&str>,
+        worktree: Option<&str>,
+        expected: &IndexEditorSides,
+    ) -> Result<()> {
+        let changed = || {
+            GitError::InvalidState(format!(
+                "{path} changed since it was opened. Reload the Index Editor before saving."
+            ))
+        };
+        let Some((opened, identity)) = expected
+            .index_identity
+            .as_deref()
+            .and_then(|id| id.split_once('\0'))
+        else {
+            return Err(changed());
+        };
+        if opened != path {
+            return Err(changed());
+        }
+        let verify_index = || -> Result<()> {
+            if index.is_some()
+                && (identity != self.index_identity(path)?
+                    || self.blob_in_index(path)?.as_deref()
+                        != expected.index.as_deref().map(str::as_bytes))
+            {
+                return Err(changed());
+            }
+            Ok(())
+        };
+        if expected.binary || self.is_bare() {
+            return Err(changed());
+        }
+        let current = || -> Result<bool> {
+            Ok(self.editor_worktree(path)?.as_deref()
+                == expected.worktree.as_deref().map(str::as_bytes))
+        };
+        verify_index()?;
+        let file = self.root().join(path);
+        let prepared = if let Some(text) = worktree {
+            if !current()? {
+                return Err(changed());
+            }
+            Some(crate::atomic_file::Prepared::new(&file, text.as_bytes())?)
+        } else {
+            None
+        };
+        let previous = self.current_index()?;
+        let old = previous.entry_by_path(path.into());
+        let mode = old.map_or(0o100644, |entry| entry.mode.bits());
+        let mut written = String::new();
+        if let Some(text) = index {
+            if previous.entries().iter().any(|entry| {
+                entry.stage_raw() != 0
+                    && entry.path(&previous) == gix::bstr::BStr::new(path.as_bytes())
+            }) {
+                return Err(GitError::InvalidState(
+                    "Resolve the conflict before editing the index.".into(),
+                ));
+            }
+            let hashed = self.run_git_fed(
+                &["hash-object", "-w", "--no-filters", "--stdin"],
+                text.as_bytes(),
+            )?;
+            let oid = hashed.stdout.trim();
+            written = format!("0:{mode:o}:{oid};");
+            self.update_editor_index(
+                path,
+                identity,
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("{mode:o},{oid},{path}"),
+                ],
+            )?;
+        }
+        let Some(prepared) = prepared else {
+            return Ok(());
+        };
+        let result = prepared
+            .publish(&file, current)
+            .and_then(|saved| if saved { Ok(()) } else { Err(changed()) });
+        let Err(error) = result else { return Ok(()) };
+        if index.is_some() {
+            let restore = if let Some(entry) = old {
+                let data = format!("{:o},{},{path}", entry.mode.bits(), entry.id);
+                self.update_editor_index(
+                    path,
+                    &written,
+                    &["update-index", "--add", "--cacheinfo", &data],
+                )
+            } else {
+                self.update_editor_index(
+                    path,
+                    &written,
+                    &["update-index", "--force-remove", "--", path],
+                )
+            };
+            if let Err(rollback) = restore {
+                let original = old.map_or_else(
+                    || "absent".to_owned(),
+                    |e| format!("{:o} {}", e.mode.bits(), e.id),
+                );
+                tracing::error!(?error, ?rollback, original, "partial Index Editor save");
+                let summary = format!(
+                    "Working tree save failed ({error}). The index may have changed. Original index entry for {path}: {original}."
+                );
+                return Err(match rollback {
+                    GitError::Command(mut command) => {
+                        command.summary = format!("{summary} {}", command.summary);
+                        GitError::Command(command)
+                    }
+                    err => GitError::InvalidState(format!("{summary} {err}")),
+                });
+            }
+            return Err(error);
+        }
+        Err(error)
+    }
+
     pub fn write_worktree_text(&self, path: &str, text: &str) -> Result<()> {
         if self.is_bare() {
             return Err(GitError::InvalidState(
@@ -266,14 +476,14 @@ impl RepoHandle {
             ));
         }
         let file = self.root().join(path);
-        // Written through, the text would land in the file the link points at, which may
-        // be outside the repository.
-        if crate::blobs::is_symlink(&file) {
+        let before = self.editor_worktree(path)?;
+        if !crate::atomic_file::Prepared::new(&file, text.as_bytes())?
+            .publish(&file, || Ok(self.editor_worktree(path)? == before))?
+        {
             return Err(GitError::InvalidState(format!(
-                "{path} is a symbolic link: edit the file it points at instead"
+                "{path} changed on disk. Reload it before saving."
             )));
         }
-        std::fs::write(file, text)?;
         Ok(())
     }
 
@@ -317,18 +527,42 @@ impl RepoHandle {
                 GitError::InvalidState(format!("{path} is not a path inside the commit: {err}"))
             })?;
         }
-        let target = dir.join(&commit[..commit.len().min(12)]).join(path);
-        if target.is_file() {
-            return Ok(target);
+        let target = dir.join("verified-v2").join(&commit).join(path);
+        let bytes = self.blob_or_refuse(&commit, path)?;
+        let parent = target
+            .parent()
+            .ok_or_else(|| GitError::InvalidState("Missing export folder".into()))?;
+        std::fs::create_dir_all(parent)?;
+        if !target.try_exists()? {
+            let staged = crate::atomic_file::stage(&target, &bytes)?;
+            match staged.persist_noclobber(&target) {
+                Ok(file) => {
+                    let mut permissions = file.metadata()?.permissions();
+                    permissions.set_readonly(true);
+                    file.set_permissions(permissions)?;
+                }
+                Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err.error.into()),
+            }
         }
-        let bytes = self.blob_or_refuse(rev, path)?;
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
+        let mut metadata = target.symlink_metadata()?;
+        for ms in [5, 10, 20] {
+            if metadata.permissions().readonly() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            metadata = target.symlink_metadata()?;
         }
-        std::fs::write(&target, bytes)?;
-        let mut permissions = std::fs::metadata(&target)?.permissions();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&target, permissions)?;
+        if !metadata.is_file()
+            || !metadata.permissions().readonly()
+            || metadata.len() != bytes.len() as u64
+            || std::fs::read(&target)? != bytes
+        {
+            return Err(GitError::InvalidState(format!(
+                "Cannot verify the read-only copy at {}. Remove it and try again.",
+                target.display()
+            )));
+        }
         Ok(target)
     }
 

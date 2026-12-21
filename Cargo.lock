@@ -1898,6 +1898,7 @@ dependencies = [
  "unicode-normalization",
  "windows",
  "windows-registry",
+ "xattr",
 ]
 
 [[package]]

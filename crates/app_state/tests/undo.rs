@@ -1905,3 +1905,573 @@ fn review_pick_keeps_undo_when_index_restore_fails() {
     state.undo_last(repo).unwrap();
     assert_eq!(before, f.oid("HEAD").unwrap());
 }
+
+#[test]
+fn hard_reset_keeps_file_blocking_directory() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, "assets/icon", "tracked").unwrap();
+    f.git(&["rm", "assets/icon"]).unwrap();
+    f.commit_staged(3, "remove").unwrap();
+    f.write_file("assets", "local").unwrap();
+    let (state, repo) = open(&f);
+    state
+        .reset_to(repo, "HEAD~1", git_engine::ResetMode::Hard)
+        .unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "assets"), "local");
+}
+
+#[test]
+fn aborted_merge_never_removes_later_commit() {
+    let f = about_to_conflict();
+    let (state, repo) = open(&f);
+    assert!(merge_side(&state, repo).is_err());
+    let id = state.safety_log()[0].id;
+    state.abort_operation(repo).unwrap();
+    let later = f.commit_file(5, "new", "later").unwrap();
+    assert!(state.undo_entry(repo, id).is_err());
+    assert_eq!(head_oid(&state, repo), later);
+}
+
+fn stopped_rebase(state: &AppState, repo: RepoId) {
+    assert!(
+        state
+            .rebase(
+                repo,
+                &git_engine::RebaseOptions {
+                    onto: "side".to_owned(),
+                    autostash: false,
+                    upstream: None
+                }
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn final_skip_seals_the_rebase_tip() {
+    let f = about_to_conflict();
+    let (state, repo) = open(&f);
+    stopped_rebase(&state, repo);
+    state.skip_operation(repo).unwrap();
+    let later = f.commit_file(5, "new", "later").unwrap();
+    assert!(state.undo_last(repo).is_err());
+    assert_eq!(head_oid(&state, repo), later);
+}
+
+#[test]
+fn unrelated_branch_during_rebase_stays_moved() {
+    let f = about_to_conflict();
+    f.git(&["branch", "release", "HEAD~1"]).unwrap();
+    let (state, repo) = open(&f);
+    stopped_rebase(&state, repo);
+    f.git(&["branch", "-f", "release", "side"]).unwrap();
+    f.write_file("c.txt", "resolved").unwrap();
+    f.git(&["add", "c.txt"]).unwrap();
+    state.continue_operation(repo).unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(f.oid("release").unwrap(), f.oid("side").unwrap());
+}
+
+#[test]
+fn undo_resolution_protects_later_work_and_index() {
+    for stage in [false, true] {
+        let f = about_to_conflict();
+        let (state, repo) = open(&f);
+        assert!(merge_side(&state, repo).is_err());
+        state
+            .resolve_conflict_text(repo, "c.txt", "resolved\n", None)
+            .unwrap();
+        f.write_file("c.txt", "later\n").unwrap();
+        if stage {
+            f.git(&["add", "c.txt"]).unwrap();
+            f.write_file("c.txt", "resolved\n").unwrap();
+        }
+        assert!(state.undo_last(repo).is_err());
+        assert!(state.working_state(repo).unwrap().conflicted.is_empty());
+    }
+}
+
+#[test]
+fn reset_preflight_keeps_edits_on_directory_collision() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, "build", "file").unwrap();
+    f.git(&["rm", "build"]).unwrap();
+    f.commit_staged(3, "remove").unwrap();
+    f.write_file("build/data", "local").unwrap();
+    f.write_file("file0.txt", "my work").unwrap();
+    let (state, repo) = open(&f);
+    assert!(
+        state
+            .reset_to(repo, "HEAD~1", git_engine::ResetMode::Hard)
+            .is_err()
+    );
+    assert_eq!(text(&f, "file0.txt"), "my work");
+    assert_eq!(text(&f, "build/data"), "local");
+}
+
+#[test]
+fn reset_protects_delete_modify_resolution() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, "c.txt", "original").unwrap();
+    f.git(&["switch", "-c", "side"]).unwrap();
+    f.commit_file(3, "c.txt", "modified").unwrap();
+    f.git(&["switch", "main"]).unwrap();
+    f.git(&["rm", "c.txt"]).unwrap();
+    f.commit_staged(4, "delete").unwrap();
+    let (state, repo) = open(&f);
+    assert!(merge_side(&state, repo).is_err());
+    f.write_file("c.txt", "resolution").unwrap();
+    if state
+        .reset_to(repo, "HEAD", git_engine::ResetMode::Hard)
+        .is_ok()
+    {
+        state.undo_last(repo).unwrap();
+    }
+    assert_eq!(text(&f, "c.txt"), "resolution");
+}
+
+#[test]
+fn merge_reset_restores_staged_work() {
+    let f = test_fixtures::linear(1).unwrap();
+    let (state, repo) = open(&f);
+    f.write_file("file0.txt", "staged").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    state
+        .reset_to(repo, "HEAD", git_engine::ResetMode::Merge)
+        .unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "staged");
+    assert_eq!(
+        state
+            .index_editor_sides(repo, "file0.txt")
+            .unwrap()
+            .index
+            .as_deref(),
+        Some("staged")
+    );
+}
+
+#[test]
+fn split_off_protects_ignored_parent_file() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, "local.ini", "tracked").unwrap();
+    f.git(&["rm", "local.ini"]).unwrap();
+    f.write_file(".gitignore", "local.ini\n").unwrap();
+    f.git(&["add", ".gitignore"]).unwrap();
+    let tip = f.commit_file(3, "a", "change").unwrap();
+    f.write_file("local.ini", "local").unwrap();
+    let (state, repo) = open(&f);
+    let result = state.split_off(repo, &tip, &["a".to_owned()], "first", true);
+    assert_eq!(text(&f, "local.ini"), "local");
+    assert!(result.is_err());
+    assert_eq!(head_oid(&state, repo), tip);
+}
+
+#[test]
+fn mixed_and_keep_protect_index_only_work() {
+    for mode in [git_engine::ResetMode::Mixed, git_engine::ResetMode::Keep] {
+        let f = test_fixtures::linear(2).unwrap();
+        let (state, repo) = open(&f);
+        state
+            .write_index_editor(repo, "file0.txt", Some("index only"), None)
+            .unwrap();
+        state.reset_to(repo, "HEAD", mode).unwrap();
+        state.undo_last(repo).unwrap();
+        assert_eq!(
+            state
+                .index_editor_sides(repo, "file0.txt")
+                .unwrap()
+                .index
+                .as_deref(),
+            Some("index only")
+        );
+        assert_eq!(text(&f, "file0.txt"), "content 0\n");
+    }
+}
+
+#[test]
+fn undo_reset_refuses_a_new_index() {
+    for mode in [
+        git_engine::ResetMode::Mixed,
+        git_engine::ResetMode::Keep,
+        git_engine::ResetMode::Hard,
+        git_engine::ResetMode::Merge,
+    ] {
+        let f = test_fixtures::linear(2).unwrap();
+        let (state, repo) = open(&f);
+        state.reset_to(repo, "HEAD~1", mode).unwrap();
+        state
+            .write_index_editor(repo, "file0.txt", Some("later"), None)
+            .unwrap();
+        assert!(state.undo_last(repo).is_err());
+        assert_eq!(
+            state
+                .index_editor_sides(repo, "file0.txt")
+                .unwrap()
+                .index
+                .as_deref(),
+            Some("later")
+        );
+    }
+}
+
+#[test]
+fn stale_solver_does_not_claim_another_resolution() {
+    let f = about_to_conflict();
+    let (state, repo) = open(&f);
+    assert!(merge_side(&state, repo).is_err());
+    let stages = state.conflict_text(repo, "c.txt").unwrap().stages;
+    f.write_file("c.txt", "external").unwrap();
+    f.git(&["add", "c.txt"]).unwrap();
+    let count = state.safety_log().len();
+    assert!(
+        state
+            .resolve_conflict_text(repo, "c.txt", "stale", Some(&stages))
+            .is_err()
+    );
+    assert_eq!(state.safety_log().len(), count);
+}
+
+#[test]
+fn mixed_discard_preflights_before_submodule_reset() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let (state, repo) = open(&f);
+    let module = f.path().join("vendor/lib");
+    let head = |dir: &std::path::Path| {
+        let out = test_fixtures::git_command_in(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let recorded = head(&module);
+    let moved = test_fixtures::git_command_in(&module)
+        .args(["checkout", "--quiet", "HEAD~1"])
+        .status()
+        .unwrap();
+    assert!(moved.success());
+    let before = head(&module);
+    assert_ne!(before, recorded);
+    let mut paths = vec!["vendor/lib".to_owned()];
+    paths.extend((0..400).map(|i| format!("{}-{i}", "a".repeat(75))));
+    assert!(state.discard_paths(repo, &paths).is_err());
+    assert_eq!(head(&module), before);
+}
+
+#[test]
+fn undo_solver_save_only_restores_worktree() {
+    let f = about_to_conflict();
+    let (state, repo) = open(&f);
+    assert!(merge_side(&state, repo).is_err());
+    let stages = state.conflict_text(repo, "c.txt").unwrap().stages;
+    f.write_file("c.txt", "manual").unwrap();
+    state
+        .save_conflict_text(repo, "c.txt", "draft", Some(&stages))
+        .unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "c.txt"), "manual");
+    assert_eq!(state.conflict_text(repo, "c.txt").unwrap().stages, stages);
+}
+
+#[test]
+fn mixed_reset_restores_index_only_work_after_moving_head() {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    state
+        .write_index_editor(repo, "file0.txt", Some("draft"), None)
+        .unwrap();
+    state
+        .reset_to(repo, "HEAD~1", git_engine::ResetMode::Mixed)
+        .unwrap();
+    f.write_file("file0.txt", "external").unwrap();
+    state.undo_last(repo).unwrap();
+    let after = state.index_editor_sides(repo, "file0.txt").unwrap();
+    assert_eq!(after.index.as_deref(), Some("draft"));
+    assert_eq!(after.worktree.as_deref(), Some("external"));
+}
+
+#[test]
+fn undo_reset_of_another_branch_checks_the_expected_tip() {
+    let f = test_fixtures::linear(3).unwrap();
+    let (state, repo) = open(&f);
+    let tip = head_oid(&state, repo);
+    state
+        .reset_to(repo, "HEAD~1", git_engine::ResetMode::Hard)
+        .unwrap();
+    f.git(&["switch", "-c", "elsewhere"]).unwrap();
+    let elsewhere = f.oid("HEAD").unwrap();
+    state.clear_command_log();
+    state.undo_last(repo).unwrap();
+    assert_eq!(f.oid("main").unwrap(), tip);
+    assert_eq!(f.oid("HEAD").unwrap(), elsewhere);
+    assert!(state.command_log().iter().any(|entry| {
+        entry.command.starts_with("git update-ref ")
+            && entry
+                .command
+                .ends_with(&format!("refs/heads/main {tip} {elsewhere}"))
+    }));
+}
+
+#[test]
+fn cr2_same_tip_blocker() {
+    for ignored in [false, true] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(2, "assets/icon", "tracked").unwrap();
+        if ignored {
+            f.commit_file(3, ".gitignore", "/assets\n").unwrap();
+        }
+        std::fs::remove_file(f.path().join("assets/icon")).unwrap();
+        std::fs::remove_dir(f.path().join("assets")).unwrap();
+        f.write_file("assets", "local").unwrap();
+        let (state, repo) = open(&f);
+        state
+            .reset_to(repo, "HEAD", git_engine::ResetMode::Hard)
+            .unwrap();
+        assert_eq!(text(&f, "assets/icon"), "tracked");
+        state.undo_last(repo).unwrap();
+        assert_eq!(text(&f, "assets"), "local");
+    }
+}
+
+#[test]
+fn cr2_late_reset_failure() {
+    for mode in [git_engine::ResetMode::Hard, git_engine::ResetMode::Mixed] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(2, "assets/icon", "tracked").unwrap();
+        f.git(&["rm", "assets/icon"]).unwrap();
+        let original = f.commit_staged(3, "remove").unwrap();
+        f.write_file("assets", "local").unwrap();
+        let (state, repo) = open(&f);
+        state
+            .write_index_editor(repo, "file0.txt", Some("draft"), None)
+            .unwrap();
+        let lock = f.path().join(".git/refs/heads/main.lock");
+        std::fs::write(&lock, "").unwrap();
+        let err = state.reset_to(repo, "HEAD~1", mode).unwrap_err();
+        std::fs::remove_file(lock).unwrap();
+        assert!(matches!(err, git_engine::GitError::Command(_)), "{err:?}");
+        assert_eq!(head_oid(&state, repo), original);
+        assert!(
+            f.git(&["ls-files", "assets/icon"])
+                .unwrap()
+                .contains("icon")
+        );
+        state.undo_last(repo).unwrap();
+        assert_eq!(text(&f, "assets"), "local");
+        assert_eq!(f.git(&["show", ":file0.txt"]).unwrap().trim(), "draft");
+    }
+}
+
+#[test]
+fn cr2_other_worktree_rebase() {
+    let f = about_to_conflict();
+    let dir = tempfile::tempdir().unwrap();
+    let wt = dir.path().join("other");
+    let path = wt.to_str().unwrap();
+    f.git(&["worktree", "add", "-b", "other", path, "HEAD~1"])
+        .unwrap();
+    std::fs::write(wt.join("other.txt"), "one").unwrap();
+    f.git(&["-C", path, "add", "other.txt"]).unwrap();
+    f.git(&["-C", path, "commit", "-m", "other"]).unwrap();
+    f.git(&["-C", path, "branch", "release"]).unwrap();
+    std::fs::write(wt.join("other.txt"), "two").unwrap();
+    f.git(&["-C", path, "commit", "-am", "two"]).unwrap();
+    let old = f.oid("release").unwrap();
+    let (state, repo) = open(&f);
+    stopped_rebase(&state, repo);
+    f.git(&["-C", path, "rebase", "--update-refs", "side"])
+        .unwrap();
+    let other = f.oid("release").unwrap();
+    assert_ne!(old, other);
+    f.write_file("c.txt", "resolved").unwrap();
+    f.git(&["add", "c.txt"]).unwrap();
+    state.continue_operation(repo).unwrap();
+    let info = state.undo_rewrite_info(repo).unwrap().unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(f.oid("release").unwrap(), other);
+    assert!(!info.stacked.contains(&"release".into()));
+}
+
+#[test]
+fn cr2_other_operation_cannot_seal_main() {
+    let f = about_to_conflict();
+    f.git(&["branch", "second"]).unwrap();
+    let (state, repo) = open(&f);
+    stopped_rebase(&state, repo);
+    let id = state.safety_log()[0].id;
+    f.git(&["rebase", "--abort"]).unwrap();
+    let later = f.commit_file(6, "later", "later").unwrap();
+    f.git(&["switch", "second"]).unwrap();
+    assert!(f.git(&["rebase", "side"]).is_err());
+    f.write_file("c.txt", "resolved").unwrap();
+    f.git(&["add", "c.txt"]).unwrap();
+    state.continue_operation(repo).unwrap();
+    assert!(state.undo_entry(repo, id).is_err());
+    assert_eq!(f.oid("main").unwrap(), later);
+}
+
+#[test]
+fn cr2_clean_directory_transition() {
+    let f = test_fixtures::linear(1).unwrap();
+    let target = f.commit_file(2, "build", "file").unwrap();
+    f.git(&["rm", "build"]).unwrap();
+    let dir = f.commit_file(3, "build/config", "config").unwrap();
+    let (state, repo) = open(&f);
+    state
+        .reset_to(repo, &target, git_engine::ResetMode::Hard)
+        .unwrap();
+    assert_eq!(text(&f, "build"), "file");
+    state
+        .reset_to(repo, &dir, git_engine::ResetMode::Hard)
+        .unwrap();
+    assert_eq!(text(&f, "build/config"), "config");
+}
+
+#[test]
+fn cr2_same_tip_undo_ends() {
+    let f = test_fixtures::linear(1).unwrap();
+    let (state, repo) = open(&f);
+    state
+        .write_index_editor(repo, "file0.txt", Some("draft"), None)
+        .unwrap();
+    state
+        .reset_to(repo, "HEAD", git_engine::ResetMode::Mixed)
+        .unwrap();
+    state.undo_last(repo).unwrap();
+    assert!(!state.safety_log().iter().any(|e| e.undoable));
+}
+
+#[test]
+fn cr2_gitlink_resolution() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let path = "vendor/lib";
+    let point = |digit: &str| {
+        f.git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},{}", digit.repeat(40), path),
+        ])
+        .unwrap();
+    };
+    f.git(&["switch", "-c", "theirs"]).unwrap();
+    point("2");
+    f.commit_staged(20, "theirs").unwrap();
+    f.git(&["switch", "main"]).unwrap();
+    point("3");
+    f.commit_staged(21, "ours").unwrap();
+    assert!(f.git(&["merge", "--no-edit", "theirs"]).is_err());
+    let before = f.git(&["ls-files", "-u"]).unwrap();
+    let child = || f.git(&["-C", path, "rev-parse", "HEAD"]).unwrap();
+    let tip = child();
+    let (state, repo) = open(&f);
+    state
+        .resolve_conflict(repo, path, git_engine::ConflictSide::Theirs, None)
+        .unwrap();
+    assert!(
+        f.git(&["ls-files", "-s", path])
+            .unwrap()
+            .contains(&"2".repeat(40))
+    );
+    state.undo_last(repo).unwrap();
+    assert_eq!(f.git(&["ls-files", "-u"]).unwrap(), before);
+    state.mark_conflict_resolved(repo, path).unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(f.git(&["ls-files", "-u"]).unwrap(), before);
+    assert_eq!(child(), tip);
+}
+
+#[test]
+fn cr2_index_backup_lifecycle() {
+    let f = test_fixtures::linear(1).unwrap();
+    let (state, repo) = open(&f);
+    state
+        .write_index_editor(repo, "file0.txt", Some("draft"), None)
+        .unwrap();
+    state
+        .reset_to(repo, "HEAD", git_engine::ResetMode::Mixed)
+        .unwrap();
+    let gc = |repo| {
+        state
+            .run_maintenance_with(
+                repo,
+                git_engine::MaintenanceTask::Gc,
+                git_engine::GcOptions {
+                    clear_recovery_stashes: true,
+                    ..Default::default()
+                },
+                |_| {},
+            )
+            .unwrap()
+    };
+    let linked = tempfile::tempdir().unwrap();
+    let dir = linked.path().join("child");
+    f.git(&["worktree", "add", "--detach", dir.to_str().unwrap()])
+        .unwrap();
+    let related = state.open_repository(&dir).unwrap().repo;
+    gc(related);
+    assert_eq!(backups(&f).len(), 1);
+    state.close_repository(repo);
+    let reopened = state.open_repository(f.path()).unwrap().repo;
+    gc(reopened);
+    assert!(backups(&f).is_empty());
+}
+
+#[test]
+fn cr2_private_stash_preserves_log() {
+    let f = test_fixtures::with_stashes(6).unwrap();
+    let log = || std::fs::read(f.git_dir().join("logs/refs/stash")).unwrap();
+    let before = log();
+    let (state, repo) = open(&f);
+    f.write_file("file0.txt", "my work").unwrap();
+    state.clear_command_log();
+    state.discard_paths(repo, &["file0.txt".into()]).unwrap();
+    assert!(state.command_log().len() <= 2);
+    assert_eq!(log(), before);
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "my work");
+}
+
+#[test]
+fn cr2_retry_failed_read_tree() {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    state
+        .write_index_editor(repo, "file0.txt", Some("draft"), None)
+        .unwrap();
+    let tree = f.git(&["write-tree"]).unwrap();
+    state
+        .reset_to(repo, "HEAD~1", git_engine::ResetMode::Mixed)
+        .unwrap();
+    let hook = f.git_dir().join("hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(
+        &hook,
+        r#"#!/bin/sh
+if test "$1" = committed && grep -q 'refs/heads/main' ; then
+    touch .git/index.lock
+fi
+exit 0
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let err = state.undo_last(repo).unwrap_err();
+    std::fs::remove_file(hook).unwrap();
+    std::fs::remove_file(f.git_dir().join("index.lock")).unwrap();
+    assert!(matches!(err, git_engine::GitError::Command(_)));
+    state.clear_command_log();
+    state.undo_last(repo).unwrap();
+    assert_eq!(f.git(&["write-tree"]).unwrap(), tree);
+    assert!(
+        !state
+            .command_log()
+            .iter()
+            .any(|e| e.command.contains("git reset"))
+    );
+}

@@ -192,6 +192,76 @@ impl RepoHandle {
         }
     }
 
+    pub fn gitlink_stages(&self, path: &str) -> Result<Option<String>> {
+        let index = self.current_index()?;
+        let stages = path_stages(&index, path);
+        if !stages[1..]
+            .iter()
+            .flatten()
+            .any(|entry| entry.mode.is_submodule())
+        {
+            return Ok(None);
+        }
+        let null = gix::ObjectId::null(self.repo.object_hash());
+        let mut lines = format!("0 {null}\t{path}\0");
+        for entry in stages[1..].iter().flatten() {
+            if !entry.mode.is_submodule() {
+                return Err(GitError::InvalidState(format!(
+                    "Resolve the file type conflict at {path} in Git first."
+                )));
+            }
+            lines.push_str(&format!(
+                "160000 {} {}\t{path}\0",
+                entry.id,
+                entry.stage_raw()
+            ));
+        }
+        Ok(Some(lines))
+    }
+
+    pub fn restore_gitlink(&self, path: &str, index: &str, stages: &str) -> Result<()> {
+        if self.index_identity(path)? != index {
+            return Err(GitError::InvalidState(format!(
+                "{path} changed since the submodule was resolved."
+            )));
+        }
+        self.run_git_fed(&["update-index", "-z", "--index-info"], stages.as_bytes())
+            .map(drop)
+    }
+
+    pub fn worktree_identity(&self, path: &str) -> Result<Option<String>> {
+        let file = self.root().join(path);
+        match file.symlink_metadata() {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err.into()),
+            Ok(meta) if meta.is_file() => Ok(Some(
+                self.run_git_literal(&["hash-object", "--no-filters", "--", path])?
+                    .stdout
+                    .trim()
+                    .to_owned(),
+            )),
+            Ok(meta) if meta.is_symlink() => {
+                Ok(Some(format!("link:{:?}", std::fs::read_link(file)?)))
+            }
+            Ok(_) => Err(GitError::InvalidState(format!(
+                "Cannot verify the type of {path} for Undo."
+            ))),
+        }
+    }
+
+    pub fn index_identity(&self, path: &str) -> Result<String> {
+        let index = self.current_index()?;
+        Ok(Self::entry_identity(&index, path))
+    }
+
+    pub(crate) fn entry_identity(index: &gix::index::State, path: &str) -> String {
+        path_stages(index, path)
+            .iter()
+            .flatten()
+            .map(|e| format!("{}:{:o}:{};", e.stage_raw(), e.mode.bits(), e.id))
+            .collect()
+    }
+
     pub fn conflict_stages(&self, path: &str) -> Result<ConflictStages> {
         let index = self.current_index()?;
         let stages = path_stages(&index, path);
@@ -222,6 +292,11 @@ impl RepoHandle {
                 return Err(GitError::InvalidState(format!(
                     "{path} has no {side:?} side"
                 )));
+            }
+            if self.gitlink_stages(path)?.is_some() {
+                return self
+                    .run_git_literal(&["update-index", "--force-remove", "--", path])
+                    .map(drop);
             }
             return self.run_git_literal(&["rm", "-q", "--", path]).map(drop);
         }
@@ -344,16 +419,19 @@ impl RepoHandle {
 
     /// A resolution undone: the conflict again where git still has its sides (resolve-undo),
     /// then the working file as it was kept.
-    pub fn unresolve(&self, path: &str, kept: Option<&str>) -> Result<()> {
-        let conflict = self.run_git_literal(&["checkout", "-m", "--", path]);
+    pub fn unresolve(&self, path: &str, kept: Option<&str>, resolved: bool) -> Result<()> {
         let Some(kept) = kept else {
-            return conflict.map(drop);
+            if resolved {
+                return self
+                    .run_git_literal(&["checkout", "-m", "--", path])
+                    .map(drop);
+            }
+            return match std::fs::remove_file(self.root().join(path)) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(err.into()),
+            };
         };
-        if let Err(err) = conflict {
-            // A deletion taken leaves too little to conflict again ("does not have all
-            // necessary versions"); the file itself still comes back.
-            tracing::warn!(error = ?err, path, "the conflict cannot be recreated");
-        }
         let id = gix::ObjectId::from_hex(kept.as_bytes())
             .map_err(|err| GitError::Internal(format!("bad kept object {kept}: {err}")))?;
         let bytes = self
@@ -362,6 +440,12 @@ impl RepoHandle {
             .map_err(|err| GitError::Internal(format!("cannot read the kept {path}: {err}")))?
             .detach()
             .data;
+        if resolved && let Err(err) = self.run_git_literal(&["checkout", "-m", "--", path]) {
+            tracing::warn!(error = ?err, path, "the conflict cannot be recreated");
+            if self.blob_in_index(path)?.is_some() {
+                return Err(err);
+            }
+        }
         let file = self.root().join(path);
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;

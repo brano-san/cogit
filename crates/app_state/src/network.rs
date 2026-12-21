@@ -115,7 +115,6 @@ impl AppState {
             let known = handle
                 .wants_new_submodules()
                 .then(|| handle.submodule_paths());
-            let before = crate::safety::Before::with_branches(&handle)?;
             let method = handle
                 .network_defaults()
                 .map(|defaults| defaults.pull_method)
@@ -123,6 +122,7 @@ impl AppState {
                     tracing::error!(error = ?err, context = "pull method unreadable, rebasing");
                 })
                 .unwrap_or_default();
+            let before = crate::safety::Before::pull(&handle, method)?;
             let options = git_engine::PullOptions {
                 method,
                 autostash,

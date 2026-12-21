@@ -50,7 +50,7 @@
       class={["btn", { primary: !chosen?.destructive, warning: chosen?.destructive }]}
       onclick={() => onreset(mode)}
     >
-      {chosen?.destructive ? "Reset Hard…" : "Reset"}
+      {chosen?.destructive ? `Reset ${chosen.label}…` : "Reset"}
     </button>
   {/snippet}
 </Dialog>

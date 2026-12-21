@@ -56,27 +56,159 @@ pub(crate) fn gone() -> GitError {
 impl RepoHandle {
     /// `stash_paths` whose stash is kept as a backup for Undo instead of listed.
     pub fn backup_paths(&self, paths: &[String], message: &str) -> Result<Option<String>> {
-        let made = self.stash_paths(paths, message)?;
-        self.keep_as_backup(made)
+        self.plan_backup(crate::backup::BackupTarget::Discard(paths))?;
+        let paths = self.with_unstaged_rename_sources(paths)?;
+        if !crate::runner::fits_command_line(&paths) {
+            return Err(GitError::InvalidState(format!(
+                "{} paths are too many to stash at once",
+                paths.len()
+            )));
+        }
+        let paths = self.stashable(&paths)?;
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        self.private_stash(message, true, &paths)
+    }
+
+    pub(crate) fn snapshot_reset(&self, message: &str) -> Result<Option<String>> {
+        let unmerged = self.unmerged_paths()?;
+        for path in &unmerged {
+            if self.blob_at("HEAD", path)?.is_none() {
+                return Err(GitError::InvalidState(format!(
+                    "Save {path} outside the repository or stage its resolution before resetting. The conflict has no version in HEAD."
+                )));
+            }
+        }
+        let args = ["stash", "create", message];
+        let output = if unmerged.is_empty() {
+            self.run_git(&args)?
+        } else {
+            self.push_beside_a_conflict(&args, &unmerged, None)?
+        };
+        let oid = output.stdout.trim();
+        if oid.is_empty() {
+            return Ok(None);
+        }
+        self.pin_for_undo(oid)?;
+        Ok(Some(oid.to_owned()))
     }
 
     /// `stash_before_reset`, kept as a backup for Undo instead of listed.
     pub fn backup_before_reset(&self, message: &str) -> Result<Option<String>> {
-        let made = self.stash_before_reset(message)?;
-        self.keep_as_backup(made)
+        self.private_stash(message, false, &[])
     }
 
-    /// The stash just made on top of the list moves to a ref of its own, and the list is
-    /// left as the user had it. The ref comes first: a failed drop only lists it as well.
-    /// Written by gix, not by a `git` of its own: Cogit's own namespace needs no hook, no
-    /// credential and no merge, and a discard stays two processes, not three (R-24, R-514).
-    fn keep_as_backup(&self, made: Option<String>) -> Result<Option<String>> {
-        let Some(oid) = made else {
-            return Ok(None);
+    fn private_stash(
+        &self,
+        message: &str,
+        untracked: bool,
+        paths: &[String],
+    ) -> Result<Option<String>> {
+        let head = self.resolve_commit("HEAD")?;
+        if self
+            .repo
+            .config_snapshot()
+            .string("extensions.refStorage")
+            .is_some_and(|format| !format.eq_ignore_ascii_case(b"files"))
+        {
+            return Err(GitError::InvalidState(
+                "Private backups require file-based Git references.".into(),
+            ));
+        }
+        let temp = tempfile::Builder::new()
+            .prefix("cogit-stash-")
+            .tempdir_in(self.git_dir())?;
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("refs"))?;
+        std::fs::create_dir(dir.join("info"))?;
+        std::fs::write(dir.join("HEAD"), format!("{head}\n"))?;
+        for name in [
+            "info/exclude",
+            "info/attributes",
+            "info/sparse-checkout",
+            "config.worktree",
+        ] {
+            let from = if name.starts_with("info/") && !name.ends_with("sparse-checkout") {
+                self.common_dir()
+            } else {
+                self.git_dir()
+            }
+            .join(name);
+            if from.try_exists()? {
+                std::fs::copy(from, dir.join(name))?;
+            }
+        }
+        let config = self.common_dir().join("config");
+        if config.try_exists()? {
+            let path = crate::slash_path(&config);
+            std::fs::write(
+                dir.join("config"),
+                format!("[include]\npath = {:?}\n", path),
+            )?;
+        }
+        let scratch = crate::commit_write::Scratch::beside_index(self, "private");
+        let unmerged = self.unmerged_paths()?;
+        let mut index = self.repo.index_path();
+        if !unmerged.is_empty() {
+            std::fs::copy(&index, &scratch.0)?;
+            self.run_git_indexed(
+                &scratch.0,
+                &[
+                    "reset",
+                    "-q",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ],
+                Some(unmerged.join("\0").as_bytes()),
+            )?;
+            index.clone_from(&scratch.0);
+        }
+        let mut args = vec!["stash", "push", "--message", message];
+        if untracked {
+            args.push("--include-untracked");
+        }
+        if !paths.is_empty() {
+            args.push("--");
+            args.extend(paths.iter().map(String::as_str));
+        }
+        let objects = self.common_dir().join("objects");
+        let env = [
+            ("GIT_DIR", dir),
+            ("GIT_WORK_TREE", self.root()),
+            ("GIT_OBJECT_DIRECTORY", objects.as_path()),
+            ("GIT_INDEX_FILE", index.as_path()),
+        ]
+        .into_iter()
+        .map(|(key, value)| {
+            value.to_str().map(|v| (key, v)).ok_or_else(|| {
+                GitError::InvalidState("Cannot create a private stash at a non-UTF-8 path.".into())
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+        let mut env = env;
+        env.push(("GIT_LITERAL_PATHSPECS", "1"));
+        let result = self.run_git_with_env(&args, &env);
+        let reference = dir.join("refs/stash");
+        let oid = match std::fs::read_to_string(reference) {
+            Ok(oid) => oid.trim().to_owned(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return result.map(|_| None),
+            Err(err) => {
+                let kept = temp.keep();
+                tracing::error!(?kept, ?err, "private stash retained");
+                result?;
+                return Err(err.into());
+            }
         };
-        self.pin_for_undo(&oid)?;
-        if self.stash_top().as_deref() == Some(oid.as_str()) {
-            self.run_git(&["stash", "drop", "--quiet", "stash@{0}"])?;
+        if let Err(err) = self.pin_for_undo(&oid) {
+            let kept = temp.keep();
+            tracing::error!(?kept, ?err, oid, "private stash retained");
+            result?;
+            return Err(err);
+        }
+        result?;
+        if !unmerged.is_empty() && !paths.is_empty() {
+            self.run_git_paths(&["reset", "-q"], paths)?;
         }
         Ok(Some(oid))
     }
@@ -168,7 +300,7 @@ impl RepoHandle {
         push: &[&str],
         unmerged: &[String],
         paths: Option<&[String]>,
-    ) -> Result<()> {
+    ) -> Result<crate::GitOutput> {
         const FROM_STDIN: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
         let scratch = crate::commit_write::Scratch::beside_index(self, "stash");
         std::fs::copy(self.repo.index_path(), &scratch.0)
@@ -183,7 +315,6 @@ impl RepoHandle {
             ),
             None => self.run_git_indexed(&scratch.0, push, None),
         }
-        .map(drop)
     }
 
     /// Those of `paths` a stash of paths can take. `stash push` hands them to a `git add` of
@@ -230,7 +361,7 @@ impl RepoHandle {
     }
 
     /// Read by `gix`, which costs no process: the common case has none.
-    fn unmerged_paths(&self) -> Result<Vec<String>> {
+    pub(crate) fn unmerged_paths(&self) -> Result<Vec<String>> {
         let index = self.current_index()?;
         let mut paths: Vec<String> = index
             .entries()
@@ -396,14 +527,17 @@ impl RepoHandle {
     /// `pop` drops the entry only after it applied cleanly: git keeps it on a conflict.
     /// `restore_index` puts the staged side back staged, where git can (`--index`).
     pub fn stash_apply_index(&self, oid: &str, pop: bool, restore_index: bool) -> Result<()> {
-        let reference = format!("stash@{{{}}}", self.stash_by_oid(oid)?.index);
-        let verb = if pop { "pop" } else { "apply" };
-        let mut args = vec!["stash", verb];
+        self.stash_by_oid(oid)?;
+        let mut args = vec!["stash", "apply"];
         if restore_index {
             args.push("--index");
         }
-        args.push(&reference);
-        self.run_git(&args).map(drop)
+        args.push(oid);
+        self.run_git(&args)?;
+        if pop {
+            self.stash_drop(oid)?;
+        }
+        Ok(())
     }
 
     /// Stash, check out, apply the stash — what `--autostash` does for rebase and pull — in
@@ -418,12 +552,7 @@ impl RepoHandle {
         message: &str,
         drop_after_clean: bool,
     ) -> Result<AutostashOutcome> {
-        let made = self.stash_push_if_any(&StashOptions {
-            message: message.to_owned(),
-            include_untracked: true,
-            keep_index: false,
-        })?;
-        let Some(oid) = self.keep_as_backup(made)? else {
+        let Some(oid) = self.private_stash(message, self.has_untracked()?, &[])? else {
             return self.checkout(target).map(|()| AutostashOutcome::Restored);
         };
         if let Err(refused) = self.checkout(target) {
@@ -457,12 +586,8 @@ impl RepoHandle {
         {
             return self.cherry_pick(commits);
         }
-        let made = self.stash_push_if_any(&StashOptions {
-            message: "cogit: autostash before cherry-pick".to_owned(),
-            include_untracked: false,
-            keep_index: false,
-        })?;
-        let Some(oid) = self.keep_as_backup(made)? else {
+        let Some(oid) = self.private_stash("cogit: autostash before cherry-pick", false, &[])?
+        else {
             return self.cherry_pick(commits);
         };
         let picked = self.cherry_pick(commits);
@@ -502,13 +627,6 @@ impl RepoHandle {
         self.run_git(&["stash", "store", "--message", &message, oid])?;
         self.forget_backup(oid);
         Ok(())
-    }
-
-    /// Returns the dropped entry so Undo can put it back (`restore_stash`).
-    pub fn stash_drop(&self, oid: &str) -> Result<StashEntry> {
-        let entry = self.stash_by_oid(oid)?;
-        self.run_git(&["stash", "drop", &format!("stash@{{{}}}", entry.index)])?;
-        Ok(entry)
     }
 
     /// `stash@{n}` is a position that shifts when another stash is made; the oid is not.

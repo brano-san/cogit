@@ -335,6 +335,18 @@ impl RepoHandle {
         Ok(())
     }
 
+    pub fn matches_merge(&self, tip: &str, before: &str, other: &str) -> bool {
+        let (Ok(before), Ok(other)) = (
+            gix::ObjectId::from_hex(before.as_bytes()),
+            gix::ObjectId::from_hex(other.as_bytes()),
+        ) else {
+            return false;
+        };
+        self.resolve_commit(tip)
+            .and_then(|id| self.parents_of(id))
+            .is_ok_and(|parents| parents == [before, other])
+    }
+
     fn parents_of(&self, id: gix::ObjectId) -> Result<Vec<gix::ObjectId>> {
         let commit = self
             .repo
@@ -413,6 +425,42 @@ pub struct StackedMove {
 }
 
 impl RepoHandle {
+    pub fn rebase_finished(&self, branch: &str, original: &str, onto: &str) -> bool {
+        self.moves(&format!("refs/heads/{branch}"), 1)
+            .first()
+            .is_some_and(|top| {
+                gix::ObjectId::from_hex(original.as_bytes()).is_ok_and(|oid| oid == top.previous)
+                    && (top.message.starts_with("rebase (finish)")
+                        || top.message.starts_with("pull ") && top.message.contains(" (finish)"))
+                    && top.message.trim_end().ends_with(&format!(" onto {onto}"))
+                    && self.branch_tip(branch).is_ok_and(|tip| {
+                        gix::ObjectId::from_hex(tip.as_bytes()).is_ok_and(|oid| oid == top.new)
+                    })
+            })
+    }
+
+    pub fn updates_rebase_refs(&self) -> bool {
+        self.repo.config_snapshot().boolean("rebase.updateRefs") == Some(true)
+    }
+
+    pub fn rebase_identity(&self) -> Option<(String, String, String, std::time::SystemTime)> {
+        let dir = ["rebase-merge", "rebase-apply"]
+            .map(|name| self.git_dir().join(name))
+            .into_iter()
+            .find(|p| p.is_dir())?;
+        let read = |name: &str| {
+            std::fs::read_to_string(dir.join(name))
+                .ok()
+                .map(|s| s.trim().to_owned())
+        };
+        Some((
+            read("head-name")?,
+            read("orig-head")?,
+            read("onto")?,
+            dir.join("orig-head").metadata().ok()?.modified().ok()?,
+        ))
+    }
+
     /// The newest entries of `name`'s reflog, newest first.
     fn moves(&self, name: &str, limit: usize) -> Vec<Move> {
         let Ok(reference) = self.repo.find_reference(name) else {
@@ -447,7 +495,10 @@ impl RepoHandle {
             .moves(&format!("refs/heads/{current}"), 1)
             .into_iter()
             .next()
-            .filter(|top| top.message.starts_with("rebase (finish)"))
+            .filter(|top| {
+                top.message.starts_with("rebase (finish)")
+                    || (top.message.starts_with("pull ") && top.message.contains(" (finish)"))
+            })
         else {
             return Ok(Vec::new());
         };
@@ -455,14 +506,20 @@ impl RepoHandle {
             return Ok(Vec::new());
         }
         // The rebase's own start: HEAD's newest `rebase (start)` before the finish.
-        let Some(start) = self
-            .moves("HEAD", 10_000)
-            .into_iter()
-            .filter(|line| line.time <= finish.time)
-            .find(|line| line.message.starts_with("rebase (start)"))
-        else {
+        let onto = finish
+            .message
+            .rsplit_once(" onto ")
+            .and_then(|(_, oid)| gix::ObjectId::from_hex(oid.trim().as_bytes()).ok());
+        let log = self.moves("HEAD", 10_000);
+        let Some(start_at) = log.iter().position(|line| {
+            line.time <= finish.time
+                && (line.message.starts_with("rebase (start)")
+                    || (line.message.starts_with("commit: ") && Some(line.new) == onto)
+                    || (line.message.starts_with("pull ") && line.message.contains(" (start)")))
+        }) else {
             return Ok(Vec::new());
         };
+        let start = &log[start_at];
         let mut stacked = Vec::new();
         for (branch, tip) in self.local_branch_tips()? {
             if branch == current {
@@ -477,6 +534,16 @@ impl RepoHandle {
             };
             if top.message.trim() == "rewritten during rebase"
                 && (start.time..=finish.time).contains(&top.time)
+                && log[..start_at].iter().any(|line| {
+                    line.new == top.new
+                        && (line.message.starts_with("rebase (")
+                            || line.message.starts_with("pull "))
+                })
+                && self
+                    .repo
+                    .is_ancestor(top.previous, finish.previous)
+                    .unwrap_or(false)
+                && self.repo.is_ancestor(top.new, finish.new).unwrap_or(false)
                 && gix::ObjectId::from_hex(tip.as_bytes()).is_ok_and(|tip| tip == top.new)
             {
                 stacked.push(StackedMove {

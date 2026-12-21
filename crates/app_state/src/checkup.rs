@@ -40,13 +40,18 @@ impl AppState {
             .filter(|open| open.lane == lane)
             .map(|open| open.id)
             .collect();
+        let common = handle.common_dir().canonicalize()?;
         let related = repositories
             .into_iter()
             .filter(|&id| {
                 id == repo
-                    || self
-                        .unjournaled_handle(id)
-                        .is_ok_and(|other| other.common_dir() == handle.common_dir())
+                    || self.unjournaled_handle(id).is_ok_and(|other| {
+                        other.common_dir() == handle.common_dir()
+                            || other
+                                .common_dir()
+                                .canonicalize()
+                                .is_ok_and(|path| path == common)
+                    })
             })
             .collect();
         let blobs = self.maintenance_undo_blobs(&related);

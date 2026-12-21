@@ -156,9 +156,25 @@ fn not_open(repo: RepoId) -> git_engine::GitError {
 /// with, so the destructive step is not taken at all (INV-12).
 fn backup_failed(doing: &str, err: &git_engine::GitError) -> git_engine::GitError {
     tracing::error!(error = ?err, context = "backup stash before a destructive step");
-    git_engine::GitError::InvalidState(format!(
-        "Nothing was changed: the changes could not be saved for Undo before {doing} them. {err}"
-    ))
+    let context = format!(
+        "Could not finish saving changes for Undo before {doing} them. Check the working tree and Stashes."
+    );
+    match err {
+        git_engine::GitError::Command(command) => {
+            operation_context(git_engine::GitError::Command(command.clone()), &context)
+        }
+        _ => git_engine::GitError::InvalidState(format!("{context} {err}")),
+    }
+}
+
+fn operation_context(err: git_engine::GitError, context: &str) -> git_engine::GitError {
+    match err {
+        git_engine::GitError::Command(mut command) => {
+            command.summary = format!("{context} {}", command.summary);
+            git_engine::GitError::Command(command)
+        }
+        err => git_engine::GitError::InvalidState(format!("{context} {err}")),
+    }
 }
 
 fn short(rev: &str) -> &str {

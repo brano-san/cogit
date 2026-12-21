@@ -14,7 +14,7 @@ export const RESET_CHOICES: readonly ResetChoice[] = [
     mode: "mixed",
     label: "Mixed",
     explanation:
-      "Move the branch and reset the index. Your changes, and those of the commits left behind, stay in the working tree, unstaged.",
+      "Move the branch and replace the index. Working files stay unchanged. Undo can restore staged changes, including index-only edits.",
     destructive: false,
   },
   {
@@ -35,15 +35,15 @@ export const RESET_CHOICES: readonly ResetChoice[] = [
     mode: "keep",
     label: "Keep",
     explanation:
-      "Like Hard, but keeps your uncommitted changes, and refuses if one of them is in a file the reset has to change.",
+      "Reset the index, even at the current commit. Git refuses overlapping local changes. Undo can restore the previous index.",
     destructive: false,
   },
   {
     mode: "merge",
     label: "Merge",
     explanation:
-      "Like Keep, but also keeps staged changes; meant for backing out of a merge that stopped on conflicts.",
-    destructive: false,
+      "Reset the index and update files, including conflicted files. Staged changes can be lost. Git refuses overlapping unstaged changes.",
+    destructive: true,
   },
 ];
 

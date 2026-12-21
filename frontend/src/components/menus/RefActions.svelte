@@ -908,11 +908,13 @@
     if (!id || !dialog) return;
     if (resetChoice(mode).destructive) {
       const go = await confirmation.ask({
-        title: "Reset Hard",
-        message:
+        title: "Reset " + resetChoice(mode).label,
+        message: mode === "merge"
+          ? `Reset ${dialog.moving} to ${shortOid(dialog.oid)}? Merge can discard staged changes and conflict resolutions.`
+          :
           `Reset ${dialog.moving} to ${shortOid(dialog.oid)} and throw away the uncommitted changes to ` +
           "tracked files, and overwrite untracked files the commit has? They are saved first, so Undo can bring them back.",
-        confirm: "Reset Hard",
+        confirm: "Reset " + resetChoice(mode).label,
         warning: true,
       });
       if (!go) return;

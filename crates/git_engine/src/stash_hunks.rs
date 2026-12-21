@@ -90,7 +90,7 @@ impl RepoHandle {
         if self.stash_top().as_deref() != Some(stash) {
             return;
         }
-        if let Err(err) = self.run_git(&["stash", "drop", "--quiet", "stash@{0}"]) {
+        if let Err(err) = self.stash_drop(stash) {
             tracing::error!(error = ?err, stash, context = "stash of lines left listed after the working tree refused them");
         }
     }

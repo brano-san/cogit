@@ -25,7 +25,39 @@ impl ResetMode {
 }
 
 impl RepoHandle {
-    pub fn reset(&self, rev: &str, mode: ResetMode) -> Result<()> {
+    pub(crate) fn index_tree_for_reset(&self) -> Result<String> {
+        if self.current_index()?.entries().iter().any(|entry| {
+            entry.stage_raw() != 0
+                || entry
+                    .flags
+                    .contains(gix::index::entry::Flags::INTENT_TO_ADD)
+        }) {
+            return Err(GitError::InvalidState(
+"Resolve conflicts and finish staging intent-to-add files before resetting the index.".into(),
+));
+        }
+        Ok(self.run_git(&["write-tree"])?.stdout.trim().to_owned())
+    }
+
+    pub fn index_matches_tree(&self, tree: &str) -> bool {
+        self.index_tree_for_reset().is_ok_and(|id| id == tree)
+    }
+
+    pub fn verify_reset_index(&self, revision: &str) -> Result<()> {
+        let expected = self
+            .tree_of(self.resolve_commit(revision)?)?
+            .id()
+            .to_string();
+        if self.index_tree_for_reset()? != expected {
+            return Err(GitError::InvalidState(
+                "The index changed since the operation. Undo would overwrite staged changes."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn reset_target(&self, rev: &str) -> Result<String> {
         let rev = rev.trim();
         if rev.is_empty() || rev.starts_with('-') {
             return Err(GitError::InvalidState(format!("cannot reset to '{rev}'")));
@@ -41,6 +73,11 @@ impl RepoHandle {
                     .to_owned()
             }
         };
+        Ok(oid)
+    }
+
+    pub fn reset(&self, rev: &str, mode: ResetMode) -> Result<()> {
+        let oid = self.reset_target(rev)?;
         self.run_git(&["reset", mode.flag(), &oid]).map(drop)
     }
 

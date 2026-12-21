@@ -38,9 +38,15 @@ impl RepoHandle {
         self.check_subset(&target, paths)?;
 
         let original = self.rev_parse("HEAD")?;
+        self.guard_split_tree(&parent)?;
+        self.guard_split_tree(&target)?;
+        if original != target {
+            self.guard_split_replay(&target, &original, &[])?;
+        }
         self.run_git(&["update-ref", "ORIG_HEAD", &original])?;
         let tips = self.local_branch_tips()?;
 
+        self.run_git(&["checkout", "--no-overwrite-ignore", "--detach", &parent])?;
         match self.rewrite(&target, &parent, paths, message, split_first, &branch) {
             Ok(()) => Ok(()),
             Err(err) => {
@@ -59,8 +65,6 @@ impl RepoHandle {
         split_first: bool,
         branch: &str,
     ) -> Result<()> {
-        self.run_git(&["checkout", "--detach", parent])?;
-
         if split_first {
             self.materialise(target, paths)?;
             self.commit_with(&["-m", message])?;
@@ -80,7 +84,13 @@ impl RepoHandle {
             .map(drop)
     }
 
+    fn guard_split_tree(&self, rev: &str) -> Result<()> {
+        self.plan_backup(crate::backup::BackupTarget::Split(rev))
+            .map(drop)
+    }
+
     fn reset_tree_to(&self, rev: &str) -> Result<()> {
+        self.guard_split_tree(rev)?;
         self.run_git(&["read-tree", "-u", "--reset", rev]).map(drop)
     }
 
@@ -128,6 +138,16 @@ impl RepoHandle {
         if matches!(self.state(), Ok(crate::RepoState::Rebasing)) {
             let _ = self.run_git(&["rebase", "--abort"]);
         }
+        if self.branch_tip(branch).as_deref().ok() != Some(original)
+            || self.guard_split_tree(original).is_err()
+        {
+            tracing::error!(
+                branch,
+                original,
+                "cannot safely restore the working tree after split"
+            );
+            return;
+        }
         for step in [
             ["checkout", "--force", branch],
             ["reset", "--hard", original],
@@ -144,18 +164,16 @@ impl RepoHandle {
 
     /// `rebase.updateRefs` moves the branches stacked on the rewritten commits too.
     fn put_back_stacked(&self, branch: &str, tips: &[(String, String)]) {
-        let now: std::collections::HashMap<String, String> = match self.local_branch_tips() {
-            Ok(now) => now.into_iter().collect(),
-            Err(error) => {
-                tracing::error!(
-                    ?error,
-                    context = "stacked branches unreadable after a failed split"
-                );
-                return;
-            }
-        };
+        let proof = self
+            .stacked_by_last_rebase()
+            .inspect_err(|err| tracing::error!(?err, "cannot verify split branch updates"))
+            .unwrap_or_default();
         for (name, was) in tips.iter().filter(|(name, _)| name != branch) {
-            let Some(moved) = now.get(name).filter(|tip| *tip != was) else {
+            let Some(moved) = proof
+                .iter()
+                .find(|m| m.branch == *name && m.before == *was)
+                .map(|m| m.after.as_str())
+            else {
                 continue;
             };
             let full = format!("refs/heads/{name}");

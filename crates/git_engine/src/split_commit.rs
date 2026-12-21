@@ -58,6 +58,9 @@ impl RepoHandle {
             self.require_clean_for_rebase()?;
         }
         let trees = self.split_trees(&history, cuts)?;
+        if !history.descendants.is_empty() {
+            self.guard_split_replay(&target, &history.head, &trees)?;
+        }
         let mut tip = history.parent.map(|id| id.to_string());
         let commit = self.find_commit(&target)?;
         let author = commit

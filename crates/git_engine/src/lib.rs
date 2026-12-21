@@ -1,5 +1,7 @@
 mod ancestry;
 mod apply;
+mod atomic_file;
+mod backup;
 mod bisect;
 mod blame;
 mod blame_origins;
@@ -99,6 +101,7 @@ mod worktree;
 mod worktree_scan;
 mod worktrees;
 
+pub use backup::ResetBackup;
 pub use bisect::{BisectMark, BisectState, BisectTerms};
 pub use blame::BlameLine;
 pub use blame_origins::{
