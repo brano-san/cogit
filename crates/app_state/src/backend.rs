@@ -901,6 +901,9 @@ pub(crate) struct Remote {
     verified_cleanup: bool,
     checked_editor: bool,
     verified_export: bool,
+    pub(crate) stage_snapshot: bool,
+    pub(crate) bulk_modes: bool,
+    pub(crate) group_reads: bool,
     pub(crate) packed_lines: bool,
     pub(crate) graph_wire: Option<u32>,
     agent: Arc<Agent>,
@@ -1117,6 +1120,12 @@ struct Opened<T = RepoSummary> {
     #[serde(default)]
     verified_export: bool,
     #[serde(default)]
+    group_reads: bool,
+    #[serde(default)]
+    stage_snapshot: bool,
+    #[serde(default)]
+    bulk_modes: bool,
+    #[serde(default)]
     packed_lines: bool,
     #[serde(default)]
     graph_wire: Option<u32>,
@@ -1136,6 +1145,9 @@ impl Opened {
             verified_cleanup: self.verified_cleanup,
             checked_editor: self.checked_editor,
             verified_export: self.verified_export,
+            group_reads: self.group_reads,
+            stage_snapshot: self.stage_snapshot,
+            bulk_modes: self.bulk_modes,
             packed_lines: self.packed_lines,
             graph_wire: self.graph_wire,
             agent,
@@ -1166,6 +1178,9 @@ fn opened(
         verified_cleanup: true,
         checked_editor: true,
         verified_export: true,
+        group_reads: true,
+        stage_snapshot: true,
+        bulk_modes: true,
         packed_lines: true,
         graph_wire: Some(crate::graph_wire::WIRE_VERSION),
         lane,

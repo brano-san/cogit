@@ -1320,6 +1320,52 @@ impl AppState {
         u32::try_from(row).ok()
     }
 
+    pub(crate) fn local_graph_rows(
+        &self,
+        repo: RepoId,
+        generation: u32,
+        oids: &[String],
+    ) -> Result<Option<Vec<Option<u32>>>, git_engine::GitError> {
+        if oids.len() > 500 {
+            return Err(git_engine::GitError::InvalidState(
+                "Select at most 500 commits per lookup.".into(),
+            ));
+        }
+        let ids: Vec<_> = oids
+            .iter()
+            .map(|oid| ObjectId::from_hex(oid.as_bytes()).ok())
+            .collect();
+        let mut positions: HashMap<_, Option<u32>> =
+            ids.iter().flatten().map(|id| (*id, None)).collect();
+        let mut left = positions.len();
+        let cache = self.graph.read();
+        if let Some((shown, _)) = cache.view(repo, generation) {
+            for (row, commit) in shown
+                .laid
+                .commits
+                .iter()
+                .take(shown.laid.rows.len())
+                .enumerate()
+            {
+                if let Some(slot) = positions.get_mut(&commit.id)
+                    && slot.is_none()
+                {
+                    *slot = u32::try_from(row).ok();
+                    left -= 1;
+                    if left == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        drop(cache);
+        Ok(Some(
+            ids.into_iter()
+                .map(|id| id.and_then(|id| positions[&id]))
+                .collect(),
+        ))
+    }
+
     pub(crate) fn read_graph<R>(
         &self,
         repo: RepoId,

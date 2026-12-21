@@ -42,22 +42,25 @@ impl RepoHandle {
 
         let range = format!("-L{line},{line}:{path}");
         let count = format!("-{}", limit.clamp(1, 1000));
-        let output = self.read_git(&[
-            "-c",
-            "core.quotepath=off",
-            "log",
-            "--no-show-signature",
-            "--encoding=UTF-8",
-            &range,
-            &count,
-            "--no-color",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            &format!("--format={VERSION}%H%x09%aN%x09%aE%x09%at%x09%s"),
-            rev,
-        ])?;
+        let output = self.read_bytes_with(
+            &[
+                "-c",
+                "core.quotepath=off",
+                "log",
+                "--no-show-signature",
+                "--encoding=UTF-8",
+                &range,
+                &count,
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                &format!("--format={VERSION}%H%x09%aN%x09%aE%x09%at%x09%s"),
+                rev,
+            ],
+            &[],
+        )?;
 
-        Ok(parse_versions(&output))
+        parse_versions(&output)
     }
 
     /// The commits reachable from `rev` that changed `path`, newest first: the versions of
@@ -92,11 +95,14 @@ struct Pending {
     kept: Option<(u32, String)>,
 }
 
-fn parse_versions(stdout: &str) -> Vec<LineVersion> {
+fn parse_versions(stdout: &[u8]) -> Result<Vec<LineVersion>> {
     let mut done = Vec::new();
     let mut pending: Option<Pending> = None;
 
-    for line in stdout.lines() {
+    use gix::bstr::ByteSlice as _;
+    for raw in stdout.lines() {
+        let text = String::from_utf8_lossy(raw);
+        let line = text.as_ref();
         if let Some(header) = line.strip_prefix(VERSION) {
             done.extend(pending.take().map(finish));
             pending = header_of(header).map(|version| Pending {
@@ -117,7 +123,7 @@ fn parse_versions(stdout: &str) -> Vec<LineVersion> {
             continue;
         }
         if !current.in_hunk {
-            if let Some(path) = path_of(line)
+            if let Some(path) = path_of(raw)?
                 && (current.version.path.is_empty() || new_side(line))
             {
                 current.version.path = path;
@@ -139,7 +145,7 @@ fn parse_versions(stdout: &str) -> Vec<LineVersion> {
         }
     }
     done.extend(pending.map(finish));
-    done
+    Ok(done)
 }
 
 fn finish(pending: Pending) -> LineVersion {
@@ -208,18 +214,21 @@ pub(crate) fn new_side(line: &str) -> bool {
     line.starts_with("+++ ") && line != "+++ /dev/null"
 }
 
-pub(crate) fn path_of(line: &str) -> Option<String> {
+pub(crate) fn path_of(line: impl AsRef<[u8]>) -> Result<Option<String>> {
+    let line = line.as_ref();
     for (prefix, marker) in [("+++ ", "b/"), ("--- ", "a/")] {
-        if let Some(rest) = line.strip_prefix(prefix) {
+        if let Some(raw) = line.strip_prefix(prefix.as_bytes()) {
+            let rest = std::str::from_utf8(raw).map_err(|_| crate::worktree::unsupported_path())?;
             if rest == "/dev/null" {
                 continue;
             }
             // git ends a name with a space by a tab, so patch readers can find its end.
             let rest = rest.strip_suffix('\t').unwrap_or(rest);
-            return Some(rest.strip_prefix(marker).unwrap_or(rest).to_owned());
+            let name = crate::blame_origins::unquote_path(rest)?;
+            return Ok(Some(name.strip_prefix(marker).unwrap_or(&name).to_owned()));
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -235,15 +244,18 @@ mod tests {
 
     #[test]
     fn a_name_with_a_space_loses_the_tab_git_ends_it_with() {
+        assert!(path_of(b"+++ b/\xff").is_err());
+        assert_eq!(path_of(r#"+++ "b/a\tb""#).unwrap().as_deref(), Some("a\tb"));
         assert_eq!(
-            path_of("+++ b/with space.txt\t").as_deref(),
+            path_of("+++ b/with space.txt\t").unwrap().as_deref(),
             Some("with space.txt")
         );
     }
 
     #[test]
     fn a_version_without_a_hunk_keeps_its_commit() {
-        let parsed = parse_versions(&format!("{VERSION}abc\tA\ta@x\t10\tsubject\n"));
+        let parsed =
+            parse_versions(format!("{VERSION}abc\tA\ta@x\t10\tsubject\n").as_bytes()).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].summary, "subject");
         assert_eq!(parsed[0].line, 0);

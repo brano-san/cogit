@@ -228,30 +228,36 @@ impl RepoHandle {
 
         let range = format!("{from},{to}:{path}");
         let count = format!("-{}", limit.clamp(1, 1000));
-        let output = self.read_git(&[
-            "-c",
-            "core.quotepath=off",
-            "log",
-            "--no-show-signature",
-            "--encoding=UTF-8",
-            "-L",
-            &range,
-            &count,
-            "--no-color",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            &format!("--format={STEP}%H%x09%aN%x09%aE%x09%at%x09%s"),
-        ])?;
+        let output = self.read_bytes_with(
+            &[
+                "-c",
+                "core.quotepath=off",
+                "log",
+                "--no-show-signature",
+                "--encoding=UTF-8",
+                "-L",
+                &range,
+                &count,
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                &format!("--format={STEP}%H%x09%aN%x09%aE%x09%at%x09%s"),
+            ],
+            &[],
+        )?;
 
-        Ok(parse_investigation(&output))
+        parse_investigation(&output)
     }
 }
 
-fn parse_investigation(stdout: &str) -> Vec<InvestigationStep> {
+fn parse_investigation(stdout: &[u8]) -> Result<Vec<InvestigationStep>> {
     let mut steps: Vec<InvestigationStep> = Vec::new();
     let mut in_hunk = false;
 
-    for line in stdout.lines() {
+    use gix::bstr::ByteSlice as _;
+    for raw in stdout.lines() {
+        let text = String::from_utf8_lossy(raw);
+        let line = text.as_ref();
         if let Some(header) = line.strip_prefix(STEP) {
             if let Some(step) = header_to_step(header) {
                 steps.push(step);
@@ -264,7 +270,7 @@ fn parse_investigation(stdout: &str) -> Vec<InvestigationStep> {
         };
         in_hunk |= line.starts_with("@@");
         if !in_hunk
-            && let Some(path) = path_of(line)
+            && let Some(path) = path_of(raw)?
             && (step.path.is_empty() || new_side(line))
         {
             step.path = path;
@@ -277,7 +283,7 @@ fn parse_investigation(stdout: &str) -> Vec<InvestigationStep> {
         let trimmed = step.diff.trim_matches('\n').to_owned();
         step.diff = trimmed;
     }
-    steps
+    Ok(steps)
 }
 
 fn header_to_step(header: &str) -> Option<InvestigationStep> {

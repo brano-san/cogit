@@ -11,7 +11,7 @@ impl AppState {
         scope: git_engine::ConfigScope,
     ) -> Result<PathBuf, git_engine::GitError> {
         match scope {
-            git_engine::ConfigScope::User => Ok(git_engine::user_config_path()),
+            git_engine::ConfigScope::User => git_engine::user_config_path(),
             git_engine::ConfigScope::Repository => {
                 let repo = repo.ok_or_else(|| {
                     git_engine::GitError::InvalidState("no repository is open".to_owned())
@@ -134,4 +134,42 @@ fn review_first_global_write_updates_existing_handles() {
         .unwrap();
     assert_eq!(state.repositories_held(), 0);
     assert!(state.checkout_changes_modules(repo, "HEAD~1").unwrap());
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn user_config_rejects_non_unicode_discovery() {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(path) = std::env::var_os("COGIT_TEST_RAW_GLOBAL") {
+        assert_eq!(Some(path), std::env::var_os("GIT_CONFIG_GLOBAL"));
+        let state = AppState::new();
+        let scope = git_engine::ConfigScope::User;
+        assert!(state.config_file(None, scope).is_err());
+        assert!(
+            state
+                .save_config_file(None, scope, "[new]\n", false)
+                .is_err()
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(std::ffi::OsStr::from_bytes(b"cfg\xff"));
+    let sibling = dir.path().join("cfg\u{fffd}");
+    std::fs::write(&sibling, "[other]\n").unwrap();
+    for body in ["", "[user]\nname = Ada\n"] {
+        std::fs::write(&path, body).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("COGIT_TEST_RAW_GLOBAL", &path)
+            .env("GIT_CONFIG_GLOBAL", &path)
+            .env("HOME", dir.path())
+            .args([
+                "--exact",
+                "config::user_config_rejects_non_unicode_discovery",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "[other]\n");
+    }
 }

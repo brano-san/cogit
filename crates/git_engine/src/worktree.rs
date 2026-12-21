@@ -50,6 +50,12 @@ impl WorktreeFiles {
     }
 }
 
+pub(crate) struct RawRename {
+    pub old: gix::bstr::BString,
+    pub path: gix::bstr::BString,
+    mode: crate::FileMode,
+}
+
 impl RepoHandle {
     #[must_use]
     pub fn sparse_checkout(&self) -> bool {
@@ -108,7 +114,7 @@ impl RepoHandle {
                 continue;
             }
             match item {
-                Item::TreeIndex(change) => files.staged.push(staged_entry(change)),
+                Item::TreeIndex(change) => files.staged.push(staged_entry(change)?),
                 Item::IndexWorktree(WorktreeItem::Modification {
                     rela_path,
                     status,
@@ -117,7 +123,7 @@ impl RepoHandle {
                 }) => {
                     if let Some(file_status) = worktree_status(&status) {
                         let mut row =
-                            entry_of(path_string(rela_path), file_status, mode_of(found.mode));
+                            entry_of(path_string(rela_path)?, file_status, mode_of(found.mode));
                         row.mode_change = executable_bit_change(&status, found.mode);
                         row.submodule = submodule_change(&status);
                         row.conflict = conflict_kind(&status);
@@ -132,7 +138,7 @@ impl RepoHandle {
                     };
                     files
                         .unstaged
-                        .push(entry(path_string(found.rela_path), status));
+                        .push(entry(path_string(found.rela_path)?, status));
                 }
                 Item::IndexWorktree(_) => {}
             }
@@ -163,7 +169,17 @@ impl RepoHandle {
                 .any(|file| file.status == FileStatus::Untracked);
         }
         if deleted && untracked {
-            join_renames(&mut files.unstaged, self.worktree_renames());
+            let pairs = self
+                .worktree_renames()
+                .into_iter()
+                .map(|pair| {
+                    let mut row = entry_of(path_string(pair.path)?, FileStatus::Renamed, pair.mode);
+                    row.old_path = Some(path_string(pair.old)?);
+                    row.similarity = Some(100);
+                    Ok(row)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            join_renames(&mut files.unstaged, pairs);
         }
         files.state = self.state_of(&files);
         files.state.status.dirty_submodules = dirty_submodules;
@@ -172,6 +188,14 @@ impl RepoHandle {
             self.add_index_entries(&mut files, view)?;
         }
 
+        files.state.exact_paths = files
+            .staged
+            .iter()
+            .chain(&files.unstaged)
+            .flat_map(|file| std::iter::once(&file.path).chain(file.old_path.iter()))
+            .filter(|name| name.contains('\u{fffd}'))
+            .map(|name| name.as_bytes().to_vec())
+            .collect();
         files.staged.sort_by(|a, b| a.path.cmp(&b.path));
         files.unstaged.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
@@ -232,15 +256,15 @@ impl RepoHandle {
                 }
                 FileStatus::Unchanged
             };
-            let path = String::from_utf8_lossy(item.path(&index));
-            if mentioned.contains(path.as_ref()) {
+            let path = std::str::from_utf8(item.path(&index)).map_err(|_| unsupported_path())?;
+            if mentioned.contains(path) {
                 continue;
             }
             let hidden = status == FileStatus::Skipped
                 && sparse
-                && std::fs::symlink_metadata(self.root().join(path.as_ref())).is_err();
+                && std::fs::symlink_metadata(self.root().join(path)).is_err();
             let status = if hidden { FileStatus::Sparse } else { status };
-            quiet.push(entry(path.into_owned(), status));
+            quiet.push(entry(path.to_owned(), status));
         }
         drop(mentioned);
         if files.unstaged.is_empty() {
@@ -251,32 +275,9 @@ impl RepoHandle {
         Ok(())
     }
 
-    pub(crate) fn rename_candidates(
-        &self,
-        removed: Vec<gix::bstr::BString>,
-        untracked: Vec<gix::bstr::BString>,
-        conflicted: &[String],
-    ) -> Vec<FileEntry> {
-        let mut rows = Vec::with_capacity(removed.len() + untracked.len());
-        rows.extend(
-            removed
-                .into_iter()
-                .map(|path| entry(path_string(path), FileStatus::Deleted)),
-        );
-        rows.extend(
-            untracked
-                .into_iter()
-                .map(path_string)
-                .filter(|path| conflicted.binary_search(path).is_err())
-                .map(|path| entry(path, FileStatus::Untracked)),
-        );
-        join_renames(&mut rows, self.worktree_renames());
-        rows
-    }
-
     /// Only needed when the normal walk found both sides of a possible rename. With
     /// rewrites enabled gix opens every untracked file, even when there are no deletions.
-    fn worktree_renames(&self) -> Vec<FileEntry> {
+    pub(crate) fn worktree_renames(&self) -> Vec<RawRename> {
         match self.read_worktree_renames() {
             Ok(renames) => renames,
             Err(err) => {
@@ -286,7 +287,7 @@ impl RepoHandle {
         }
     }
 
-    fn read_worktree_renames(&self) -> Result<Vec<FileEntry>> {
+    fn read_worktree_renames(&self) -> Result<Vec<RawRename>> {
         let iter = self
             .status_platform()?
             .untracked_files(UntrackedFiles::Files)
@@ -321,14 +322,11 @@ impl RepoHandle {
             if !gix::path::from_bstr(source).is_ok_and(|path| missing_source(self.root(), &path)) {
                 continue;
             }
-            let mut row = entry_of(
-                path_string(dirwalk_entry.rela_path),
-                FileStatus::Renamed,
-                mode_of(source_entry.mode),
-            );
-            row.old_path = Some(path_string(source_rela_path));
-            row.similarity = Some(100);
-            renames.push(row);
+            renames.push(RawRename {
+                old: source_rela_path,
+                path: dirwalk_entry.rela_path,
+                mode: mode_of(source_entry.mode),
+            });
         }
         Ok(renames)
     }
@@ -390,9 +388,14 @@ fn join_renames(rows: &mut Vec<FileEntry>, renames: Vec<FileEntry>) {
 }
 
 /// Moves the bytes when they are UTF-8; `to_string` would format them into a new buffer.
-pub(crate) fn path_string(path: gix::bstr::BString) -> String {
-    String::from_utf8(path.into())
-        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+pub(crate) fn path_string(path: gix::bstr::BString) -> Result<String> {
+    String::from_utf8(path.into()).map_err(|_| unsupported_path())
+}
+
+pub(crate) fn unsupported_path() -> GitError {
+    GitError::Unavailable(
+        "A file name is not valid UTF-8. Rename it in Git before acting on these files.".to_owned(),
+    )
 }
 
 fn entry(path: String, status: FileStatus) -> FileEntry {
@@ -426,15 +429,15 @@ fn mode_of(mode: gix::index::entry::Mode) -> crate::FileMode {
     }
 }
 
-fn staged_entry(change: gix::diff::index::Change) -> FileEntry {
+fn staged_entry(change: gix::diff::index::Change) -> Result<FileEntry> {
     use gix::diff::index::Change;
-    match change {
+    Ok(match change {
         Change::Addition {
             location,
             entry_mode,
             ..
         } => entry_of(
-            path_string(location.into_owned()),
+            path_string(location.into_owned())?,
             FileStatus::Added,
             mode_of(entry_mode),
         ),
@@ -443,7 +446,7 @@ fn staged_entry(change: gix::diff::index::Change) -> FileEntry {
             entry_mode,
             ..
         } => entry_of(
-            path_string(location.into_owned()),
+            path_string(location.into_owned())?,
             FileStatus::Deleted,
             mode_of(entry_mode),
         ),
@@ -455,7 +458,7 @@ fn staged_entry(change: gix::diff::index::Change) -> FileEntry {
         } => FileEntry {
             mode_change: (entry_mode != previous_entry_mode).then(|| mode_of(entry_mode)),
             ..entry_of(
-                path_string(location.into_owned()),
+                path_string(location.into_owned())?,
                 FileStatus::Modified,
                 mode_of(entry_mode),
             )
@@ -467,8 +470,8 @@ fn staged_entry(change: gix::diff::index::Change) -> FileEntry {
             entry_mode,
             ..
         } => FileEntry {
-            path: path_string(location.into_owned()),
-            old_path: Some(path_string(source_location.into_owned())),
+            path: path_string(location.into_owned())?,
+            old_path: Some(path_string(source_location.into_owned())?),
             status: if copy {
                 FileStatus::Copied
             } else {
@@ -480,7 +483,7 @@ fn staged_entry(change: gix::diff::index::Change) -> FileEntry {
             submodule: None,
             conflict: None,
         },
-    }
+    })
 }
 
 /// The mode the file on disk has when only its executable bit differs from the index. A

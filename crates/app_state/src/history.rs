@@ -4,6 +4,14 @@
 use crate::{AppState, RepoId};
 
 impl AppState {
+    pub(crate) fn local_commit_messages(
+        &self,
+        repo: RepoId,
+        oids: &[String],
+    ) -> Result<Option<Vec<String>>, git_engine::GitError> {
+        self.handle(repo)?.commit_messages(oids).map(Some)
+    }
+
     pub(crate) fn local_commit_details(
         &self,
         repo: RepoId,

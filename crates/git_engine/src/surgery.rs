@@ -104,7 +104,7 @@ impl RepoHandle {
             let mut listing = vec!["ls-tree", "-r", "-z", "--name-only", rev, "--"];
             listing.extend(batch.iter().map(String::as_str));
             // Parsed, so read in full and unaltered; the names are the user's, not patterns.
-            present.extend(nul_separated(&self.read_git_literal(&listing)?));
+            present.extend(nul_separated(&self.read_literal_paths(&listing)?));
         }
 
         if !present.is_empty() {
@@ -242,7 +242,7 @@ impl RepoHandle {
             return Err(GitError::InvalidState("no files chosen".to_owned()));
         }
 
-        let touched = nul_separated(&self.read_git(&[
+        let touched = nul_separated(&self.read_paths(&[
             "diff-tree",
             "--no-commit-id",
             "--name-only",

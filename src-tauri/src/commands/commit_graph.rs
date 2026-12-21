@@ -172,3 +172,18 @@ pub async fn overlap_window(
     })
     .await
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn graph_rows(
+    state: tauri::State<'_, crate::AppContext>,
+    repo: RepoId,
+    generation: u32,
+    oids: Vec<String>,
+) -> Result<Option<Vec<Option<u32>>>, GitError> {
+    let app_state = state.state.clone();
+    blocking("graph_rows", move || {
+        app_state.graph_rows(repo, generation, &oids)
+    })
+    .await
+}

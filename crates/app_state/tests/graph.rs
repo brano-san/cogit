@@ -821,3 +821,77 @@ fn a_cut_line_from_the_working_tree_points_at_head() {
     assert!(!links.contains(&"working-tree"), "{links:?}");
     assert!(links.contains(&head.as_str()), "{links:?}");
 }
+
+#[test]
+fn group_rows_preserve_missing_and_duplicate_positions() {
+    let fixture = test_fixtures::linear(4).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(fixture.path()).unwrap().repo;
+    let generation = state.begin_graph();
+    state
+        .build_graph(
+            repo,
+            &git_engine::CommitQuery::default(),
+            generation,
+            100,
+            |_| true,
+        )
+        .unwrap();
+    let head = fixture.oid("HEAD").unwrap();
+    let ids = vec![
+        fixture.oid("HEAD~2").unwrap(),
+        head.clone(),
+        "absent".into(),
+        head,
+    ];
+    assert_eq!(
+        state.graph_rows(repo, generation, &ids).unwrap(),
+        Some(vec![Some(2), Some(0), None, Some(0)])
+    );
+    assert_eq!(
+        state.graph_rows(repo, generation + 1, &ids).unwrap(),
+        Some(vec![None; 4])
+    );
+}
+
+#[test]
+fn message_batches_preserve_clipboard_text() {
+    let fixture = test_fixtures::linear(2).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(fixture.path()).unwrap().repo;
+    let ids = vec![fixture.oid("HEAD").unwrap(), fixture.oid("HEAD~1").unwrap()];
+    let expected: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let detail = state.commit_details(repo, id).unwrap();
+            if detail.body.is_empty() {
+                detail.summary
+            } else {
+                format!("{}\n\n{}", detail.summary, detail.body)
+            }
+        })
+        .collect();
+    assert_eq!(state.commit_messages(repo, &ids).unwrap(), Some(expected));
+    assert!(state.commit_messages(repo, &["missing".into()]).is_err());
+}
+
+#[test]
+fn oversized_first_message_is_an_empty_projection() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("message", &"x".repeat(1024 * 1024 + 1))
+        .unwrap();
+    f.git(&["commit", "--allow-empty", "-F", "message"])
+        .unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let ids = [f.oid("HEAD").unwrap(), f.oid("HEAD~1").unwrap()];
+    assert_eq!(state.commit_messages(repo, &ids).unwrap(), Some(vec![]));
+    assert_eq!(
+        state
+            .commit_messages(repo, &ids[1..])
+            .unwrap()
+            .unwrap()
+            .len(),
+        1
+    );
+}

@@ -181,3 +181,22 @@ fn a_non_cone_repository_shows_its_patterns() {
         (2, 1, 1)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn cone_control_names_survive_restore() {
+    let fixture = folders();
+    let name = "\x0cdir\x0b";
+    fixture
+        .write_file(&format!("{name}/file"), "text\n")
+        .unwrap();
+    fixture.git(&["add", "--all"]).unwrap();
+    fixture.commit_staged(20, "control names").unwrap();
+    let repo = open(&fixture);
+    repo.sparse_apply(&cone(&[name])).unwrap();
+    let listed = repo.sparse_state().unwrap();
+    assert_eq!(listed.set, [name]);
+    repo.sparse_apply(&cone(&["another"])).unwrap();
+    repo.sparse_apply(&cone(&[&listed.set[0]])).unwrap();
+    assert!(here(&fixture, &format!("{name}/file")));
+}

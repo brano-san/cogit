@@ -76,7 +76,11 @@ impl RepoHandle {
         }
         // Unset means non-cone to git; `sparse-checkout set` writes it either way.
         let cone = self.config_flag("core.sparseCheckoutCone")?;
-        let listed = self.read_git(&["-c", "core.quotePath=false", "sparse-checkout", "list"])?;
+        let listed = String::from_utf8(self.read_bytes_with(
+            &["-c", "core.quotePath=false", "sparse-checkout", "list"],
+            &[],
+        )?)
+        .map_err(|_| crate::worktree::unsupported_path())?;
         let set = listed
             .lines()
             .filter(|line| !line.is_empty())
@@ -84,10 +88,10 @@ impl RepoHandle {
                 if cone {
                     crate::blame_origins::unquote_path(line)
                 } else {
-                    line.to_owned()
+                    Ok(line.to_owned())
                 }
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         Ok(SparseState {
             enabled: true,
             cone,
@@ -140,7 +144,7 @@ impl RepoHandle {
     }
 
     pub fn sparse_preview(&self, change: &SparseChange) -> Result<SparsePreview> {
-        let listed = self.read_git(&["-c", "core.quotePath=false", "ls-files", "-z", "-t"])?;
+        let listed = self.read_paths(&["-c", "core.quotePath=false", "ls-files", "-z", "-t"])?;
         let keeps = Keeps::new(change, self.ignore_case())?;
         let mut preview = SparsePreview::default();
         let mut leaving = Vec::new();
@@ -293,7 +297,7 @@ fn normalized(cone: bool, set: &[String]) -> Vec<String> {
     set.iter()
         .map(|line| {
             if cone {
-                line.trim().trim_matches('/').to_owned()
+                line.trim_matches('/').to_owned()
             } else {
                 line.trim_end().to_owned()
             }
@@ -304,21 +308,7 @@ fn normalized(cone: bool, set: &[String]) -> Vec<String> {
 
 /// `sparse-checkout set --stdin` unquotes a line that starts with `"` in cone mode.
 fn quoted(path: &str) -> String {
-    if !path.contains(['"', '\\', '\n', '\t']) {
-        return path.to_owned();
-    }
-    let mut out = String::from("\"");
-    for ch in path.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
+    gix::quote::ansi_c::quote(path.into()).to_string()
 }
 
 enum Keeps {
@@ -463,8 +453,8 @@ mod tests {
     #[test]
     fn cone_folders_lose_their_slashes_and_repeats() {
         assert_eq!(
-            normalized(true, &set(&["/a/", "a", " ", "b/"])),
-            set(&["a", "b"])
+            normalized(true, &set(&["/a/", "a", " ", "b/", "\x0cdir\x0b"])),
+            set(&["a", " ", "b", "\x0cdir\x0b"])
         );
     }
 }

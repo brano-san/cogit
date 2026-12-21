@@ -1,5 +1,6 @@
 use crate::worktree::path_string;
 use crate::{GitError, RepoHandle, Result};
+use gix::bstr::BString;
 use gix::status::index_worktree::Item as WorktreeItem;
 use gix::status::plumbing::index_as_worktree::{Change as WorktreeChange, EntryStatus};
 use gix::status::{Item, UntrackedFiles};
@@ -26,6 +27,9 @@ pub struct WorkingState {
     pub conflicted: Vec<String>,
     /// `index_lock`: the watcher's index refresh reads only this, and the banner follows it.
     pub index_lock: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub exact_paths: Vec<Vec<u8>>,
 }
 
 impl RepoStatus {
@@ -37,7 +41,12 @@ impl RepoStatus {
 
 impl RepoHandle {
     pub fn status(&self) -> Result<RepoStatus> {
-        Ok(self.working_state()?.status)
+        if self.repo.is_bare() {
+            return Ok(RepoStatus::default());
+        }
+        past_broken_submodules(self, |skip| {
+            self.count_changes(skip, None, 1024).map(|pair| pair.0)
+        })
     }
 
     pub fn working_state(&self) -> Result<WorkingState> {
@@ -48,12 +57,17 @@ impl RepoHandle {
     }
 
     fn working_state_reading(&self, skip_submodules: bool) -> Result<WorkingState> {
-        let Some((status, conflicted)) = self.count_changes(skip_submodules, None)? else {
-            return self
-                .files_with(crate::WorktreeView::default(), skip_submodules)
-                .map(|files| files.state);
-        };
+        let (status, raw) = self.count_changes(skip_submodules, None, 1024)?;
+        let conflicted = raw
+            .into_iter()
+            .map(path_string)
+            .collect::<Result<Vec<_>>>()?;
         Ok(WorkingState {
+            exact_paths: conflicted
+                .iter()
+                .filter(|name| name.contains('\u{fffd}'))
+                .map(|name| name.as_bytes().to_vec())
+                .collect(),
             status,
             conflicted,
             index_lock: self.index_lock(),
@@ -128,12 +142,7 @@ impl RepoHandle {
 
     fn change_counts_reading(&self, skip_submodules: bool) -> Result<(u32, u32)> {
         let mut changed = std::collections::HashSet::new();
-        let Some((status, _)) = self.count_changes(skip_submodules, Some(&mut changed))? else {
-            drop(changed);
-            return self
-                .files_with(crate::WorktreeView::default(), skip_submodules)
-                .map(|files| files.change_counts());
-        };
+        let (status, _) = self.count_changes(skip_submodules, Some(&mut changed), 1024)?;
         Ok((
             u32::try_from(changed.len()).unwrap_or(u32::MAX),
             status.untracked,
@@ -143,9 +152,9 @@ impl RepoHandle {
     fn count_changes(
         &self,
         skip_submodules: bool,
-        mut changed: Option<&mut std::collections::HashSet<String>>,
-    ) -> Result<Option<(RepoStatus, Vec<String>)>> {
-        const MAX_CANDIDATES: usize = 1024;
+        mut changed: Option<&mut std::collections::HashSet<BString>>,
+        limit: usize,
+    ) -> Result<(RepoStatus, Vec<BString>)> {
         let mut overflow = false;
         let mut status = RepoStatus::default();
         let mut conflicted = Vec::new();
@@ -173,10 +182,10 @@ impl RepoHandle {
                     match entry {
                         EntryStatus::Conflict { .. } => {
                             status.conflicted += 1;
-                            conflicted.push(rela_path.to_string());
+                            conflicted.push(rela_path.clone());
                         }
                         EntryStatus::Change(WorktreeChange::Removed) => {
-                            if removed.len() < MAX_CANDIDATES {
+                            if removed.len() < limit {
                                 removed.push(rela_path);
                                 continue;
                             }
@@ -187,14 +196,14 @@ impl RepoHandle {
                         EntryStatus::NeedsUpdate(_) => continue,
                     }
                     if let Some(paths) = changed.as_deref_mut() {
-                        paths.insert(path_string(rela_path));
+                        paths.insert(rela_path);
                     }
                 }
                 Item::IndexWorktree(WorktreeItem::DirectoryContents { entry, .. })
                     if matches!(entry.status, gix::dir::entry::Status::Untracked) =>
                 {
                     status.untracked += 1;
-                    if untracked.len() < MAX_CANDIDATES {
+                    if untracked.len() < limit {
                         untracked.push(entry.rela_path);
                     } else {
                         overflow = true;
@@ -205,27 +214,40 @@ impl RepoHandle {
         }
         conflicted.sort();
         conflicted.dedup();
-        if removed.is_empty() || untracked.is_empty() || self.repo.is_bare() {
-            status.unstaged += u32::try_from(removed.len()).unwrap_or(u32::MAX);
-            if let Some(paths) = changed {
-                paths.extend(removed.into_iter().map(path_string));
+        if overflow
+            && (!removed.is_empty() || !conflicted.is_empty())
+            && !untracked.is_empty()
+            && !self.repo.is_bare()
+        {
+            if let Some(paths) = changed.as_deref_mut() {
+                paths.clear();
             }
-        } else if overflow {
-            return Ok(None);
-        } else {
-            status.untracked = 0;
-            for file in self.rename_candidates(removed, untracked, &conflicted) {
-                if file.status == crate::FileStatus::Untracked {
-                    status.untracked += 1;
-                } else {
+            return self.count_changes(skip_submodules, changed, usize::MAX);
+        }
+        if !conflicted.is_empty() {
+            let before = untracked.len();
+            untracked.retain(|name| conflicted.binary_search(name).is_err());
+            status.untracked -= u32::try_from(before - untracked.len()).unwrap_or(u32::MAX);
+        }
+        if !removed.is_empty() && !untracked.is_empty() && !self.repo.is_bare() {
+            let mut sources: std::collections::HashSet<_> = removed.into_iter().collect();
+            let destinations: std::collections::HashSet<_> = untracked.into_iter().collect();
+            for pair in self.worktree_renames() {
+                if destinations.contains(&pair.path) && sources.remove(&pair.old) {
+                    status.untracked -= 1;
                     status.unstaged += 1;
                     if let Some(paths) = changed.as_deref_mut() {
-                        paths.insert(file.path);
+                        paths.insert(pair.path);
                     }
                 }
             }
+            removed = sources.into_iter().collect();
         }
-        Ok(Some((status, conflicted)))
+        status.unstaged += u32::try_from(removed.len()).unwrap_or(u32::MAX);
+        if let Some(paths) = changed {
+            paths.extend(removed);
+        }
+        Ok((status, conflicted))
     }
 
     /// Untracked files are listed individually, like the Files list.
@@ -353,13 +375,13 @@ fn skipping_broken_submodules_at<T>(
     }
 }
 
-fn staged_location(change: gix::diff::index::Change) -> String {
+fn staged_location(change: gix::diff::index::Change) -> BString {
     use gix::diff::index::Change;
     match change {
         Change::Addition { location, .. }
         | Change::Deletion { location, .. }
         | Change::Modification { location, .. }
-        | Change::Rewrite { location, .. } => path_string(location.into_owned()),
+        | Change::Rewrite { location, .. } => location.into_owned(),
     }
 }
 
@@ -377,7 +399,9 @@ mod tests {
             entry_mode: gix::index::entry::Mode::FILE,
             id: std::borrow::Cow::Owned(gix::ObjectId::null(gix::hash::Kind::Sha1)),
         });
-        assert_eq!(staged, path_string(raw));
+        assert_eq!(staged, raw);
+        assert!(path_string(raw).is_err());
+        assert_ne!(staged, "b\u{fffd}.txt");
     }
 
     #[test]

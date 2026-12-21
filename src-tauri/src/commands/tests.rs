@@ -226,6 +226,7 @@ pub fn open_it(app: AppHandle) {{
 fn commands_that_write_the_repository_wait_for_its_lane() {
     const WRITERS: &[&str] = &[
         "stage_mode",
+        "stage_modes",
         "write_git_config",
         "write_hook",
         "set_hook_enabled",

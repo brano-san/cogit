@@ -126,7 +126,7 @@ fn plan_files(mut files: Vec<StagedFile>, binary: &HashSet<&str>) -> Vec<StagedF
 
 impl RepoHandle {
     pub fn message_context(&self, subjects: usize) -> Result<MessageContext> {
-        let numstat = self.read_git(&[
+        let numstat = self.read_paths(&[
             "-c",
             "core.quotePath=false",
             "diff",

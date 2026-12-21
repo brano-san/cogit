@@ -42,42 +42,55 @@ impl RepoHandle {
 }
 
 /// Asked of git; a config with no entries lists nothing, and then git's rules apply.
-pub fn user_config_path() -> PathBuf {
+pub fn user_config_path() -> Result<PathBuf> {
     // -z: otherwise git C-quotes a name with a non-ASCII letter or a backslash in it.
-    let listing = bare_git(&["config", "--global", "--show-origin", "-z", "--list"])
-        .map(|output| output.stdout)
-        .unwrap_or_default();
-    origin_file(&listing).unwrap_or_else(|| {
-        user_config_by_rules(&|name| std::env::var(name).ok(), &|path| path.is_file())
-    })
+    let listing =
+        crate::runner::bare_git_bytes(&["config", "--global", "--show-origin", "-z", "--list"])
+            .map(|output| output.stdout)
+            .unwrap_or_default();
+    let path = origin_bytes(&listing)?.unwrap_or_else(|| {
+        user_config_by_rules(&|name| std::env::var_os(name), &|path| path.is_file())
+    });
+    crate::runner::native_operand(&path)?;
+    Ok(path)
 }
 
 #[must_use]
 /// From a `--show-origin -z --list`: the origin, NUL, the entry, NUL, and so on.
 pub fn origin_file(listing: &str) -> Option<PathBuf> {
-    listing
-        .split('\0')
-        .find_map(|field| field.strip_prefix("file:"))
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
+    origin_bytes(listing.as_bytes()).ok().flatten()
 }
 
-pub fn user_config_by_rules(
-    env: &dyn Fn(&str) -> Option<String>,
+fn origin_bytes(listing: &[u8]) -> Result<Option<PathBuf>> {
+    listing
+        .split(|b| *b == 0)
+        .step_by(2)
+        .find_map(|field| field.strip_prefix(b"file:"))
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            std::str::from_utf8(path).map(PathBuf::from).map_err(|_| {
+                GitError::Unavailable("The global config path is not valid UTF-8.".into())
+            })
+        })
+        .transpose()
+}
+
+pub fn user_config_by_rules<S: AsRef<std::ffi::OsStr> + Into<std::ffi::OsString>>(
+    env: &dyn Fn(&str) -> Option<S>,
     exists: &dyn Fn(&Path) -> bool,
 ) -> PathBuf {
-    if let Some(explicit) = env("GIT_CONFIG_GLOBAL").filter(|value| !value.is_empty()) {
-        return PathBuf::from(explicit);
+    if let Some(explicit) = env("GIT_CONFIG_GLOBAL").filter(|value| !value.as_ref().is_empty()) {
+        return PathBuf::from(explicit.into());
     }
     let home = env("HOME")
         .or_else(|| env("USERPROFILE"))
-        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+        .map_or_else(|| PathBuf::from("."), |value| PathBuf::from(value.into()));
     let classic = home.join(".gitconfig");
     if exists(&classic) {
         return classic;
     }
     let xdg = env("XDG_CONFIG_HOME")
-        .map_or_else(|| home.join(".config"), PathBuf::from)
+        .map_or_else(|| home.join(".config"), |value| PathBuf::from(value.into()))
         .join("git")
         .join("config");
     if exists(&xdg) { xdg } else { classic }
@@ -105,6 +118,7 @@ pub fn read_config(path: &Path) -> Result<ConfigFile> {
 /// through a symbolic link (the lock lies beside the target) and keeps the file's mode.
 pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
     let path = &link_target(path);
+    crate::runner::native_operand(path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -116,6 +130,7 @@ pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
     let mut candidate = path.as_os_str().to_owned();
     candidate.push(".lock");
     let candidate = PathBuf::from(candidate);
+    let operand = crate::runner::native_operand(&candidate)?;
     let mut lock = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -143,7 +158,7 @@ pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
         }
     }
 
-    let checked = bare_git(&["config", "--file", &candidate.to_string_lossy(), "--list"]);
+    let checked = bare_git(&["config", "--file", operand, "--list"]);
     let refusal = match checked {
         Ok(output) if output.exit_code == Some(0) => None,
         Ok(output) => Some(output.stderr),
@@ -206,4 +221,13 @@ fn bad_line(stderr: &str) -> Option<u32> {
     let rest = &stderr[stderr.find("line ")? + "line ".len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+#[test]
+fn config_origin_validates_only_the_path() {
+    assert!(origin_bytes(b"file:b\xff\0user.name\nAda\0").is_err());
+    assert_eq!(
+        origin_bytes(b"file:b\0user.name\n\xff\0").ok().flatten(),
+        Some(PathBuf::from("b"))
+    );
 }

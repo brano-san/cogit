@@ -166,7 +166,7 @@ impl RepoHandle {
         for batch in crate::runner::command_line_batches(paths) {
             let mut args = vec!["ls-files", "-z", "--"];
             args.extend(batch.iter().map(String::as_str));
-            let listed = self.read_git_literal(&args)?;
+            let listed = self.read_literal_paths(&args)?;
             tracked.extend(listed.split('\0').map(str::to_owned));
         }
         Ok(paths

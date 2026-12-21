@@ -272,7 +272,36 @@ impl RepoHandle {
         Ok(String::from_utf8_lossy_owned(stdout))
     }
 
-    fn read_bytes_with(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>> {
+    pub(crate) fn read_paths(&self, args: &[&str]) -> Result<String> {
+        String::from_utf8(self.read_bytes_with(args, &[])?)
+            .map_err(|_| crate::worktree::unsupported_path())
+    }
+
+    pub(crate) fn read_literal_paths(&self, args: &[&str]) -> Result<String> {
+        String::from_utf8(self.run_git_bytes_literal(args)?)
+            .map_err(|_| crate::worktree::unsupported_path())
+    }
+
+    pub(crate) fn read_blame_output(&self, args: &[&str]) -> Result<String> {
+        let bytes = self.read_bytes_with(args, &[])?;
+        match String::from_utf8(bytes) {
+            Ok(text) => Ok(text),
+            Err(error) => {
+                for line in error.as_bytes().split(|byte| *byte == b'\n') {
+                    if [b"previous ".as_slice(), b"filename "]
+                        .iter()
+                        .any(|prefix| line.starts_with(prefix))
+                        && std::str::from_utf8(line).is_err()
+                    {
+                        return Err(crate::worktree::unsupported_path());
+                    }
+                }
+                Ok(String::from_utf8_lossy_owned(error.into_bytes()))
+            }
+        }
+    }
+
+    pub(crate) fn read_bytes_with(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>> {
         self.read_bytes_fed(args, env, None)
     }
 
@@ -413,13 +442,13 @@ impl RepoHandle {
         args: &[&str],
         input: Option<&[u8]>,
     ) -> Result<GitOutput> {
-        let index = index.to_string_lossy();
+        let index = native_operand(index)?;
         let command = format!(
             "GIT_INDEX_FILE={} {}",
-            shell_word(&index),
+            shell_word(index),
             redact_command(args)
         );
-        let env = [("GIT_INDEX_FILE", index.as_ref()), LITERAL[0]];
+        let env = [("GIT_INDEX_FILE", index), LITERAL[0]];
         self.spawn_as(command, args, false, &env, input)
     }
 
@@ -833,6 +862,12 @@ pub fn gix_version() -> &'static str {
     agent.strip_prefix("oxide-").unwrap_or(agent)
 }
 
+pub(crate) fn native_operand(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| {
+        GitError::Unavailable("Git cannot use this non-Unicode config or index path.".to_owned())
+    })
+}
+
 /// What `git` said when it ran outside any repository.
 pub(crate) struct BareOutput {
     pub exit_code: Option<i32>,
@@ -879,13 +914,18 @@ pub(crate) fn private_output(process: &mut Command, args: &[&str]) -> Result<Out
     })
 }
 
+pub(crate) fn bare_git_bytes(args: &[&str]) -> Result<std::process::Output> {
+    let mut command = git_command();
+    let output = private_output(&mut command, args)?;
+    tracing::debug!(command = %redact_command(args), exit_code = ?output.status.code(), "git without a repository");
+    Ok(output)
+}
+
 /// `git` with no repository behind it: the version, the user's own config. Output is
 /// parsed, so `LC_ALL=C`. The streams are never logged — this reads config files, and
 /// config files hold tokens in `url.*` and `http.*` (doc/12-risks.md, R-155).
 pub(crate) fn bare_git(args: &[&str]) -> Result<BareOutput> {
-    let mut command = git_command();
-    let output = private_output(&mut command, args)?;
-    tracing::debug!(command = %redact_command(args), exit_code = ?output.status.code(), "git without a repository");
+    let output = bare_git_bytes(args)?;
     Ok(BareOutput {
         exit_code: output.status.code(),
         stdout: crate::output_text::decode(&output.stdout),
@@ -899,6 +939,45 @@ mod tests {
 
     use crate::{GitError, RepoHandle};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    #[cfg(windows)]
+    fn native_operands_never_reach_a_replacement_sibling() {
+        use std::os::windows::ffi::OsStringExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(std::ffi::OsString::from_wide(&[0xdc00]));
+        let sibling = temp.path().join("\u{fffd}.lock");
+        std::fs::write(&sibling, "[core]\n").unwrap();
+        assert!(super::native_operand(&path).is_err());
+        assert!(crate::config_file::save_config(&path, "[invalid", false).is_err());
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(sibling).unwrap(), "[core]\n");
+    }
+
+    #[test]
+    fn nul_path_lists_never_alias_a_literal_replacement_character() {
+        let f = test_fixtures::linear(1).unwrap();
+        let repo = RepoHandle::open(f.path()).unwrap();
+        let oid = f.git(&["rev-parse", "HEAD:file0.txt"]).unwrap();
+        let mut info = format!("100644 {}\tb", oid.trim()).into_bytes();
+        info.extend_from_slice(b"\xff.txt\0");
+        repo.read_git_fed(&["update-index", "-z", "--index-info"], &info)
+            .unwrap();
+        assert!(repo.read_paths(&["ls-files", "-z"]).is_err());
+        let name = "b\u{fffd}.txt";
+        for count in [1, 3000] {
+            let valid = format!("100644 {}\t{name}\0", oid.trim());
+            repo.read_git_fed(&["update-index", "-z", "--index-info"], valid.as_bytes())
+                .unwrap();
+            let paths = vec![name.to_owned(); count];
+            assert_eq!(super::fits_command_line(&paths), count == 1);
+            repo.unstage(&paths).unwrap();
+            let listing = repo.read_bytes_with(&["ls-files", "-z"], &[]).unwrap();
+            let names: Vec<_> = listing.split(|b| *b == 0).collect();
+            assert!(names.contains(&b"b\xff.txt".as_slice()));
+            assert!(!names.contains(&name.as_bytes()));
+        }
+    }
 
     // A failed read of bytes built its record, numbered it, and never journalled it: the
     // number in the error named a record the Output window did not have.

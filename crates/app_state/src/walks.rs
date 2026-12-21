@@ -178,8 +178,14 @@ impl AppState {
         self.walks.walk(&self.handle(repo)?, Spare::Take)
     }
 
-    pub(crate) fn walked_at(&self, handle: &RepoHandle) -> Result<Arc<WorktreeFiles>, GitError> {
-        self.walks.walk(handle, Spare::Leave)
+    pub(crate) fn walked_status(
+        &self,
+        handle: &RepoHandle,
+    ) -> Result<git_engine::RepoStatus, GitError> {
+        match self.walks.walk(handle, Spare::Leave) {
+            Err(GitError::Unavailable(_)) => handle.status(),
+            result => result.map(|files| files.state.status),
+        }
     }
 }
 

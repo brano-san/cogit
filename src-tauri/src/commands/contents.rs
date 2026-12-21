@@ -253,3 +253,17 @@ pub async fn search_file_contents(
         })
         .map_err(super::stream_error)
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn commit_messages(
+    state: tauri::State<'_, crate::AppContext>,
+    repo: RepoId,
+    oids: Vec<String>,
+) -> Result<Option<Vec<String>>, GitError> {
+    let app_state = state.state.clone();
+    blocking("commit_messages", move || {
+        app_state.commit_messages(repo, &oids)
+    })
+    .await
+}

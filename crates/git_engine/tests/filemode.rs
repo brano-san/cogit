@@ -122,3 +122,83 @@ fn an_unstaged_mode_change_is_marked_on_its_row() {
         Some(git_engine::FileMode::Executable)
     );
 }
+
+#[test]
+fn mode_selection_uses_one_process_and_keeps_staged_content() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let fixture = test_fixtures::linear(1).unwrap();
+    let changes: Vec<_> = (0..100).map(|i| (format!("file {i}"), true)).collect();
+    for (name, _) in &changes {
+        fixture.write_file(name, "staged\n").unwrap();
+    }
+    fixture.git(&["add", "--all"]).unwrap();
+    fixture.write_file("file 0", "later\n").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let repo = open(&fixture).with_journal(Arc::new(move |_: git_engine::GitOutput| {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    assert!(repo.stage_modes(&changes).unwrap().is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(staged_mode(&fixture, "file 99"), "100755");
+    assert_eq!(fixture.git(&["show", ":file 0"]).unwrap().trim(), "staged");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join("file 0")).unwrap(),
+        "later\n"
+    );
+}
+
+#[test]
+fn mode_batches_report_invalid_paths_in_order() {
+    let fixture = test_fixtures::linear(1).unwrap();
+    let repo = open(&fixture);
+    let diagnostics = repo
+        .stage_modes(&[
+            ("missing".into(), false),
+            ("file0.txt".into(), true),
+            ("other".into(), true),
+        ])
+        .unwrap();
+    assert_eq!(
+        diagnostics,
+        ["missing is not tracked", "other is not tracked"]
+    );
+    assert_eq!(staged_mode(&fixture, "file0.txt"), "100755");
+}
+
+#[test]
+#[ignore]
+#[allow(clippy::print_stdout)]
+fn measure_mode_batches() {
+    let fixture = test_fixtures::linear(1).unwrap();
+    let mut changes: Vec<_> = (0..100).map(|i| (format!("file {i}"), true)).collect();
+    for (name, _) in &changes {
+        fixture.write_file(name, "tracked\n").unwrap();
+    }
+    fixture.git(&["add", "--all"]).unwrap();
+    let repo = open(&fixture);
+    let mut times = [Vec::new(), Vec::new()];
+    for _ in 0..5 {
+        for (strategy, samples) in times.iter_mut().enumerate() {
+            let start = std::time::Instant::now();
+            if strategy == 0 {
+                for (name, bit) in &changes {
+                    repo.stage_mode(name, *bit).unwrap();
+                }
+            } else {
+                assert!(repo.stage_modes(&changes).unwrap().is_empty());
+            }
+            samples.push(start.elapsed());
+            for (_, bit) in &mut changes {
+                *bit = !*bit;
+            }
+        }
+    }
+    for (label, mut samples) in ["single", "bulk"].into_iter().zip(times) {
+        samples.sort_unstable();
+        println!("{label} median {:?}", samples[2]);
+    }
+}

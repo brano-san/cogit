@@ -22,7 +22,7 @@ impl AppState {
         &self,
         repo: RepoId,
     ) -> Result<git_engine::RepoStatus, git_engine::GitError> {
-        self.walked(repo).map(|files| files.state.status)
+        self.walked_status(&self.handle(repo)?)
     }
 
     /// `repo_status` and `conflicted_paths` in one read: after a mutation the cascade wants
@@ -31,7 +31,10 @@ impl AppState {
         &self,
         repo: RepoId,
     ) -> Result<git_engine::WorkingState, git_engine::GitError> {
-        self.walked(repo).map(|files| files.state.clone())
+        match self.walked(repo) {
+            Err(git_engine::GitError::Unavailable(_)) => self.handle(repo)?.working_state(),
+            result => result.map(|files| files.state.clone()),
+        }
     }
 
     pub(crate) fn local_stage_paths(
@@ -41,6 +44,15 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         self.handle(repo)?.stage(paths)
+    }
+
+    pub(crate) fn local_stage_snapshot(
+        &self,
+        repo: RepoId,
+        paths: &[String],
+    ) -> Result<(), git_engine::GitError> {
+        let _quiet = self.quiet(repo);
+        self.handle(repo)?.stage_snapshot(paths)
     }
 
     pub(crate) fn local_stage_all(
@@ -118,8 +130,8 @@ impl AppState {
                 repo,
                 format!("Discard {}", named(paths)),
                 Recovery::Discarded {
-                    kept: files.into_iter().zip(kept).collect(),
                     left: paths.iter().cloned().zip(left).collect(),
+                    kept: files.into_iter().zip(kept).collect(),
                 },
             );
             return Ok(());
@@ -170,6 +182,15 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         self.handle(repo)?.add_to_gitignore(paths)
+    }
+
+    pub(crate) fn local_stage_modes(
+        &self,
+        repo: RepoId,
+        changes: &[(String, bool)],
+    ) -> Result<Option<Vec<String>>, git_engine::GitError> {
+        let _quiet = self.quiet(repo);
+        self.handle(repo)?.stage_modes(changes).map(Some)
     }
 
     pub(crate) fn local_stage_mode(

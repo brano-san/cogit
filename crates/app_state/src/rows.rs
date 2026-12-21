@@ -140,8 +140,7 @@ impl AppState {
         }
         (row.ahead, row.behind) = handle.head_divergence().unwrap_or_default();
         if let Ok(status) = self
-            .walked(open.id)
-            .map(|files| files.state.status)
+            .local_repo_status(open.id)
             .inspect_err(logged("repository row: status"))
         {
             row.dirty = !status.is_clean();

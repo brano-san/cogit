@@ -1062,3 +1062,88 @@ fn agent_lists_and_opens_both_backslash_worktrees() {
     });
     assert_ne!(heads[0], heads[1]);
 }
+
+#[test]
+fn agent_preserves_literal_replacements_and_batches_selection_actions() {
+    let fixture = changed();
+    let path = "real\u{fffd}.txt";
+    fixture.write_file(path, "plain\n").unwrap();
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), fixture.path())
+        .unwrap()
+        .repo;
+    let files = state.worktree_files(repo, WorktreeView::default()).unwrap();
+    assert!(files.state.exact_paths.contains(&path.as_bytes().to_vec()));
+    fixture.write_file("arrived.txt", "later\n").unwrap();
+    state.stage_paths(repo, &[path.to_owned()]).unwrap();
+    assert_eq!(
+        fixture.git(&["show", &format!(":{path}")]).unwrap().trim(),
+        "plain"
+    );
+    assert!(
+        fixture
+            .git(&["ls-files", "arrived.txt"])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        state
+            .stage_modes(
+                repo,
+                &[(path.to_owned(), true), ("file0.txt".into(), false)]
+            )
+            .unwrap(),
+        Some(vec![])
+    );
+    assert!(
+        fixture
+            .git(&["ls-files", "--stage", path])
+            .unwrap()
+            .starts_with("100755")
+    );
+    let ids = vec![fixture.oid("HEAD").unwrap()];
+    let generation = state.begin_graph();
+    state
+        .stream_commits(repo, &Default::default(), generation, |_| true)
+        .unwrap();
+    assert_eq!(
+        state.graph_rows(repo, generation, &ids).unwrap(),
+        Some(vec![Some(0)])
+    );
+    let messages = state.commit_messages(repo, &ids).unwrap().unwrap();
+    assert_eq!(
+        messages[0],
+        state.commit_details(repo, "HEAD").unwrap().summary
+    );
+}
+
+#[test]
+fn queued_stage_does_not_expand_a_copy_into_a_rename() {
+    let fixture = test_fixtures::linear(1).unwrap();
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), fixture.path())
+        .unwrap()
+        .repo;
+    fixture.write_file("copy.txt", "content 0\n").unwrap();
+    let files = state.worktree_files(repo, WorktreeView::default()).unwrap();
+    let row = files
+        .unstaged
+        .iter()
+        .find(|row| row.path == "copy.txt")
+        .unwrap();
+    assert!(row.old_path.is_none());
+    std::fs::remove_file(fixture.path().join("file0.txt")).unwrap();
+    state
+        .stage_snapshot(repo, std::slice::from_ref(&row.path))
+        .unwrap();
+    assert_eq!(
+        fixture.git(&["show", ":file0.txt"]).unwrap().trim(),
+        "content 0"
+    );
+    assert_eq!(
+        fixture.git(&["show", ":copy.txt"]).unwrap().trim(),
+        "content 0"
+    );
+}

@@ -2475,3 +2475,60 @@ exit 0
             .any(|e| e.command.contains("git reset"))
     );
 }
+
+fn check_refused_reset(f: &test_fixtures::Fixture, target: &str) {
+    let (state, repo) = open(f);
+    let head = f.oid("HEAD").unwrap();
+    f.write_file("file0.txt", "staged\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    f.write_file("file0.txt", "dirty\n").unwrap();
+    assert!(
+        state
+            .reset_to(repo, target, git_engine::ResetMode::Hard)
+            .is_err()
+    );
+    assert_eq!(f.oid("HEAD").unwrap(), head);
+    assert_eq!(f.git(&["show", ":file0.txt"]).unwrap().trim(), "staged");
+    assert_eq!(
+        std::fs::read_to_string(f.path().join("file0.txt")).unwrap(),
+        "dirty\n"
+    );
+    assert!(f.git(&["stash", "list"]).unwrap().is_empty());
+}
+
+#[test]
+fn refused_hard_reset_keeps_both_layers() {
+    check_refused_reset(&test_fixtures::linear(1).unwrap(), "absent-revision");
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn non_utf8_reset_target_leaves_edits_visible() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = test_fixtures::linear(1).unwrap();
+    let path = f.path().join(std::ffi::OsStr::from_bytes(b"b\xff"));
+    std::fs::write(&path, "other\n").unwrap();
+    f.git(&["add", "-A"]).unwrap();
+    let target = f.commit_staged(10, "raw path").unwrap();
+    std::fs::remove_file(path).unwrap();
+    f.git(&["add", "-A"]).unwrap();
+    f.commit_staged(11, "remove").unwrap();
+    check_refused_reset(&f, &target);
+}
+
+#[test]
+fn collision_backup_failure_restores_both_layers_after_stashing() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("collision", "tracked\n").unwrap();
+    f.git(&["add", "collision"]).unwrap();
+    let target = f.commit_staged(10, "track a file").unwrap();
+    f.git(&["rm", "collision"]).unwrap();
+    f.commit_staged(11, "remove it").unwrap();
+    std::fs::create_dir(f.path().join("collision")).unwrap();
+    f.write_file("collision/child", "local\n").unwrap();
+    check_refused_reset(&f, &target);
+    assert_eq!(
+        std::fs::read_to_string(f.path().join("collision/child")).unwrap(),
+        "local\n"
+    );
+}

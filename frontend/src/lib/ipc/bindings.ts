@@ -51,6 +51,7 @@ export const commands = {
 	 */
 	graphWindow: (repo: RepoId, generation: number, start: number, count: number) => typedError<string, GitError>(__TAURI_INVOKE("graph_window", { repo, generation, start, count })),
 	graphRowOf: (repo: RepoId, generation: number, oid: string) => typedError<number | null, GitError>(__TAURI_INVOKE("graph_row_of", { repo, generation, oid })),
+	graphRows: (repo: RepoId, generation: number, oids: string[]) => typedError<(number | null)[] | null, GitError>(__TAURI_INVOKE("graph_rows", { repo, generation, oids })),
 	/**  The Working Tree row of a merge in progress, laid out with graph `generation` (07 §4). */
 	graphWorkingTree: (repo: RepoId, generation: number) => typedError<{
 	row: number,
@@ -93,6 +94,7 @@ export const commands = {
 	 */
 	openInvestigateWindow: (url: string, title: string) => typedError<null, GitError>(__TAURI_INVOKE("open_investigate_window", { url, title })),
 	commitDetails: (repo: RepoId, rev: string) => typedError<CommitDetails, GitError>(__TAURI_INVOKE("commit_details", { repo, rev })),
+	commitMessages: (repo: RepoId, oids: string[]) => typedError<string[] | null, GitError>(__TAURI_INVOKE("commit_messages", { repo, oids })),
 	commitFiles: (repo: RepoId, rev: string) => typedError<FileEntry_Serialize[], GitError>(__TAURI_INVOKE("commit_files", { repo, rev })),
 	diffFile: (repo: RepoId, spec: DiffSpec, path: string, options: DiffOptions_Deserialize) => typedError<FileDiff_Serialize, GitError>(__TAURI_INVOKE("diff_file", { repo, spec, path, options })),
 	/**  An unchanged or ignored file shown whole in the Diff panel; `limit` is Show anyway's. */
@@ -101,10 +103,11 @@ export const commands = {
 	diffEdited: (repo: RepoId, spec: DiffSpec, path: string, text: string, shape: Shape, options: DiffOptions_Deserialize) => typedError<FileDiff_Serialize, GitError>(__TAURI_INVOKE("diff_edited", { repo, spec, path, text, shape, options })),
 	worktreeFiles: (repo: RepoId, view: WorktreeView) => typedError<WorktreeFiles_Serialize, GitError>(__TAURI_INVOKE("worktree_files", { repo, view })),
 	/**  The counters and the conflicted paths from one read, for the refresh after a mutation. */
-	workingState: (repo: RepoId) => typedError<WorkingState, GitError>(__TAURI_INVOKE("working_state", { repo })),
+	workingState: (repo: RepoId) => typedError<WorkingState_Serialize, GitError>(__TAURI_INVOKE("working_state", { repo })),
 	/**  Refs and state without reopening the repository, for the refresh after a commit. */
 	repoRefs: (repo: RepoId) => typedError<RepoRefs_Serialize, GitError>(__TAURI_INVOKE("repo_refs", { repo })),
 	stagePaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_paths", { repo, paths })),
+	stageSnapshot: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_snapshot", { repo, paths })),
 	/**
 	 *  Stage all: every change git sees, not a path list (doc/12-risks.md, R-311). `files` is
 	 *  how many rows the list showed, which decides how the blobs are written (R-312).
@@ -936,6 +939,7 @@ export const commands = {
 	spellingSuggestions: (languages: SpellLanguage[], word: string, paths: string[]) => typedError<string[], GitError>(__TAURI_INVOKE("spelling_suggestions", { languages, word, paths })),
 	commitTemplate: (repo: RepoId) => typedError<string | null, GitError>(__TAURI_INVOKE("commit_template", { repo })),
 	stageMode: (repo: RepoId, path: string, executable: boolean) => typedError<null, GitError>(__TAURI_INVOKE("stage_mode", { repo, path, executable })),
+	stageModes: (repo: RepoId, changes: ([string, boolean])[]) => typedError<string[] | null, GitError>(__TAURI_INVOKE("stage_modes", { repo, changes })),
 	listPresets: (repo: RepoId) => typedError<PresetStatus[], GitError>(__TAURI_INVOKE("list_presets", { repo })),
 	installPreset: (repo: RepoId, id: string) => typedError<null, GitError>(__TAURI_INVOKE("install_preset", { repo, id })),
 	/**  Every file of a commit in one round trip, diffed in parallel (doc/08-diff-engine.md §9). */
@@ -3745,12 +3749,26 @@ export type WebviewLogLine = {
 export type Whitespace = "none" | "trailing" | "all";
 
 /**  The counters and the conflicted paths, from one read of the status (R-316). */
-export type WorkingState = {
+export type WorkingState = WorkingState_Serialize | WorkingState_Deserialize;
+
+/**  The counters and the conflicted paths, from one read of the status (R-316). */
+export type WorkingState_Deserialize = {
 	status: RepoStatus,
 	/**  Sorted, each path once — what `conflicted_paths` lists. */
 	conflicted: string[],
 	/**  `index_lock`: the watcher's index refresh reads only this, and the banner follows it. */
 	indexLock: string | null,
+	exactPaths?: number[][],
+};
+
+/**  The counters and the conflicted paths, from one read of the status (R-316). */
+export type WorkingState_Serialize = {
+	status: RepoStatus,
+	/**  Sorted, each path once — what `conflicted_paths` lists. */
+	conflicted: string[],
+	/**  `index_lock`: the watcher's index refresh reads only this, and the banner follows it. */
+	indexLock: string | null,
+	exactPaths?: number[][],
 };
 
 /**  What a new worktree checks out. */
@@ -3797,7 +3815,7 @@ export type WorktreeFiles_Deserialize = {
 	 *  The counters and conflicted paths of the same walk, so one read feeds the list and
 	 *  the header (R-316).
 	 */
-	state: WorkingState,
+	state: WorkingState_Deserialize,
 };
 
 export type WorktreeFiles_Serialize = {
@@ -3811,7 +3829,7 @@ export type WorktreeFiles_Serialize = {
 	 *  The counters and conflicted paths of the same walk, so one read feeds the list and
 	 *  the header (R-316).
 	 */
-	state: WorkingState,
+	state: WorkingState_Serialize,
 };
 
 /**

@@ -259,7 +259,7 @@ impl RepoHandle {
             .repo
             .index_or_empty()
             .map_err(|err| GitError::Internal(format!("cannot read the index: {err}")))?;
-        let untracked = self.read_git(&["ls-files", "-z", "--others", "--directory"])?;
+        let untracked = self.read_paths(&["ls-files", "-z", "--others", "--directory"])?;
         // Entries are sorted by path, then stage: a conflicted path keeps one of its stages.
         let mut tracked: Vec<&BStr> = index
             .entries()

@@ -250,8 +250,7 @@ impl AppState {
         } else {
             let beside = handle.clone();
             let (refs, status) = std::thread::scope(|scope| {
-                let status =
-                    scope.spawn(move || self.walked_at(&beside).map(|files| files.state.status));
+                let status = scope.spawn(move || self.walked_status(&beside));
                 let refs = read(&mut watch);
                 let status = status.join().unwrap_or_else(|_| {
                     Err(git_engine::GitError::Internal(

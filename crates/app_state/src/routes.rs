@@ -121,6 +121,28 @@ macro_rules! route {
     (@send [export] $agent:ident &$request:expr, $stop:expr, $sink:expr,) => {
         export_through(&$agent, $request)
     };
+    (@reply [snapshot] $call:ident $result:expr) => {
+        answer($result)
+    };
+    (@send [snapshot] $agent:ident $request:expr, $stop:expr, $sink:expr,) => {
+        if $agent.stage_snapshot {
+            $agent.call($request, $stop, $sink)
+        } else {
+            legacy_stage(&$agent, $request)
+        }
+    };
+    (@reply [modes] $call:ident $result:expr) => {
+        answer($result)
+    };
+    (@send [modes] $agent:ident $($args:tt)*) => {
+        if $agent.bulk_modes { $agent.call($($args)*) } else { Ok(None) }
+    };
+    (@reply [group] $call:ident $result:expr) => {
+        answer($result)
+    };
+    (@send [group] $agent:ident $($args:tt)*) => {
+        if $agent.group_reads { $agent.call($($args)*) } else { Ok(None) }
+    };
     (@send [$($mode:ident)?] $agent:ident $($args:tt)*) => {
         $agent.call($($args)*)
     };
@@ -246,6 +268,42 @@ macro_rules! route {
     };
 }
 
+fn legacy_stage(agent: &crate::backend::Remote, request: &Request) -> Result<(), GitError> {
+    let Request::Repo(RepoCall::stage_snapshot(snapshot)) = request else {
+        return Err(GitError::Internal("Expected a stage snapshot".into()));
+    };
+    let repo = agent.id();
+    let files: git_engine::WorktreeFiles = agent.call(
+        &Request::Repo(RepoCall::worktree_files(worktree_files {
+            repo,
+            view: Default::default(),
+            compact: false,
+        })),
+        None,
+        None,
+    )?;
+    let selected: std::collections::HashSet<_> = snapshot.paths.iter().collect();
+    if files.unstaged.iter().any(|file| {
+        selected.contains(&file.path)
+            && file
+                .old_path
+                .as_ref()
+                .is_some_and(|old| !selected.contains(old))
+    }) {
+        return Err(GitError::InvalidState(
+            "The rename changed. Refresh the files and select them again.".into(),
+        ));
+    }
+    agent.call(
+        &Request::Repo(RepoCall::stage_paths(stage_paths {
+            repo,
+            paths: snapshot.paths.clone(),
+        })),
+        None,
+        None,
+    )
+}
+
 pub(crate) type ConflictsReader = Box<dyn Fn() -> Result<Vec<String>, GitError> + Send>;
 
 fn export_through(
@@ -365,6 +423,7 @@ routed! {
     fn delete_refs(request: &crate::RefDeletion, stop: &NetworkStop, sign_in: Option<&crate::SignIn>) -> Result<crate::RefDeletionReport, GitError> = local_delete_refs;
     fn graph_window(generation: u32, start: u32, count: u32) -> Option<GraphWindow> = local_graph_window, quiet;
     fn graph_working_tree(generation: u32) -> Option<graph_engine::GraphRow> = local_graph_working_tree, quiet;
+    fn graph_rows(generation: u32, oids: &[String]) -> Result<Option<Vec<Option<u32>>>, GitError> = local_graph_rows, group;
     fn graph_row_of(generation: u32, oid: &str) -> Option<u32> = local_graph_row_of, quiet;
     fn graph_overlay(generation: u32, start: u32, count: u32, request: &GraphPaintRequest) -> Option<GraphOverlay> = local_graph_overlay, quiet;
     fn graph_texts_read() -> usize = local_graph_texts_read, quiet;
@@ -433,6 +492,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn flow_init(config: &git_engine::FlowConfig) -> Result<(), git_engine::GitError> = local_flow_init;
     fn flow_start(kind: git_engine::FlowKind, name: &str) -> Result<String, git_engine::GitError> = local_flow_start;
     fn flow_finish(kind: git_engine::FlowKind, name: &str, tag: Option<&str>) -> Result<(), git_engine::GitError> = local_flow_finish;
+    fn commit_messages(oids: &[String]) -> Result<Option<Vec<String>>, GitError> = local_commit_messages, group;
     fn commit_details(rev: &str) -> Result<git_engine::CommitDetails, git_engine::GitError> = local_commit_details;
     fn commit_files(rev: &str) -> Result<Vec<git_engine::FileEntry>, git_engine::GitError> = local_commit_files, compact;
     fn tree_files(rev: &str) -> Result<Vec<String>, git_engine::GitError> = local_tree_files;
@@ -532,11 +592,13 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn solver_data(path: &str) -> Result<SolverData, GitError> = local_solver_data;
     fn mark_conflict_resolved(path: &str) -> Result<(), GitError> = local_mark_conflict_resolved;
     fn working_state() -> Result<git_engine::WorkingState, git_engine::GitError> = local_working_state;
+    fn stage_snapshot(paths: &[String]) -> Result<(), git_engine::GitError> = local_stage_snapshot, snapshot;
     fn stage_paths(paths: &[String]) -> Result<(), git_engine::GitError> = local_stage_paths;
     fn stage_all(files: usize) -> Result<(), git_engine::GitError> = local_stage_all;
     fn unstage_paths(paths: &[String]) -> Result<(), git_engine::GitError> = local_unstage_paths;
     fn discard_paths(paths: &[String]) -> Result<(), git_engine::GitError> = local_discard_paths;
     fn add_to_gitignore(paths: &[String]) -> Result<(), git_engine::GitError> = local_add_to_gitignore;
+    fn stage_modes(changes: &[(String, bool)]) -> Result<Option<Vec<String>>, GitError> = local_stage_modes, modes;
     fn stage_mode(path: &str, executable: bool) -> Result<(), git_engine::GitError> = local_stage_mode;
     fn commit(request: &git_engine::CommitRequest) -> Result<String, git_engine::GitError> = local_commit;
     fn wants_maintenance() -> Result<bool, git_engine::GitError> = local_wants_maintenance;

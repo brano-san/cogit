@@ -19,8 +19,11 @@ impl AppState {
         &self,
         repo: RepoId,
     ) -> Result<Vec<git_engine::WorktreeEntry>, git_engine::GitError> {
-        let here = self.walked(repo)?.change_counts();
         let handle = self.handle(repo)?;
+        let here = match self.walked(repo) {
+            Err(git_engine::GitError::Unavailable(_)) => handle.change_counts()?,
+            result => result?.change_counts(),
+        };
         let root = git_engine::native_path(&portable::real_path(handle.root()));
         let kept = self.worktree_counts.lock().clone();
         let entries = handle.worktrees_known(&|path| {

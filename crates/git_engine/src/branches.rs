@@ -328,7 +328,7 @@ impl RepoHandle {
         if !cfg!(windows) {
             return Ok(Vec::new());
         }
-        let listing = self.read_git(&["ls-tree", "-r", "-z", "--name-only", rev, "--"])?;
+        let listing = self.read_paths(&["ls-tree", "-r", "-z", "--name-only", rev, "--"])?;
         Ok(listing
             .split('\0')
             .filter(|path| path.split('/').any(windows_forbidden))

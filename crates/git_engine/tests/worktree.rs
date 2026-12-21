@@ -271,10 +271,21 @@ fn a_staged_non_utf8_path_removed_from_disk_is_counted_once() {
     std::fs::remove_file(path).unwrap();
     f.write_file("extra.txt", "unrelated\n").unwrap();
     let repo = open(&f);
-    let files = repo.worktree_files().unwrap();
-    assert_eq!(files.change_counts(), (1, 1));
-    assert_eq!(repo.change_counts().unwrap(), files.change_counts());
-    assert_eq!(repo.working_state().unwrap(), files.state);
+    assert!(repo.worktree_files().is_err());
+    assert_eq!(repo.change_counts().unwrap(), (1, 1));
+    assert_eq!(repo.working_state().unwrap().status.untracked, 1);
+    f.write_file("b\u{fffd}.txt", "valid\n").unwrap();
+    f.git(&["add", "b\u{fffd}.txt"]).unwrap();
+    assert_eq!(repo.change_counts().unwrap(), (2, 1));
+    for n in 0..1025 {
+        f.write_file(&format!("extra{n}"), "unrelated\n").unwrap();
+    }
+    assert_eq!(repo.change_counts().unwrap(), (2, 1026));
+    let status = repo.status().unwrap();
+    assert_eq!(
+        (status.staged, status.unstaged, status.untracked),
+        (2, 1, 1026)
+    );
 }
 
 #[test]
@@ -900,4 +911,47 @@ fn a_restored_submodule_repository_brings_the_submodule_back_into_the_status() {
     commit_inside_submodule(&f);
 
     assert_eq!(repo.status().unwrap().unstaged, 1);
+}
+
+#[test]
+fn unchanged_expansion_borrows_the_selected_paths() {
+    let fixture = test_fixtures::linear(1).unwrap();
+    let repo = open(&fixture);
+    for count in [1, 200, 5000] {
+        let paths = vec!["file0.txt".to_owned(); count];
+        let result = repo.with_unstaged_rename_sources(&paths).unwrap();
+        assert_eq!(result.as_ptr(), paths.as_ptr());
+    }
+    std::fs::rename(fixture.path().join("file0.txt"), fixture.path().join("new")).unwrap();
+    let renamed = ["new".to_owned()];
+    let result = repo.with_unstaged_rename_sources(&renamed).unwrap();
+    assert_eq!(&result[..], ["new", "file0.txt"]);
+}
+
+#[test]
+#[ignore]
+#[allow(clippy::print_stdout)]
+fn measure_unchanged_selection_expansion() {
+    let fixture = test_fixtures::linear(1).unwrap();
+    let repo = open(&fixture);
+    for count in [1, 200, 5000] {
+        let paths = vec!["file0.txt".to_owned(); count];
+        let mut times = [Vec::new(), Vec::new()];
+        for _ in 0..5 {
+            for (strategy, samples) in times.iter_mut().enumerate() {
+                let start = std::time::Instant::now();
+                let expanded = repo.with_unstaged_rename_sources(&paths).unwrap();
+                if strategy == 0 {
+                    std::hint::black_box(expanded.into_owned());
+                } else {
+                    std::hint::black_box(expanded);
+                }
+                samples.push(start.elapsed());
+            }
+        }
+        for (label, mut samples) in ["owned", "borrowed"].into_iter().zip(times) {
+            samples.sort_unstable();
+            println!("{count} {label} median {:?}", samples[2]);
+        }
+    }
 }

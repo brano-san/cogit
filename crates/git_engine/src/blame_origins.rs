@@ -113,7 +113,7 @@ impl RepoHandle {
         }
         args.extend(["--", path]);
 
-        let mut report = parse_porcelain(&self.read_git(&args)?);
+        let mut report = parse_porcelain(&self.read_blame_output(&args)?)?;
         for commit in &mut report.commits {
             commit.merge = !commit.uncommitted && self.parent_count(&commit.oid) > 1;
         }
@@ -216,16 +216,16 @@ enum File {
     Indexed(u32),
 }
 
-fn parse_porcelain(stdout: &str) -> BlameReport {
+fn parse_porcelain(stdout: &str) -> Result<BlameReport> {
     let mut parser = Parser::default();
     for line in stdout.split('\n') {
         if let Some(text) = line.strip_prefix('\t') {
             parser.push_line(text);
         } else if !parser.header(line) {
-            parser.detail(line);
+            parser.detail(line)?;
         }
     }
-    parser.report
+    Ok(parser.report)
 }
 
 impl Parser {
@@ -267,24 +267,24 @@ impl Parser {
         index
     }
 
-    fn detail(&mut self, line: &str) {
+    fn detail(&mut self, line: &str) -> Result<()> {
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
         if key == "previous" {
             if let Some((oid, path)) = value.split_once(' ') {
                 self.previous = Some(PreviousFile {
                     oid: oid.to_owned(),
-                    path: unquote_path(path),
+                    path: unquote_path(path)?,
                 });
             }
-            return;
+            return Ok(());
         }
         if key == "filename" {
-            let file = File::Named(unquote_path(value), self.previous.take());
+            let file = File::Named(unquote_path(value)?, self.previous.take());
             self.files.insert(self.commit, file);
-            return;
+            return Ok(());
         }
         let Some(commit) = self.report.commits.get_mut(self.commit as usize) else {
-            return;
+            return Ok(());
         };
         match key {
             "author" => commit.author = value.to_owned(),
@@ -299,6 +299,7 @@ impl Parser {
             "boundary" => commit.boundary = true,
             _ => {}
         }
+        Ok(())
     }
 
     fn push_line(&mut self, text: &str) {
@@ -339,39 +340,13 @@ impl Parser {
 }
 
 /// Undoes git's C-style quoting of a path that holds `"`, `\` or control characters.
-pub(crate) fn unquote_path(raw: &str) -> String {
-    let Some(inner) = raw
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-    else {
-        return raw.to_owned();
-    };
-    let mut bytes = Vec::with_capacity(inner.len());
-    let mut chars = inner.bytes().peekable();
-    while let Some(byte) = chars.next() {
-        if byte != b'\\' {
-            bytes.push(byte);
-            continue;
-        }
-        match chars.next() {
-            Some(b'n') => bytes.push(b'\n'),
-            Some(b't') => bytes.push(b'\t'),
-            Some(b'r') => bytes.push(b'\r'),
-            Some(digit @ b'0'..=b'7') => {
-                let mut value = u32::from(digit - b'0');
-                for _ in 0..2 {
-                    if let Some(next @ b'0'..=b'7') = chars.peek().copied() {
-                        value = value * 8 + u32::from(next - b'0');
-                        chars.next();
-                    }
-                }
-                bytes.push(u8::try_from(value).unwrap_or(b'?'));
-            }
-            Some(other) => bytes.push(other),
-            None => {}
-        }
+pub(crate) fn unquote_path(raw: &str) -> Result<String> {
+    let (bytes, consumed) =
+        gix::quote::ansi_c::undo(raw.into()).map_err(|_| crate::worktree::unsupported_path())?;
+    if consumed != raw.len() || bytes.contains(&0) {
+        return Err(crate::worktree::unsupported_path());
     }
-    String::from_utf8_lossy_owned(bytes)
+    String::from_utf8(bytes.into_owned().into()).map_err(|_| crate::worktree::unsupported_path())
 }
 
 #[cfg(test)]
@@ -379,14 +354,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn named_controls_are_preserved() {
+        assert!(unquote_path(r#""a"x"#).is_err());
+        assert!(unquote_path(r#""\377""#).is_err());
+        assert_eq!(unquote_path(r#""\a\b\v\f""#).unwrap(), "\x07\x08\x0b\x0c");
+    }
+
+    #[test]
     fn a_plain_path_is_left_alone() {
-        assert_eq!(unquote_path("dir/naïve name.txt"), "dir/naïve name.txt");
+        assert_eq!(
+            unquote_path("dir/naïve name.txt").unwrap(),
+            "dir/naïve name.txt"
+        );
     }
 
     #[test]
     fn a_quoted_path_loses_its_quotes_and_escapes() {
-        assert_eq!(unquote_path(r#""a\"b\\c\td""#), "a\"b\\c\td");
-        assert_eq!(unquote_path(r#""na\303\257ve""#), "naïve");
+        assert_eq!(unquote_path(r#""a\"b\\c\td""#).unwrap(), "a\"b\\c\td");
+        assert_eq!(unquote_path(r#""na\303\257ve""#).unwrap(), "naïve");
     }
 
     #[test]
@@ -398,7 +383,7 @@ mod tests {
             "b".repeat(40)
         );
 
-        let report = parse_porcelain(&text);
+        let report = parse_porcelain(&text).unwrap();
 
         assert_eq!(report.lines.len(), 2);
         assert_eq!(report.lines[1].source, 0);
@@ -421,7 +406,7 @@ mod tests {
              {b} 5 5 1\n\tfive\n\
              {a} 6 6 1\nfilename first.txt\n\tsix\n"
         );
-        let report = parse_porcelain(&text);
+        let report = parse_porcelain(&text).unwrap();
         assert_eq!(report.sources.len(), 3);
         assert_eq!(
             report
@@ -443,7 +428,7 @@ mod tests {
              {zeros} 2 2 1\nauthor Not Committed Yet\nsummary s\nfilename a.txt\n\ttwo\n"
         );
 
-        let report = parse_porcelain(&text);
+        let report = parse_porcelain(&text).unwrap();
 
         assert_eq!(report.lines.len(), 2);
         assert_eq!(report.commits[0].oid, oid);

@@ -72,20 +72,31 @@ impl RepoHandle {
         args.push(rev);
         args.extend(["--", path]);
 
-        Ok(parse_file_log(&self.read_git_literal(&args)?))
+        parse_file_log(&self.run_git_bytes_literal(&args)?)
     }
 }
 
-fn parse_file_log(stdout: &str) -> Vec<FileRevision> {
-    stdout
-        .split(RECORD)
-        .filter_map(|record| {
-            let (header, changes) = record.split_once('\0').unwrap_or((record, ""));
-            let mut revision = revision_of(header)?;
-            apply_status(&mut revision, changes);
-            Some(revision)
-        })
-        .collect()
+fn parse_file_log(stdout: &[u8]) -> Result<Vec<FileRevision>> {
+    let mut revisions = Vec::new();
+    let mut fields = stdout.split(|b| *b == 0);
+    let mut current = None;
+    while let Some(field) = fields.next() {
+        let field = String::from_utf8_lossy(field);
+        let field = field.trim_start_matches('\n');
+        if field.is_empty() {
+            continue;
+        }
+        if let Some(header) = field.strip_prefix(RECORD) {
+            if let Some(previous) = current.take() {
+                revisions.push(previous);
+            }
+            current = revision_of(header);
+        } else {
+            apply_status(current.as_mut(), field, &mut fields)?;
+        }
+    }
+    revisions.extend(current);
+    Ok(revisions)
 }
 
 fn revision_of(header: &str) -> Option<FileRevision> {
@@ -117,15 +128,12 @@ fn revision_of(header: &str) -> Option<FileRevision> {
 }
 
 /// `-z --name-status` writes `M\0path\0`, or `R100\0old\0new\0` for a rename.
-fn apply_status(revision: &mut FileRevision, changes: &str) {
-    let mut tokens = changes
-        .split('\0')
-        .map(|token| token.trim_start_matches('\n'))
-        .filter(|token| !token.is_empty());
-    let Some(status) = tokens.next() else {
-        return;
-    };
-    revision.change = match status.chars().next() {
+fn apply_status<'a>(
+    revision: Option<&mut FileRevision>,
+    status: &str,
+    tokens: &mut impl Iterator<Item = &'a [u8]>,
+) -> Result<()> {
+    let change = match status.chars().next() {
         Some('A') => FileChange::Added,
         Some('M') => FileChange::Modified,
         Some('D') => FileChange::Deleted,
@@ -133,11 +141,42 @@ fn apply_status(revision: &mut FileRevision, changes: &str) {
         Some('C') => FileChange::Copied,
         _ => FileChange::Other,
     };
-    let first = tokens.next().unwrap_or_default().to_owned();
-    if matches!(revision.change, FileChange::Renamed | FileChange::Copied) {
-        revision.path = tokens.next().unwrap_or_default().to_owned();
-        revision.previous_path = Some(first);
-    } else {
-        revision.path = first;
+    let mut path = || {
+        std::str::from_utf8(tokens.next().unwrap_or_default())
+            .map_err(|_| crate::worktree::unsupported_path())
+    };
+    let first = path()?;
+    let second = matches!(change, FileChange::Renamed | FileChange::Copied)
+        .then(path)
+        .transpose()?;
+    if let Some(revision) = revision.filter(|row| row.path.is_empty()) {
+        revision.change = change;
+        revision.path = second.unwrap_or(first).to_owned();
+        revision.previous_path = second.map(|_| first.to_owned());
+    }
+    Ok(())
+}
+
+#[test]
+fn log_records_consume_both_raw_rename_fields() {
+    let head = "\x1ea\x1f\x1fname\x1fmail\x1f1\x1ftitle\x1emore\0";
+    let rows = parse_file_log(
+        format!("{head}\nR100\0\n\0\nb\x1ec\0M\0extra\0{head}{head}A\0\n\0").as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].summary, "title\x1emore");
+    assert_eq!(rows[0].previous_path.as_deref(), Some("\n"));
+    assert_eq!(rows[0].path, "\nb\x1ec");
+    assert!(rows[1].path.is_empty());
+    assert_eq!(rows[2].path, "\n");
+}
+
+#[test]
+fn raw_log_paths_remain_strict_on_both_sides() {
+    for pair in [b"old\0\xff\0".as_slice(), b"\xff\0new\0"] {
+        let mut bytes = b"\x1ea\x1f\x1fname\x1fmail\x1f1\x1ftitle\0\nR100\0".to_vec();
+        bytes.extend_from_slice(pair);
+        assert!(parse_file_log(&bytes).is_err());
     }
 }

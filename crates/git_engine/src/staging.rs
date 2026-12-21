@@ -1,11 +1,16 @@
 use crate::{FileStatus, GitError, Head, RepoHandle, Result};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 impl RepoHandle {
     pub fn stage(&self, paths: &[String]) -> Result<()> {
         require_paths(paths)?;
         let paths = self.with_unstaged_rename_sources(paths)?;
-        self.run_paths(add_command(paths.len()), &paths)
+        self.stage_snapshot(&paths)
+    }
+
+    pub fn stage_snapshot(&self, paths: &[String]) -> Result<()> {
+        self.run_paths(add_command(paths.len()), paths)
     }
 
     /// What git sees as changed, the whole tree: without a path list git matches nothing
@@ -28,9 +33,9 @@ impl RepoHandle {
     /// `paths` plus the old name of each staged rename among them. The Staged list shows a
     /// rename as one row under its new name, and acting on that name alone left the
     /// deletion of the old one staged.
-    pub(crate) fn with_rename_sources(&self, paths: &[String]) -> Result<Vec<String>> {
+    pub(crate) fn with_rename_sources<'a>(&self, paths: &'a [String]) -> Result<Cow<'a, [String]>> {
         let Ok(tree) = self.repo.head_tree() else {
-            return Ok(paths.to_vec());
+            return Ok(Cow::Borrowed(paths));
         };
         // A rename's new name is not in HEAD; when every path is, there is nothing to diff.
         let added: HashSet<&str> = paths
@@ -39,13 +44,14 @@ impl RepoHandle {
             .filter(|path| matches!(tree.lookup_entry_by_path(path), Ok(None)))
             .collect();
         if added.is_empty() {
-            return Ok(paths.to_vec());
+            return Ok(Cow::Borrowed(paths));
         }
         let index = self
             .repo
             .open_index()
             .map_err(|err| GitError::Internal(format!("cannot read the index: {err}")))?;
-        let mut all = paths.to_vec();
+        let mut all = Cow::Borrowed(paths);
+        let mut invalid = false;
         self.repo
             .tree_index_status(
                 &tree.id,
@@ -59,9 +65,12 @@ impl RepoHandle {
                         copy: false,
                         ..
                     } = change
-                        && added.contains(location.to_string().as_str())
+                        && std::str::from_utf8(&location).is_ok_and(|name| added.contains(name))
                     {
-                        all.push(source_location.to_string());
+                        match std::str::from_utf8(&source_location) {
+                            Ok(name) => all.to_mut().push(name.to_owned()),
+                            Err(_) => invalid = true,
+                        }
                     }
                     Ok::<_, gix::Error>(std::ops::ControlFlow::Continue(()))
                 },
@@ -69,27 +78,33 @@ impl RepoHandle {
             .map_err(|err| {
                 GitError::Internal(format!("cannot compare the index with HEAD: {err}"))
             })?;
+        if invalid {
+            return Err(crate::worktree::unsupported_path());
+        }
         Ok(all)
     }
 
     /// A rename selected by its destination represents both sides of that change.
-    pub fn with_unstaged_rename_sources(&self, paths: &[String]) -> Result<Vec<String>> {
+    pub fn with_unstaged_rename_sources<'a>(
+        &self,
+        paths: &'a [String],
+    ) -> Result<Cow<'a, [String]>> {
         let index = self.current_index()?;
         if paths.iter().all(|path| {
             index.entry_by_path(path.as_str().into()).is_some()
                 || std::fs::symlink_metadata(self.root().join(path)).is_err()
         }) {
-            return Ok(paths.to_vec());
+            return Ok(Cow::Borrowed(paths));
         }
         let files = self.worktree_files()?;
-        let mut all = paths.to_vec();
+        let mut all = Cow::Borrowed(paths);
         let mut picked: HashSet<&str> = paths.iter().map(String::as_str).collect();
         for file in &files.unstaged {
             if let Some(old) = file.old_path.as_deref()
                 && picked.contains(file.path.as_str())
                 && picked.insert(old)
             {
-                all.push(old.to_owned());
+                all.to_mut().push(old.to_owned());
             }
         }
         Ok(all)
@@ -161,6 +176,63 @@ pub(crate) fn require_paths(paths: &[String]) -> Result<()> {
 }
 
 impl RepoHandle {
+    pub fn stage_modes(&self, changes: &[(String, bool)]) -> Result<Vec<String>> {
+        use gix::index::entry::Mode;
+        let index = self.current_index()?;
+        let mut selected: std::collections::HashMap<&[u8], _> = changes
+            .iter()
+            .map(|(name, _)| (name.as_bytes(), None))
+            .collect();
+        for entry in index.entries() {
+            let path: &[u8] = entry.path(&index);
+            if let Some(slot) = selected.get_mut(path) {
+                *slot = Some(entry);
+            }
+        }
+        let mut errors = Vec::new();
+        let mut input = Vec::new();
+        for (path, executable) in changes {
+            let Some(entry) = selected[path.as_bytes()] else {
+                errors.push(format!("{path} is not tracked"));
+                continue;
+            };
+            if entry.stage() as u8 != 0 {
+                errors.push(format!("{path} is conflicted; resolve it first"));
+                continue;
+            }
+            if entry.mode != Mode::FILE && entry.mode != Mode::FILE_EXECUTABLE {
+                errors.push(format!("{path} is not a regular file"));
+                continue;
+            }
+            let mode = if *executable { "100755" } else { "100644" };
+            input.extend_from_slice(format!("{mode} {}\t{path}\0", entry.id).as_bytes());
+        }
+        if !input.is_empty() {
+            let fresh = self
+                .repo
+                .open_index()
+                .map_err(|err| GitError::Internal(format!("cannot verify the index: {err}")))?;
+            if fresh.checksum() != index.checksum()
+                || (fresh.checksum().is_none_or(|sum| sum.is_null())
+                    && selected.values().flatten().any(|entry| {
+                        fresh
+                            .entry_by_path(entry.path(&index))
+                            .is_none_or(|current| {
+                                current.stage() != entry.stage()
+                                    || current.mode != entry.mode
+                                    || current.id != entry.id
+                            })
+                    }))
+            {
+                return Err(GitError::InvalidState(
+                    "The index changed. Refresh the file list and try again.".into(),
+                ));
+            }
+            self.run_git_fed(&["update-index", "-z", "--index-info"], &input)?;
+        }
+        Ok(errors)
+    }
+
     /// Only the executable bit; `git add` would stage the content change with it.
     pub fn stage_mode(&self, path: &str, executable: bool) -> Result<()> {
         // `--chmod` re-reads the file, so re-register with the blob already indexed.
@@ -202,6 +274,13 @@ impl RepoHandle {
                 continue;
             }
             if entry.stage() as u8 == 0 {
+                if entry.mode != gix::index::entry::Mode::FILE
+                    && entry.mode != gix::index::entry::Mode::FILE_EXECUTABLE
+                {
+                    return Err(GitError::InvalidState(format!(
+                        "{path} is not a regular file"
+                    )));
+                }
                 return Ok(IndexBlob::Staged(entry.id.to_string()));
             }
             conflicted = true;

@@ -298,6 +298,40 @@ impl RepoHandle {
         })
     }
 
+    pub fn commit_messages(&self, oids: &[String]) -> Result<Vec<String>> {
+        if oids.len() > 100 {
+            return Err(GitError::InvalidState(
+                "Read at most 100 messages at once.".into(),
+            ));
+        }
+        let mut messages = Vec::with_capacity(oids.len());
+        let mut bytes = 0;
+        for oid in oids {
+            let commit = self.find_commit(oid)?;
+            let decoded = commit
+                .decode()
+                .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
+            decoded
+                .author()
+                .map_err(|err| GitError::Internal(format!("cannot read commit author: {err}")))?;
+            decoded
+                .committer()
+                .map_err(|err| GitError::Internal(format!("cannot read committer: {err}")))?;
+            let (text, _) = self.decoded_commit_message(decoded.message, decoded.encoding);
+            let (mut summary, body) = split_message(&text);
+            if !body.is_empty() {
+                summary.push_str("\n\n");
+                summary.push_str(&body);
+            }
+            bytes += summary.len();
+            if bytes > 1024 * 1024 {
+                break;
+            }
+            messages.push(summary);
+        }
+        Ok(messages)
+    }
+
     pub(crate) fn commit_headline(
         &self,
         id: gix::ObjectId,
