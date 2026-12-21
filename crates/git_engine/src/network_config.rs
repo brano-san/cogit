@@ -2,7 +2,6 @@
 //! The repository's own values go through `repo_settings`.
 
 use crate::{CommandSink, GitError, GitOutput, Result};
-use std::process::Output;
 
 /// What Preferences ▸ Network offers, in order.
 pub const NETWORK_CONFIG_KEYS: &[&str] = &[
@@ -42,16 +41,24 @@ fn offered(key: &str) -> Option<&'static str> {
 }
 
 /// Outside any repository: only `--global` is asked, and a broken one nearby cannot fail it.
-fn run_global(args: &[&str]) -> Result<(GitOutput, Output)> {
+fn run_global(args: &[&str], journal: Option<&CommandSink>) -> Result<()> {
     let command = crate::redact_command(args);
     let started = std::time::Instant::now();
     tracing::info!(%command, "running git");
     let place = std::env::temp_dir();
     let mut process = crate::runner::git_command();
     process.current_dir(&place).args(args);
-    let output = crate::children::output(&mut process).map_err(crate::runner::not_started)?;
+    let output = crate::children::output(&mut process)
+        .map_err(|err| crate::runner::process_error(&place, journal, &command, started, err))?;
     let record = GitOutput::from_process(&place, command, &output, started);
-    Ok((record, output))
+    if let Some(sink) = journal {
+        sink(record.clone());
+    }
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(record.into())
+    }
 }
 
 /// `-z --get-regexp`: key and value split by a newline, a key alone meaning `true`. The
@@ -87,12 +94,21 @@ pub fn global_network_settings() -> Result<Vec<GlobalSetting>> {
             .collect::<Vec<_>>()
             .join("|")
     );
-    let (record, output) = run_global(&["config", "--global", "-z", "--get-regexp", &pattern])?;
+    let args = ["config", "--global", "-z", "--get-regexp", &pattern];
+    let output = crate::runner::private_output(
+        crate::runner::git_command().current_dir(std::env::temp_dir()),
+        &args,
+    )?;
     match output.status.code() {
         Some(0) => Ok(parse(&String::from_utf8_lossy(&output.stdout))),
         // Nothing matched, or there is no global config file yet.
         Some(1) => Ok(parse("")),
-        _ => Err(record.into()),
+        _ => Err(crate::runner::private_error(
+            &std::env::temp_dir(),
+            &args,
+            &output,
+            None,
+        )),
     }
 }
 
@@ -120,15 +136,7 @@ pub fn set_global_setting(
         }
         None => return Ok(()),
     };
-    let (record, output) = run_global(&args)?;
-    if let Some(sink) = journal {
-        sink(record.clone());
-    }
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(record.into())
-    }
+    run_global(&args, journal)
 }
 
 #[cfg(test)]

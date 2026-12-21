@@ -74,8 +74,9 @@ impl RepoHandle {
             return Ok(Some(format!("'{name}' is not a valid branch name")));
         }
         let mut process = self.git_process(true);
-        process.args(["check-ref-format", "--branch", name]);
-        let output = crate::children::output(&mut process).map_err(crate::runner::not_started)?;
+        let args = ["check-ref-format", "--branch", name];
+        process.args(args);
+        let output = self.raw_output(&mut process, &args, None, std::time::Instant::now())?;
         if output.status.success() {
             return Ok(None);
         }
@@ -91,7 +92,7 @@ impl RepoHandle {
     fn probe(&self, args: &[&str]) -> Result<Option<String>> {
         let mut process = self.git_process(true);
         process.args(args);
-        let output = crate::children::output(&mut process).map_err(crate::runner::not_started)?;
+        let output = self.raw_output(&mut process, args, None, std::time::Instant::now())?;
         Ok(output
             .status
             .success()

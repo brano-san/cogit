@@ -105,7 +105,15 @@ pub fn remote_branches(
     let mut process = login_command(source, credential);
     process.envs(ssh_env);
     process.args(&args);
-    let output = crate::children::output(&mut process).map_err(crate::runner::not_started)?;
+    let output = crate::children::output(&mut process).map_err(|err| {
+        crate::runner::process_error(
+            Path::new(&crate::runner::redact_url(source)),
+            journal,
+            &command,
+            started,
+            err,
+        )
+    })?;
     if output.status.success() {
         tracing::info!(%command, elapsed_ms = crate::runner::elapsed_ms(started), "git finished");
         return Ok(listing(&String::from_utf8_lossy(&output.stdout)));

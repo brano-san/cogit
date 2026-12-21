@@ -40,7 +40,8 @@ pub fn init_repository(path: &Path, journal: Option<&CommandSink>) -> Result<Pat
     tracing::info!(%command, "running git");
     let mut process = crate::runner::git_command();
     process.current_dir(std::env::temp_dir()).args(args);
-    let output = crate::children::output(&mut process).map_err(crate::runner::not_started)?;
+    let output = crate::children::output(&mut process)
+        .map_err(|err| crate::runner::process_error(path, journal, &command, started, err))?;
     let record = GitOutput::from_process(path, command, &output, started);
     if let Some(sink) = journal {
         sink(record.clone());

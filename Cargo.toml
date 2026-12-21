@@ -16,20 +16,16 @@ publish = false
 # Crates reference these with `{ workspace = true }`.
 # Versions verified against crates.io on 2026-09-19.
 [workspace.dependencies]
+base64 = "0.23"
+faster-hex = { version = "2.1", default-features = false, features = ["alloc"] }
+dirs = "7"
+rustix = { version = "1.1", features = ["process"] }
 
 # --- small inline collections ---
 smallvec = { version = "1.16", features = ["union", "const_generics", "serde"] }
 
 # --- async / parallelism ---
-tokio = { version = "1.53", features = [
-  "rt-multi-thread",
-  "process",
-  "sync",
-  "fs",
-  "time",
-  "io-util",
-  "macros",
-] }
+tokio = "1.53"
 rayon = "1.12"
 parking_lot = "0.13"
 
@@ -53,6 +49,7 @@ tauri-build = "2.8"
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 tauri-plugin-opener = "2.7"
 tauri-plugin-dialog = "2.9"
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-window-state = "2.5.1"
 # No `zip`: it unpacks the legacy .zip/.tar.gz update bundles, which this app does not ship
@@ -146,33 +143,7 @@ webview2-com = "0.39"
 # The version tauri 2.13 and wry already resolve, so no second GTK is built.
 gtk = "0.19"
 windows-core = "0.62"
-# `GetKeyState`: the accelerator event says which key, never which modifiers. The rest
-# holds a shutdown while operations run: a window subclass and the block reason (R-168).
-windows = { version = "0.62", features = [
-    "Win32_Foundation",
-    # Installed font families for Preferences ▸ Font (src-tauri/src/system_font.rs).
-    "Win32_Graphics_DirectWrite",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
-    # The Start menu shortcut toasts take their name and icon from (src-tauri/src/notify).
-    "Win32_Storage_EnhancedStorage",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Com",
-    "Win32_System_Com_StructuredStorage",
-    "Win32_System_Variant",
-    "Win32_UI_Shell_PropertiesSystem",
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_System_Shutdown",
-    # A job per child process, so Stop reaches what Git's bash started (crates/git_engine/src/children.rs).
-    "Win32_System_JobObjects",
-    # Module files of the frames in panic.log (src-tauri/src/logging.rs).
-    "Win32_System_LibraryLoader",
-    "Win32_Security",
-    # Toasts when an operation ends in the background (src-tauri/src/notify).
-    "Data_Xml_Dom",
-    "Foundation",
-    "UI_Notifications",
-] }
+windows = "0.62"
 # The Windows release (`24H2`) and update revision for About; `sysinfo` reads neither.
 # Already in the tree through hyper-util, so nothing new is compiled (R-171).
 windows-registry = "0.6"

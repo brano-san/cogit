@@ -220,3 +220,23 @@ fn a_rename_names_both_paths_and_a_program_of_cogit_is_its_own_tool() {
         ]
     );
 }
+
+#[test]
+fn inherited_stderr_does_not_hide_early_failure() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["config", "diff.tool", "delayed"]).unwrap();
+    f.git(&["config", "difftool.trustExitCode", "true"])
+        .unwrap();
+    f.git(&[
+        "config",
+        "difftool.delayed.cmd",
+        "sleep 6 >&2 & echo early-failure >&2; exit 23",
+    ])
+    .unwrap();
+    std::fs::write(f.path().join("file0.txt"), "changed").unwrap();
+    let result = open(&f).launch_difftool(&DiffSpec::WorkTreeVsIndex, "file0.txt", None, None);
+    assert!(
+        matches!(result,Err(GitError::Command(ref error)) if error.stderr.contains("early-failure")),
+        "{result:?}"
+    );
+}

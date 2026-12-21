@@ -76,8 +76,13 @@ impl RepoHandle {
             return Ok(Some(format!("'{name}' is not a valid tag name.")));
         }
         let full = format!("refs/tags/{name}");
-        let checked = crate::children::output(&mut self.base_git(&["check-ref-format", &full]))
-            .map_err(crate::runner::not_started)?;
+        let args = ["check-ref-format", &full];
+        let checked = self.raw_output(
+            &mut self.base_git(&args),
+            &args,
+            None,
+            std::time::Instant::now(),
+        )?;
         if !checked.status.success() {
             return Ok(Some(format!("'{name}' is not a valid tag name.")));
         }

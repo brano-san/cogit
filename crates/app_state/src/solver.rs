@@ -216,13 +216,8 @@ impl AppState {
             .replace("{leftEncoding}", left)
             .replace("{rightEncoding}", right)
             .replace("{encoding}", left);
-        let command = match merge_tool::build_command(&program, &args, &files) {
-            Ok(command) => command,
-            Err(err) => {
-                files.cleanup();
-                return Err(refused(&err));
-            }
-        };
+        let command =
+            merge_tool::build_command(&program, &args, &files).map_err(|err| refused(&err))?;
         let key = merge_tool::ToolKey {
             repo: repo.0,
             path: path.to_owned(),

@@ -16,6 +16,8 @@ name = "cogit-agent"
 path = "src/bin/cogit_agent.rs"
 
 [dependencies]
+faster-hex.workspace = true
+dirs.workspace = true
 agent.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
@@ -50,6 +52,7 @@ winapi-util = "0.1.11"
 windows-registry.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 test_fixtures.workspace = true
 
 [target.'cfg(target_env = "musl")'.dependencies]

@@ -3,6 +3,21 @@
 use crate::{GitError, RepoHandle, Result};
 use serde::{Deserialize, Serialize};
 
+#[test]
+fn incomplete_new_file_diff_is_never_exported() {
+    let fixture = test_fixtures::linear(1).unwrap();
+    let repo = RepoHandle::open(fixture.path()).unwrap();
+    std::fs::write(fixture.path().join("new.txt"), "new content\n").unwrap();
+    crate::children::FAIL_PIPE.set(Some(false));
+    let Err(GitError::Command(error)) = repo.new_file_patch("new.txt") else {
+        panic!("incomplete diff was not reported as a command error");
+    };
+    assert_eq!(error.exit_code, Some(1));
+    assert!(error.stdout.contains("+new content"));
+    assert!(error.stderr.contains("Incomplete stdout"));
+    assert!(error.command.contains("--no-index"));
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatchFile {
     pub name: String,
@@ -175,7 +190,7 @@ impl RepoHandle {
         ];
         let started = std::time::Instant::now();
         let mut command = self.base_git(&args);
-        let output = crate::children::output(&mut command).map_err(crate::runner::not_started)?;
+        let output = self.raw_output(&mut command, &args, None, started)?;
         if matches!(output.status.code(), Some(0 | 1)) {
             return Ok(output.stdout);
         }
@@ -211,8 +226,12 @@ impl RepoHandle {
         all.extend_from_slice(args);
         all.push("-");
         let mut command = self.base_git(&all);
-        let output = crate::children::output_fed(&mut command, text.as_bytes())
-            .map_err(crate::runner::not_started)?;
+        let output = self.raw_output(
+            &mut command,
+            &all,
+            Some(text.as_bytes()),
+            std::time::Instant::now(),
+        )?;
         let stderr = String::from_utf8_lossy(&output.stderr)
             .trim_end()
             .to_owned();

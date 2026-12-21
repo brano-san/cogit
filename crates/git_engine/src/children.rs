@@ -1,15 +1,15 @@
 //! Every process Cogit started and has not reaped yet, so that exiting can stop them (R-170).
 
 use crate::network::NetworkStop;
-use std::collections::BTreeSet;
 use std::io::{Read, Write as _};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-static RUNNING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+static RUNNING: Mutex<Vec<Target>> = Mutex::new(Vec::new());
 static STOPPING: AtomicBool = AtomicBool::new(false);
 /// Processes started since launch: each costs 5-30 ms on Windows, so it is counted.
 static SPAWNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -20,53 +20,315 @@ pub fn spawned() -> u64 {
     SPAWNED.load(Ordering::Relaxed)
 }
 
-#[derive(Debug)]
-pub(crate) struct Tracked(u32);
+#[derive(Debug, Clone)]
+pub(crate) struct Target(Arc<Mutex<Option<Live>>>);
 
-impl Drop for Tracked {
-    fn drop(&mut self) {
-        RUNNING
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
+#[derive(Debug)]
+struct Live {
+    child: Child,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+    #[cfg(unix)]
+    deadline: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    pidfd: Option<std::os::fd::OwnedFd>,
+}
+
+impl Live {
+    fn signal(&mut self, force: bool, _defer: impl FnOnce(std::thread::JoinHandle<()>)) {
+        let pid = self.child.id();
         #[cfg(windows)]
-        job::forget(self.0);
+        {
+            let _ = force;
+            if self
+                .job
+                .as_ref()
+                .is_some_and(|job| job::terminate(job, pid))
+            {
+                return;
+            }
+            match stop_tree(&self.child) {
+                Ok(worker) => return _defer(worker),
+                Err(err) => tracing::error!(pid, error=?err, "cannot terminate the process tree"),
+            }
+        }
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, Signal, kill_process_group};
+            if !force {
+                if self.deadline.is_some() {
+                    return;
+                }
+                self.deadline = Some(Instant::now() + Duration::from_secs(1));
+            } else {
+                self.deadline = None;
+            }
+            let signal = if force { Signal::KILL } else { Signal::TERM };
+            if let Some(group) = i32::try_from(pid)
+                .ok()
+                .filter(|n| *n > 1)
+                .and_then(Pid::from_raw)
+            {
+                match kill_process_group(group, signal) {
+                    Ok(()) => return,
+                    Err(err) => {
+                        tracing::error!(pid,error=?err,"cannot terminate the process group")
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(fd) = &self.pidfd {
+                    match rustix::process::pidfd_send_signal(fd, signal) {
+                        Ok(()) => return,
+                        Err(err) => {
+                            tracing::error!(pid,error=?err,"cannot signal the process handle")
+                        }
+                    }
+                }
+                if !force {
+                    if let Err(err) = rustix::process::kill_process(group, signal) {
+                        tracing::error!(pid,error=?err,"cannot terminate the process");
+                    }
+                    return;
+                }
+            }
+        }
+        if let Err(err) = self.child.kill() {
+            tracing::error!(pid,error=?err,"cannot kill the child process");
+        }
     }
 }
 
+impl Target {
+    pub(crate) fn stop(&self, force: bool) -> bool {
+        self.stop_with(force, drop)
+    }
+
+    fn stop_with(&self, force: bool, defer: impl FnOnce(std::thread::JoinHandle<()>)) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(live) = state.as_mut() else {
+            return false;
+        };
+        live.signal(force, defer);
+        true
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct OwnedChild {
+    pub(crate) target: Target,
+    stdin: Option<std::process::ChildStdin>,
+    stdout: Option<std::process::ChildStdout>,
+    stderr: Option<std::process::ChildStderr>,
+}
+
+impl Target {
+    fn disarm(&self, state: &mut Option<Live>) {
+        state.take();
+        RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|t| !Arc::ptr_eq(&t.0, &self.0));
+    }
+
+    fn poll(&self) -> std::io::Result<Option<ExitStatus>> {
+        #[cfg(test)]
+        if FAIL_POLL.take() {
+            return Err(std::io::Error::other("delayed exit"));
+        }
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let live = state
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("process already reaped"))?;
+        let status = live.child.try_wait()?;
+        if status.is_some() {
+            #[cfg(test)]
+            ON_REAP.with(|hook| {
+                if let Some(callback) = hook.take() {
+                    callback();
+                }
+            });
+            self.disarm(&mut state);
+        } else {
+            #[cfg(unix)]
+            if live.deadline.is_some_and(|at| Instant::now() >= at) {
+                live.signal(true, drop);
+            }
+        }
+        Ok(status)
+    }
+
+    fn reap(&self) {
+        loop {
+            match self.poll() {
+                Ok(Some(_)) => return,
+                Ok(None) => std::thread::sleep(POLL),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    tracing::error!(error=?err,"cannot poll child during cleanup");
+                    let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(live) = state.as_mut() {
+                        if let Err(err) = live.child.wait() {
+                            tracing::error!(error=?err,"cannot reap the child after cleanup");
+                            return;
+                        }
+                        self.disarm(&mut state);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        if !self.target.stop(true) {
+            return;
+        }
+        let start = Instant::now();
+        loop {
+            match self.target.poll() {
+                Ok(Some(_)) => return,
+                Ok(None) if start.elapsed() < AFTER_EXIT => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                other => {
+                    tracing::error!(?other, "child cleanup did not complete");
+                    let target = self.target.clone();
+                    if let Err(err) = worker("child cleanup", move || target.reap()) {
+                        tracing::error!(error=?err,"cannot defer child cleanup");
+                        self.target.reap();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+static ADMISSION: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+#[cfg(all(test, windows))]
+thread_local! {
+    static BENCH_UNSUSPENDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore]
+#[expect(clippy::print_stdout)]
+fn git_version_spawn_cost() {
+    let fixture = test_fixtures::linear(1).unwrap();
+    let repo = crate::RepoHandle::open(fixture.path()).unwrap();
+    let run = || {
+        let output = repo.run_git(&["--version"]).unwrap();
+        assert!(output.stdout.starts_with("git version "));
+    };
+    for _ in 0..10 {
+        run();
+    }
+    let mut samples = [Vec::new(), Vec::new()];
+    for round in 0..7 {
+        for mode in [round % 2, 1 - round % 2] {
+            BENCH_UNSUSPENDED.set(mode == 0);
+            let start = Instant::now();
+            for _ in 0..200 {
+                run();
+            }
+            let ms = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
+            BENCH_UNSUSPENDED.set(false);
+            samples[mode].push(ms);
+            println!("round {round} suspended={} {ms:.4} ms/spawn", mode == 1);
+        }
+    }
+    for series in &mut samples {
+        series.sort_by(f64::total_cmp);
+    }
+    println!(
+        "median ms/spawn: baseline {:.4}, suspended {:.4}",
+        samples[0][3], samples[1][3]
+    );
+}
+
 /// `Command::spawn`, remembered; refused once exiting has begun.
-pub(crate) fn spawn(command: &mut Command) -> std::io::Result<(Child, Tracked)> {
+pub(crate) fn spawn(command: &mut Command) -> std::io::Result<OwnedChild> {
+    let permit = ADMISSION.read().unwrap_or_else(PoisonError::into_inner);
     if STOPPING.load(Ordering::SeqCst) {
         return Err(exiting());
     }
-    // Its own group, so that `stop_tree` reaches what git starts (`sh -c`, ssh, helpers).
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
         command.process_group(0);
     }
-    let child = command.spawn()?;
-    SPAWNED.fetch_add(1, Ordering::Relaxed);
+    #[cfg(all(windows, test))]
+    let suspend = !BENCH_UNSUSPENDED.get();
+    #[cfg(all(windows, not(test)))]
+    let suspend = true;
     #[cfg(windows)]
-    job::enclose(&child);
+    if suspend {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(
+            crate::runner::CREATE_NO_WINDOW | windows::Win32::System::Threading::CREATE_SUSPENDED.0,
+        );
+    }
+    let spawned = command.spawn();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(crate::runner::CREATE_NO_WINDOW);
+    }
+    let mut child = spawned?;
+    SPAWNED.fetch_add(1, Ordering::Relaxed);
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let live = Live {
+        #[cfg(windows)]
+        job: job::enclose(&child),
+        #[cfg(unix)]
+        deadline: None,
+        #[cfg(target_os = "linux")]
+        pidfd: rustix::process::Pid::from_raw(child.id() as i32).and_then(|pid| {
+            rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty())
+                .map_err(|err| tracing::debug!(error=?err,"no pidfd available"))
+                .ok()
+        }),
+        child,
+    };
+    let target = Target(Arc::new(Mutex::new(Some(live))));
+    let owner = OwnedChild {
+        target: target.clone(),
+        stdin,
+        stdout,
+        stderr,
+    };
+    #[cfg(test)]
+    AFTER_CREATE.with(|hook| {
+        if let Some(callback) = hook.take() {
+            callback();
+        }
+    });
+    RUNNING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(target.clone());
+    #[cfg(windows)]
+    let resumed = if suspend {
+        job::resume(&target)
+    } else {
+        Ok(())
+    };
+    drop(permit);
+    #[cfg(windows)]
+    resumed?;
     // What runs, for counting spawns per action in a debug log (doc/14-profiling.md).
     tracing::debug!(
         program = ?command.get_program(),
         args = %spawn_summary(command),
         "spawn"
     );
-    let late = {
-        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        running.insert(child.id());
-        STOPPING.load(Ordering::SeqCst)
-    };
-    let tracked = Tracked(child.id());
-    // `stop_all` ran between the check and the insert and could not have seen this one.
-    if late {
-        let _ = stop_tree(child.id());
-        return Err(exiting());
-    }
-    Ok((child, tracked))
+    Ok(owner)
 }
 
 /// The first arguments that say what a command does, past git's `-c key=value` options;
@@ -132,105 +394,197 @@ fn output_within(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let (mut child, _tracked) = spawn(command)?;
+    let mut child = spawn(command)?;
     if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
         let input = input.to_vec();
-        std::thread::spawn(move || {
+        worker("stdin writer", move || {
             // A child that quit early says why in its exit code; the broken pipe adds nothing.
             let _ = pipe.write_all(&input);
-        });
+        })?;
     }
     if let Some(stop) = stop {
-        stop.hold(child.id());
+        stop.hold(child.target.clone());
     }
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let status = collect(child, stop, |is_stderr, chunk| {
+    let status = collect(child, |is_stderr, chunk| {
         if is_stderr { &mut stderr } else { &mut stdout }.extend_from_slice(chunk);
     })?;
-    Ok(Output {
-        status,
-        stdout,
-        stderr,
-    })
+    status.output(stdout, stderr)
 }
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_WORKER: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    pub(crate) static FAIL_PIPE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn worker<T: Send + 'static>(
+    name: &'static str,
+    run: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
+    #[cfg(test)]
+    if FAIL_WORKER.get() == Some(name) {
+        FAIL_WORKER.set(None);
+        return Err(std::io::Error::other(format!("Cannot start {name}")));
+    }
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(run)
+        .map_err(|err| std::io::Error::other(format!("Cannot start {name}: {err}")))
+}
+
+#[derive(Debug)]
+pub(crate) struct Completion {
+    pub status: ExitStatus,
+    pub errors: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub(crate) struct Incomplete {
+    pub output: Output,
+    pub message: String,
+}
+
+impl Completion {
+    pub(crate) fn output(self, stdout: Vec<u8>, mut stderr: Vec<u8>) -> std::io::Result<Output> {
+        stderr.extend_from_slice(self.errors.as_bytes());
+        let output = Output {
+            status: self.status,
+            stdout,
+            stderr,
+        };
+        if self.errors.is_empty() {
+            return Ok(output);
+        }
+        Err(std::io::Error::other(Incomplete {
+            output,
+            message: self.errors,
+        }))
+    }
+}
+
+pub fn launch_detached(mut command: Command) -> std::io::Result<u32> {
+    let (send, recv) = mpsc::channel();
+    worker("desktop waiter", move || match command.spawn() {
+        Ok(mut child) => {
+            let _ = send.send(Ok(child.id()));
+            if let Err(err) = child.wait() {
+                tracing::warn!(error=?err,"cannot collect a desktop program");
+            }
+        }
+        Err(err) => {
+            let _ = send.send(Err(err));
+        }
+    })?;
+    recv.recv().map_err(std::io::Error::other)?
+}
+
+type PipeMessage = (bool, std::io::Result<Vec<u8>>);
 
 /// Waits for the process itself, hands `on_chunk` what it writes meanwhile, and gives what
 /// is still being written after it exited `AFTER_EXIT`. The readers end on their own at EOF.
-///
-/// `stop` was told the pid (`hold`) and is told it is gone: the process is reaped only under
-/// its lock, so that nobody ends a pid that has gone to another process.
 pub(crate) fn collect(
-    mut child: Child,
-    stop: Option<&NetworkStop>,
-    mut on_chunk: impl FnMut(bool, &[u8]),
-) -> std::io::Result<ExitStatus> {
-    let (send, receive) = mpsc::sync_channel::<(bool, Vec<u8>)>(PIPE_CHUNKS);
+    mut child: OwnedChild,
+    on_chunk: impl FnMut(bool, &[u8]),
+) -> std::io::Result<Completion> {
+    let (send, receive) = mpsc::sync_channel(PIPE_CHUNKS);
     if let Some(pipe) = child.stdout.take() {
-        read_in_thread(pipe, false, send.clone());
+        read_in_thread(pipe, false, send.clone())?;
     }
     if let Some(pipe) = child.stderr.take() {
-        read_in_thread(pipe, true, send.clone());
+        read_in_thread(pipe, true, send.clone())?;
     }
     drop(send);
+    drain(receive, || child.target.poll(), on_chunk)
+}
 
+pub(crate) fn drain(
+    receive: mpsc::Receiver<PipeMessage>,
+    mut poll: impl FnMut() -> std::io::Result<Option<ExitStatus>>,
+    mut on_chunk: impl FnMut(bool, &[u8]),
+) -> std::io::Result<Completion> {
+    let mut errors = String::new();
+    let mut deliver = |(stderr, chunk): PipeMessage| match chunk {
+        Ok(bytes) => on_chunk(stderr, &bytes),
+        Err(err) => {
+            let stream = if stderr { "stderr" } else { "stdout" };
+            errors.push_str(&format!("\nIncomplete {stream}: {err}"));
+        }
+    };
     let mut status = None;
     let mut give_up = None;
     loop {
         match receive.recv_timeout(POLL) {
-            Ok((is_stderr, chunk)) => on_chunk(is_stderr, &chunk),
+            Ok(msg) => deliver(msg),
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
         if status.is_none() {
-            status = match stop {
-                Some(stop) => stop.reap(&mut child),
-                None => child.try_wait(),
-            }
-            .inspect_err(|_| {
-                if let Some(stop) = stop {
-                    stop.release();
-                }
-            })?;
+            status = poll()?;
             give_up = status.map(|_| Instant::now() + AFTER_EXIT);
         }
-        if let Some(status) = status
-            && give_up.is_some_and(|at| Instant::now() >= at)
-        {
-            for _ in 0..PIPE_CHUNKS + 2 {
-                match receive.try_recv() {
-                    Ok((is_stderr, chunk)) => on_chunk(is_stderr, &chunk),
-                    Err(mpsc::TryRecvError::Disconnected) => return Ok(status),
-                    Err(mpsc::TryRecvError::Empty) => break,
-                }
+        if give_up.is_some_and(|at| Instant::now() >= at) {
+            for msg in receive.try_iter().take(PIPE_CHUNKS + 2) {
+                deliver(msg);
             }
             tracing::warn!("git exited; a process it started still holds its output");
             break;
         }
     }
-    if let Some(status) = status {
-        return Ok(status);
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if let Some(status) = status {
+            return Ok(Completion { status, errors });
+        }
+        status = poll()?;
+        if status.is_none() {
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(POLL);
+        }
     }
-    if let Some(stop) = stop {
-        stop.release();
-    }
-    child.wait()
 }
 
-fn read_in_thread(
+pub(crate) fn read_in_thread(
     mut pipe: impl Read + Send + 'static,
     is_stderr: bool,
-    send: mpsc::SyncSender<(bool, Vec<u8>)>,
-) {
-    std::thread::spawn(move || {
-        let mut chunk = [0_u8; 8192];
-        while let Ok(read @ 1..) = pipe.read(&mut chunk) {
-            if send.send((is_stderr, chunk[..read].to_vec())).is_err() {
-                break;
+    send: mpsc::SyncSender<PipeMessage>,
+) -> std::io::Result<()> {
+    #[cfg(test)]
+    let fail = FAIL_PIPE.get() == Some(is_stderr) && FAIL_PIPE.take().is_some();
+    worker(
+        if is_stderr {
+            "stderr reader"
+        } else {
+            "stdout reader"
+        },
+        move || {
+            let mut chunk = [0_u8; 8192];
+            loop {
+                let msg = match pipe.read(&mut chunk) {
+                    Ok(0) => {
+                        #[cfg(test)]
+                        if fail {
+                            let _ =
+                                send.send((is_stderr, Err(std::io::Error::other("broken pipe"))));
+                        }
+                        break;
+                    }
+                    Ok(n) => Ok(chunk[..n].to_vec()),
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) => {
+                        let _ = send.send((is_stderr, Err(err)));
+                        break;
+                    }
+                };
+                if send.send((is_stderr, msg)).is_err() {
+                    break;
+                }
             }
-        }
-    });
+        },
+    )?;
+    Ok(())
 }
-
 #[test]
 fn debug_summary_redacts_values_before_shortening_arguments() {
     let mut command = Command::new("git");
@@ -265,20 +619,21 @@ fn slow_callbacks_receive_all_queued_output_after_exit() {
         std::io::stderr().write_all(&bytes).unwrap();
         std::process::exit(19);
     }
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "children::slow_callbacks_receive_all_queued_output_after_exit",
-            "--nocapture",
-        ])
-        .env(CHILD, "1")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let child = spawn(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "children::slow_callbacks_receive_all_queued_output_after_exit",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    )
+    .unwrap();
     let mut delays = [450, 2200].into_iter();
     let mut stderr = Vec::new();
-    let status = collect(child, None, |is_stderr, chunk| {
+    let status = collect(child, |is_stderr, chunk| {
         assert!(is_stderr);
         stderr.extend_from_slice(chunk);
         if let Some(ms) = delays.next() {
@@ -286,7 +641,7 @@ fn slow_callbacks_receive_all_queued_output_after_exit() {
         }
     })
     .unwrap();
-    assert_eq!(status.code(), Some(19));
+    assert_eq!(status.status.code(), Some(19));
     assert_eq!(stderr.len(), bytes.len());
     assert_eq!(stderr, bytes);
 }
@@ -300,11 +655,11 @@ fn both_pipes_deliver_every_byte_past_the_queue_capacity() {
             .collect::<Vec<_>>()
             .repeat(64 * PIPE_CHUNKS + 1)
     };
-    read_in_thread(std::io::Cursor::new(bytes(3)), false, send.clone());
-    read_in_thread(std::io::Cursor::new(bytes(5)), true, send);
+    read_in_thread(std::io::Cursor::new(bytes(3)), false, send.clone()).unwrap();
+    read_in_thread(std::io::Cursor::new(bytes(5)), true, send).unwrap();
     let mut streams = [Vec::new(), Vec::new()];
     while let Ok((stderr, chunk)) = receive.recv_timeout(Duration::from_secs(10)) {
-        streams[usize::from(stderr)].extend(chunk);
+        streams[usize::from(stderr)].extend(chunk.unwrap());
     }
     assert_eq!(streams[0], bytes(3));
     assert_eq!(streams[1], bytes(5));
@@ -321,56 +676,107 @@ pub fn running() -> usize {
 
 /// Stops every tracked process tree and refuses new ones; returns how many were stopped.
 pub fn stop_all() -> usize {
-    let pids: Vec<u32> = {
-        let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        STOPPING.store(true, Ordering::SeqCst);
-        running.iter().copied().collect()
+    STOPPING.store(true, Ordering::SeqCst);
+    let targets = {
+        let _exclusive = ADMISSION.write().unwrap_or_else(PoisonError::into_inner);
+        RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     };
-    for pid in &pids {
-        if let Err(err) = stop_tree(*pid) {
-            tracing::warn!(pid, error = %err, "cannot stop a git process on exit");
+    stop_targets(targets)
+}
+
+fn stop_targets(targets: Vec<Target>) -> usize {
+    let mut pending = Vec::new();
+    let count = targets
+        .into_iter()
+        .filter(|target| target.stop_with(true, |worker| pending.push(worker)))
+        .count();
+    for worker in pending {
+        if worker.join().is_err() {
+            tracing::error!("process tree cleanup panicked");
         }
     }
-    if !pids.is_empty() {
-        tracing::info!(
-            stopped = pids.len(),
-            "stopped the git processes still running"
-        );
-    }
-    pids.len()
+    count
+}
+
+#[cfg(all(test, windows))]
+thread_local! {
+    static TEST_TASKKILL: std::cell::Cell<Option<Command>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(windows)]
-pub(crate) fn stop_tree(pid: u32) -> std::io::Result<()> {
+fn stop_tree(child: &Child) -> std::io::Result<std::thread::JoinHandle<()>> {
+    use std::os::windows::io::AsHandle as _;
     use std::os::windows::process::CommandExt as _;
-    if job::terminate(pid) {
-        return Ok(());
-    }
+
+    let pid = child.id();
+    let handle = child.as_handle().try_clone_to_owned()?;
     // `/T` for sh, ssh and git-remote-https; `/F` since a windowless process cannot close.
-    let status = Command::new("taskkill")
-        .creation_flags(crate::runner::CREATE_NO_WINDOW)
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .output()?
-        .status;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
-            "taskkill exited with {status}"
-        )))
+    let mut command = Command::new("taskkill");
+    command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    #[cfg(test)]
+    if let Some(substitute) = TEST_TASKKILL.take() {
+        command = substitute;
     }
+    command
+        .creation_flags(crate::runner::CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    worker("process tree cleanup", move || {
+        if let Err(err) = run_taskkill(command) {
+            tracing::error!(pid, error=?err, "cannot terminate the process tree");
+            job::kill_child(&handle, pid);
+        }
+    })
 }
 
-#[cfg(not(windows))]
-pub(crate) fn stop_tree(pid: u32) -> std::io::Result<()> {
-    let status = Command::new("kill")
-        .args(["-TERM", "--", &format!("-{pid}")])
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!("kill exited with {status}")))
-    }
+#[cfg(windows)]
+fn run_taskkill(mut command: Command) -> std::io::Result<()> {
+    let mut helper = command.spawn()?;
+    let start = Instant::now();
+    let err = loop {
+        match helper.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(std::io::Error::other(format!(
+                    "taskkill exited with {status}"
+                )));
+            }
+            Ok(None) if start.elapsed() < Duration::from_secs(1) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Ok(None) => {
+                break std::io::Error::new(std::io::ErrorKind::TimedOut, "taskkill timed out");
+            }
+            Err(err) => break err,
+        }
+    };
+    helper.kill()?;
+    helper.wait()?;
+    Err(err)
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_taskkill_uses_the_held_process() {
+    let child = spawn(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "children::disconnected_pipes_keep_the_process_stoppable",
+            ])
+            .env("COGIT_EARLY_EOF", "1"),
+    )
+    .unwrap();
+    child.target.0.lock().unwrap().as_mut().unwrap().job = None;
+    TEST_TASKKILL.set(Some(Command::new("cogit-missing-taskkill.exe")));
+    let stop = NetworkStop::default();
+    stop.hold(child.target.clone());
+    assert!(stop.stop());
+    assert!(!collect(child, |_, _| {}).unwrap().status.success());
 }
 
 /// A job object per process, holding everything it starts. `taskkill /T` follows parent
@@ -382,19 +788,80 @@ pub(crate) fn stop_tree(pid: u32) -> std::io::Result<()> {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod job {
-    use std::collections::BTreeMap;
     use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
-    use std::sync::{Mutex, PoisonError};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
     };
     use windows::core::PCWSTR;
 
-    static JOBS: Mutex<BTreeMap<u32, OwnedHandle>> = Mutex::new(BTreeMap::new());
+    pub(super) fn kill_child(handle: &OwnedHandle, pid: u32) {
+        use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+        let handle = HANDLE(handle.as_raw_handle());
+        unsafe {
+            if WaitForSingleObject(handle, 0) != windows::Win32::Foundation::WAIT_OBJECT_0
+                && let Err(err) = TerminateProcess(handle, 1)
+            {
+                tracing::error!(pid, error=?err, "cannot kill the child process");
+            }
+        }
+    }
+
+    pub(super) fn resume(target: &super::Target) -> std::io::Result<()> {
+        use windows::Win32::Foundation::WIN32_ERROR;
+        use windows::Win32::System::Diagnostics::ProcessSnapshotting::*;
+        use windows::Win32::System::Threading::*;
+        use windows::core::Owned;
+
+        let state = target
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let child = &state.as_ref().ok_or_else(super::exiting)?.child;
+        unsafe {
+            let mut marker = HPSSWALK::default();
+            WIN32_ERROR(PssWalkMarkerCreate(None, &mut marker)).ok()?;
+            let marker = Owned::new(marker);
+            let mut snapshot = HPSS::default();
+            WIN32_ERROR(PssCaptureSnapshot(
+                HANDLE(child.as_raw_handle()),
+                PSS_CAPTURE_THREADS,
+                None,
+                &mut snapshot,
+            ))
+            .ok()?;
+            #[repr(align(16))]
+            struct ThreadBuffer([u8; size_of::<PSS_THREAD_ENTRY>()]);
+            let mut buffer = ThreadBuffer([0; size_of::<PSS_THREAD_ENTRY>()]);
+            let walk = PssWalkSnapshot(snapshot, PSS_WALK_THREADS, *marker, Some(&mut buffer.0));
+            let free = PssFreeSnapshot(GetCurrentProcess(), snapshot);
+            WIN32_ERROR(walk).ok()?;
+            WIN32_ERROR(free).ok()?;
+            let entry = buffer
+                .0
+                .as_ptr()
+                .cast::<PSS_THREAD_ENTRY>()
+                .read_unaligned();
+            let thread = Owned::new(OpenThread(
+                THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION,
+                false,
+                entry.ThreadId,
+            )?);
+            if GetProcessIdOfThread(*thread) != child.id() {
+                return Err(std::io::Error::other("Child thread changed owner"));
+            }
+            match ResumeThread(*thread) {
+                1 => Ok(()),
+                u32::MAX => Err(std::io::Error::last_os_error()),
+                count => Err(std::io::Error::other(format!(
+                    "Unexpected child suspend count {count}"
+                ))),
+            }
+        }
+    }
 
     /// Without a job the process is still stopped by `taskkill /T`, as before.
-    pub(super) fn enclose(child: &std::process::Child) {
+    pub(super) fn enclose(child: &std::process::Child) -> Option<OwnedHandle> {
         let job = || -> windows::core::Result<OwnedHandle> {
             // SAFETY: an anonymous job with default security; the handle is owned from here on.
             let job =
@@ -409,24 +876,15 @@ mod job {
             Ok(job)
         };
         match job() {
-            Ok(job) => {
-                JOBS.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(child.id(), job);
-            }
+            Ok(job) => Some(job),
             Err(err) => {
                 tracing::error!(error = ?err, context = "putting a child process in a job object");
+                None
             }
         }
     }
 
-    /// `false` when `pid` has no job or it could not be ended: `taskkill` is tried then.
-    pub(super) fn terminate(pid: u32) -> bool {
-        let jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(job) = jobs.get(&pid) else {
-            return false;
-        };
-        // SAFETY: the handle is open while it is in `JOBS`, and the lock is held.
+    pub(super) fn terminate(job: &OwnedHandle, pid: u32) -> bool {
         match unsafe { TerminateJobObject(HANDLE(job.as_raw_handle()), 1) } {
             Ok(()) => true,
             Err(err) => {
@@ -435,10 +893,322 @@ mod job {
             }
         }
     }
+}
 
-    pub(super) fn forget(pid: u32) {
-        JOBS.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&pid);
+#[test]
+#[cfg(windows)]
+fn stalled_taskkill_does_not_block_reap_or_other_targets() {
+    const FLAG: &str = "COGIT_STALLED_TASKKILL";
+    if let Some(ready) = std::env::var_os(FLAG) {
+        std::fs::write(ready, []).unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        return;
     }
+    let dir = tempfile::tempdir().unwrap();
+    let ready = dir.path().join("helper");
+    let exe = std::env::current_exe().unwrap();
+    let mut helper = Command::new(&exe);
+    helper
+        .args([
+            "--exact",
+            "children::stalled_taskkill_does_not_block_reap_or_other_targets",
+        ])
+        .env(FLAG, &ready);
+    let first = spawn(Command::new(&exe).arg("--list").stdout(Stdio::null())).unwrap();
+    first.target.0.lock().unwrap().as_mut().unwrap().job = None;
+    let second = spawn(
+        Command::new(&exe)
+            .args([
+                "--exact",
+                "children::disconnected_pipes_keep_the_process_stoppable",
+            ])
+            .env("COGIT_EARLY_EOF", "1"),
+    )
+    .unwrap();
+    let targets = vec![first.target.clone(), second.target.clone()];
+    let start = Instant::now();
+    let shutdown = std::thread::spawn(move || {
+        TEST_TASKKILL.set(Some(helper));
+        stop_targets(targets)
+    });
+    while !ready.exists() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(collect(first, |_, _| {}).unwrap().status.success());
+    assert!(!collect(second, |_, _| {}).unwrap().status.success());
+    assert_eq!(shutdown.join().unwrap(), 2);
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn disconnected_pipes_keep_the_process_stoppable() {
+    const FLAG: &str = "COGIT_EARLY_EOF";
+    if std::env::var_os(FLAG).is_some() {
+        std::thread::sleep(Duration::from_secs(2));
+        std::process::exit(0);
+    }
+    for cancel in [true, false] {
+        let stop = NetworkStop::default();
+        let child = spawn(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "children::disconnected_pipes_keep_the_process_stoppable",
+                ])
+                .env(FLAG, "1")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .unwrap();
+        stop.hold(child.target.clone());
+
+        let worker = std::thread::spawn(move || collect(child, |_, _| {}).unwrap());
+        if cancel {
+            std::thread::sleep(Duration::from_millis(300));
+            stop.stop();
+        }
+        assert_eq!(worker.join().unwrap().status.success(), !cancel);
+    }
+}
+
+#[test]
+fn reap_disarms_shutdown_before_guard_drop() {
+    let child = spawn(
+        Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(Stdio::null()),
+    )
+    .unwrap();
+    let snapshot = child.target.clone();
+    let start = Instant::now();
+    while child.target.poll().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!snapshot.stop(true));
+    assert!(
+        !RUNNING
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| Arc::ptr_eq(&t.0, &snapshot.0))
+    );
+    drop(child);
+}
+
+#[test]
+fn pipe_reads_retry_interrupts_and_report_errors() {
+    struct Script(u8);
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0 += 1;
+            match self.0 {
+                1 | 3 => {
+                    buf[0] = self.0;
+                    Ok(1)
+                }
+                2 => Err(std::io::ErrorKind::Interrupted.into()),
+                _ => Err(std::io::Error::other("broken stream")),
+            }
+        }
+    }
+    let (tx, rx) = mpsc::sync_channel(8);
+    read_in_thread(Script(0), false, tx).unwrap();
+    let chunks: Vec<_> = rx.into_iter().collect();
+    assert_eq!(chunks.len(), 3);
+    assert_eq!(chunks[0].1.as_ref().unwrap(), &[1]);
+    assert_eq!(chunks[1].1.as_ref().unwrap(), &[3]);
+    assert!(chunks[2].1.is_err());
+    let (tx, rx) = mpsc::sync_channel(8);
+    read_in_thread(Script(0), false, tx.clone()).unwrap();
+    read_in_thread(std::io::Cursor::new(b"other"), true, tx).unwrap();
+    let mut streams = [Vec::new(), Vec::new()];
+    let done = drain(
+        rx,
+        || Ok(Some(ExitStatus::default())),
+        |err, bytes| streams[usize::from(err)].extend_from_slice(bytes),
+    )
+    .unwrap();
+    let [stdout, stderr] = streams;
+    let err = done.output(stdout, stderr).unwrap_err();
+    let partial = err.get_ref().unwrap().downcast_ref::<Incomplete>().unwrap();
+    assert_eq!(partial.output.stdout, [1, 3]);
+    assert!(partial.output.stderr.starts_with(b"other"));
+    assert!(partial.message.contains("stdout"));
+    assert!(partial.output.status.success());
+}
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_CREATE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const {std::cell::Cell::new(None)};
+    static FAIL_POLL: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    static ON_REAP: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const {std::cell::Cell::new(None)};
+}
+
+#[test]
+fn failed_cleanup_worker_keeps_registration_through_reap() {
+    let child = spawn(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "children::disconnected_pipes_keep_the_process_stoppable",
+            ])
+            .env("COGIT_EARLY_EOF", "1"),
+    )
+    .unwrap();
+    let target = child.target.clone();
+    let registered = move || {
+        RUNNING
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| Arc::ptr_eq(&t.0, &target.0))
+    };
+    let during = registered.clone();
+    ON_REAP.set(Some(Box::new(move || assert!(during()))));
+    FAIL_POLL.set(true);
+    FAIL_WORKER.set(Some("child cleanup"));
+    drop(child);
+    assert!(FAIL_WORKER.get().is_none());
+    assert!(ON_REAP.take().is_none(), "child never reaped");
+    assert!(!registered());
+}
+
+#[test]
+fn shutdown_includes_inflight_creation() {
+    const CHILD: &str = "COGIT_TEST_ADMISSION";
+    if std::env::var_os(CHILD).is_none() {
+        assert!(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "children::shutdown_includes_inflight_creation",
+                    "--nocapture"
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    AFTER_CREATE.set(Some(Box::new(move || {
+        std::thread::spawn(move || tx.send(stop_all()).unwrap());
+        while !STOPPING.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+    })));
+    let result = output(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "children::disconnected_pipes_keep_the_process_stoppable",
+            ])
+            .env("COGIT_EARLY_EOF", "1"),
+    );
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
+    assert!(!result.unwrap().status.success());
+    assert_eq!(running(), 0);
+    assert!(spawn(&mut Command::new("git")).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn suspended_until_registered() {
+    const FLAG: &str = "COGIT_TEST_SUSPENDED";
+    if let Some(file) = std::env::var_os(FLAG) {
+        std::fs::write(file, []).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("started");
+    let probe = file.clone();
+    AFTER_CREATE.set(Some(Box::new(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!probe.exists());
+    })));
+    assert!(
+        output(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "children::suspended_until_registered"])
+                .env(FLAG, &file)
+        )
+        .unwrap()
+        .status
+        .success()
+    );
+    assert!(file.exists());
+}
+
+#[test]
+fn setup_failure_reaps_before_returning() {
+    const FLAG: &str = "COGIT_TEST_SETUP";
+    if let Some(file) = std::env::var_os(FLAG) {
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::write(file, []).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("late");
+    FAIL_WORKER.set(Some("stderr reader"));
+    let err = output(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "children::setup_failure_reaps_before_returning"])
+            .env(FLAG, &marker),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("stderr reader"));
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "children::setup_failure_reaps_before_returning"])
+        .env(FLAG, &marker);
+    let stream = crate::network::Streamed {
+        root: dir.path(),
+        stop: None,
+        journal: &|_| {},
+    };
+    FAIL_WORKER.set(Some("network watchdog"));
+    let err = stream
+        .run(command, &["fetch"], |_| {}, Duration::from_secs(5))
+        .unwrap_err();
+    assert!(err.to_string().contains("network watchdog"));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ignored_term_is_escalated() {
+    let stop = NetworkStop::default();
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "trap '' TERM; echo ready; sleep 4; exit 0"])
+        .stdout(Stdio::piped());
+    let child = spawn(&mut cmd).unwrap();
+    stop.hold(child.target.clone());
+    let status = collect(child, |_, _| {
+        stop.stop();
+    })
+    .unwrap();
+    assert!(!status.status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn term_handler_can_exit_during_grace() {
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-c",
+        "trap 'exit 42' TERM; echo ready; while :; do sleep 0.1; done",
+    ])
+    .stdout(Stdio::piped());
+    let child = spawn(&mut cmd).unwrap();
+    let stop = NetworkStop::default();
+    stop.hold(child.target.clone());
+    let done = collect(child, |_, _| {
+        stop.stop();
+    })
+    .unwrap();
+    assert_eq!(done.status.code(), Some(42));
 }

@@ -140,18 +140,12 @@ impl RepoHandle {
                 )
             })
             .collect();
-        let todo = self.git_dir().join("cogit-rebase-todo");
-        std::fs::write(&todo, body)?;
+        let (_todo, editor) = crate::interactive::sequence_editor(self.git_dir(), &body)?;
         // As `run_rebase_body`: git runs the sequence editor with the todo path appended.
-        let editor = format!(
-            "cp {}",
-            crate::interactive::shell_quote(&crate::slash_path(&todo))
-        );
         let result = self.run_git_with_env(
             &["rebase", "--edit-todo"],
             &[("GIT_SEQUENCE_EDITOR", &editor)],
         );
-        let _ = std::fs::remove_file(&todo);
         result.map(drop)
     }
 

@@ -125,7 +125,9 @@ dependencies = [
  "avatars",
  "chacha20poly1305",
  "diff_engine",
+ "dirs",
  "encoding_rs",
+ "faster-hex",
  "fs_watcher",
  "getrandom 0.4.4",
  "git_engine",
@@ -775,6 +777,7 @@ dependencies = [
  "mimalloc",
  "parking_lot 0.13.0",
  "portable",
+ "rfd",
  "serde",
  "serde_json",
  "specta",
@@ -1872,6 +1875,7 @@ name = "git_engine"
 version = "0.15.4"
 dependencies = [
  "encoding_rs",
+ "faster-hex",
  "getrandom 0.4.4",
  "gix",
  "globset",
@@ -1880,6 +1884,7 @@ dependencies = [
  "proptest",
  "rayon",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "smallvec",
@@ -2998,6 +3003,7 @@ dependencies = [
 name = "hosting"
 version = "0.15.4"
 dependencies = [
+ "base64 0.23.1",
  "jiff",
  "rustls",
  "serde",
@@ -6341,7 +6347,6 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
- "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

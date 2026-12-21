@@ -61,6 +61,7 @@ impl Capped {
 }
 
 pub(crate) struct Finished {
+    pub(crate) errors: String,
     /// `None` when the user stopped it: a verdict of "interrupted", not of failure.
     pub(crate) exit_code: Option<i32>,
     pub(crate) stdout: String,
@@ -76,22 +77,25 @@ pub(crate) fn run_stoppable(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let (child, _tracked) = crate::children::spawn(command)?;
+    let child = crate::children::spawn(command)?;
     if let Some(stop) = stop {
-        stop.hold(child.id());
+        stop.hold(child.target.clone());
     }
     let (mut stdout, mut stderr) = (Capped::default(), Capped::default());
-    let status = crate::children::collect(child, stop, |is_stderr, chunk| {
+    let status = crate::children::collect(child, |is_stderr, chunk| {
         if is_stderr { &mut stderr } else { &mut stdout }.push(chunk);
     })?;
+    let mut stderr = stderr.finish();
+    stderr.push_str(&status.errors);
     Ok(Finished {
-        exit_code: if stop.is_some_and(crate::NetworkStop::is_stopped) {
+        exit_code: if status.errors.is_empty() && stop.is_some_and(crate::NetworkStop::is_stopped) {
             None
         } else {
-            status.code()
+            status.status.code()
         },
         stdout: stdout.finish(),
-        stderr: stderr.finish(),
+        stderr,
+        errors: status.errors,
     })
 }
 
@@ -121,11 +125,31 @@ impl RepoHandle {
         let args = sample_args(name, &scratch)?;
 
         let started = std::time::Instant::now();
-        let output = hook_command(&path, self.root(), &args)
-            .and_then(|mut command| self.run_stoppable(&mut command));
+        let output = hook_command(&path, self.root(), &args).and_then(|mut command| {
+            self.run_stoppable(&mut command)
+                .map(|result| (command, result))
+        });
         let duration_ms = crate::runner::elapsed_ms(started);
         let _ = std::fs::remove_file(&scratch);
-        let output = output?;
+        let (command, output) = output?;
+        if !output.errors.is_empty() {
+            let words: Vec<_> = std::iter::once(command.get_program())
+                .chain(command.get_args())
+                .map(|word| word.to_string_lossy())
+                .collect();
+            let words: Vec<_> = words.iter().map(AsRef::as_ref).collect();
+            let record = crate::GitOutput::record_with_errors(
+                self.root(),
+                crate::runner::redact_words(&words),
+                output.exit_code,
+                &output.stdout,
+                &output.stderr,
+                duration_ms,
+                &output.errors,
+            );
+            self.journal_entry(record.clone());
+            return Err(record.into());
+        }
 
         let run = HookRun {
             name: name.to_owned(),

@@ -182,7 +182,7 @@ impl RepoHandle {
             }
             Ok(output) => parse_origins(&String::from_utf8_lossy(&output.stdout)),
             Err(err) => {
-                tracing::warn!(error = ?err, context = "config origins for repository settings");
+                tracing::warn!(error = %err, context = "config origins for repository settings");
                 std::collections::HashMap::new()
             }
         }

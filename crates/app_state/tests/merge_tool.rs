@@ -311,11 +311,11 @@ impl Harness {
             path: path.to_owned(),
         };
         let (tx, rx) = mpsc::channel();
-        self.tools
-            .start(key.clone(), cmd, &repo, files.clone(), move |e| {
-                tx.send(e).unwrap();
-            })?;
-        Ok((key, files, rx))
+        let paths = files.clone();
+        self.tools.start(key.clone(), cmd, &repo, files, move |e| {
+            tx.send(e).unwrap();
+        })?;
+        Ok((key, paths, rx))
     }
 }
 

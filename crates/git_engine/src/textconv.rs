@@ -36,11 +36,12 @@ impl RepoHandle {
         file.flush()?;
         let alias = format!("alias.cogit-textconv=!{command}");
         let target = crate::slash_path(file.path());
-        let mut process = self.base_git(&["-c", &alias, "cogit-textconv", &target]);
+        let args = ["-c", &alias, "cogit-textconv", &target];
+        let mut process = self.base_git(&args);
         let started = std::time::Instant::now();
-        let output = crate::children::output(&mut process).map_err(crate::runner::not_started)?;
+        let output = self.raw_output(&mut process, &args, None, started)?;
         if !output.status.success() {
-            let shown = crate::redact_command(&["-c", &alias, "cogit-textconv", &target]);
+            let shown = crate::redact_command(&args);
             return Err(self.failed(shown, &output, started));
         }
         Ok(output.stdout)

@@ -149,16 +149,17 @@ impl UserCommand<'_> {
         let started = std::time::Instant::now();
         let finished = crate::hook_run::run_stoppable(&mut command, Some(stop))
             .map_err(|err| self.not_started(&err))?;
-        let mut record = GitOutput::record(
+        let mut record = GitOutput::record_with_errors(
             root,
             self.line(),
             finished.exit_code,
             &finished.stdout,
             &finished.stderr,
             crate::runner::elapsed_ms(started),
+            &finished.errors,
         );
         record.operation = format!("Tool: {}", self.name);
-        if finished.exit_code.is_none() && stop.is_stopped() {
+        if finished.errors.is_empty() && finished.exit_code.is_none() && stop.is_stopped() {
             record.summary = "Canceled by the user".to_owned();
             record.severity = crate::Severity::Warning;
         }
@@ -174,13 +175,9 @@ impl UserCommand<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let mut child = command.spawn().map_err(|err| self.not_started(&err))?;
-        tracing::info!(tool = self.name, pid = child.id(), "user command started");
-        std::thread::spawn(move || {
-            if let Err(err) = child.wait() {
-                tracing::warn!(error = ?err, "cannot collect a user command");
-            }
-        });
+        let pid =
+            crate::children::launch_detached(command).map_err(|err| self.not_started(&err))?;
+        tracing::info!(tool = self.name, pid, "user command started");
         Ok(())
     }
 }

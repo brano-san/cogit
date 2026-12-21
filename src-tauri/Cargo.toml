@@ -50,7 +50,7 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync", "rt-multi-thread", "time"] }
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
@@ -59,10 +59,35 @@ tracing-subscriber.workspace = true
 gtk.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+rfd.workspace = true
 # The Windows heap is 8–12 % slower on the graph walk and the status (doc/15-benchmark.md).
 mimalloc.workspace = true
 webview2-com.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    # Installed font families for Preferences ▸ Font (src-tauri/src/system_font.rs).
+    "Win32_Graphics_DirectWrite",
+    # `GetKeyState`: the accelerator event says which key, never which modifiers.
+    "Win32_UI_Input_KeyboardAndMouse",
+    # The Start menu shortcut toasts take their name and icon from (src-tauri/src/notify).
+    "Win32_UI_Shell",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    # Hold a shutdown while operations run: a window subclass and the block reason (R-168).
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Shutdown",
+    # Module files of the frames in panic.log (src-tauri/src/logging.rs).
+    "Win32_System_LibraryLoader",
+    "Win32_Security",
+    # Toasts when an operation ends in the background (src-tauri/src/notify).
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
+] }
 windows-core.workspace = true
 windows-registry.workspace = true
 
@@ -81,6 +106,7 @@ bindings = []
 portable = []
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
 tempfile.workspace = true
 test_fixtures.workspace = true
 

@@ -79,9 +79,21 @@ impl GitOutput {
         stderr: &str,
         duration_ms: u32,
     ) -> Self {
+        Self::record_with_errors(repo, command, exit_code, stdout, stderr, duration_ms, "")
+    }
+
+    pub(crate) fn record_with_errors(
+        repo: &Path,
+        command: String,
+        exit_code: Option<i32>,
+        stdout: &str,
+        stderr: &str,
+        duration_ms: u32,
+        errors: &str,
+    ) -> Self {
         let full_stdout = crate::output_text::normalise(stdout);
         let full_stderr = crate::output_text::normalise(stderr);
-        let (short_out, short_err) = if exit_code == Some(0) {
+        let (short_out, short_err) = if exit_code == Some(0) && errors.is_empty() {
             (
                 crate::output_text::shortened(&full_stdout),
                 crate::output_text::shortened(&full_stderr),
@@ -91,7 +103,17 @@ impl GitOutput {
         };
         let stdout = short_out.as_deref().unwrap_or(&full_stdout);
         let stderr = short_err.as_deref().unwrap_or(&full_stderr);
-        let summary = crate::outcome::summarise(stderr, stdout);
+        let (severity, summary) = if errors.is_empty() {
+            (
+                crate::outcome::severity_of(exit_code, stderr),
+                crate::outcome::summarise(stderr, stdout),
+            )
+        } else {
+            (
+                crate::Severity::Failure,
+                crate::output_text::normalise(errors.trim()),
+            )
+        };
         let trimmed = stdout.len() != full_stdout.len() || stderr.len() != full_stderr.len();
         log_finish(
             &command,
@@ -100,12 +122,13 @@ impl GitOutput {
             &summary,
             (&full_stdout, &full_stderr),
             trimmed,
+            severity,
         );
         Self {
             id: next_output_id(),
             repo: repo.display().to_string(),
             operation: crate::outcome::operation_label(&command),
-            severity: crate::outcome::severity_of(exit_code, stderr),
+            severity,
             summary,
             started_at_ms: started_at_ms(),
             command,
@@ -155,8 +178,9 @@ fn log_finish(
     summary: &str,
     (stdout, stderr): (&str, &str),
     trimmed: bool,
+    severity: crate::Severity,
 ) {
-    if exit_code != Some(0) {
+    if severity == crate::Severity::Failure {
         tracing::error!(%command, ?exit_code, duration_ms, %summary, %stdout, %stderr, "git failed");
     } else if trimmed {
         tracing::warn!(%command, ?exit_code, duration_ms, %stdout, %stderr, "git finished; the window shows only part of this");
@@ -207,8 +231,8 @@ impl RepoHandle {
         let mut process = self.git_process(false);
         process.args(args);
         let stop = self.stop.as_ref();
-        let output =
-            crate::children::output_stoppable(&mut process, input, stop).map_err(not_started)?;
+        let output = crate::children::output_stoppable(&mut process, input, stop)
+            .map_err(|err| self.process_error(&command, started, err))?;
         let mut result = GitOutput::from_process(self.root(), command.clone(), &output, started);
         let stopped = !output.status.success() && stop.is_some_and(crate::NetworkStop::is_stopped);
         if stopped {
@@ -270,12 +294,16 @@ impl RepoHandle {
         for (key, value) in env {
             process.env(key, value);
         }
-        process.args(args);
-        let output = match input {
-            Some(bytes) => crate::children::output_fed(&mut process, bytes),
-            None => crate::children::output(&mut process),
+        if args.first() == Some(&"config") && input.is_none() {
+            let output = private_output(&mut process, args)?;
+            return if output.status.success() {
+                Ok(output.stdout)
+            } else {
+                Err(private_error(self.root(), args, &output, None))
+            };
         }
-        .map_err(not_started)?;
+        process.args(args);
+        let output = self.raw_output(&mut process, args, input, started)?;
         let duration_ms = elapsed_ms(started);
         tracing::debug!(%command, bytes = output.stdout.len(), duration_ms, "git read");
 
@@ -285,7 +313,26 @@ impl RepoHandle {
         Err(self.failed(command, &output, started))
     }
 
+    pub(crate) fn raw_output(
+        &self,
+        command: &mut Command,
+        args: &[&str],
+        input: Option<&[u8]>,
+        started: std::time::Instant,
+    ) -> Result<Output> {
+        crate::children::output_stoppable(command, input, None)
+            .map_err(|err| self.process_error(&redact_command(args), started, err))
+    }
+
     /// The error names the record, so the journal must have it.
+    fn process_error(
+        &self,
+        command: &str,
+        started: std::time::Instant,
+        err: std::io::Error,
+    ) -> GitError {
+        process_error(self.root(), self.journal(), command, started, err)
+    }
     pub(crate) fn failed(
         &self,
         command: String,
@@ -428,7 +475,7 @@ impl RepoHandle {
             Some(bytes) => crate::children::output_fed(&mut process, bytes),
             None => crate::children::output(&mut process),
         }
-        .map_err(not_started)?;
+        .map_err(|err| self.process_error(&command, started, err))?;
 
         let mut result = GitOutput::from_process(self.root(), command, &output, started);
         result.answered =
@@ -554,6 +601,34 @@ impl<T: Clone> PerGit<T> {
 
 /// `git --version` of the git in use: asked once per git, not on every About and start.
 pub(crate) static GIT_VERSION: PerGit<String> = PerGit::new();
+
+pub(crate) fn process_error(
+    root: &Path,
+    journal: Option<&CommandSink>,
+    command: &str,
+    started: std::time::Instant,
+    err: std::io::Error,
+) -> GitError {
+    let Some(partial) = err
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<crate::children::Incomplete>())
+    else {
+        return not_started(err);
+    };
+    let record = GitOutput::record_with_errors(
+        root,
+        command.to_owned(),
+        partial.output.status.code(),
+        &crate::output_text::decode(&partial.output.stdout),
+        &crate::output_text::decode(&partial.output.stderr),
+        elapsed_ms(started),
+        &partial.message,
+    );
+    if let Some(sink) = journal {
+        sink(record.clone());
+    }
+    record.into()
+}
 
 /// A git that does not start says which one: set in Preferences, it may not exist. One
 /// that is not there at all is its own error, so the window can offer to find one.
@@ -765,12 +840,51 @@ pub(crate) struct BareOutput {
     pub stderr: String,
 }
 
+pub(crate) fn private_error(
+    root: &Path,
+    args: &[&str],
+    output: &Output,
+    message: Option<&str>,
+) -> GitError {
+    let command = redact_command(args);
+    let stdout = crate::output_text::normalise(&crate::output_text::decode(&output.stdout));
+    let stderr = crate::output_text::normalise(&crate::output_text::decode(&output.stderr));
+    crate::GitCommandError {
+        id: next_output_id(),
+        repo: root.display().to_string(),
+        operation: crate::outcome::operation_label(&command),
+        command,
+        exit_code: output.status.code(),
+        summary: message.map_or_else(
+            || crate::outcome::summarise(&stderr, &stdout),
+            |s| s.trim().to_owned(),
+        ),
+        stdout,
+        stderr,
+        auth_required: None,
+    }
+    .into()
+}
+
+pub(crate) fn private_output(process: &mut Command, args: &[&str]) -> Result<Output> {
+    crate::children::output(process.args(args)).map_err(|err| {
+        if let Some(partial) = err
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<crate::children::Incomplete>())
+        {
+            let root = process.get_current_dir().unwrap_or_else(|| Path::new(""));
+            return private_error(root, args, &partial.output, Some(&partial.message));
+        }
+        not_started(err)
+    })
+}
+
 /// `git` with no repository behind it: the version, the user's own config. Output is
 /// parsed, so `LC_ALL=C`. The streams are never logged — this reads config files, and
 /// config files hold tokens in `url.*` and `http.*` (doc/12-risks.md, R-155).
 pub(crate) fn bare_git(args: &[&str]) -> Result<BareOutput> {
     let mut command = git_command();
-    let output = crate::children::output(command.args(args)).map_err(not_started)?;
+    let output = private_output(&mut command, args)?;
     tracing::debug!(command = %redact_command(args), exit_code = ?output.status.code(), "git without a repository");
     Ok(BareOutput {
         exit_code: output.status.code(),
@@ -829,5 +943,94 @@ mod tests {
         assert_eq!(cache.get_for("b".into(), || Err::<u32, ()>(())), Ok(2));
         assert_eq!(cache.get_for("c".into(), || Err::<u32, ()>(())), Err(()));
         assert_eq!(cache.get_for("c".into(), || Ok::<_, ()>(3)), Ok(3));
+    }
+    #[test]
+    fn incomplete_private_config_does_not_enter_the_journal() {
+        let fixture = test_fixtures::linear(1).unwrap();
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let log = records.clone();
+        let repo = RepoHandle::open(fixture.path())
+            .unwrap()
+            .with_journal(Arc::new(move |entry| log.lock().unwrap().push(entry)));
+        crate::children::FAIL_PIPE.set(Some(false));
+        let Err(GitError::Command(error)) = repo.diff_tool_name() else {
+            panic!("missing config read error")
+        };
+        assert!(error.summary.contains("Incomplete stdout"));
+        assert!(records.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn incomplete_init_journals_the_completed_write_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let log = records.clone();
+        let sink: crate::CommandSink = Arc::new(move |entry| log.lock().unwrap().push(entry));
+        crate::children::FAIL_PIPE.set(Some(false));
+        let result = crate::init_repository(dir.path(), Some(&sink));
+        assert!(dir.path().join(".git").is_dir());
+        let Err(GitError::Command(error)) = result else {
+            panic!("missing completed init error")
+        };
+        let records = records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, error.id);
+        assert_eq!(records[0].severity, crate::Severity::Failure);
+        assert_eq!(error.exit_code, Some(0));
+        assert!(error.summary.contains("Incomplete stdout"));
+        assert!(!error.stdout.is_empty());
+    }
+
+    #[test]
+    fn incomplete_tool_is_a_failed_record_with_its_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = crate::UserCommand {
+            name: "Version",
+            program: "git",
+            args: &["--version".into()],
+            cwd: dir.path(),
+        };
+        crate::children::FAIL_PIPE.set(Some(true));
+        let record = tool
+            .run(dir.path(), &crate::NetworkStop::default())
+            .unwrap();
+        assert_eq!(record.exit_code, Some(0));
+        assert_eq!(record.severity, crate::Severity::Failure);
+        assert!(record.stdout.contains("git version"));
+        assert!(record.stderr.contains("Incomplete stderr"));
+        assert!(record.summary.contains("Incomplete stderr"));
+    }
+
+    #[test]
+    fn incomplete_success_keeps_the_failed_record() {
+        let f = test_fixtures::linear(1).unwrap();
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let log = records.clone();
+        let repo = RepoHandle::open(f.path())
+            .unwrap()
+            .with_journal(Arc::new(move |record| log.lock().unwrap().push(record)));
+        let failure = crate::children::Incomplete {
+            output: std::process::Output {
+                status: std::process::ExitStatus::default(),
+                stdout: b"prefix".to_vec(),
+                stderr: b"diagnostic".to_vec(),
+            },
+            message: "Incomplete stdout".into(),
+        };
+        let err = repo.process_error(
+            "git diff",
+            std::time::Instant::now(),
+            std::io::Error::other(failure),
+        );
+        let GitError::Command(error) = err else {
+            panic!("missing command error")
+        };
+        let records = records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, error.id);
+        assert_eq!(error.exit_code, Some(0));
+        assert_eq!(error.stdout, "prefix");
+        assert_eq!(error.stderr, "diagnostic");
+        assert_eq!(records[0].severity, crate::Severity::Failure);
     }
 }

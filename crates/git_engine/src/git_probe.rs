@@ -1,7 +1,6 @@
 use crate::children;
 use crate::runner::command_for;
 use std::path::Path;
-use std::process::Stdio;
 use std::time::Duration;
 
 /// What `git --version` said for a program chosen in Preferences.
@@ -75,28 +74,26 @@ pub fn probe_git(program: &str, timeout: Duration) -> GitProbe {
 pub(crate) fn probe_program(path: &Path, timeout: Duration, remember_version: bool) -> GitProbe {
     let program = path.display();
     let mut command = command_for(path);
-    command
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let (child, tracked) = match children::spawn(&mut command) {
-        Ok(spawned) => spawned,
-        Err(err) => return GitProbe::invalid(format!("cannot run {program}: {err}")),
-    };
-    let pid = child.id();
+    command.arg("--version");
+    let stop = crate::NetworkStop::default();
+    let token = stop.clone();
     let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _tracked = tracked;
-        let _ = send.send(child.wait_with_output());
-    });
+    if let Err(err) = std::thread::Builder::new()
+        .name("git-probe".into())
+        .spawn(move || {
+            let _ = send.send(children::output_stoppable(&mut command, None, Some(&token)));
+        })
+    {
+        return GitProbe::invalid(format!("cannot start git probe: {err}"));
+    }
     let output = match receive.recv_timeout(timeout) {
         Ok(Ok(output)) => output,
         Ok(Err(err)) => return GitProbe::invalid(format!("cannot run {program}: {err}")),
-        Err(_) => {
-            if let Err(err) = children::stop_tree(pid) {
-                tracing::error!(error = ?err, context = "stopping a git probe that timed out");
-            }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            return GitProbe::invalid(format!("Git probe worker stopped while checking {program}"));
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            stop.stop();
             return GitProbe::invalid(format!(
                 "{program} timed out after {} s",
                 timeout.as_secs().max(1)

@@ -26,7 +26,7 @@ impl RepoHandle {
         let mut command = self.base_git(&args);
 
         let started = std::time::Instant::now();
-        let output = match crate::children::output(&mut command) {
+        let output = match self.raw_output(&mut command, &args, None, started) {
             Ok(output) => output,
             Err(err) => {
                 tracing::error!(error = ?err, context = "auto maintenance after a commit");

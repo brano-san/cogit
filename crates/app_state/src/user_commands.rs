@@ -632,7 +632,8 @@ impl AppState {
             command.run(&root, stop)?
         };
         let mut presentation = None;
-        if !request.detached && record.exit_code == Some(0) {
+        let failed = record.severity == git_engine::Severity::Failure;
+        if !request.detached && !failed && record.exit_code == Some(0) {
             presentation = match request.output {
                 ToolOutput::Notification => Some(output_tail(&record.stdout, &record.stderr)),
                 ToolOutput::Message => Some(record.stdout.clone()),
@@ -647,9 +648,7 @@ impl AppState {
             exit_code: record.exit_code,
             presentation,
         };
-        let failure = if record.exit_code.is_some_and(|code| code != 0)
-            || (record.exit_code.is_none() && !stop.is_stopped())
-        {
+        let failure = if failed {
             record.answered = true;
             Some(GitError::from(record.clone()))
         } else {

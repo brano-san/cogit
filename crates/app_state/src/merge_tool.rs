@@ -42,6 +42,22 @@ pub struct ToolFiles {
     pub result: PathBuf,
 }
 
+#[derive(Debug)]
+pub struct Prepared(ToolFiles);
+
+impl std::ops::Deref for Prepared {
+    type Target = ToolFiles;
+    fn deref(&self) -> &ToolFiles {
+        &self.0
+    }
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
 fn sanitize(name: &str) -> String {
     name.chars()
         .map(|c| {
@@ -65,7 +81,7 @@ pub fn prepare(
     base: Option<&[u8]>,
     ours: Option<&[u8]>,
     theirs: Option<&[u8]>,
-) -> io::Result<ToolFiles> {
+) -> io::Result<Prepared> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -100,7 +116,7 @@ pub fn prepare(
             dir.join(OWNER_MARKER),
             format!("{} {}", std::process::id(), unix_secs(SystemTime::now())),
         )?;
-        Ok(files)
+        Ok(Prepared(files))
     })();
     if built.is_err() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -392,38 +408,24 @@ impl MergeTools {
         key: ToolKey,
         command: ToolCommand,
         cwd: &Path,
-        files: ToolFiles,
+        files: Prepared,
         on_exit: impl FnOnce(ToolExit) + Send + 'static,
     ) -> Result<(), ToolError> {
         let mut registry = lock(&self.running);
         if registry.contains_key(&key) {
-            files.cleanup();
             return Err(ToolError::AlreadyRunning);
         }
-        let child = match spawn(&command, cwd) {
-            Ok(c) => Arc::new(Mutex::new(c)),
-            Err(source) => {
-                files.cleanup();
-                return Err(ToolError::SpawnFailed {
-                    program: command.program,
-                    source,
-                });
-            }
-        };
         let canceled = Arc::new(AtomicBool::new(false));
-        registry.insert(
-            key.clone(),
-            Running {
-                child: child.clone(),
-                canceled: canceled.clone(),
-            },
-        );
+        let flag = canceled.clone();
         let this = self.clone();
-        let waiter_files = files.clone();
         let waiter_key = key.clone();
-        let spawned = std::thread::Builder::new()
+        let (send, recv) = std::sync::mpsc::channel::<(Arc<Mutex<Child>>, Prepared)>();
+        std::thread::Builder::new()
             .name("merge-tool-wait".into())
             .spawn(move || {
+                let Ok((child, waiter_files)) = recv.recv() else {
+                    return;
+                };
                 // ponytail: polls try_wait so cancel can kill; swap for a blocking wait if latency matters
                 let code = loop {
                     match lock(&child).try_wait() {
@@ -437,19 +439,40 @@ impl MergeTools {
                     std::thread::sleep(POLL);
                 };
                 lock(&this.running).remove(&waiter_key);
-                waiter_files.cleanup();
+                let dir = waiter_files.dir.clone();
+                drop(waiter_files);
                 on_exit(ToolExit {
                     code,
                     canceled: canceled.load(Ordering::SeqCst),
-                    files_dir_removed: !waiter_files.dir.exists(),
+                    files_dir_removed: !dir.exists(),
                 });
-            });
-        if let Err(e) = spawned {
-            if let Some(r) = registry.remove(&key) {
-                let _ = lock(&r.child).kill();
+            })?;
+        let child = Arc::new(Mutex::new(spawn(&command, cwd).map_err(|source| {
+            ToolError::SpawnFailed {
+                program: command.program,
+                source,
             }
-            files.cleanup();
-            return Err(ToolError::Io(e));
+        })?));
+        registry.insert(
+            key.clone(),
+            Running {
+                child: child.clone(),
+                canceled: flag,
+            },
+        );
+        if let Err(err) = send.send((child, files)) {
+            registry.remove(&key);
+            drop(registry);
+            let mut child = lock(&err.0.0);
+            match child.kill() {
+                Ok(()) => {
+                    if let Err(err) = child.wait() {
+                        tracing::error!(error=?err,"cannot reap merge tool");
+                    }
+                }
+                Err(err) => tracing::error!(error=?err,"cannot stop merge tool"),
+            }
+            return Err(ToolError::Io(io::Error::other("Merge tool waiter stopped")));
         }
         Ok(())
     }
@@ -473,4 +496,13 @@ impl MergeTools {
     pub fn running(&self) -> Vec<ToolKey> {
         lock(&self.running).keys().cloned().collect()
     }
+}
+
+#[test]
+fn abandoned_preparation_removes_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let prepared = prepare(dir.path(), dir.path(), "a.txt", None, None, None).unwrap();
+    let path = prepared.dir.clone();
+    drop(prepared);
+    assert!(!path.exists());
 }

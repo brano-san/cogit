@@ -1,5 +1,5 @@
 use crate::{GitError, GitOutput, RepoHandle, Result};
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ pub struct NetworkStop(Arc<Mutex<Stop>>);
 #[derive(Debug, Default)]
 struct Stop {
     asked: bool,
-    pid: Option<u32>,
+    target: Option<crate::children::Target>,
 }
 
 impl NetworkStop {
@@ -28,10 +28,10 @@ impl NetworkStop {
             return false;
         }
         stop.asked = true;
-        // Under the lock: the command reaps its child only after `release`, so this pid
-        // cannot have gone to another process yet.
-        if let Some(pid) = stop.pid {
-            end(pid);
+        let target = stop.target.clone();
+        drop(stop);
+        if let Some(target) = target {
+            target.stop(false);
         }
         true
     }
@@ -41,56 +41,23 @@ impl NetworkStop {
         self.lock().asked
     }
 
-    pub(crate) fn hold(&self, pid: u32) {
+    pub(crate) fn hold(&self, target: crate::children::Target) {
         let mut stop = self.lock();
-        stop.pid = Some(pid);
-        if stop.asked {
-            end(pid);
+        let asked = stop.asked;
+        stop.target = Some(target.clone());
+        drop(stop);
+        if asked {
+            target.stop(false);
         }
     }
 
-    /// Ends the process tree if it is still unreaped, so its pid is still its own.
     fn end_held(&self) -> bool {
-        let stop = self.lock();
-        let Some(pid) = stop.pid else {
-            return false;
-        };
-        if let Err(err) = crate::children::stop_tree(pid) {
-            tracing::error!(error = ?err, pid, context = "stopping a silent network command");
-        }
-        true
-    }
-
-    /// `try_wait` and forgetting the pid in one step under the lock: `stop` and the
-    /// watchdog end `pid` only while it is held, so none can hit a process that got it
-    /// after the reaping.
-    pub(crate) fn reap(
-        &self,
-        child: &mut std::process::Child,
-    ) -> std::io::Result<Option<ExitStatus>> {
-        let mut stop = self.lock();
-        let status = child.try_wait()?;
-        if status.is_some() {
-            stop.pid = None;
-        }
-        Ok(status)
-    }
-
-    pub(crate) fn release(&self) {
-        self.lock().pid = None;
+        let target = self.lock().target.clone();
+        target.is_some_and(|target| target.stop(false))
     }
 
     fn lock(&self) -> MutexGuard<'_, Stop> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-fn end(pid: u32) {
-    match crate::children::stop_tree(pid) {
-        Ok(()) => tracing::info!(pid, "stopped a network command on request"),
-        Err(err) => {
-            tracing::error!(error = ?err, pid, context = "stopping a cancelled network command")
-        }
     }
 }
 
@@ -576,7 +543,7 @@ impl Streamed<'_> {
         let started = Instant::now();
         tracing::info!(command = %command, "running git");
 
-        let (child, _tracked) = crate::children::spawn(
+        let child = crate::children::spawn(
             process
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -584,20 +551,23 @@ impl Streamed<'_> {
         )
         .map_err(crate::runner::not_started)?;
         let stop = self.stop.cloned().unwrap_or_default();
-        stop.hold(child.id());
+        stop.hold(child.target.clone());
 
-        let watchdog = silence.map(|silence| {
-            let heard = Arc::new(AtomicU64::new(0));
-            let (finished, watching) = std::sync::mpsc::channel::<()>();
-            let (child_heard, stop) = (Arc::clone(&heard), stop.clone());
-            let thread =
-                std::thread::spawn(move || watch(&stop, started, &child_heard, silence, &watching));
-            (heard, finished, thread)
-        });
+        let watchdog = silence
+            .map(|silence| {
+                let heard = Arc::new(AtomicU64::new(0));
+                let (finished, watching) = std::sync::mpsc::channel::<()>();
+                let (child_heard, stop) = (Arc::clone(&heard), stop.clone());
+                let thread = crate::children::worker("network watchdog", move || {
+                    watch(&stop, started, &child_heard, silence, &watching)
+                })?;
+                Ok::<_, std::io::Error>((heard, finished, thread))
+            })
+            .transpose()?;
         // The end of the command is git's exit, not the end of its pipes: a hook's
         // background process keeps them open for as long as it lives (GR-04).
         let (mut stdout, mut stderr) = (Vec::new(), Progress::default());
-        let status = crate::children::collect(child, Some(&stop), |is_stderr, chunk| {
+        let status = crate::children::collect(child, |is_stderr, chunk| {
             if let Some((heard, ..)) = &watchdog {
                 mark(heard, started);
             }
@@ -607,23 +577,30 @@ impl Streamed<'_> {
                 stdout.extend_from_slice(chunk);
             }
         });
-        let stderr_text = stderr.finish(&mut on_line);
+        let mut stderr_text = stderr.finish(&mut on_line);
         let stopped = watchdog.is_some_and(|(_, finished, thread)| {
             drop(finished);
             thread.join().unwrap_or(false)
         });
-        let status = status?;
+        let completion = status?;
+        let status = completion.status;
         let stdout = crate::output_text::decode(&stdout);
 
         let duration_ms = crate::runner::elapsed_ms(started);
-        let mut result = GitOutput::record(
+        stderr_text.push_str(&completion.errors);
+        let mut result = GitOutput::record_with_errors(
             self.root,
             command,
             status.code(),
             &stdout,
             &stderr_text,
             duration_ms,
+            &completion.errors,
         );
+        if !completion.errors.is_empty() {
+            (self.journal)(result.clone());
+            return Err(result.into());
+        }
         if result.exit_code != Some(0) && self.cancelled() {
             result.summary = "Canceled by the user".to_owned();
             result.severity = crate::Severity::Warning;
@@ -728,6 +705,41 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn watchdog_reaches_child_without_pipes() {
+        const FLAG: &str = "COGIT_QUIET_CHILD";
+        if std::env::var_os(FLAG).is_some() {
+            std::thread::sleep(Duration::from_secs(3));
+            std::process::exit(0);
+        }
+        let child = crate::children::spawn(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "network::tests::watchdog_reaches_child_without_pipes",
+                ])
+                .env(FLAG, "1")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .unwrap();
+        let stop = NetworkStop::default();
+        stop.hold(child.target.clone());
+        let waiter =
+            std::thread::spawn(move || crate::children::collect(child, |_, _| {}).unwrap());
+        let (_done, watching) = std::sync::mpsc::channel();
+        let stopped = watch(
+            &stop,
+            Instant::now(),
+            &AtomicU64::new(0),
+            Duration::from_millis(300),
+            &watching,
+        );
+        assert!(!waiter.join().unwrap().status.success());
+        assert!(stopped);
+        assert!(!stop.end_held());
+    }
 
     #[test]
     fn progress_preserves_split_lines_and_the_complete_stream() {

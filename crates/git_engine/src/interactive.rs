@@ -387,8 +387,7 @@ impl RepoHandle {
 
     fn run_rebase_with_todo(&self, args: &[&str], body: &str) -> Result<()> {
         self.require_clean_for_rebase()?;
-        let todo = self.git_dir().join("cogit-rebase-todo");
-        std::fs::write(&todo, body)?;
+        let (_todo, editor) = sequence_editor(self.git_dir(), body)?;
 
         let head = match self.repo.head_id() {
             Ok(head) => head.to_string(),
@@ -405,9 +404,39 @@ impl RepoHandle {
 
         // Git runs the sequence editor through a shell with the todo path appended, so
         // copying our file over it is all the "editing" that is needed.
-        let editor = format!("cp {}", shell_quote(&crate::slash_path(&todo)));
         let result = self.run_git_with_env(args, &[("GIT_SEQUENCE_EDITOR", &editor)]);
-        let _ = std::fs::remove_file(&todo);
         result.map(drop)
     }
+}
+
+pub(crate) fn sequence_editor(
+    dir: &std::path::Path,
+    body: &str,
+) -> Result<(tempfile::TempPath, String)> {
+    use std::io::Write as _;
+    let mut file = tempfile::Builder::new()
+        .prefix("cogit-rebase-todo-")
+        .tempfile_in(dir)?;
+    file.write_all(body.as_bytes())?;
+    let path = file.into_temp_path();
+    let text = path.to_str().ok_or_else(|| {
+        GitError::InvalidState("The sequence editor path is not valid Unicode".into())
+    })?;
+    #[cfg(windows)]
+    let text = &text.replace('\\', "/");
+    let editor = format!("cp {}", shell_quote(text));
+    Ok((path, editor))
+}
+
+#[test]
+fn live_plans_are_private_and_quoted() {
+    let dir = tempfile::Builder::new().prefix("a b'").tempdir().unwrap();
+    let (a, editor) = sequence_editor(dir.path(), "one").unwrap();
+    let (b, _) = sequence_editor(dir.path(), "two").unwrap();
+    assert_ne!(a.as_os_str(), b.as_os_str());
+    assert!(editor.starts_with("cp '"));
+    drop(a);
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "two");
+    drop(b);
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 }

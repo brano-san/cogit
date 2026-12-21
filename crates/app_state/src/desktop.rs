@@ -304,8 +304,7 @@ pub fn trash_list(paths: &[PathBuf]) -> std::io::Result<Vec<u16>> {
             ));
         }
         let absolute = std::path::absolute(path)?;
-        let native = native_path(Platform::Windows, &absolute.to_string_lossy());
-        list.extend(native.encode_utf16());
+        list.extend(trash_units(&absolute)?);
         list.push(0);
     }
     list.push(0);
@@ -355,13 +354,7 @@ pub fn trash_command(platform: Platform, paths: &[PathBuf]) -> Option<Launch> {
 /// Detached: the program outlives Cogit, so the caller does not wait. A thread collects it
 /// when it ends, or it would stay a zombie until Cogit exits.
 pub fn spawn(launch: &Launch, cwd: Option<&Path>) -> std::io::Result<()> {
-    let mut child = command_for(launch, cwd).spawn()?;
-    std::thread::spawn(move || {
-        if let Err(err) = child.wait() {
-            tracing::warn!(error = ?err, "cannot collect a desktop program");
-        }
-    });
-    Ok(())
+    git_engine::children::launch_detached(command_for(launch, cwd)).map(drop)
 }
 
 /// Selects the item in the file manager; `None` on Windows, where the shell does
@@ -442,4 +435,56 @@ pub(crate) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File>
         options.mode(0o600);
     }
     options.write(true).create_new(true).open(path)
+}
+
+fn trash_units(path: &Path) -> std::io::Result<Vec<u16>> {
+    #[cfg(windows)]
+    let units = {
+        use std::os::windows::ffi::OsStrExt as _;
+        let mut units = path
+            .as_os_str()
+            .encode_wide()
+            .map(|u| {
+                if u == u16::from(b'/') {
+                    u16::from(b'\\')
+                } else {
+                    u
+                }
+            })
+            .collect::<Vec<_>>();
+        while units.len() > 1
+            && units.last() == Some(&u16::from(b'\\'))
+            && units[units.len() - 2] != u16::from(b':')
+        {
+            units.pop();
+        }
+        units
+    };
+    #[cfg(not(windows))]
+    let units = native_path(
+        Platform::Windows,
+        path.to_str().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid trash path")
+        })?,
+    )
+    .encode_utf16()
+    .collect::<Vec<_>>();
+    if units.contains(&0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "A trash path cannot contain NUL",
+        ));
+    }
+    Ok(units)
+}
+
+#[cfg(windows)]
+#[test]
+fn trash_never_substitutes_a_native_unit() {
+    use std::os::windows::ffi::OsStringExt as _;
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&[97, 0xd800]));
+    assert_ne!(
+        trash_units(&path).unwrap(),
+        trash_units(Path::new("a�")).unwrap()
+    );
 }

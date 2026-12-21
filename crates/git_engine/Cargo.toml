@@ -9,6 +9,7 @@ publish.workspace = true
 description = "Git reading via gix and mutations via the system git CLI."
 
 [dependencies]
+faster-hex.workspace = true
 portable.workspace = true
 smallvec.workspace = true
 gix = { workspace = true, features = ["encoding-legacy", "encoding-asian"] }
@@ -29,10 +30,27 @@ specta.workspace = true
 # Type-level only: `Number` overrides an i64 field to a plain TypeScript number.
 specta-typescript.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-registry.workspace = true
-# `GetDriveTypeW`: the search of every drive keeps to local disks.
-windows.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    # `MultiByteToWideChar` decodes Git diagnostics in OEM code pages (output_text.rs).
+    "Win32_Globalization",
+    "Win32_Security",
+    # `GetDriveTypeW`: the search of every drive keeps to local disks.
+    "Win32_Storage_FileSystem",
+    # children.rs snapshots only the suspended child. PSS_THREAD_ENTRY needs Debug and Kernel.
+    "Win32_System_Diagnostics_ProcessSnapshotting",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    # A job per child process, so Stop reaches what Git's bash started (crates/git_engine/src/children.rs).
+    "Win32_System_JobObjects",
+    # children.rs starts each process suspended and resumes its thread after registration.
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 proptest.workspace = true

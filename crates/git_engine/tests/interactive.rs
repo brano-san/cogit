@@ -630,3 +630,22 @@ fn a_commit_off_the_branch_is_refused() {
     );
     assert_eq!(f.oid("HEAD").unwrap(), before);
 }
+
+#[test]
+fn locked_orig_head_leaves_no_sequence_file() {
+    let f = test_fixtures::linear(3).unwrap();
+    let base = f.oid("HEAD~1").unwrap();
+    let head = f.oid("HEAD").unwrap();
+    std::fs::write(f.git_dir().join("ORIG_HEAD.lock"), []).unwrap();
+    assert!(
+        open(&f)
+            .interactive_rebase(&base, &[entry(&head, TodoAction::Pick)])
+            .is_err()
+    );
+    assert!(!std::fs::read_dir(f.git_dir()).unwrap().any(|e| {
+        e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("cogit-rebase-todo")
+    }));
+}

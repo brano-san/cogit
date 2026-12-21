@@ -452,18 +452,18 @@ impl RepoHandle {
 
     /// Which rule ignores each path, as `git check-ignore -v` names it.
     pub fn ignore_rules(&self, paths: &[String]) -> Result<Vec<IgnoreRule>> {
-        let mut command = self.base_git(&["check-ignore", "-v", "-n", "-z", "--stdin"]);
+        let args = ["check-ignore", "-v", "-n", "-z", "--stdin"];
+        let mut command = self.base_git(&args);
         let mut input = Vec::new();
         for path in paths {
             input.extend_from_slice(path.as_bytes());
             input.push(0);
         }
         let started = std::time::Instant::now();
-        let output = crate::children::output_fed(&mut command, &input)
-            .map_err(crate::runner::not_started)?;
+        let output = self.raw_output(&mut command, &args, Some(&input), started)?;
         // 1 is "nothing ignored", not a failure.
         if !matches!(output.status.code(), Some(0 | 1)) {
-            let shown = crate::redact_command(&["check-ignore", "-v", "-n", "-z", "--stdin"]);
+            let shown = crate::redact_command(&args);
             return Err(self.failed(shown, &output, started));
         }
         Ok(parse_check_ignore(&String::from_utf8_lossy(&output.stdout)))
