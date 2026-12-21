@@ -571,7 +571,8 @@ fn editor_rolls_back_index_when_the_file_changes_during_staging() {
     assert_eq!(after.worktree.as_deref(), Some("external"));
 }
 
-#[cfg(unix)]
+// APFS refuses names that are not UTF-8.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn cr2_non_utf8_blocker() {
     use std::os::unix::ffi::OsStrExt;
