@@ -54,7 +54,7 @@ impl RepoHandle {
         args.push("-m");
         args.push(&message);
         if request.only.is_empty() {
-            self.run_git(&args)?;
+            self.write_git(&args)?;
         } else if self.merge_head().is_some() {
             return Err(GitError::InvalidState(
                 "a merge is committed whole: tick every file, or unstage what should stay out"
@@ -86,14 +86,14 @@ impl RepoHandle {
         } else {
             &["read-tree", "HEAD"]
         };
-        self.run_git_indexed(&scratch.0, base, None)?;
+        self.write_git_indexed(&scratch.0, base, None)?;
         let entries = self.index_entries_of(&self.with_rename_sources(paths)?)?;
-        self.run_git_indexed(
+        self.write_git_indexed(
             &scratch.0,
             &["update-index", "-z", "--index-info"],
             Some(&entries),
         )?;
-        self.run_git_indexed(&scratch.0, commit, None).map(drop)
+        self.write_git_indexed(&scratch.0, commit, None)
     }
 
     /// `update-index --index-info` input: each path cleared, then given every entry the

@@ -16,9 +16,9 @@ impl RepoHandle {
     pub fn set_note(&self, rev: &str, text: &str) -> Result<()> {
         let oid = self.resolve_commit(rev)?.to_string();
         if text.trim().is_empty() {
-            self.run_git(&["notes", "remove", "--ignore-missing", &oid])?;
+            self.write_git(&["notes", "remove", "--ignore-missing", &oid])?;
         } else {
-            self.run_git_fed(&["notes", "add", "-f", "-F", "-", &oid], text.as_bytes())?;
+            self.write_git_fed(&["notes", "add", "-f", "-F", "-", &oid], text.as_bytes())?;
         }
         Ok(())
     }

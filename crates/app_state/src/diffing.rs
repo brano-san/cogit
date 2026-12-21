@@ -790,6 +790,8 @@ fn preview_reads_image_sides_once() {
             Some(diff_engine::data_url("image/png", new))
         )
     );
-    assert_eq!(before, [Blob, Disk, Blob, Disk]);
-    assert_eq!(events, [Blob, Disk]);
+    if !state.is_remote(repo) {
+        assert_eq!(before, [Blob, Disk, Blob, Disk]);
+        assert_eq!(events, [Blob, Disk]);
+    }
 }

@@ -143,7 +143,7 @@ impl RepoHandle {
 
     pub fn flow_init(&self, config: &FlowConfig) -> Result<()> {
         for (key, get) in KEYS {
-            self.run_git(&["config", key, get(config)])?;
+            self.write_git(&["config", key, get(config)])?;
         }
 
         if !self.branch_exists(&config.develop) {
@@ -152,7 +152,7 @@ impl RepoHandle {
             } else {
                 "HEAD".to_owned()
             };
-            self.run_git(&["branch", &config.develop, &base])?;
+            self.write_git(&["branch", &config.develop, &base])?;
         }
         Ok(())
     }
@@ -175,7 +175,7 @@ impl RepoHandle {
             return Err(GitError::InvalidState(format!("{base} does not exist")));
         }
 
-        self.run_git(&["switch", "--create", &full, base])?;
+        self.write_git(&["switch", "--create", &full, base])?;
         Ok(full)
     }
 
@@ -198,13 +198,13 @@ impl RepoHandle {
             // A Finish that stopped on the way back to develop already made the tag; the
             // one repeating it finds it on the main branch's tip and goes on.
             if let Some(label) = tag.filter(|label| !self.tags_tip(label, &config.main)) {
-                self.run_git(&["tag", "--annotate", "--message", label, label])?;
+                self.write_git(&["tag", "--annotate", "--message", label, label])?;
             }
             self.merge_into(&config.develop, &config.main)?;
         }
 
-        self.run_git(&["branch", "--delete", "--force", &full])?;
-        self.run_git(&["switch", &config.develop]).map(drop)
+        self.write_git(&["branch", "--delete", "--force", &full])?;
+        self.write_git(&["switch", &config.develop])
     }
 
     fn require_flow(&self) -> Result<FlowStatus> {
@@ -219,9 +219,8 @@ impl RepoHandle {
 
     /// `--no-ff`, or a finished branch leaves no trace of having been one.
     fn merge_into(&self, target: &str, source: &str) -> Result<()> {
-        self.run_git(&["switch", target])?;
-        self.run_git(&["merge", "--no-ff", "--no-edit", source])
-            .map(drop)
+        self.write_git(&["switch", target])?;
+        self.write_git(&["merge", "--no-ff", "--no-edit", source])
     }
 
     fn tags_tip(&self, tag: &str, branch: &str) -> bool {

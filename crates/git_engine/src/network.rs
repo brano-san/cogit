@@ -417,6 +417,32 @@ impl RepoHandle {
         to.run_read(process, &args, on_line, SILENCE)
     }
 
+    pub(crate) fn write_with_complete_refusal(
+        &self,
+        args: &[&str],
+        env: &[(String, String)],
+        on_line: impl FnMut(&str),
+    ) -> Result<Option<Box<crate::GitCommandError>>> {
+        let to = Streamed {
+            root: self.root(),
+            stop: self.stop.as_ref(),
+            journal: &|entry| self.journal_entry(entry),
+        };
+        let (args, process) = self.network_command(args, env);
+        let (out, _) = to.stream_git(
+            process,
+            &args,
+            on_line,
+            Some(SILENCE),
+            crate::runner::OutputUse::Status,
+        )?;
+        match to.journal_success(out) {
+            Ok(()) => Ok(None),
+            Err(GitError::Command(failure)) => Ok(Some(failure)),
+            Err(err) => Err(err),
+        }
+    }
+
     fn run_streaming_within(
         &self,
         args: &[&str],
@@ -473,7 +499,13 @@ impl Streamed<'_> {
         on_line: impl FnMut(&str),
         silence: Duration,
     ) -> Result<()> {
-        let (out, _) = self.stream_git(process, args, on_line, Some(silence))?;
+        let (out, _) = self.stream_git(
+            process,
+            args,
+            on_line,
+            Some(silence),
+            crate::runner::OutputUse::Status,
+        )?;
         self.journal_success(out)
     }
 
@@ -483,7 +515,13 @@ impl Streamed<'_> {
         args: &[&str],
         on_line: impl FnMut(&str),
     ) -> Result<()> {
-        let (out, _) = self.stream_git(process, args, on_line, None)?;
+        let (out, _) = self.stream_git(
+            process,
+            args,
+            on_line,
+            None,
+            crate::runner::OutputUse::Status,
+        )?;
         self.journal_success(out)
     }
 
@@ -494,7 +532,13 @@ impl Streamed<'_> {
         on_line: impl FnMut(&str),
         silence: Duration,
     ) -> Result<GitOutput> {
-        let (out, _) = self.stream_git(process, args, on_line, Some(silence))?;
+        let (out, _) = self.stream_git(
+            process,
+            args,
+            on_line,
+            Some(silence),
+            crate::runner::OutputUse::Data,
+        )?;
         let out = self.settle(out)?;
         (self.journal)(out.clone());
         Ok(out)
@@ -509,7 +553,13 @@ impl Streamed<'_> {
         on_line: impl FnMut(&str),
         silence: Duration,
     ) -> Result<String> {
-        let (out, stdout) = self.stream_git(process, args, on_line, Some(silence))?;
+        let (out, stdout) = self.stream_git(
+            process,
+            args,
+            on_line,
+            Some(silence),
+            crate::runner::OutputUse::Data,
+        )?;
         self.settle(out)?;
         Ok(stdout)
     }
@@ -538,6 +588,7 @@ impl Streamed<'_> {
         args: &[&str],
         mut on_line: impl FnMut(&str),
         silence: Option<Duration>,
+        usage: crate::runner::OutputUse,
     ) -> Result<(GitOutput, String)> {
         let command = crate::redact_command(args);
         if self.cancelled() {
@@ -580,17 +631,34 @@ impl Streamed<'_> {
                 stdout.extend_from_slice(chunk);
             }
         });
-        let mut stderr_text = stderr.finish(&mut on_line);
+        let stderr_text = stderr.finish(&mut on_line);
         let stopped = watchdog.is_some_and(|(_, finished, thread)| {
             drop(finished);
             thread.join().unwrap_or(false)
         });
         let completion = status?;
+        #[cfg(test)]
+        let (completion, stderr_text) = if CUT_REJECTION.take() {
+            let mut stderr_text = stderr_text;
+            stderr_text.truncate(
+                stderr_text
+                    .find(" ! [rejected] main")
+                    .unwrap_or(stderr_text.len()),
+            );
+            (
+                crate::children::Completion {
+                    status: completion.status,
+                    errors: "\nIncomplete stderr: broken pipe".into(),
+                },
+                stderr_text,
+            )
+        } else {
+            (completion, stderr_text)
+        };
         let status = completion.status;
         let stdout = crate::output_text::decode(&stdout);
 
         let duration_ms = crate::runner::elapsed_ms(started);
-        stderr_text.push_str(&completion.errors);
         let mut result = GitOutput::record_with_errors(
             self.root,
             command,
@@ -598,9 +666,12 @@ impl Streamed<'_> {
             &stdout,
             &stderr_text,
             duration_ms,
-            &completion.errors,
+            (&completion.errors, usage),
         );
         if !completion.errors.is_empty() {
+            if result.severity == crate::Severity::Warning {
+                return Ok((result, stdout));
+            }
             (self.journal)(result.clone());
             return Err(result.into());
         }
@@ -899,4 +970,37 @@ fn journal_receives_original_buffers() {
     };
     stream.journal_success(out).unwrap();
     assert_eq!(saved.get(), Some(buffers));
+}
+
+#[cfg(test)]
+thread_local! {pub(crate) static CUT_REJECTION: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
+
+#[test]
+fn incomplete_stream_fails_only_the_data_consumer() {
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = crate::RepoHandle::open(f.path()).unwrap();
+    let log = std::cell::RefCell::new(Vec::new());
+    let stream = Streamed {
+        root: f.path(),
+        stop: None,
+        journal: &|entry| log.borrow_mut().push(entry),
+    };
+    let args = ["branch", "topic"];
+    crate::children::FAIL_PIPE.set(Some(false));
+    stream
+        .run_local(repo.base_git(&args), &args, |_| {})
+        .unwrap();
+    let args = ["status", "--porcelain"];
+    crate::children::FAIL_PIPE.set(Some(true));
+    assert!(
+        stream
+            .run_read(repo.base_git(&args), &args, |_| {}, SILENCE)
+            .is_err()
+    );
+    let log = log.into_inner();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].severity, crate::Severity::Warning);
+    assert!(log[0].stderr.contains("Incomplete stdout"));
+    assert_eq!(log[1].severity, crate::Severity::Failure);
+    assert!(log[1].stderr.contains("Incomplete stderr"));
 }

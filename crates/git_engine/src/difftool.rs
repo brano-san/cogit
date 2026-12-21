@@ -13,7 +13,35 @@ const EARLY_FAILURE: Duration = Duration::from_secs(3);
 const OWN_TOOL: &str = "cogit";
 
 #[test]
-fn incomplete_difftool_stderr_is_a_failed_journal_entry() {
+fn late_difftool_warning_is_recorded_once() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("file0.txt", "changed").unwrap();
+    let (send, receive) = mpsc::channel();
+    let repo = RepoHandle::open(f.path())
+        .unwrap()
+        .with_journal(std::sync::Arc::new(move |r| send.send(r).unwrap()));
+    crate::children::FAIL_PIPE.set(Some(true));
+    repo.launch_difftool(
+        &DiffSpec::WorkTreeVsIndex,
+        "file0.txt",
+        None,
+        Some("sleep 4; echo finished >&2"),
+    )
+    .unwrap();
+    assert!(receive.try_recv().is_err());
+    drop(repo);
+    let record = receive.recv_timeout(Duration::from_secs(8)).unwrap();
+    assert_eq!(record.severity, crate::Severity::Warning);
+    assert!(record.stderr.contains("finished"));
+    assert!(record.stderr.contains("Incomplete stderr"));
+    assert!(matches!(
+        receive.recv_timeout(Duration::from_secs(1)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+}
+
+#[test]
+fn incomplete_difftool_stderr_is_a_warning() {
     use std::sync::{Arc, Mutex};
     let fixture = test_fixtures::linear(1).unwrap();
     let records = Arc::new(Mutex::new(Vec::new()));
@@ -22,19 +50,14 @@ fn incomplete_difftool_stderr_is_a_failed_journal_entry() {
         .unwrap()
         .with_journal(Arc::new(move |record| sink.lock().unwrap().push(record)));
     crate::children::FAIL_PIPE.set(Some(true));
-    let Err(GitError::Command(error)) =
-        repo.launch_difftool(&DiffSpec::WorkTreeVsIndex, "file0.txt", None, Some("true"))
-    else {
-        panic!("missing incomplete difftool failure")
-    };
+    repo.launch_difftool(&DiffSpec::WorkTreeVsIndex, "file0.txt", None, Some("true"))
+        .unwrap();
     let records = records.lock().unwrap();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].id, error.id);
-    assert_eq!(error.exit_code, Some(0));
-    assert_eq!(records[0].severity, crate::Severity::Failure);
-    assert_eq!(records[0].summary, error.summary);
-    assert!(error.summary.contains("Incomplete stderr"));
-    assert!(error.stderr.contains("Incomplete stderr"));
+    assert_eq!(records[0].exit_code, Some(0));
+    assert_eq!(records[0].severity, crate::Severity::Warning);
+    assert!(records[0].summary.contains("Incomplete stderr"));
+    assert!(records[0].stderr.contains("Incomplete stderr"));
 }
 
 const CONSOLE_TOOLS: &[&str] = &["vimdiff", "nvimdiff", "emerge"];
@@ -155,17 +178,21 @@ impl RepoHandle {
         process
             .env("GIT_LITERAL_PATHSPECS", "1")
             .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null());
+            .stdin(Stdio::null());
         // Not tracked: the tool belongs to the user and outlives Cogit's exit.
         let (reader, writer) = std::io::pipe()?;
         process.stderr(writer);
         let (chunks, stream) = mpsc::sync_channel(8);
-        crate::children::read_in_thread(reader, true, chunks)?;
+        crate::children::read_in_thread(reader, true, chunks.clone())?;
+        let (reader, writer) = std::io::pipe()?;
+        process.stdout(writer);
+        crate::children::read_in_thread(reader, false, chunks)?;
         let (started_tx, started_rx) = mpsc::channel();
         let (exit, observed) = mpsc::channel();
         let (send, receive) = mpsc::channel();
         let logged = command.clone();
+        let root = self.root().to_owned();
+        let journal = self.journal().cloned();
         crate::children::worker("difftool-wait", move || {
             let mut child = match process.spawn() {
                 Ok(child) => child,
@@ -176,9 +203,10 @@ impl RepoHandle {
             };
             drop(process);
             let _ = started_tx.send(Ok(()));
-            let mut said = Vec::new();
+            let (mut stdout, mut said) = (Vec::new(), Vec::new());
             let result = crate::children::drain(
                 stream,
+                [true, true],
                 || {
                     let status = child.try_wait()?;
                     if status.is_some() {
@@ -186,11 +214,13 @@ impl RepoHandle {
                     }
                     Ok(status)
                 },
-                |_, bytes| said.extend_from_slice(bytes),
+                |stderr, bytes| {
+                    if stderr { &mut said } else { &mut stdout }.extend_from_slice(bytes)
+                },
             );
             match &result {
                 Ok(done) => {
-                    tracing::info!(command=%logged,exit_code=?done.status.code(),errors=%done.errors,stderr=%crate::output_text::redact_secrets(&crate::output_text::decode(&said)),"external diff tool ended");
+                    tracing::info!(command=%logged,exit_code=?done.status.code(),errors=%done.errors,stderr=%crate::output_text::capture(&crate::output_text::decode(&said)),"external diff tool ended");
                 }
                 Err(err) => {
                     tracing::warn!(error=?err,"waiting for the diff tool failed");
@@ -199,7 +229,28 @@ impl RepoHandle {
                     }
                 }
             }
-            let _ = send.send((result, said));
+            let outcome = result.map_err(GitError::from).and_then(|done| {
+                if done.status.success() && done.errors.is_empty() {
+                    return Ok(());
+                }
+                let record = crate::runner::process_record(
+                    &root,
+                    journal.as_ref(),
+                    &logged,
+                    started,
+                    crate::runner::OutputUse::Status,
+                    done.output(stdout, said),
+                )?;
+                if let Some(sink) = journal {
+                    sink(record.clone());
+                }
+                if record.exit_code == Some(0) {
+                    Ok(())
+                } else {
+                    Err(record.into())
+                }
+            });
+            let _ = send.send(outcome);
         })?;
         started_rx
             .recv()
@@ -212,13 +263,6 @@ impl RepoHandle {
         ) {
             return Ok(());
         }
-        let (result, stderr) = receive.recv().map_err(std::io::Error::other)?;
-        let output = result?.output(Vec::new(), stderr).map_err(|err| {
-            crate::runner::process_error(self.root(), self.journal(), &command, started, err)
-        })?;
-        if output.status.success() {
-            return Ok(());
-        }
-        Err(self.failed(command, &output, started))
+        receive.recv().map_err(std::io::Error::other)?
     }
 }

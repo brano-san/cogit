@@ -1,7 +1,7 @@
 //! Proxy and TLS keys of the user's global Git config, for Preferences ▸ Network (F-942).
 //! The repository's own values go through `repo_settings`.
 
-use crate::{CommandSink, GitError, GitOutput, Result};
+use crate::{CommandSink, GitError, Result};
 
 /// What Preferences ▸ Network offers, in order.
 pub const NETWORK_CONFIG_KEYS: &[&str] = &[
@@ -48,13 +48,18 @@ fn run_global(args: &[&str], journal: Option<&CommandSink>) -> Result<()> {
     let place = std::env::temp_dir();
     let mut process = crate::runner::git_command();
     process.current_dir(&place).args(args);
-    let output = crate::children::output(&mut process)
-        .map_err(|err| crate::runner::process_error(&place, journal, &command, started, err))?;
-    let record = GitOutput::from_process(&place, command, &output, started);
+    let record = crate::runner::process_record(
+        &place,
+        journal,
+        &command,
+        started,
+        crate::runner::OutputUse::Status,
+        crate::children::output(&mut process),
+    )?;
     if let Some(sink) = journal {
         sink(record.clone());
     }
-    if output.status.success() {
+    if record.exit_code == Some(0) {
         Ok(())
     } else {
         Err(record.into())

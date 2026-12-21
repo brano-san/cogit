@@ -142,11 +142,10 @@ impl RepoHandle {
             .collect();
         let (_todo, editor) = crate::interactive::sequence_editor(self.git_dir(), &body)?;
         // As `run_rebase_body`: git runs the sequence editor with the todo path appended.
-        let result = self.run_git_with_env(
+        self.write_git_with_env(
             &["rebase", "--edit-todo"],
             &[("GIT_SEQUENCE_EDITOR", &editor)],
-        );
-        result.map(drop)
+        )
     }
 
     /// `None` when no rebase is running. Never an error: a half-read state must still draw.

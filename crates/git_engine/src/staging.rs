@@ -17,7 +17,7 @@ impl RepoHandle {
     /// against its entries, which on two thousand files is a tenth of the time (R-311).
     /// `files` is how many the list showed; it only picks how the blobs are written.
     pub fn stage_all(&self, files: usize) -> Result<()> {
-        self.run_git(add_command(files)).map(drop)
+        self.write_git(add_command(files))
     }
 
     pub fn unstage(&self, paths: &[String]) -> Result<()> {
@@ -147,7 +147,7 @@ impl RepoHandle {
 
     fn run_paths(&self, prefix: &[&str], paths: &[String]) -> Result<()> {
         require_paths(paths)?;
-        self.run_git_paths(prefix, paths).map(drop)
+        self.write_git_paths(prefix, paths)
     }
 }
 
@@ -228,7 +228,7 @@ impl RepoHandle {
                     "The index changed. Refresh the file list and try again.".into(),
                 ));
             }
-            self.run_git_fed(&["update-index", "-z", "--index-info"], &input)?;
+            self.write_git_fed(&["update-index", "-z", "--index-info"], &input)?;
         }
         Ok(errors)
     }
@@ -250,8 +250,7 @@ impl RepoHandle {
 
         let mode = if executable { "100755" } else { "100644" };
         let entry = format!("{mode},{oid},{path}");
-        self.run_git(&["update-index", "--cacheinfo", &entry])
-            .map(drop)
+        self.write_git(&["update-index", "--cacheinfo", &entry])
     }
 }
 

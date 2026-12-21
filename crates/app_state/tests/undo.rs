@@ -2344,6 +2344,16 @@ fn cr2_same_tip_undo_ends() {
 
 #[test]
 fn cr2_gitlink_resolution() {
+    check_gitlink_resolution(false);
+}
+
+#[cfg(not(feature = "loopback"))]
+#[test]
+fn int_gitlink_take_and_mark() {
+    check_gitlink_resolution(true);
+}
+
+fn check_gitlink_resolution(fail: bool) {
     let f = test_fixtures::with_submodule().unwrap();
     let path = "vendor/lib";
     let point = |digit: &str| {
@@ -2366,9 +2376,14 @@ fn cr2_gitlink_resolution() {
     let child = || f.git(&["-C", path, "rev-parse", "HEAD"]).unwrap();
     let tip = child();
     let (state, repo) = open(&f);
-    state
-        .resolve_conflict(repo, path, git_engine::ConflictSide::Theirs, None)
-        .unwrap();
+    if fail {
+        git_engine::children::fail_pipe_for(&["update-index", "--add"], true);
+    }
+    let result = state.resolve_conflict(repo, path, git_engine::ConflictSide::Theirs, None);
+    result.unwrap();
+    if fail {
+        warned(&state, "update-index --add");
+    }
     assert!(
         f.git(&["ls-files", "-s", path])
             .unwrap()
@@ -2376,10 +2391,298 @@ fn cr2_gitlink_resolution() {
     );
     state.undo_last(repo).unwrap();
     assert_eq!(f.git(&["ls-files", "-u"]).unwrap(), before);
-    state.mark_conflict_resolved(repo, path).unwrap();
+    if fail {
+        git_engine::children::fail_pipe_for(&["update-index", "--add"], true);
+    }
+    let result = state.mark_conflict_resolved(repo, path);
+    result.unwrap();
+    if fail {
+        warned(&state, "update-index --add");
+    }
     state.undo_last(repo).unwrap();
     assert_eq!(f.git(&["ls-files", "-u"]).unwrap(), before);
     assert_eq!(child(), tip);
+}
+
+fn warned(state: &AppState, command: &str) -> String {
+    let log = state.command_log();
+    let mut matching = log
+        .iter()
+        .filter(|e| e.summary.contains("Incomplete stderr"));
+    let entry = matching.next().unwrap();
+    assert!(matching.next().is_none());
+    assert!(entry.command.contains(command), "{entry:?}");
+    assert_eq!(entry.exit_code, Some(0));
+    assert_eq!(entry.severity, git_engine::Severity::Warning);
+    assert!(entry.stderr.contains("Incomplete stderr"));
+    assert!(
+        state
+            .command_rows()
+            .iter()
+            .any(|e| e.id == entry.id && e.warned)
+    );
+    state.clear_command_log();
+    entry.command.clone()
+}
+
+#[cfg(not(feature = "loopback"))]
+mod integration_faults {
+    use super::*;
+    use git_engine::children::fail_pipe_for;
+
+    #[test]
+    fn committed_restack_warns_on_drop_and_undo() {
+        let f = test_fixtures::with_stashes(2).unwrap();
+        let (state, repo) = open(&f);
+        let original = state.stashes(repo).unwrap();
+        let args = &["update-ref", "--no-deref", "--stdin"];
+        fail_pipe_for(args, true);
+        state.stash_drop(repo, &original[0].oid).unwrap();
+        warned(&state, "update-ref --no-deref");
+        let live = state.stashes(repo).unwrap();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].oid, original[1].oid);
+        let id = state.safety_log()[0].id;
+        fail_pipe_for(args, true);
+        state.undo_entry(repo, id).unwrap();
+        warned(&state, "update-ref --no-deref");
+        assert_eq!(state.stashes(repo).unwrap(), original);
+        assert!(!state.safety_log().iter().any(|e| e.id == id));
+    }
+
+    #[test]
+    fn int_drop_and_restore_follow_actual_list() {
+        for at in [0, 1] {
+            let f = test_fixtures::with_stashes(2).unwrap();
+            let (state, repo) = open(&f);
+            let original = state.stashes(repo).unwrap();
+            fail_pipe_for(&["stash", "store"], true);
+            state.stash_drop(repo, &original[at].oid).unwrap();
+            assert!(warned(&state, "stash store").ends_with(&original[1 - at].oid));
+            let id = state.safety_log()[0].id;
+            fail_pipe_for(&["stash", "store"], true);
+            state.undo_entry(repo, id).unwrap();
+            assert!(warned(&state, "stash store").ends_with(&original[1].oid));
+            let restored = state.stashes(repo).unwrap();
+            assert!(
+                original
+                    .iter()
+                    .map(|e| (&e.oid, &e.message, e.index))
+                    .eq(restored.iter().map(|e| (&e.oid, &e.message, e.index)))
+            );
+            assert!(!state.safety_log().iter().any(|e| e.id == id));
+        }
+    }
+
+    #[test]
+    fn int_duplicate_drop_refused_before_mutation() {
+        let f = test_fixtures::with_stashes(2).unwrap();
+        let (state, repo) = open(&f);
+        let repeated = state.stashes(repo).unwrap()[1].oid.clone();
+        f.git(&["stash", "store", "-m", "another name", &repeated])
+            .unwrap();
+        let original = state.stashes(repo).unwrap();
+        assert_eq!(original.len(), 3);
+        assert!(state.stash_drop(repo, &repeated).is_err());
+        assert!(state.stash_apply(repo, &repeated, true, false).is_err());
+        assert!(!f.path().join("work-in-progress.txt").exists());
+        assert_eq!(state.stashes(repo).unwrap(), original);
+        assert!(state.safety_log().is_empty());
+        assert!(backups(&f).is_empty());
+    }
+
+    #[test]
+    fn int_sparse_disable_retires_undo() {
+        let f = two_folders();
+        let (state, repo) = open(&f);
+        state
+            .sparse_apply(repo, &cone(&["a"]), &NetworkStop::default())
+            .unwrap();
+        let id = state.safety_log()[0].id;
+        fail_pipe_for(&["sparse-checkout", "disable"], true);
+        state.undo_entry(repo, id).unwrap();
+        warned(&state, "sparse-checkout disable");
+        assert!(!state.sparse_state(repo).unwrap().enabled);
+        assert!(!state.safety_log().iter().any(|e| e.id == id));
+    }
+
+    #[test]
+    fn int_post_write_hash_keeps_manual_bytes() {
+        for conflict in [true, false] {
+            let f = if conflict {
+                about_to_conflict()
+            } else {
+                test_fixtures::Fixture::init().unwrap()
+            };
+            let (state, repo) = open(&f);
+            if conflict {
+                assert!(merge_side(&state, repo).is_err());
+            } else {
+                f.write_file("c.txt", "staged").unwrap();
+                f.git(&["add", "c.txt"]).unwrap();
+            }
+            f.write_file("c.txt", "manual").unwrap();
+            let oid = f.git(&["hash-object", "c.txt"]).unwrap();
+            fail_pipe_for(&["hash-object", "--no-filters", "--"], true);
+            let result = if conflict {
+                state.resolve_conflict(repo, "c.txt", git_engine::ConflictSide::Theirs, None)
+            } else {
+                state.discard_paths(repo, &["c.txt".into()])
+            };
+            let Err(git_engine::GitError::Command(err)) = result else {
+                panic!("{result:?}")
+            };
+            assert!(err.stderr.contains("Incomplete stderr"));
+            assert!(
+                err.summary
+                    .contains(&format!("c.txt: git cat-file blob {}", oid.trim())),
+                "{err:?}"
+            );
+            assert!(backups(&f).iter().any(|id| id.contains(oid.trim())));
+            assert_eq!(f.git(&["cat-file", "blob", oid.trim()]).unwrap(), "manual");
+        }
+    }
+
+    #[test]
+    fn int_final_writes_are_not_repeated() {
+        for (mode, command) in [
+            (git_engine::ResetMode::Mixed, &["read-tree"][..]),
+            (
+                git_engine::ResetMode::Hard,
+                &["stash", "apply", "--index"][..],
+            ),
+        ] {
+            let f = test_fixtures::linear(2).unwrap();
+            let (state, repo) = open(&f);
+            f.write_file("file0.txt", "stage\n").unwrap();
+            f.git(&["add", "file0.txt"]).unwrap();
+            f.write_file("file0.txt", "work\n").unwrap();
+            let tree = f.git(&["write-tree"]).unwrap();
+            state.reset_to(repo, "HEAD~1", mode).unwrap();
+            let entry = state.safety_log()[0].id;
+            fail_pipe_for(command, true);
+            state.undo_entry(repo, entry).unwrap();
+            warned(&state, command[0]);
+            assert_eq!(f.git(&["write-tree"]).unwrap(), tree);
+            assert_eq!(text(&f, "file0.txt"), "work\n");
+            assert!(!state.safety_log().iter().any(|e| e.id == entry));
+        }
+    }
+
+    #[test]
+    fn int_rollback_restores_both_layers() {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(2, "file0.txt", "newer\n").unwrap();
+        let (state, repo) = open(&f);
+        f.write_file("file0.txt", "stage\n").unwrap();
+        f.git(&["add", "file0.txt"]).unwrap();
+        f.write_file("file0.txt", "work\n").unwrap();
+        fail_pipe_for(&["restore", "--source=HEAD~1"], true);
+        state
+            .rollback_to(repo, "HEAD~1", &["file0.txt".into()])
+            .unwrap();
+        warned(&state, "restore --source=HEAD~1");
+        assert_eq!(text(&f, "file0.txt"), "content 0\n");
+        state.undo_last(repo).unwrap();
+        assert_eq!(text(&f, "file0.txt"), "work\n");
+        assert_eq!(f.git(&["show", ":file0.txt"]).unwrap().trim(), "stage");
+    }
+
+    #[test]
+    fn int_index_only_stash_pick() {
+        let f = test_fixtures::linear(1).unwrap();
+        f.write_file("file0.txt", "stage\n").unwrap();
+        f.git(&["add", "file0.txt"]).unwrap();
+        f.write_file("file0.txt", "content 0\n").unwrap();
+        f.git(&["stash", "push"]).unwrap();
+        let (state, repo) = open(&f);
+        let oid = state.stashes(repo).unwrap()[0].oid.clone();
+        fail_pipe_for(&["stash", "apply", "--index"], true);
+        state
+            .stash_apply_paths(repo, &oid, &["file0.txt".into()], true)
+            .unwrap();
+        warned(&state, "stash apply --index");
+        assert_eq!(f.git(&["show", ":file0.txt"]).unwrap().trim(), "stage");
+        assert_eq!(text(&f, "file0.txt"), "content 0\n");
+        let id = state.safety_log()[0].id;
+        fail_pipe_for(&["reset", "-q"], true);
+        state.undo_entry(repo, id).unwrap();
+        warned(&state, "reset -q");
+        assert!(f.git(&["status", "--porcelain"]).unwrap().is_empty());
+        assert!(!state.safety_log().iter().any(|e| e.id == id));
+    }
+
+    #[test]
+    fn int_reverse_reset() {
+        let f = test_fixtures::linear(2).unwrap();
+        let (state, repo) = open(&f);
+        let tip = f.oid("HEAD").unwrap();
+        state
+            .write_index_editor(repo, "file0.txt", Some("draft"), None)
+            .unwrap();
+        let tree = f.git(&["write-tree"]).unwrap();
+        fail_pipe_for(&["reset", "--mixed"], true);
+        state
+            .reset_to(repo, "HEAD~1", git_engine::ResetMode::Mixed)
+            .unwrap();
+        warned(&state, "reset --mixed");
+        let id = state.safety_log()[0].id;
+        assert_ne!(f.oid("HEAD").unwrap(), tip);
+        fail_pipe_for(&["reset", "--mixed"], true);
+        state.undo_entry(repo, id).unwrap();
+        warned(&state, "reset --mixed");
+        assert_eq!(f.oid("HEAD").unwrap(), tip);
+        assert_eq!(f.git(&["write-tree"]).unwrap(), tree);
+        assert!(!state.safety_log().iter().any(|e| e.id == id));
+    }
+
+    #[test]
+    fn int_mark_file() {
+        let f = about_to_conflict();
+        let (state, repo) = open(&f);
+        assert!(merge_side(&state, repo).is_err());
+        f.write_file("c.txt", "manual\n").unwrap();
+        let before = f.git(&["ls-files", "-u"]).unwrap();
+        fail_pipe_for(&["add", "--"], true);
+        state.mark_conflict_resolved(repo, "c.txt").unwrap();
+        warned(&state, "add --");
+        let id = state.safety_log()[0].id;
+        fail_pipe_for(&["checkout", "-m"], true);
+        state.undo_entry(repo, id).unwrap();
+        warned(&state, "checkout -m");
+        assert!(!state.safety_log().iter().any(|e| e.id == id));
+        assert_eq!(f.git(&["ls-files", "-u"]).unwrap(), before);
+        assert_eq!(text(&f, "c.txt"), "manual\n");
+    }
+
+    #[test]
+    fn int_unborn_discard() {
+        let f = test_fixtures::Fixture::init().unwrap();
+        let (state, repo) = open(&f);
+        f.write_file("scratch", "draft").unwrap();
+        fail_pipe_for(&["clean", "-fd"], true);
+        state.discard_paths(repo, &["scratch".into()]).unwrap();
+        warned(&state, "clean -fd");
+        assert!(!f.path().join("scratch").exists());
+        state.undo_last(repo).unwrap();
+        assert_eq!(text(&f, "scratch"), "draft");
+    }
+
+    #[test]
+    fn int_private_discard() {
+        let f = test_fixtures::linear(1).unwrap();
+        let (state, repo) = open(&f);
+        f.write_file("file0.txt", "stage\n").unwrap();
+        f.git(&["add", "file0.txt"]).unwrap();
+        f.write_file("file0.txt", "work\n").unwrap();
+        fail_pipe_for(&["stash", "push"], true);
+        state.discard_paths(repo, &["file0.txt".into()]).unwrap();
+        warned(&state, "stash push");
+        assert!(state.stashes(repo).unwrap().is_empty());
+        state.undo_last(repo).unwrap();
+        assert_eq!(f.git(&["show", ":file0.txt"]).unwrap().trim(), "stage");
+        assert_eq!(text(&f, "file0.txt"), "work\n");
+    }
 }
 
 #[test]

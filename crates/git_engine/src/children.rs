@@ -132,7 +132,8 @@ impl Target {
 
     fn poll(&self) -> std::io::Result<Option<ExitStatus>> {
         #[cfg(test)]
-        if FAIL_POLL.take() {
+        if FAIL_POLL.get() > 0 {
+            FAIL_POLL.set(FAIL_POLL.get() - 1);
             return Err(std::io::Error::other("delayed exit"));
         }
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -158,6 +159,7 @@ impl Target {
     }
 
     fn reap(&self) {
+        let mut backoff = POLL;
         loop {
             match self.poll() {
                 Ok(Some(_)) => return,
@@ -165,15 +167,8 @@ impl Target {
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(err) => {
                     tracing::error!(error=?err,"cannot poll child during cleanup");
-                    let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some(live) = state.as_mut() {
-                        if let Err(err) = live.child.wait() {
-                            tracing::error!(error=?err,"cannot reap the child after cleanup");
-                            return;
-                        }
-                        self.disarm(&mut state);
-                    }
-                    return;
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(1));
                 }
             }
         }
@@ -279,6 +274,16 @@ pub(crate) fn spawn(command: &mut Command) -> std::io::Result<OwnedChild> {
         command.creation_flags(crate::runner::CREATE_NO_WINDOW);
     }
     let mut child = spawned?;
+    #[cfg(any(test, feature = "test-probes"))]
+    if let Some((args, stderr)) = PIPE_COMMAND.get()
+        && command
+            .get_args()
+            .take(args.len())
+            .eq(args.iter().map(std::ffi::OsStr::new))
+    {
+        PIPE_COMMAND.set(None);
+        FAIL_PIPE.set(Some(stderr));
+    }
     SPAWNED.fetch_add(1, Ordering::Relaxed);
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
@@ -415,7 +420,19 @@ fn output_within(
 #[cfg(test)]
 thread_local! {
     static FAIL_WORKER: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    pub(crate) static LOSE_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static LOSE_PREPARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(any(test, feature = "test-probes"))]
+thread_local! {
+    static PIPE_COMMAND: std::cell::Cell<Option<(&'static [&'static str], bool)>> = const { std::cell::Cell::new(None) };
     pub(crate) static FAIL_PIPE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-probes"))]
+pub fn fail_pipe_for(args: &'static [&'static str], stderr: bool) {
+    PIPE_COMMAND.set(Some((args, stderr)));
 }
 
 pub(crate) fn worker<T: Send + 'static>(
@@ -447,8 +464,7 @@ pub(crate) struct Incomplete {
 }
 
 impl Completion {
-    pub(crate) fn output(self, stdout: Vec<u8>, mut stderr: Vec<u8>) -> std::io::Result<Output> {
-        stderr.extend_from_slice(self.errors.as_bytes());
+    pub(crate) fn output(self, stdout: Vec<u8>, stderr: Vec<u8>) -> std::io::Result<Output> {
         let output = Output {
             status: self.status,
             stdout,
@@ -485,10 +501,18 @@ type PipeMessage = (bool, std::io::Result<Vec<u8>>);
 /// Waits for the process itself, hands `on_chunk` what it writes meanwhile, and gives what
 /// is still being written after it exited `AFTER_EXIT`. The readers end on their own at EOF.
 pub(crate) fn collect(
+    child: OwnedChild,
+    mut on_chunk: impl FnMut(bool, &[u8]),
+) -> std::io::Result<Completion> {
+    collect_interactive(child, |stderr, bytes, _| on_chunk(stderr, bytes))
+}
+
+pub(crate) fn collect_interactive(
     mut child: OwnedChild,
-    on_chunk: impl FnMut(bool, &[u8]),
+    mut on_chunk: impl FnMut(bool, &[u8], &mut Option<std::process::ChildStdin>),
 ) -> std::io::Result<Completion> {
     let (send, receive) = mpsc::sync_channel(PIPE_CHUNKS);
+    let open = [child.stdout.is_some(), child.stderr.is_some()];
     if let Some(pipe) = child.stdout.take() {
         read_in_thread(pipe, false, send.clone())?;
     }
@@ -496,20 +520,48 @@ pub(crate) fn collect(
         read_in_thread(pipe, true, send.clone())?;
     }
     drop(send);
-    drain(receive, || child.target.poll(), on_chunk)
+    let mut premature = false;
+    let mut result = drain(
+        receive,
+        open,
+        || child.target.poll(),
+        |stderr, bytes| {
+            if bytes.is_empty() {
+                if !stderr && child.stdin.take().is_some() {
+                    premature = true;
+                }
+            } else {
+                on_chunk(stderr, bytes, &mut child.stdin);
+            }
+        },
+    )?;
+    if premature && result.errors.is_empty() {
+        result.errors.push_str(
+            "\nIncomplete stdout: Git closed the pipe before acknowledging the transaction.",
+        );
+    }
+    Ok(result)
 }
 
 pub(crate) fn drain(
     receive: mpsc::Receiver<PipeMessage>,
+    mut open: [bool; 2],
     mut poll: impl FnMut() -> std::io::Result<Option<ExitStatus>>,
     mut on_chunk: impl FnMut(bool, &[u8]),
 ) -> std::io::Result<Completion> {
     let mut errors = String::new();
     let mut deliver = |(stderr, chunk): PipeMessage| match chunk {
-        Ok(bytes) => on_chunk(stderr, &bytes),
+        Ok(bytes) => {
+            if bytes.is_empty() {
+                open[usize::from(stderr)] = false;
+            }
+            on_chunk(stderr, &bytes);
+        }
         Err(err) => {
+            open[usize::from(stderr)] = false;
             let stream = if stderr { "stderr" } else { "stdout" };
             errors.push_str(&format!("\nIncomplete {stream}: {err}"));
+            on_chunk(stderr, &[]);
         }
     };
     let mut status = None;
@@ -528,8 +580,15 @@ pub(crate) fn drain(
             for msg in receive.try_iter().take(PIPE_CHUNKS + 2) {
                 deliver(msg);
             }
-            tracing::warn!("git exited; a process it started still holds its output");
             break;
+        }
+    }
+    for (stream, unfinished) in ["stdout", "stderr"].into_iter().zip(open) {
+        if unfinished {
+            errors.push_str(&format!(
+                "\nIncomplete {stream}: the reader did not finish after the process exited."
+            ));
+            tracing::warn!(stream, "output reader did not finish after process exit");
         }
     }
     let mut pause = Duration::from_millis(1);
@@ -550,8 +609,12 @@ pub(crate) fn read_in_thread(
     is_stderr: bool,
     send: mpsc::SyncSender<PipeMessage>,
 ) -> std::io::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-probes"))]
     let fail = FAIL_PIPE.get() == Some(is_stderr) && FAIL_PIPE.take().is_some();
+    #[cfg(test)]
+    let lose_commit = !is_stderr && LOSE_COMMIT.take();
+    #[cfg(test)]
+    let lose_prepare = !is_stderr && LOSE_PREPARE.take();
     worker(
         if is_stderr {
             "stderr reader"
@@ -563,11 +626,23 @@ pub(crate) fn read_in_thread(
             loop {
                 let msg = match pipe.read(&mut chunk) {
                     Ok(0) => {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-probes"))]
                         if fail {
                             let _ =
                                 send.send((is_stderr, Err(std::io::Error::other("broken pipe"))));
+                            break;
                         }
+                        let _ = send.send((is_stderr, Ok(Vec::new())));
+                        break;
+                    }
+                    #[cfg(test)]
+                    Ok(n) if lose_commit && chunk[..n].windows(6).any(|s| s == b"commit") => {
+                        let _ = send.send((false, Err(std::io::Error::other("lost commit"))));
+                        break;
+                    }
+                    #[cfg(test)]
+                    Ok(n) if lose_prepare && chunk[..n].windows(7).any(|s| s == b"prepare") => {
+                        let _ = send.send((false, Err(std::io::Error::other("lost prepare"))));
                         break;
                     }
                     Ok(n) => Ok(chunk[..n].to_vec()),
@@ -609,6 +684,61 @@ fn debug_summary_redacts_values_before_shortening_arguments() {
     let mut command = Command::new("git");
     command.args(["fetch", "https://synthetic-with-a-very-long-password@host"]);
     assert_eq!(spawn_summary(&command), "fetch https://<redacted>@host");
+}
+
+#[test]
+fn stalled_drain_never_certifies_an_unfinished_stream() {
+    let (tx, rx) = mpsc::sync_channel(PIPE_CHUNKS);
+    read_in_thread(
+        std::io::Cursor::new(vec![b'x'; 8192 * 32]),
+        false,
+        tx.clone(),
+    )
+    .unwrap();
+    read_in_thread(std::io::empty(), true, tx).unwrap();
+    let mut bytes = Vec::new();
+    let mut callbacks = 0;
+    let done = drain(
+        rx,
+        [true, true],
+        || Ok(Some(ExitStatus::default())),
+        |stderr, chunk| {
+            callbacks += 1;
+            if callbacks == 2 {
+                std::thread::sleep(AFTER_EXIT + POLL);
+            }
+            if !stderr {
+                bytes.extend_from_slice(chunk);
+            }
+        },
+    )
+    .unwrap();
+    assert!(!bytes.is_empty() && bytes.len() < 8192 * 32);
+    for usage in [
+        crate::runner::OutputUse::Data,
+        crate::runner::OutputUse::Status,
+    ] {
+        let result = crate::runner::process_record(
+            std::path::Path::new("."),
+            None,
+            "git test",
+            Instant::now(),
+            usage,
+            Completion {
+                status: done.status,
+                errors: done.errors.clone(),
+            }
+            .output(bytes.clone(), Vec::new()),
+        );
+        if usage == crate::runner::OutputUse::Data {
+            assert!(result.is_err());
+        } else {
+            let record = result.unwrap();
+            assert_eq!(record.severity, crate::Severity::Warning);
+            assert_eq!(record.stdout.as_bytes(), bytes);
+            assert!(record.stderr.contains("Incomplete stdout"));
+        }
+    }
 }
 
 #[test]
@@ -1026,6 +1156,7 @@ fn pipe_reads_retry_interrupts_and_report_errors() {
     let mut streams = [Vec::new(), Vec::new()];
     let done = drain(
         rx,
+        [true, true],
         || Ok(Some(ExitStatus::default())),
         |err, bytes| streams[usize::from(err)].extend_from_slice(bytes),
     )
@@ -1042,8 +1173,31 @@ fn pipe_reads_retry_interrupts_and_report_errors() {
 #[cfg(test)]
 thread_local! {
     static AFTER_CREATE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const {std::cell::Cell::new(None)};
-    static FAIL_POLL: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    static FAIL_POLL: std::cell::Cell<u8> = const {std::cell::Cell::new(0)};
     static ON_REAP: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const {std::cell::Cell::new(None)};
+}
+
+#[test]
+fn repeated_poll_errors_allow_concurrent_shutdown() {
+    let child = spawn(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "children::disconnected_pipes_keep_the_process_stoppable",
+            ])
+            .env("COGIT_EARLY_EOF", "1"),
+    )
+    .unwrap();
+    let target = child.target.clone();
+    let reaper = std::thread::spawn(move || {
+        FAIL_POLL.set(5);
+        target.reap();
+        assert_eq!(FAIL_POLL.get(), 0);
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(stop_targets(vec![child.target.clone()]), 1);
+    reaper.join().unwrap();
+    assert!(!child.target.stop(true));
 }
 
 #[test]
@@ -1067,7 +1221,7 @@ fn failed_cleanup_worker_keeps_registration_through_reap() {
     };
     let during = registered.clone();
     ON_REAP.set(Some(Box::new(move || assert!(during()))));
-    FAIL_POLL.set(true);
+    FAIL_POLL.set(3);
     FAIL_WORKER.set(Some("child cleanup"));
     drop(child);
     assert!(FAIL_WORKER.get().is_none());

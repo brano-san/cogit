@@ -64,8 +64,7 @@ impl RepoHandle {
             SubmoduleOp::Reset => self.submodule_update(&["--checkout"], paths),
             SubmoduleOp::Deactivate => chosen.iter().try_for_each(|module| {
                 let key = format!("submodule.{}.active", module.name);
-                self.run_git(&["config", "--local", &key, "false"])
-                    .map(drop)
+                self.write_git(&["config", "--local", &key, "false"])
             }),
             SubmoduleOp::Deinit => self.run_on_paths(&["submodule", "deinit"], paths),
             SubmoduleOp::Unregister => chosen.iter().try_for_each(|module| self.unregister(module)),
@@ -180,7 +179,7 @@ impl RepoHandle {
     }
 
     fn run_on_paths(&self, args: &[&str], paths: &[String]) -> Result<()> {
-        self.run_git(&with_paths(args, paths)).map(drop)
+        self.write_git(&with_paths(args, paths))
     }
 
     fn named_modules(&self) -> Result<Vec<Named>> {
@@ -218,13 +217,13 @@ impl RepoHandle {
     }
 
     fn unregister(&self, module: &Named) -> Result<()> {
-        self.run_git(&["rm", "--cached", "-q", "--", &module.path])?;
+        self.write_git(&["rm", "--cached", "-q", "--", &module.path])?;
         let section = format!("submodule.{}", module.name);
         // Emptied, not deleted, as `git rm` does: without the file gix reads HEAD's copy.
-        self.run_git(&["config", "-f", ".gitmodules", "--remove-section", &section])?;
-        self.run_git(&["add", "--", ".gitmodules"])?;
+        self.write_git(&["config", "-f", ".gitmodules", "--remove-section", &section])?;
+        self.write_git(&["add", "--", ".gitmodules"])?;
         if self.has_local_section("submodule", &module.name) {
-            self.run_git(&["config", "--local", "--remove-section", &section])?;
+            self.write_git(&["config", "--local", "--remove-section", &section])?;
         }
         Ok(())
     }

@@ -142,7 +142,7 @@ impl RepoHandle {
         let mut args = vec!["bisect", "start", bad.as_str()];
         args.extend(good.as_deref());
         args.push("--");
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     /// `rev` is HEAD when `None`; git then checks out the next commit to test.
@@ -164,7 +164,7 @@ impl RepoHandle {
         let oid = oid.map(|oid| oid.to_string());
         let mut args = vec!["bisect", term.as_str()];
         args.extend(oid.as_deref());
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     pub fn bisect_reset(&self) -> Result<()> {
@@ -173,7 +173,7 @@ impl RepoHandle {
                 "no bisect is in progress".to_owned(),
             ));
         }
-        self.run_git(&["bisect", "reset"]).map(drop)
+        self.write_git(&["bisect", "reset"])
     }
 }
 

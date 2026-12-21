@@ -166,6 +166,7 @@ impl AppState {
     }
 }
 
+#[cfg(not(feature = "loopback"))]
 #[test]
 fn late_commit_files_cannot_evict_active_projection() {
     use git_engine::probes::{Operation::Comparison, observe, trace};

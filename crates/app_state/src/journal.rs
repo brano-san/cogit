@@ -74,7 +74,8 @@ pub(crate) type CommandTap = Box<dyn Fn(&git_engine::GitOutput) + Send + Sync>;
 /// exit code 0. Nobody sees those unless we call them out.
 #[must_use]
 pub fn is_warning(entry: &git_engine::GitOutput) -> bool {
-    entry.exit_code == Some(0) && entry.stderr.lines().any(warns)
+    entry.exit_code == Some(0)
+        && (entry.severity == git_engine::Severity::Warning || entry.stderr.lines().any(warns))
 }
 
 fn warns(line: &str) -> bool {

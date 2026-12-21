@@ -27,9 +27,9 @@ impl RepoHandle {
             }
         };
         let scratch = crate::commit_write::Scratch::beside_index(self, "stash-hunks");
-        self.run_git_indexed(&scratch.0, &["read-tree", &head], None)?;
+        self.write_git_indexed(&scratch.0, &["read-tree", &head], None)?;
         let onto_head = [&["apply", "--cached"][..], &APPLY[1..], &["-"]].concat();
-        self.run_git_indexed(&scratch.0, &onto_head, Some(stage.as_bytes()))
+        self.write_git_indexed(&scratch.0, &onto_head, Some(stage.as_bytes()))
             .map_err(|err| {
                 explained(
                     err,
@@ -37,8 +37,8 @@ impl RepoHandle {
                 )
             })?;
         let check = [&APPLY[..], &["--check", "--reverse", "-"]].concat();
-        self.run_git_fed(&check, discard.as_bytes())?;
-        let tree = self.run_git_indexed(&scratch.0, &["write-tree"], None)?;
+        self.write_git_fed(&check, discard.as_bytes())?;
+        let tree = self.read_indexed(&scratch.0, &["write-tree"])?;
         let tree = tree.stdout.trim();
 
         let commit = self.find_commit(&head)?;
@@ -68,7 +68,7 @@ impl RepoHandle {
             format!("On {branch}: {message}")
         };
         let stash = self.commit_tree(tree, &[&head, &index], &message)?;
-        self.run_git(&["stash", "store", "--message", &message, &stash])?;
+        self.write_git(&["stash", "store", "--message", &message, &stash])?;
         if let Err(err) = self.apply_patch_to(discard, true, PatchTarget::WorkTree) {
             self.take_off_the_list(&stash);
             return Err(err);

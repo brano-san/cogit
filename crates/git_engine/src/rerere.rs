@@ -52,12 +52,12 @@ impl RepoHandle {
     pub fn rerere_forget(&self, paths: &[String]) -> Result<()> {
         let mut args = vec!["rerere", "forget", "--"];
         args.extend(paths.iter().map(String::as_str));
-        self.run_git_literal(&args).map(drop)
+        self.write_git_literal(&args)
     }
 
     /// `before...after`: the commits of each side paired up and their patches compared.
     pub fn range_diff(&self, before: &str, after: &str) -> Result<GitOutput> {
         let range = format!("{before}...{after}");
-        self.run_git(&["range-diff", "--no-color", &range])
+        self.run_git_reading(&["range-diff", "--no-color", &range])
     }
 }

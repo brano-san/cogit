@@ -113,7 +113,7 @@ impl RepoHandle {
         // `--root`: a root commit given alone is otherwise skipped without a word.
         let mut args = vec!["format-patch", "--root", "--no-walk", "-o", &out];
         args.extend(oids.iter().map(String::as_str));
-        self.read_git(&args)?;
+        self.write_git(&args)?;
 
         let mut names = std::fs::read_dir(dir.path())?
             .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
@@ -254,7 +254,7 @@ impl RepoHandle {
             PatchMode::Mailbox => &["am", "--3way"],
         };
         tracing::info!(?mode, bytes = text.len(), "applying a patch");
-        self.run_git_fed(args, text.as_bytes()).map(drop)
+        self.write_git_fed(args, text.as_bytes())
     }
 
     pub fn unapply_user_patch(&self, text: &str, index: bool) -> Result<()> {
@@ -263,7 +263,7 @@ impl RepoHandle {
             args.push("--index");
         }
         args.push("-");
-        self.run_git_fed(&args, text.as_bytes()).map(drop)
+        self.write_git_fed(&args, text.as_bytes())
     }
 }
 
@@ -299,6 +299,27 @@ pub fn parse_numstat(out: &str) -> Vec<PatchStat> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_export_keeps_completed_patches_on_pipe_failure() {
+        let f = test_fixtures::linear(2).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let repo = RepoHandle::open(f.path())
+            .unwrap()
+            .with_journal(std::sync::Arc::new(move |r| send.send(r).unwrap()));
+        let commits = ["HEAD".to_owned()];
+        let clean = repo.format_patches(&commits).unwrap();
+        crate::children::fail_pipe_for(&["format-patch"], false);
+        let saved = repo.format_patches(&commits).unwrap();
+        assert_eq!(saved[0].bytes, clean[0].bytes);
+        assert_eq!(saved[0].name, clean[0].name);
+        let warnings: Vec<_> = receive
+            .try_iter()
+            .filter(|r| r.severity == crate::Severity::Warning)
+            .collect();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].summary.contains("Incomplete stdout"));
+    }
 
     #[test]
     fn saving_a_patch_keeps_the_server_filename_inside_the_selected_folder() {

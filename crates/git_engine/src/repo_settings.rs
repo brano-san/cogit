@@ -216,14 +216,14 @@ impl RepoHandle {
             let key = offered(&change.key).unwrap_or(&change.key);
             match &change.value {
                 Some(value) => {
-                    self.run_git(&["config", "--local", "--replace-all", "--", key, value])?;
+                    self.write_git(&["config", "--local", "--replace-all", "--", key, value])?;
                 }
                 // Asked first so that nothing already absent shows up as a failed command.
                 None if current
                     .iter()
                     .any(|entry| entry.key == key && entry.local.is_some()) =>
                 {
-                    self.run_git(&["config", "--local", "--unset-all", "--", key])?;
+                    self.write_git(&["config", "--local", "--unset-all", "--", key])?;
                 }
                 None => {}
             }

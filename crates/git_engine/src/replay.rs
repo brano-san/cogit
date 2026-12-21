@@ -16,11 +16,10 @@ impl RepoHandle {
         let mut args = vec![verb, "--no-edit"];
         if crate::runner::fits_command_line(commits) {
             args.extend(commits.iter().map(String::as_str));
-            return self.run_git(&args).map(drop);
+            return self.write_git(&args);
         }
         // Past a Windows command line git would never start; `--stdin` keeps their order.
         args.push("--stdin");
-        self.run_git_fed(&args, commits.join("\n").as_bytes())
-            .map(drop)
+        self.write_git_fed(&args, commits.join("\n").as_bytes())
     }
 }

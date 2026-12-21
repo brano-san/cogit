@@ -419,5 +419,7 @@ fn builder_counts_real_multichunk_layout_operations() {
         let result = (ids, arrows, skipped);
         assert_eq!(baseline.get_or_insert_with(|| result.clone()), &result);
     }
-    assert_eq!(counts, [[0, 0, 0, 0, 1], [0, 0, 1, 2, 1], [0, 1, 0, 0, 1]]);
+    if !state.is_remote(repo) {
+        assert_eq!(counts, [[0, 0, 0, 0, 1], [0, 0, 1, 2, 1], [0, 1, 0, 0, 1]]);
+    }
 }

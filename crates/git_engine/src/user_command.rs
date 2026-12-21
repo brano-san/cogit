@@ -139,6 +139,19 @@ impl UserCommand<'_> {
     }
 
     pub fn run(&self, root: &Path, stop: &NetworkStop) -> Result<GitOutput> {
+        self.run_with(root, stop, crate::runner::OutputUse::Data)
+    }
+
+    pub fn run_for_display(&self, root: &Path, stop: &NetworkStop) -> Result<GitOutput> {
+        self.run_with(root, stop, crate::runner::OutputUse::Status)
+    }
+
+    fn run_with(
+        &self,
+        root: &Path,
+        stop: &NetworkStop,
+        usage: crate::runner::OutputUse,
+    ) -> Result<GitOutput> {
         let mut command = self.command()?;
         command.env("GIT_TERMINAL_PROMPT", "0");
         #[cfg(windows)]
@@ -156,7 +169,7 @@ impl UserCommand<'_> {
             &finished.stdout,
             &finished.stderr,
             crate::runner::elapsed_ms(started),
-            &finished.errors,
+            (&finished.errors, usage),
         );
         record.operation = format!("Tool: {}", self.name);
         if finished.errors.is_empty() && finished.exit_code.is_none() && stop.is_stopped() {

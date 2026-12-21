@@ -628,8 +628,10 @@ impl AppState {
             record.operation = format!("Tool: {}", request.name);
             record.summary = "Started; it runs on its own".to_owned();
             record
-        } else {
+        } else if request.output == ToolOutput::Message {
             command.run(&root, stop)?
+        } else {
+            command.run_for_display(&root, stop)?
         };
         let mut presentation = None;
         let failed = record.severity == git_engine::Severity::Failure;
@@ -639,8 +641,10 @@ impl AppState {
                 ToolOutput::Message => Some(record.stdout.clone()),
                 ToolOutput::Panel | ToolOutput::Silent => None,
             };
-            if request.output != ToolOutput::Panel {
-                record.severity = git_engine::Severity::Success;
+            if request.output != ToolOutput::Panel
+                && record.severity == git_engine::Severity::Warning
+            {
+                record.answered = true;
             }
         }
         let run = ToolRun {

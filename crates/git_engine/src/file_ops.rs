@@ -40,7 +40,7 @@ impl RepoHandle {
         } else {
             &["rm", "--cached", "-r"]
         };
-        self.run_git_paths(args, paths).map(drop)
+        self.write_git_paths(args, paths)
     }
 
     /// `git mv` when tracked, a move on disk otherwise; never over an existing file.
@@ -64,7 +64,7 @@ impl RepoHandle {
             } else {
                 &["mv", "--", from, to]
             };
-            return self.run_git(args).map(drop);
+            return self.write_git(args);
         }
         if recase {
             // Through a name of its own: a file system may keep the old case on a rename
@@ -90,7 +90,7 @@ impl RepoHandle {
         for batch in crate::runner::command_line_batches(paths) {
             let mut args = vec!["update-index", option, "--"];
             args.extend(batch.iter().map(String::as_str));
-            self.run_git(&args)?;
+            self.write_git(&args)?;
         }
         Ok(())
     }
@@ -309,15 +309,15 @@ impl RepoHandle {
 
     /// Exactly `text`, no filters: the editor shows the index as it is. Mode is kept.
     pub fn write_index_text(&self, path: &str, text: &str) -> Result<()> {
-        let hashed = self.run_git_fed(
+        let hashed = self.run_git_data_fed_with_env(
             &["hash-object", "-w", "--no-filters", "--stdin"],
+            &[],
             text.as_bytes(),
         )?;
         let oid = hashed.stdout.trim();
         let mode = self.index_mode(path).unwrap_or("100644");
         let entry = format!("{mode},{oid},{path}");
-        self.run_git(&["update-index", "--add", "--cacheinfo", &entry])
-            .map(drop)
+        self.write_git(&["update-index", "--add", "--cacheinfo", &entry])
     }
 
     fn update_editor_index(&self, path: &str, identity: &str, args: &[&str]) -> Result<()> {
@@ -341,7 +341,7 @@ impl RepoHandle {
                 "{path} changed in the index. Reload the Index Editor before saving."
             )));
         }
-        self.run_git_indexed(&scratch.0, args, None)?;
+        self.write_git_indexed(&scratch.0, args, None)?;
         std::fs::rename(&scratch.0, &index)?;
         Ok(())
     }
@@ -408,8 +408,9 @@ impl RepoHandle {
                     "Resolve the conflict before editing the index.".into(),
                 ));
             }
-            let hashed = self.run_git_fed(
+            let hashed = self.run_git_data_fed_with_env(
                 &["hash-object", "-w", "--no-filters", "--stdin"],
+                &[],
                 text.as_bytes(),
             )?;
             let oid = hashed.stdout.trim();
@@ -625,7 +626,7 @@ impl RepoHandle {
             args.push("--reverse");
         }
         args.push("-");
-        self.run_git_fed(&args, &patch).map(drop)
+        self.write_git_fed(&args, &patch)
     }
 
     #[must_use]

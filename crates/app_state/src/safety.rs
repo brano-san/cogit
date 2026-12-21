@@ -588,7 +588,7 @@ impl AppState {
                     tip.as_deref() == Some(oid),
                 )
                 .map_err(|err| with_recovery(err, &backups))?;
-                let checkpoint = |remaining: Recovery| {
+                let checkpoint = |remaining: Recovery, backups: &str| {
                     if let Some(item) = self
                         .safety
                         .write()
@@ -601,7 +601,7 @@ impl AppState {
                 };
                 if let Err(err) = (|| {
                     if let Some(tree) = index {
-                        handle.run_git(&["read-tree", tree])?;
+                        handle.write_git(&["read-tree", tree])?;
                     }
                     if let Some(saved) = stash {
                         handle.stash_apply(saved)?;
@@ -616,14 +616,18 @@ impl AppState {
                         *after = Some(oid.clone());
                         *index_at = None;
                     }
-                    checkpoint(remaining);
+                    checkpoint(remaining, &backups);
                     return Err(with_recovery(err, &backups));
                 }
                 for (i, pair) in kept.iter().enumerate() {
                     if let Err(err) = handle.write_back(std::slice::from_ref(pair)) {
-                        checkpoint(Recovery::Files {
-                            kept: kept[i..].to_vec(),
-                        });
+                        let backups = reset_backups(None, None, &kept[i..]);
+                        checkpoint(
+                            Recovery::Files {
+                                kept: kept[i..].to_vec(),
+                            },
+                            &backups,
+                        );
                         for id in held.recovery.backups() {
                             self.unpin(&handle, repo, id, Some(held.entry.id));
                         }
@@ -684,7 +688,7 @@ impl AppState {
                 index: false,
                 ..
             }
-        ) && let Err(err) = handle.run_git(&[
+        ) && let Err(err) = handle.write_git(&[
             "update-index",
             "-q",
             "--unmerged",
@@ -789,9 +793,9 @@ fn undo_reset(
     }
     if let Some(target) = index_at {
         if back == ResetMode::Mixed {
-            handle.run_git(&["read-tree", oid])?;
+            handle.write_git(&["read-tree", oid])?;
         } else {
-            handle.run_git(&["read-tree", "-m", "-u", target, oid])?;
+            handle.write_git(&["read-tree", "-m", "-u", target, oid])?;
         }
     } else if !same_tip {
         handle.reset(oid, back)?;
@@ -1020,10 +1024,72 @@ pub(crate) fn reset_backups(
     notes.join(" ")
 }
 
+pub(crate) fn retain_blobs<'a>(
+    handle: &git_engine::RepoHandle,
+    files: impl IntoIterator<Item = (&'a str, &'a str)>,
+    err: git_engine::GitError,
+) -> git_engine::GitError {
+    let mut notes = Vec::new();
+    for (path, id) in files {
+        if let Err(failure) = handle.pin_for_undo(id) {
+            tracing::error!(?failure, path, id, "cannot retain recovery blob");
+            notes.push(format!(
+                "Could not pin {id}: {failure}. Extract it before garbage collection."
+            ));
+        }
+        notes.push(format!("{path}: git cat-file blob {id}"));
+    }
+    with_recovery(err, &notes.join(" "))
+}
+
 pub(crate) fn with_recovery(err: git_engine::GitError, note: &str) -> git_engine::GitError {
     if note.is_empty() {
         err
     } else {
         crate::operation_context(err, note)
     }
+}
+
+#[cfg(all(test, not(feature = "loopback")))]
+#[test]
+fn files_checkpoint_omits_applied_stash() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, "lost", "tracked").unwrap();
+    f.git(&["rm", "lost"]).unwrap();
+    f.commit_staged(3, "deleted").unwrap();
+    f.write_file("lost", "valuable").unwrap();
+    f.write_file("file0.txt", "dirty").unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    state
+        .reset_to(repo, "HEAD~1", git_engine::ResetMode::Hard)
+        .unwrap();
+    let id = state.safety_log()[0].id;
+    let path = f.path().join("lost");
+    let other = path.clone();
+    state.tap_commands(Box::new(move |entry| {
+        if entry.command.contains("stash apply --index") && entry.exit_code == Some(0) {
+            std::fs::write(&other, "external").unwrap();
+        }
+    }));
+    let err = state.undo_entry(repo, id).unwrap_err();
+    for note in [err.to_string(), state.safety_log()[0].description.clone()] {
+        assert!(note.contains("lost: git cat-file blob"), "{note}");
+        assert!(!note.contains("stash apply"), "{note}");
+    }
+    std::fs::remove_file(&path).unwrap();
+    f.write_file("file0.txt", "later").unwrap();
+    state.clear_command_log();
+    state.undo_entry(repo, id).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "valuable");
+    assert_eq!(
+        std::fs::read_to_string(f.path().join("file0.txt")).unwrap(),
+        "later"
+    );
+    assert!(
+        !state
+            .command_log()
+            .iter()
+            .any(|e| e.command.contains("stash apply"))
+    );
 }

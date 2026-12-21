@@ -166,14 +166,14 @@ impl RepoHandle {
             args.push("--index");
         }
         args.push(&made);
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     /// The stash's base with only the picked paths taken from each of its sides.
     fn stash_of_pick(&self, pick: &StashPick) -> Result<String> {
         let base = pick.base.to_string();
         let tracked = crate::commit_write::Scratch::beside_index(self, "stash-pick");
-        self.run_git_indexed(&tracked.0, &["read-tree", &base], None)?;
+        self.write_git_indexed(&tracked.0, &["read-tree", &base], None)?;
         let worktree = self.picked_tree(&tracked.0, pick.stash, &pick.tracked)?;
         let staged = self.picked_tree(&tracked.0, pick.staged, &pick.tracked)?;
         let staged = self.commit_tree(&staged, &[&base], "index of the chosen files")?;
@@ -216,8 +216,8 @@ impl RepoHandle {
             };
             info.extend_from_slice(line.as_bytes());
         }
-        self.run_git_indexed(index, &["update-index", "-z", "--index-info"], Some(&info))?;
-        let written = self.run_git_indexed(index, &["write-tree"], None)?;
+        self.write_git_indexed(index, &["update-index", "-z", "--index-info"], Some(&info))?;
+        let written = self.read_indexed(index, &["write-tree"])?;
         Ok(written.stdout.trim().to_owned())
     }
 
@@ -231,7 +231,7 @@ impl RepoHandle {
         for parent in parents {
             args.extend(["-p", parent]);
         }
-        Ok(self.run_git(&args)?.stdout.trim().to_owned())
+        Ok(self.run_git_reading(&args)?.stdout.trim().to_owned())
     }
 
     /// Refused if any path changed since (`left`); the index of the paths goes back to `head`.
@@ -262,6 +262,6 @@ impl RepoHandle {
         }
         self.write_kept(&back)?;
         let paths: Vec<String> = kept.iter().map(|(path, _)| path.clone()).collect();
-        self.run_git_paths(&["reset", "-q", head], &paths).map(drop)
+        self.write_git_paths(&["reset", "-q", head], &paths)
     }
 }

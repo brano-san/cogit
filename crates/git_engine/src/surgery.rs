@@ -14,8 +14,7 @@ impl RepoHandle {
         } else {
             paths
         };
-        self.run_git_paths(&["restore", source.as_str()], paths)
-            .map(drop)
+        self.write_git_paths(&["restore", source.as_str()], paths)
     }
 
     /// Splits `rev` in two. History from `rev` on is rewritten, so the caller warns first.
@@ -43,10 +42,10 @@ impl RepoHandle {
         if original != target {
             self.guard_split_replay(&target, &original, &[])?;
         }
-        self.run_git(&["update-ref", "ORIG_HEAD", &original])?;
+        self.write_git(&["update-ref", "ORIG_HEAD", &original])?;
         let tips = self.local_branch_tips()?;
 
-        self.run_git(&["checkout", "--no-overwrite-ignore", "--detach", &parent])?;
+        self.write_git(&["checkout", "--no-overwrite-ignore", "--detach", &parent])?;
         match self.rewrite(&target, &parent, paths, message, split_first, &branch) {
             Ok(()) => Ok(()),
             Err(err) => {
@@ -80,8 +79,7 @@ impl RepoHandle {
 
         let tip = self.rev_parse("HEAD")?;
         // Without --rebase-merges every merge after `target` comes back flattened.
-        self.run_git(&["rebase", "--rebase-merges", "--onto", &tip, target, branch])
-            .map(drop)
+        self.write_git(&["rebase", "--rebase-merges", "--onto", &tip, target, branch])
     }
 
     fn guard_split_tree(&self, rev: &str) -> Result<()> {
@@ -91,7 +89,7 @@ impl RepoHandle {
 
     fn reset_tree_to(&self, rev: &str) -> Result<()> {
         self.guard_split_tree(rev)?;
-        self.run_git(&["read-tree", "-u", "--reset", rev]).map(drop)
+        self.write_git(&["read-tree", "-u", "--reset", rev])
     }
 
     /// Brings just `paths` to their state in `rev`, deleting the ones absent from it.
@@ -108,7 +106,7 @@ impl RepoHandle {
         }
 
         if !present.is_empty() {
-            self.run_git_paths(&["checkout", rev], &present)?;
+            self.write_git_paths(&["checkout", rev], &present)?;
         }
 
         let kept: std::collections::HashSet<&String> = present.iter().collect();
@@ -118,7 +116,7 @@ impl RepoHandle {
             .cloned()
             .collect();
         if !removed.is_empty() {
-            self.run_git_paths(&["rm", "-f", "--ignore-unmatch"], &removed)?;
+            self.write_git_paths(&["rm", "-f", "--ignore-unmatch"], &removed)?;
         }
         Ok(())
     }
@@ -127,7 +125,7 @@ impl RepoHandle {
     fn commit_with(&self, extra: &[&str]) -> Result<()> {
         let mut args = vec!["commit", "--no-verify"];
         args.extend(extra);
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     /// A failed rewrite must not leave the user detached in the middle of a rebase.
@@ -136,7 +134,7 @@ impl RepoHandle {
     /// none it fails, and its error would stand beside the real one.
     fn recover(&self, branch: &str, original: &str, tips: &[(String, String)]) {
         if matches!(self.state(), Ok(crate::RepoState::Rebasing)) {
-            let _ = self.run_git(&["rebase", "--abort"]);
+            let _ = self.write_git(&["rebase", "--abort"]);
         }
         if self.branch_tip(branch).as_deref().ok() != Some(original)
             || self.guard_split_tree(original).is_err()
@@ -152,7 +150,7 @@ impl RepoHandle {
             ["checkout", "--force", branch],
             ["reset", "--hard", original],
         ] {
-            if let Err(error) = self.run_git(&step) {
+            if let Err(error) = self.write_git(&step) {
                 tracing::error!(
                     ?error,
                     context = "putting the branch back after a failed split"
@@ -177,7 +175,7 @@ impl RepoHandle {
                 continue;
             };
             let full = format!("refs/heads/{name}");
-            if let Err(error) = self.run_git(&["update-ref", &full, was, moved]) {
+            if let Err(error) = self.write_git(&["update-ref", &full, was, moved]) {
                 tracing::error!(
                     ?error,
                     context = "putting a stacked branch back after a failed split"

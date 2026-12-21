@@ -8,17 +8,22 @@
 #[must_use]
 pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
+    visible_chars(text, |_, c| out.push(c));
+    out
+}
 
-    while let Some(ch) = chars.next() {
+fn visible_chars(text: &str, mut emit: impl FnMut(usize, char)) {
+    let mut chars = text.char_indices().peekable();
+
+    while let Some((at, ch)) = chars.next() {
         if ch != '\u{1b}' {
-            out.push(ch);
+            emit(at, ch);
             continue;
         }
-        match chars.next() {
+        match chars.next().map(|(_, ch)| ch) {
             // CSI: parameters and intermediates, then one byte in @..~ ends it.
             Some('[') => {
-                for next in chars.by_ref() {
+                for (_, next) in chars.by_ref() {
                     if ('@'..='~').contains(&next) {
                         break;
                     }
@@ -26,11 +31,11 @@ pub fn strip_ansi(text: &str) -> String {
             }
             // OSC: runs until BEL or ESC \.
             Some(']') => {
-                while let Some(next) = chars.next() {
+                while let Some((_, next)) = chars.next() {
                     if next == '\u{7}' {
                         break;
                     }
-                    if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                    if next == '\u{1b}' && matches!(chars.peek(), Some((_, '\\'))) {
                         chars.next();
                         break;
                     }
@@ -39,7 +44,6 @@ pub fn strip_ansi(text: &str) -> String {
             _ => {}
         }
     }
-    out
 }
 
 /// A progress line is rewritten in place with `\r`; only its last state is worth keeping.
@@ -107,12 +111,17 @@ fn is_http(scheme: &str) -> bool {
 /// What follows `scheme://`, its password (over HTTP also a lone token, GitHub's form) as
 /// `hidden`; an SSH user is no secret. One rule for command lines and output (INV-05).
 pub(crate) fn redact_authority(scheme: &str, address: &str, hidden: &str) -> Option<String> {
+    let (start, end) = authority_secret(scheme, address)?;
+    Some(format!("{}{hidden}{}", &address[..start], &address[end..]))
+}
+
+fn authority_secret(scheme: &str, address: &str) -> Option<(usize, usize)> {
     // The host follows the last `@` before the path: a password may contain one.
-    let (authority, path) = address.split_at(address.find('/').unwrap_or(address.len()));
-    let (credentials, host) = authority.rsplit_once('@')?;
+    let (authority, _) = address.split_at(address.find('/').unwrap_or(address.len()));
+    let (credentials, _) = authority.rsplit_once('@')?;
     match credentials.split_once(':') {
-        Some((user, _)) => Some(format!("{user}:{hidden}@{host}{path}")),
-        None if is_http(scheme) => Some(format!("{hidden}@{host}{path}")),
+        Some((user, _)) => Some((user.len() + 1, credentials.len())),
+        None if is_http(scheme) => Some((0, credentials.len())),
         None => None,
     }
 }
@@ -195,6 +204,57 @@ fn secret_assignment(line: &str) -> Option<&str> {
         .iter()
         .any(|word| lower.contains(word))
         .then_some(name)
+}
+
+pub(crate) fn capture(text: &str) -> String {
+    if !text.contains(['\r', '\x1b']) {
+        return redact_secrets(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive(['\r', '\n']) {
+        let body = line.trim_end_matches(['\r', '\n']);
+        if body.contains('\x1b') {
+            let raw = redact_urls(body);
+            let plain = strip_ansi(&raw);
+            let mut hidden = Vec::new();
+            if let Some(range) = header_value_at(&plain) {
+                hidden.push(range);
+            } else if let Some(name) = secret_assignment(&plain) {
+                hidden.push((name.len() + 1, plain.len()));
+            } else {
+                for (i, _) in plain.match_indices("://") {
+                    let start = i + 3;
+                    let address = plain[start..]
+                        .split(['/', ' ', '\t', '"', '\''])
+                        .next()
+                        .unwrap_or_default();
+                    if let Some((a, b)) = authority_secret(&plain[..i], address) {
+                        hidden.push((start + a, start + b));
+                    }
+                }
+            }
+            let mut ranges = hidden.into_iter().filter(|(a, b)| a < b).peekable();
+            let (mut cursor, mut offset) = (0, 0);
+            visible_chars(&raw, |at, ch| {
+                if let Some(&(start, end)) = ranges.peek() {
+                    if offset == start {
+                        out.push_str(&raw[cursor..at]);
+                        out.push_str(HIDDEN);
+                    }
+                    if offset + ch.len_utf8() == end {
+                        cursor = at + ch.len_utf8();
+                        ranges.next();
+                    }
+                }
+                offset += ch.len_utf8();
+            });
+            out.push_str(&raw[cursor..]);
+        } else {
+            out.push_str(&redact_secrets(body));
+        }
+        out.push_str(&line[body.len()..]);
+    }
+    out
 }
 
 /// Colour off, redraws collapsed, credentials hidden. Everything else untouched.

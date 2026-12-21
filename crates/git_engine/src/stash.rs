@@ -82,9 +82,10 @@ impl RepoHandle {
         }
         let args = ["stash", "create", message];
         let output = if unmerged.is_empty() {
-            self.run_git(&args)?
+            self.run_git_reading(&args)?
         } else {
-            self.push_beside_a_conflict(&args, &unmerged, None)?
+            let scratch = self.index_beside_conflict(&unmerged)?;
+            self.read_indexed(&scratch.0, &args)?
         };
         let oid = output.stdout.trim();
         if oid.is_empty() {
@@ -141,10 +142,13 @@ impl RepoHandle {
         }
         let config = self.common_dir().join("config");
         if config.try_exists()? {
-            let path = crate::slash_path(&config);
+            let path = crate::native_path(&config)
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n");
             std::fs::write(
                 dir.join("config"),
-                format!("[include]\npath = {:?}\n", path),
+                format!("[include]\npath = \"{path}\"\n"),
             )?;
         }
         let scratch = crate::commit_write::Scratch::beside_index(self, "private");
@@ -152,7 +156,7 @@ impl RepoHandle {
         let mut index = self.repo.index_path();
         if !unmerged.is_empty() {
             std::fs::copy(&index, &scratch.0)?;
-            self.run_git_indexed(
+            self.write_git_indexed(
                 &scratch.0,
                 &[
                     "reset",
@@ -188,7 +192,7 @@ impl RepoHandle {
         .collect::<Result<Vec<_>>>()?;
         let mut env = env;
         env.push(("GIT_LITERAL_PATHSPECS", "1"));
-        let result = self.run_git_with_env(&args, &env);
+        let result = self.write_git_with_env(&args, &env);
         let reference = dir.join("refs/stash");
         let oid = match std::fs::read_to_string(reference) {
             Ok(oid) => oid.trim().to_owned(),
@@ -196,21 +200,43 @@ impl RepoHandle {
             Err(err) => {
                 let kept = temp.keep();
                 tracing::error!(?kept, ?err, "private stash retained");
-                result?;
-                return Err(err.into());
+                return Err(result
+                    .err()
+                    .unwrap_or_else(|| err.into())
+                    .with_recovery(&format!(
+                        "Private stash retained at {}.",
+                        kept.join("refs/stash").display()
+                    )));
             }
         };
         if let Err(err) = self.pin_for_undo(&oid) {
             let kept = temp.keep();
             tracing::error!(?kept, ?err, oid, "private stash retained");
-            result?;
-            return Err(err);
+            return Err(result.err().unwrap_or(err).with_recovery(&format!(
+                "Private stash {oid} retained at {}.",
+                kept.join("refs/stash").display()
+            )));
         }
-        result?;
-        if !unmerged.is_empty() && !paths.is_empty() {
-            self.run_git_paths(&["reset", "-q"], paths)?;
+        let saved = result.and_then(|_| {
+            if !unmerged.is_empty() && !paths.is_empty() {
+                self.write_git_paths(&["reset", "-q"], paths)?;
+            }
+            Ok(())
+        });
+        if let Err(err) = saved {
+            return Err(self.recover_private_stash(&oid, err));
         }
         Ok(Some(oid))
+    }
+
+    fn recover_private_stash(&self, oid: &str, err: GitError) -> GitError {
+        match self.list_stash(oid) {
+            Ok(()) => err.with_recovery(&format!("Changes saved in Stashes ({oid}).")),
+            Err(list_error) => {
+                tracing::error!(?list_error, oid, "private stash retained outside Stashes");
+                err.with_recovery(&format!("Changes saved at {BACKUP_REFS}{oid}."))
+            }
+        }
     }
 
     /// Keeps `oid` reachable for `gc` until Undo is done with it: a dropped stash or a deleted
@@ -264,11 +290,11 @@ impl RepoHandle {
         }
         let unmerged = self.unmerged_paths()?;
         if unmerged.is_empty() {
-            self.run_git_paths(&args, paths)?;
+            self.write_git_paths(&args, paths)?;
         } else {
             self.push_beside_a_conflict(&args, &unmerged, Some(paths))?;
             // What push does to the index at the paths, had it been let (R-441).
-            self.run_git_paths(&["reset", "-q"], paths)?;
+            self.write_git_paths(&["reset", "-q"], paths)?;
         }
 
         let after = self.stash_top();
@@ -300,21 +326,31 @@ impl RepoHandle {
         push: &[&str],
         unmerged: &[String],
         paths: Option<&[String]>,
-    ) -> Result<crate::GitOutput> {
+    ) -> Result<()> {
         const FROM_STDIN: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-        let scratch = crate::commit_write::Scratch::beside_index(self, "stash");
-        std::fs::copy(self.repo.index_path(), &scratch.0)
-            .map_err(|err| GitError::Io(format!("cannot copy the index: {err}")))?;
-        let reset = [&["reset", "-q"][..], &FROM_STDIN[..]].concat();
-        self.run_git_indexed(&scratch.0, &reset, Some(unmerged.join("\0").as_bytes()))?;
+        let scratch = self.index_beside_conflict(unmerged)?;
         match paths {
-            Some(paths) => self.run_git_indexed(
+            Some(paths) => self.write_git_indexed(
                 &scratch.0,
                 &[push, &FROM_STDIN[..]].concat(),
                 Some(paths.join("\0").as_bytes()),
             ),
-            None => self.run_git_indexed(&scratch.0, push, None),
+            None => self.write_git_indexed(&scratch.0, push, None),
         }
+    }
+
+    fn index_beside_conflict(&self, unmerged: &[String]) -> Result<crate::commit_write::Scratch> {
+        let scratch = crate::commit_write::Scratch::beside_index(self, "stash");
+        std::fs::copy(self.repo.index_path(), &scratch.0)
+            .map_err(|err| GitError::Io(format!("cannot copy the index: {err}")))?;
+        let reset = [
+            "reset",
+            "-q",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ];
+        self.write_git_indexed(&scratch.0, &reset, Some(unmerged.join("\0").as_bytes()))?;
+        Ok(scratch)
     }
 
     /// Those of `paths` a stash of paths can take. `stash push` hands them to a `git add` of
@@ -405,15 +441,14 @@ impl RepoHandle {
     /// working tree, a deletion included.
     pub fn restore_staged_from(&self, stash: &str, paths: &[String]) -> Result<()> {
         let source = format!("--source={stash}^2");
-        self.run_git_paths(&["restore", &source, "--staged", "--worktree"], paths)
-            .map(drop)
+        self.write_git_paths(&["restore", &source, "--staged", "--worktree"], paths)
     }
 
     /// A stash that leaves the working tree as it is: `stash create` builds the commit
     /// without touching a file, `stash store` lists it. Untracked files are not in it —
     /// `stash create` has no `--include-untracked` (R-212).
     pub fn stash_keeping_worktree(&self, message: &str) -> Result<()> {
-        let created = self.run_git(&["stash", "create", message])?;
+        let created = self.run_git_reading(&["stash", "create", message])?;
         let oid = created.stdout.trim();
         if oid.is_empty() {
             return Err(GitError::InvalidState(
@@ -430,15 +465,14 @@ impl RepoHandle {
         } else {
             message.to_owned()
         };
-        self.run_git(&["stash", "store", "--message", &message, oid])
-            .map(drop)
+        self.write_git(&["stash", "store", "--message", &message, oid])
     }
 
     /// Without `--index` only after a refusal that changed nothing: an attempt that stopped
     /// on a conflict has written its markers, and a retry could only report "needs merge"
     /// in place of git's account of the conflict (INV-05).
     pub fn stash_apply(&self, oid: &str) -> Result<()> {
-        let Err(first) = self.run_git(&["stash", "apply", "--index", oid]) else {
+        let Err(first) = self.write_git(&["stash", "apply", "--index", oid]) else {
             return Ok(());
         };
         let conflicted = self.conflicted_paths().map_or_else(
@@ -451,7 +485,7 @@ impl RepoHandle {
         if conflicted {
             return Err(first);
         }
-        self.run_git(&["stash", "apply", oid]).map(drop)
+        self.write_git(&["stash", "apply", oid])
     }
 
     /// Whether `--include-untracked` has anything to take. Without one it only makes `stash`
@@ -524,7 +558,7 @@ impl RepoHandle {
         }
 
         let before = self.stash_top();
-        self.run_git(&args)?;
+        self.write_git(&args)?;
         let after = self.stash_top();
         Ok(if after == before { None } else { after })
     }
@@ -532,17 +566,26 @@ impl RepoHandle {
     /// `pop` drops the entry only after it applied cleanly: git keeps it on a conflict.
     /// `restore_index` puts the staged side back staged, where git can (`--index`).
     pub fn stash_apply_index(&self, oid: &str, pop: bool, restore_index: bool) -> Result<()> {
+        if pop {
+            return self.stash_pop(oid, restore_index).map(drop);
+        }
         self.stash_by_oid(oid)?;
+        self.apply_listed_stash(oid, restore_index)
+    }
+
+    pub fn stash_pop(&self, oid: &str, restore_index: bool) -> Result<StashEntry> {
+        Self::unique_stash(&self.stashes()?, oid)?;
+        self.apply_listed_stash(oid, restore_index)?;
+        self.stash_drop(oid)
+    }
+
+    fn apply_listed_stash(&self, oid: &str, restore_index: bool) -> Result<()> {
         let mut args = vec!["stash", "apply"];
         if restore_index {
             args.push("--index");
         }
         args.push(oid);
-        self.run_git(&args)?;
-        if pop {
-            self.stash_drop(oid)?;
-        }
-        Ok(())
+        self.write_git(&args)
     }
 
     /// Stash, check out, apply the stash — what `--autostash` does for rebase and pull — in
@@ -562,25 +605,24 @@ impl RepoHandle {
         };
         if let Err(refused) = self.checkout(target) {
             // The tree is back at the commit the stash was taken on, so `--index` applies.
-            match self.run_git(&["stash", "apply", "--index", &oid]) {
+            match self.write_git(&["stash", "apply", "--index", &oid]) {
                 Ok(_) => self.forget_backup(&oid),
                 Err(err) => {
                     tracing::error!(error = ?err, stash = %oid, context = "autostash: the changes stay in the stash after a refused checkout");
-                    if let Err(err) = self.list_stash(&oid) {
-                        tracing::error!(error = ?err, stash = %oid, context = "autostash: the stash stays in refs/cogit/backup");
-                    }
+                    return Err(self.recover_private_stash(&oid, refused));
                 }
             }
             return Err(refused);
         }
         // A conflict, or files git will not overwrite, is git's own account in the journal;
         // the checkout went through all the same.
-        let clean = self.run_git(&["stash", "apply", &oid]).is_ok();
+        let clean = self.write_git(&["stash", "apply", &oid]).is_ok();
         if clean && drop_after_clean {
             self.forget_backup(&oid);
             return Ok(AutostashOutcome::Restored);
         }
-        self.list_stash(&oid)?;
+        self.list_stash(&oid)
+            .map_err(|err| err.with_recovery(&format!("Changes saved at {BACKUP_REFS}{oid}.")))?;
         Ok(AutostashOutcome::Kept { clean })
     }
 
@@ -601,18 +643,14 @@ impl RepoHandle {
                 .state()
                 .is_ok_and(|state| !state.is_interrupted_operation())
         {
-            if let Err(err) = self.list_stash(&oid) {
-                tracing::error!(error = ?err, stash = %oid, context = "cherry-pick backup retained");
-            }
-            return picked;
+            return picked.map_err(|err| self.recover_private_stash(&oid, err));
         }
-        let restored = self.run_git(&["stash", "apply", "--index", &oid]);
-        if restored.is_ok() {
-            self.forget_backup(&oid);
-        } else if let Err(err) = self.list_stash(&oid) {
-            tracing::error!(error = ?err, stash = %oid, context = "cherry-pick backup retained");
+        let restored = self.write_git(&["stash", "apply", "--index", &oid]);
+        if let Err(err) = restored {
+            return Err(self.recover_private_stash(&oid, picked.err().unwrap_or(err)));
         }
-        picked.and(restored.map(drop))
+        self.forget_backup(&oid);
+        picked
     }
 
     /// A stash kept in `refs/cogit/backup` goes on top of the list, under its own message.
@@ -629,7 +667,7 @@ impl RepoHandle {
                 tracing::error!(error = ?err, stash = %oid, context = "autostash: listed without its message");
                 "cogit: autostash".to_owned()
             });
-        self.run_git(&["stash", "store", "--message", &message, oid])?;
+        self.write_git(&["stash", "store", "--message", &message, oid])?;
         self.forget_backup(oid);
         Ok(())
     }
@@ -697,6 +735,113 @@ impl RepoHandle {
 #[cfg(test)]
 thread_local! {
     static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn int_autostash_continues_and_restores() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["branch", "topic"]).unwrap();
+    f.write_file("file0.txt", "stage\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    f.write_file("file0.txt", "work\n").unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let repo = RepoHandle::open(f.path())
+        .unwrap()
+        .with_journal(std::sync::Arc::new(move |out| send.send(out).unwrap()));
+    crate::children::fail_pipe_for(&["stash", "push", "--message"], false);
+    let target = crate::CheckoutTarget::Branch {
+        name: "topic".into(),
+    };
+    assert_eq!(
+        repo.switch_with_autostash(&target, "before switch", true)
+            .unwrap(),
+        AutostashOutcome::Restored
+    );
+    assert_eq!(
+        f.git(&["branch", "--show-current"]).unwrap().trim(),
+        "topic"
+    );
+    assert!(repo.stashes().unwrap().is_empty());
+    let record = receive
+        .try_iter()
+        .find(|e| e.command.contains("stash push"))
+        .unwrap();
+    assert_eq!(record.severity, crate::Severity::Warning);
+    assert!(record.stderr.contains("Incomplete stdout"));
+    assert_eq!(
+        std::fs::read_to_string(f.path().join("file0.txt")).unwrap(),
+        "work\n"
+    );
+}
+
+#[test]
+fn int_unlistable_private_stash_names_exact_ref() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("file0.txt", "my work").unwrap();
+    std::fs::write(f.git_dir().join("refs/stash.lock"), "busy").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let oid = repo.backup_before_reset("snapshot").unwrap().unwrap();
+    let err = repo.recover_private_stash(&oid, GitError::InvalidState("refused".into()));
+    let saved = f
+        .git(&["for-each-ref", "--format=%(refname)", "refs/cogit/backup"])
+        .unwrap();
+    assert!(saved.starts_with(BACKUP_REFS));
+    assert!(err.to_string().contains(saved.trim()));
+    assert_eq!(
+        f.git(&["show", &format!("{}:file0.txt", saved.trim())])
+            .unwrap(),
+        "my work"
+    );
+}
+
+#[test]
+fn int_apply_is_not_replayed() {
+    let f = test_fixtures::with_stashes(1).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let repo = RepoHandle::open(f.path())
+        .unwrap()
+        .with_journal(std::sync::Arc::new(move |out| send.send(out).unwrap()));
+    let oid = &repo.stashes().unwrap()[0].oid;
+    crate::children::fail_pipe_for(&["stash", "apply", "--index"], true);
+    repo.stash_apply(oid).unwrap();
+    let record = receive.try_recv().unwrap();
+    assert_eq!(record.severity, crate::Severity::Warning);
+    assert!(record.stderr.contains("Incomplete stderr"));
+    assert_eq!(receive.try_iter().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn int_private_stash_uses_literal_backslash_root() {
+    let f = test_fixtures::linear(1).unwrap();
+    let outer = tempfile::tempdir().unwrap();
+    let root = outer.path().join(r"a\b");
+    for (dir, filter) in [(&root, "selected"), (&outer.path().join("a/b"), "sibling")] {
+        f.git(&["clone", "--quiet", ".", dir.to_str().unwrap()])
+            .unwrap();
+        f.git_in(dir, &["config", "user.name", "Test"]).unwrap();
+        f.git_in(dir, &["config", "user.email", "test@example.org"])
+            .unwrap();
+        f.git_in(
+            dir,
+            &[
+                "config",
+                "filter.local.clean",
+                &format!("sed s/raw/{filter}/g"),
+            ],
+        )
+        .unwrap();
+        std::fs::write(dir.join(".gitattributes"), "file0.txt filter=local\n").unwrap();
+        std::fs::write(dir.join("file0.txt"), "raw\n").unwrap();
+    }
+    let repo = RepoHandle::open(&root).unwrap();
+    let oid = repo.backup_before_reset("snapshot").unwrap().unwrap();
+    assert_eq!(
+        f.git_in(&root, &["show", &format!("{oid}:file0.txt")])
+            .unwrap()
+            .trim(),
+        "selected"
+    );
 }
 
 #[test]

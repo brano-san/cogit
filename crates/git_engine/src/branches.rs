@@ -70,21 +70,20 @@ impl RepoHandle {
         match target {
             CheckoutTarget::Branch { name } => {
                 let name = require_name(name)?;
-                self.run_git(&["switch", "--", name]).map(drop)
+                self.write_git(&["switch", "--", name])
             }
             // `--detach` is explicit: `switch` refuses a raw commit without it, and the
             // user asking for a commit is asking for a detached HEAD.
             CheckoutTarget::Commit { oid } => {
                 let oid = require_name(oid)?;
-                self.run_git(&["switch", "--detach", oid]).map(drop)
+                self.write_git(&["switch", "--detach", oid])
             }
             CheckoutTarget::NewBranch { name, start, track } => {
                 let name = require_name(name)?;
                 let start = require_name(start)?;
                 // Explicit either way: `branch.autoSetupMerge` tracks a remote start unasked.
                 let track = if *track { "--track" } else { "--no-track" };
-                self.run_git(&["switch", track, "--create", name, start])
-                    .map(drop)
+                self.write_git(&["switch", track, "--create", name, start])
             }
             CheckoutTarget::FastForward { name, to } => self.fast_forward_to(name, to),
         }
@@ -103,7 +102,7 @@ impl RepoHandle {
                 to.get(..7).unwrap_or(&to)
             )));
         }
-        self.run_git(&["switch", "-C", name, &to]).map(drop)
+        self.write_git(&["switch", "-C", name, &to])
     }
 
     /// Puts an existing branch back at `oid`. The checked-out one goes through
@@ -115,7 +114,7 @@ impl RepoHandle {
             crate::Head::Branch { name: current, .. } if current == name => {
                 self.reset(oid, crate::ResetMode::Keep)
             }
-            _ => self.run_git(&["branch", "--force", name, oid]).map(drop),
+            _ => self.write_git(&["branch", "--force", name, oid]),
         }
     }
 
@@ -124,7 +123,7 @@ impl RepoHandle {
     pub fn put_branch_back(&self, name: &str, from: &str, to: &str) -> Result<()> {
         let name = require_name(name)?;
         let full = format!("refs/heads/{name}");
-        self.run_git(&[
+        self.write_git(&[
             "update-ref",
             "-m",
             "cogit: undo last rebase",
@@ -132,7 +131,6 @@ impl RepoHandle {
             to,
             from,
         ])
-        .map(drop)
     }
 
     pub fn undo_branch_move(&self, name: &str, from: &str, to: &str) -> Result<()> {
@@ -141,16 +139,14 @@ impl RepoHandle {
                 == self.tree_of(self.resolve_commit(to)?)?.id()
         {
             let full = format!("refs/heads/{name}");
-            return self
-                .run_git(&[
-                    "update-ref",
-                    "-m",
-                    "cogit: undo branch move",
-                    &full,
-                    to,
-                    from,
-                ])
-                .map(drop);
+            return self.write_git(&[
+                "update-ref",
+                "-m",
+                "cogit: undo branch move",
+                &full,
+                to,
+                from,
+            ]);
         }
         if matches!(self.head()?, crate::Head::Branch { name: current, .. } if current == name) {
             self.verify_reset_index(from)?;
@@ -183,7 +179,7 @@ impl RepoHandle {
         if let Some(start) = start {
             args.push(start);
         }
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     /// `-d` refusing an unmerged branch is a question for the user, not a failure: it
@@ -191,7 +187,7 @@ impl RepoHandle {
     pub fn delete_branch(&self, name: &str, force: bool) -> Result<BranchDeletion> {
         let name = require_name(name)?;
         let flag = if force { "-D" } else { "-d" };
-        match self.run_git_asking(&["branch", flag, "--", name], &|stderr: &str| {
+        match self.write_git_asking(&["branch", flag, "--", name], &|stderr: &str| {
             !force && is_not_fully_merged(stderr)
         }) {
             Ok(_) => Ok(BranchDeletion::Deleted),
@@ -208,7 +204,7 @@ impl RepoHandle {
         let from = require_name(from)?;
         let to = require_name(to)?;
         let flag = if force { "-M" } else { "-m" };
-        self.run_git(&["branch", flag, from, to]).map(drop)
+        self.write_git(&["branch", flag, from, to])
     }
 
     /// `None` clears the tracking information rather than pointing it somewhere harmless.
@@ -217,12 +213,9 @@ impl RepoHandle {
         match upstream {
             Some(upstream) => {
                 let upstream = require_name(upstream)?;
-                self.run_git(&["branch", "--set-upstream-to", upstream, branch])
-                    .map(drop)
+                self.write_git(&["branch", "--set-upstream-to", upstream, branch])
             }
-            None => self
-                .run_git(&["branch", "--unset-upstream", branch])
-                .map(drop),
+            None => self.write_git(&["branch", "--unset-upstream", branch]),
         }
     }
 
@@ -260,7 +253,7 @@ impl RepoHandle {
             return Ok(RemoteDeletion::Deleted);
         }
         if self.repo.find_reference(tracking.as_str()).is_ok() {
-            self.run_git(&["update-ref", "-d", &tracking])?;
+            self.write_git(&["update-ref", "-d", &tracking])?;
         }
         Ok(RemoteDeletion::AlreadyGone)
     }

@@ -22,12 +22,19 @@ fn hook_that_leaves_a_process_behind(f: &test_fixtures::Fixture, name: &str) {
 fn a_hook_that_leaves_a_process_behind_does_not_hold_the_command() {
     let f = test_fixtures::linear(1).unwrap();
     hook_that_leaves_a_process_behind(&f, "post-commit");
-    let repo = RepoHandle::open(f.path()).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let repo = RepoHandle::open(f.path())
+        .unwrap()
+        .with_journal(std::sync::Arc::new(move |entry| send.send(entry).unwrap()));
     let started = Instant::now();
 
-    let out = repo
-        .run_git(&["commit", "--allow-empty", "-m", "x"])
+    repo.write_git(&["commit", "--allow-empty", "-m", "x"])
         .unwrap();
+    let out = receive.try_recv().unwrap();
+    assert!(receive.try_recv().is_err());
+    assert_eq!(out.exit_code, Some(0));
+    assert_eq!(out.severity, git_engine::Severity::Warning);
+    assert!(out.stderr.contains("Incomplete stderr"), "{out:?}");
 
     assert!(
         started.elapsed() < test_fixtures::scaled(Duration::from_secs(10)),

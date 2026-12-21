@@ -60,36 +60,44 @@ impl AppState {
         pop: bool,
         restore_index: bool,
     ) -> Result<(), git_engine::GitError> {
+        if !pop {
+            let _quiet = self.quiet(repo);
+            return self
+                .handle(repo)?
+                .stash_apply_index(oid, false, restore_index);
+        }
+        self.remove_stash(repo, oid, Some(restore_index))
+    }
+
+    fn remove_stash(
+        &self,
+        repo: RepoId,
+        oid: &str,
+        apply: Option<bool>,
+    ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
-        if !pop {
-            return handle.stash_apply_index(oid, false, restore_index);
-        }
         // A pop drops the stash once it applies: undone like Drop, which lists it again and
         // leaves the applied work where it is. Git keeps it when the apply conflicts.
-        let entry = handle
-            .stashes()?
-            .into_iter()
-            .find(|entry| entry.oid == oid)
-            .ok_or_else(|| git_engine::GitError::InvalidState("the stash is gone".to_owned()))?;
+        let (verb, action) = if apply.is_some() {
+            ("Pop", "popping")
+        } else {
+            ("Drop", "dropping")
+        };
         handle
             .pin_for_undo(oid)
-            .map_err(|err| crate::backup_failed("popping a stash", &err))?;
-        let applied = handle.stash_apply_index(oid, true, restore_index);
-        let dropped = handle
-            .stashes()
-            .map(|left| left.iter().all(|each| each.oid != oid))
-            .unwrap_or(false);
-        if dropped {
-            self.record(
-                repo,
-                format!("Pop stash@{{{}}} ({})", entry.index, entry.message),
-                Recovery::DroppedStash { entry },
-            );
-        } else {
-            self.unpin(&handle, repo, oid, None);
+            .map_err(|err| crate::backup_failed(&format!("{action} a stash"), &err))?;
+        let entry = match apply {
+            Some(restore_index) => handle.stash_pop(oid, restore_index),
+            None => handle.stash_drop(oid),
         }
-        applied
+        .inspect_err(|_| self.unpin(&handle, repo, oid, None))?;
+        self.record(
+            repo,
+            format!("{verb} stash@{{{}}} ({})", entry.index, entry.message),
+            Recovery::DroppedStash { entry },
+        );
+        Ok(())
     }
 
     /// Only `paths` of the stash, which stays listed (F-945). Refused before anything is
@@ -198,20 +206,7 @@ impl AppState {
         repo: RepoId,
         oid: &str,
     ) -> Result<(), git_engine::GitError> {
-        let _quiet = self.quiet(repo);
-        let handle = self.handle(repo)?;
-        handle
-            .pin_for_undo(oid)
-            .map_err(|err| crate::backup_failed("dropping a stash", &err))?;
-        let entry = handle.stash_drop(oid).inspect_err(|_| {
-            self.unpin(&handle, repo, oid, None);
-        })?;
-        self.record(
-            repo,
-            format!("Drop stash@{{{}}} ({})", entry.index, entry.message),
-            Recovery::DroppedStash { entry },
-        );
-        Ok(())
+        self.remove_stash(repo, oid, None)
     }
 }
 

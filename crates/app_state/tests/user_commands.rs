@@ -428,6 +428,73 @@ fn metadata_follows_head_and_the_repository_issue_rule() {
 }
 
 #[test]
+fn tool_warning_keeps_large_streams() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let data = format!(
+        "{}\u{20ac}middle{}",
+        "a".repeat(1048511),
+        "b".repeat(1200000)
+    );
+    std::fs::write(f.path().join("large"), &data).unwrap();
+    let mut asked = request("git", r#"-c "alias.large=!cat large; cat large >&2" large"#);
+    git_engine::children::fail_pipe_for(&["-c"], true);
+    let run = state
+        .run_user_command(repo, &asked, &git_engine::NetworkStop::default(), f.path())
+        .unwrap();
+    let record = state.command_outcome(run.record).unwrap();
+    assert_eq!(record.severity, git_engine::Severity::Warning);
+    assert!(record.stdout == data);
+    assert!(record.stderr.starts_with(&data));
+    assert!(record.stderr.ends_with("Incomplete stderr: broken pipe"));
+    asked.output = app_state::user_commands::ToolOutput::Message;
+    let run = state
+        .run_user_command(repo, &asked, &git_engine::NetworkStop::default(), f.path())
+        .unwrap();
+    assert!(run.presentation.as_deref() == Some(data.as_str()));
+}
+
+#[test]
+fn message_requires_both_complete_streams() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let mut asked = request("git", "log -1 --format=%B");
+    asked.output = app_state::user_commands::ToolOutput::Message;
+    for stderr in [false, true] {
+        git_engine::children::fail_pipe_for(&["log"], stderr);
+        let Err(git_engine::GitError::Command(err)) =
+            state.run_user_command(repo, &asked, &git_engine::NetworkStop::default(), f.path())
+        else {
+            panic!()
+        };
+        let record = state.command_outcome(err.id).unwrap();
+        assert_eq!(record.severity, git_engine::Severity::Failure);
+        assert!(record.stderr.contains("Incomplete"));
+        assert_eq!(record.exit_code, Some(0));
+    }
+}
+
+#[test]
+fn silent_tool_retains_incomplete_output_warning() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let mut asked = request("git", "--version");
+    asked.output = app_state::user_commands::ToolOutput::Silent;
+    git_engine::children::fail_pipe_for(&["--version"], true);
+    let run = state
+        .run_user_command(repo, &asked, &git_engine::NetworkStop::default(), f.path())
+        .unwrap();
+    assert!(run.presentation.is_none());
+    let record = state.command_outcome(run.record).unwrap();
+    assert_eq!(record.severity, git_engine::Severity::Warning);
+    assert!(record.stderr.contains("Incomplete stderr"));
+    assert!(record.stdout.contains("git version"));
+}
+
+#[test]
 fn output_modes_keep_full_journal_streams_and_present_only_the_requested_data() {
     use app_state::user_commands::ToolOutput;
 

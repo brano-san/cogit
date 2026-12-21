@@ -36,7 +36,11 @@ impl RepoHandle {
 "Resolve conflicts and finish staging intent-to-add files before resetting the index.".into(),
 ));
         }
-        Ok(self.run_git(&["write-tree"])?.stdout.trim().to_owned())
+        Ok(self
+            .run_git_reading(&["write-tree"])?
+            .stdout
+            .trim()
+            .to_owned())
     }
 
     pub fn index_matches_tree(&self, tree: &str) -> bool {
@@ -78,7 +82,7 @@ impl RepoHandle {
 
     pub fn reset(&self, rev: &str, mode: ResetMode) -> Result<()> {
         let oid = self.reset_target(rev)?;
-        self.run_git(&["reset", mode.flag(), &oid]).map(drop)
+        self.write_git(&["reset", mode.flag(), &oid])
     }
 
     /// Where a local branch is now, as a full hex oid.

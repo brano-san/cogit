@@ -268,7 +268,7 @@ impl AppState {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, windows, not(feature = "loopback")))]
 #[test]
 fn clearing_selection_releases_the_watcher() {
     let f = test_fixtures::linear(1).unwrap();

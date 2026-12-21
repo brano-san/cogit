@@ -115,7 +115,7 @@ impl RepoHandle {
                 text.push('\n');
             }
             tip = Some(
-                self.run_git_fed_with_env(&args, &env, text.as_bytes())?
+                self.run_git_data_fed_with_env(&args, &env, text.as_bytes())?
                     .stdout
                     .trim()
                     .to_owned(),
@@ -139,7 +139,7 @@ impl RepoHandle {
                 "update refs/heads/{} {tip} {}\nupdate ORIG_HEAD {}\n",
                 history.branch, history.head, history.head
             );
-            self.run_git_fed(&["update-ref", "-m", &reason, "--stdin"], update.as_bytes())?;
+            self.write_git_fed(&["update-ref", "-m", &reason, "--stdin"], update.as_bytes())?;
             tip
         } else {
             self.replay_split(&target, &tip, &history.descendants)?;
@@ -242,9 +242,9 @@ impl RepoHandle {
         for (at, cut) in cuts.iter().enumerate() {
             let scratch = crate::commit_write::Scratch::beside_index(self, "split-commit");
             if let Some(parent) = history.parent {
-                self.run_git_indexed(&scratch.0, &["read-tree", &parent.to_string()], None)?;
+                self.write_git_indexed(&scratch.0, &["read-tree", &parent.to_string()], None)?;
             } else {
-                self.run_git_indexed(&scratch.0, &["read-tree", "--empty"], None)?;
+                self.write_git_indexed(&scratch.0, &["read-tree", "--empty"], None)?;
             }
             if !cut.paths.is_empty() {
                 let null = self.repo.object_hash().null();
@@ -276,14 +276,14 @@ impl RepoHandle {
                     self.check_split_path(&base, path, &removed)?;
                 }
                 entries.push_str(&kept);
-                self.run_git_indexed(
+                self.write_git_indexed(
                     &scratch.0,
                     &["update-index", "-z", "--index-info"],
                     Some(entries.as_bytes()),
                 )?;
             }
             if !cut.patch.is_empty() {
-                self.run_git_indexed(
+                self.write_git_indexed(
                     &scratch.0,
                     &[
                         "apply",
@@ -295,7 +295,7 @@ impl RepoHandle {
                     Some(cut.patch.as_bytes()),
                 )?;
             }
-            let written = self.run_git_indexed(&scratch.0, &["write-tree"], None)?;
+            let written = self.read_indexed(&scratch.0, &["write-tree"])?;
             let tree =
                 gix::ObjectId::from_hex(written.stdout.trim().as_bytes()).map_err(|err| {
                     GitError::Internal(format!("cannot read the split tree ID: {err}"))

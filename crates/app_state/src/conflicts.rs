@@ -64,25 +64,39 @@ impl AppState {
         side: git_engine::ConflictSide,
         expected: Option<&git_engine::ConflictStages>,
     ) -> Result<(), git_engine::GitError> {
+        self.resolve_path(repo, path, Some(side), expected)
+    }
+
+    pub(crate) fn resolve_path(
+        &self,
+        repo: RepoId,
+        path: &str,
+        side: Option<git_engine::ConflictSide>,
+        expected: Option<&git_engine::ConflictStages>,
+    ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
         let kept = keep_for_undo(&handle, path, expected)?;
-        let taken = format!("{side:?}").to_lowercase();
-        let description = format!("Take {taken} for {path}");
-        if let Some(stages) = handle.gitlink_stages(path)? {
-            handle.resolve_with(path, side, expected)?;
+        let description = match side {
+            Some(side) => format!("Take {} for {path}", format!("{side:?}").to_lowercase()),
+            None => format!("Mark {path} resolved"),
+        };
+        if let Some((stages, index)) = handle.resolve_gitlink(path, side, expected)? {
             self.record(
                 repo,
                 description,
                 Recovery::Gitlink {
                     path: path.to_owned(),
-                    index: handle.index_identity(path)?,
+                    index,
                     stages,
                 },
             );
             return Ok(());
         }
-        let done = handle.resolve_with(path, side, expected);
+        let done = match side {
+            Some(side) => handle.resolve_with(path, side, expected),
+            None => handle.mark_resolved(path),
+        };
         self.record_what_was_done(repo, &handle, description, path, kept, done)
     }
 
@@ -141,27 +155,38 @@ impl AppState {
             }
             tracing::warn!(error = ?err, path, "a resolution failed halfway; Undo is kept");
         }
-        let recorded = self.record_resolution(repo, description, path, kept);
-        done.and(recorded)
-    }
-
-    pub(crate) fn record_resolution(
-        &self,
-        repo: RepoId,
-        description: String,
-        path: &str,
-        kept: Option<String>,
-    ) -> Result<(), git_engine::GitError> {
-        let handle = self.handle(repo)?;
-        let stages = handle.conflict_stages(path)?;
-        let recovery = Recovery::Resolution {
-            after: handle.worktree_identity(path)?,
-            index: handle.index_identity(path)?,
-            resolved: stages.ours.is_none() && stages.theirs.is_none() && stages.base.is_none(),
-            path: path.to_owned(),
-            kept,
+        let guard = (|| {
+            let stages = handle.conflict_stages(path)?;
+            let resolved =
+                stages.ours.is_none() && stages.theirs.is_none() && stages.base.is_none();
+            Ok::<_, git_engine::GitError>((
+                handle.worktree_identity(path)?,
+                handle.index_identity(path)?,
+                resolved,
+            ))
+        })();
+        let (after, index, resolved) = match guard {
+            Ok(guard) => guard,
+            Err(err) => {
+                tracing::error!(?err, path, "cannot verify resolution for Undo");
+                return Err(crate::safety::retain_blobs(
+                    handle,
+                    kept.as_deref().map(|id| (path, id)),
+                    done.err().unwrap_or(err),
+                ));
+            }
         };
-        self.record(repo, description, recovery);
-        Ok(())
+        self.record(
+            repo,
+            description,
+            Recovery::Resolution {
+                path: path.to_owned(),
+                kept,
+                after,
+                index,
+                resolved,
+            },
+        );
+        done
     }
 }

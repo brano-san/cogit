@@ -13,8 +13,8 @@ pub struct RebaseOptions {
 impl RepoHandle {
     pub fn abort_operation(&self) -> Result<()> {
         match self.operation()? {
-            "bisect" => self.run_git(&["bisect", "reset"]).map(drop),
-            operation => self.run_git(&[operation, "--abort"]).map(drop),
+            "bisect" => self.write_git(&["bisect", "reset"]),
+            operation => self.write_git(&[operation, "--abort"]),
         }
     }
 
@@ -41,7 +41,7 @@ impl RepoHandle {
             }
             None => args.extend(["--end-of-options", onto]),
         }
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     /// `rebase --onto X <upstream>` replays all of `upstream..HEAD` flattened: a merge in it
@@ -71,7 +71,7 @@ impl RepoHandle {
                 "{operation} cannot skip a step"
             )));
         }
-        self.run_git(&[operation, "--skip"]).map(drop)
+        self.write_git(&[operation, "--skip"])
     }
 
     pub fn continue_operation(&self) -> Result<()> {
@@ -79,7 +79,7 @@ impl RepoHandle {
             "bisect" => Err(GitError::InvalidState(
                 "a bisect goes on with good, bad or skip, not continue".to_owned(),
             )),
-            operation => self.run_git(&[operation, "--continue"]).map(drop),
+            operation => self.write_git(&[operation, "--continue"]),
         }
     }
 

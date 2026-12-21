@@ -32,10 +32,8 @@ impl RepoHandle {
         args.push("-");
 
         tracing::info!(patch = %patch, "applying a patch");
-        self.run_git_fed(&args, patch.as_bytes())
-            .map(drop)
-            .inspect_err(
-                |err| tracing::error!(patch = %patch, error = ?err, "the patch did not apply"),
-            )
+        self.write_git_fed(&args, patch.as_bytes()).inspect_err(
+            |err| tracing::error!(patch = %patch, error = ?err, "the patch did not apply"),
+        )
     }
 }

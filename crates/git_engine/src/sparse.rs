@@ -179,9 +179,9 @@ impl RepoHandle {
     /// behind anyway, outside the set and easy to forget.
     pub fn sparse_apply(&self, change: &SparseChange) -> Result<()> {
         match change {
-            SparseChange::Disable => self
-                .run_git_stoppable(&["sparse-checkout", "disable"], None)
-                .map(drop),
+            SparseChange::Disable => {
+                self.write_git_stoppable(&["sparse-checkout", "disable"], None)
+            }
             SparseChange::Set { cone, set } => {
                 let set = normalized(*cone, set);
                 let change = SparseChange::Set {
@@ -196,11 +196,10 @@ impl RepoHandle {
                     .collect::<Vec<_>>()
                     .join("\n");
                 input.push('\n');
-                self.run_git_stoppable(
+                self.write_git_stoppable(
                     &["sparse-checkout", "set", mode, "--stdin"],
                     Some(input.as_bytes()),
                 )
-                .map(drop)
             }
         }
     }

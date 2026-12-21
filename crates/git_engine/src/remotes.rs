@@ -61,12 +61,12 @@ impl RepoHandle {
     pub fn set_background_fetch(&self, name: &str, on: bool) -> Result<()> {
         let key = format!("remote.{name}.{BACKGROUND_KEY}");
         if !on {
-            return self.run_git(&["config", &key, "false"]).map(drop);
+            return self.write_git(&["config", &key, "false"]);
         }
         if self.background_fetch_of(name) {
             return Ok(());
         }
-        self.run_git(&["config", "--unset-all", &key]).map(drop)
+        self.write_git(&["config", "--unset-all", &key])
     }
 
     /// `git remote add`. Refused here what git would refuse less plainly: a name taken or
@@ -94,18 +94,18 @@ impl RepoHandle {
                 "{url:?} is not a URL or a path git can use."
             )));
         }
-        self.run_git(&["remote", "add", name, url]).map(drop)
+        self.write_git(&["remote", "add", name, url])
     }
 
     /// `git remote rename`: its remote branches, the upstreams naming it and its own
     /// config section move with it.
     pub fn rename_remote(&self, from: &str, to: &str) -> Result<()> {
-        self.run_git(&["remote", "rename", from, to]).map(drop)
+        self.write_git(&["remote", "rename", from, to])
     }
 
     /// `git remote remove`: its remote branches and upstreams go too; the server is not touched.
     pub fn remove_remote(&self, name: &str) -> Result<()> {
-        self.run_git(&["remote", "remove", name]).map(drop)
+        self.write_git(&["remote", "remove", name])
     }
 
     /// Refused when it starts with `-`: `git remote set-url` would read it as an option.
@@ -116,6 +116,6 @@ impl RepoHandle {
                 "{url:?} is not a URL or a path git can use."
             )));
         }
-        self.run_git(&["remote", "set-url", name, url]).map(drop)
+        self.write_git(&["remote", "set-url", name, url])
     }
 }

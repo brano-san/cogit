@@ -160,7 +160,7 @@ impl RepoHandle {
         {
             return Ok(());
         }
-        self.run_git(&["config", "--global", "--add", "safe.directory", &path])?;
+        self.write_git(&["config", "--global", "--add", "safe.directory", &path])?;
         Ok(())
     }
 

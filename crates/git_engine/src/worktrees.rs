@@ -284,7 +284,7 @@ impl RepoHandle {
     pub fn add_worktree_with(&self, path: &str, branch: &WorktreeBranch) -> Result<()> {
         let args = branch.add_args(path);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     pub fn lock_worktree(&self, path: &str, reason: Option<&str>) -> Result<()> {
@@ -293,11 +293,11 @@ impl RepoHandle {
             args.extend(["--reason", reason]);
         }
         args.push(path);
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     pub fn unlock_worktree(&self, path: &str) -> Result<()> {
-        self.run_git(&["worktree", "unlock", path]).map(drop)
+        self.write_git(&["worktree", "unlock", path])
     }
 
     /// `prune` cannot name one entry; `remove --force` on a missing folder deletes only the
@@ -308,30 +308,27 @@ impl RepoHandle {
                 "{path} still exists; remove the worktree instead of pruning it"
             )));
         }
-        self.run_git(&["worktree", "remove", "--force", path])
-            .map(drop)
+        self.write_git(&["worktree", "remove", "--force", path])
     }
 
     /// A folder moved to another disk keeps its index but not its files' stat data, so
     /// every status reads each file again until git refreshes the index; git status would,
     /// gix never writes it. Refreshed here, once, while the repair holds the queue.
     pub fn repair_worktree(&self, path: &str) -> Result<()> {
-        self.run_git(&["worktree", "repair", path])?;
+        self.write_git(&["worktree", "repair", path])?;
         let started = std::time::Instant::now();
         for folder in [std::path::Path::new(path), self.root()] {
             let refreshed = RepoHandle::open_exact(folder).and_then(|handle| {
                 if handle.repo.is_bare() {
                     return Ok(());
                 }
-                handle
-                    .run_git(&[
-                        "update-index",
-                        "-q",
-                        "--unmerged",
-                        "--ignore-submodules",
-                        "--refresh",
-                    ])
-                    .map(drop)
+                handle.write_git(&[
+                    "update-index",
+                    "-q",
+                    "--unmerged",
+                    "--ignore-submodules",
+                    "--refresh",
+                ])
             });
             if let Err(err) = refreshed {
                 tracing::error!(error = ?err, context = "refresh the index after a worktree repair");
@@ -553,16 +550,16 @@ impl RepoHandle {
             }
         }
         args.push(path);
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     /// Git refuses the main worktree, a locked one and one with submodules checked out.
     pub fn move_worktree(&self, path: &str, to: &str) -> Result<()> {
-        self.run_git(&["worktree", "move", path, to]).map(drop)
+        self.write_git(&["worktree", "move", path, to])
     }
 
     pub fn prune_worktrees(&self) -> Result<()> {
-        self.run_git(&["worktree", "prune"]).map(drop)
+        self.write_git(&["worktree", "prune"])
     }
 
     /// See [`Self::worktree_heads`]; `record` is the git directory whose `HEAD` it reads.

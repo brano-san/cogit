@@ -19,44 +19,69 @@ pub struct HookRun {
     pub slow: bool,
 }
 
-const SLOW_MS: u32 = 5_000;
-
-/// What a hook or check printed, as much of it as the window may show: the beginning and
-/// the end, a marker for the rest. A watch-mode test run prints without end, so the whole
-/// of it must not pile up in memory.
-#[derive(Default)]
-struct Capped {
-    head: Vec<u8>,
-    tail: Vec<u8>,
-    omitted: usize,
+#[test]
+fn hook_warning_keeps_large_streams() {
+    let f = test_fixtures::linear(1).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let repo = RepoHandle::open(f.path())
+        .unwrap()
+        .with_journal(std::sync::Arc::new(move |r| send.send(r).unwrap()));
+    let data = format!(
+        "{}\u{20ac}middle{}",
+        "a".repeat(1048511),
+        "b".repeat(1200000)
+    );
+    std::fs::write(f.path().join("large"), &data).unwrap();
+    repo.write_hook("pre-commit", "#!/bin/sh\ncat large\ncat large >&2\n")
+        .unwrap();
+    #[cfg(windows)]
+    git_bash().unwrap();
+    crate::children::FAIL_PIPE.set(Some(true));
+    let run = repo.run_hook("pre-commit").unwrap();
+    assert_eq!(run.exit_code, Some(0));
+    let record = receive.try_recv().unwrap();
+    assert_eq!(record.severity, crate::Severity::Warning);
+    assert!(record.stdout == data);
+    assert!(record.stderr.starts_with(&data));
+    assert!(record.stderr.ends_with("Incomplete stderr: broken pipe"));
 }
 
-const HALF: usize = crate::output_text::MAX_BYTES / 2 - 64;
+const SLOW_MS: u32 = 5_000;
 
-impl Capped {
+struct Capture {
+    file: tempfile::SpooledTempFile,
+    error: Option<std::io::Error>,
+}
+
+impl Capture {
+    fn new() -> Self {
+        Self {
+            file: tempfile::spooled_tempfile(crate::output_text::MAX_BYTES),
+            error: None,
+        }
+    }
+
     fn push(&mut self, chunk: &[u8]) {
-        let (first, rest) = chunk.split_at(HALF.saturating_sub(self.head.len()).min(chunk.len()));
-        self.head.extend_from_slice(first);
-        self.tail.extend_from_slice(rest);
-        if self.tail.len() > 2 * HALF {
-            self.cut_tail();
+        use std::io::Write;
+        if self.error.is_none() {
+            self.error = self.file.write_all(chunk).err();
         }
     }
 
-    fn cut_tail(&mut self) {
-        let excess = self.tail.len().saturating_sub(HALF);
-        self.tail.drain(..excess);
-        self.omitted += excess;
-    }
-
-    fn finish(mut self) -> String {
-        self.cut_tail();
-        let head = crate::output_text::decode(&self.head);
-        let tail = crate::output_text::decode(&self.tail);
-        if self.omitted == 0 {
-            return format!("{head}{tail}");
+    fn finish(mut self, stream: &str, errors: &mut String) -> String {
+        use std::io::{Read, Seek};
+        let mut bytes = Vec::new();
+        if let Some(err) = self.error {
+            errors.push_str(&format!("\nIncomplete {stream}: {err}"));
         }
-        format!("{head}\n… {} bytes omitted …\n{tail}", self.omitted)
+        if let Err(err) = self
+            .file
+            .rewind()
+            .and_then(|()| self.file.read_to_end(&mut bytes))
+        {
+            errors.push_str(&format!("\nIncomplete {stream}: {err}"));
+        }
+        crate::output_text::decode(&bytes)
     }
 }
 
@@ -68,7 +93,6 @@ pub(crate) struct Finished {
     pub(crate) stderr: String,
 }
 
-/// Runs `command` until it ends or `stop` is asked to end it, its output capped.
 pub(crate) fn run_stoppable(
     command: &mut std::process::Command,
     stop: Option<&crate::NetworkStop>,
@@ -81,19 +105,19 @@ pub(crate) fn run_stoppable(
     if let Some(stop) = stop {
         stop.hold(child.target.clone());
     }
-    let (mut stdout, mut stderr) = (Capped::default(), Capped::default());
-    let status = crate::children::collect(child, |is_stderr, chunk| {
+    let (mut stdout, mut stderr) = (Capture::new(), Capture::new());
+    let mut status = crate::children::collect(child, |is_stderr, chunk| {
         if is_stderr { &mut stderr } else { &mut stdout }.push(chunk);
     })?;
-    let mut stderr = stderr.finish();
-    stderr.push_str(&status.errors);
+    let stdout = stdout.finish("stdout", &mut status.errors);
+    let stderr = stderr.finish("stderr", &mut status.errors);
     Ok(Finished {
         exit_code: if status.errors.is_empty() && stop.is_some_and(crate::NetworkStop::is_stopped) {
             None
         } else {
             status.status.code()
         },
-        stdout: stdout.finish(),
+        stdout,
         stderr,
         errors: status.errors,
     })
@@ -145,17 +169,19 @@ impl RepoHandle {
                 &output.stdout,
                 &output.stderr,
                 duration_ms,
-                &output.errors,
+                (&output.errors, crate::runner::OutputUse::Status),
             );
             self.journal_entry(record.clone());
-            return Err(record.into());
+            if record.exit_code != Some(0) {
+                return Err(record.into());
+            }
         }
 
         let run = HookRun {
             name: name.to_owned(),
             exit_code: output.exit_code,
             stdout: crate::output_text::shown(&output.stdout),
-            stderr: crate::output_text::shown(&output.stderr),
+            stderr: crate::output_text::shown(&output.stderr) + &output.errors,
             duration_ms,
             slow: duration_ms > SLOW_MS,
         };

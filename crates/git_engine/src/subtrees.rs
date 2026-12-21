@@ -95,7 +95,7 @@ impl RepoHandle {
                 if source.is_some() {
                     self.run_network(&args)
                 } else {
-                    self.run_git(&args).map(drop)
+                    self.write_git(&args)
                 }
             }
             SubtreeOp::Split {
@@ -114,7 +114,7 @@ impl RepoHandle {
                 if *rejoin {
                     args.push("--rejoin");
                 }
-                self.run_git(&args).map(drop)
+                self.write_git(&args)
             }
             SubtreeOp::Reset { prefix, reference } => {
                 self.reset_subtree(&clean_prefix(prefix)?, required(reference, "ref")?)
@@ -186,9 +186,9 @@ impl RepoHandle {
                 "{prefix}/ has uncommitted changes; commit or stash them first"
             )));
         }
-        self.run_git(&["rm", "-r", "-q", "--ignore-unmatch", "--", prefix])?;
+        self.write_git(&["rm", "-r", "-q", "--ignore-unmatch", "--", prefix])?;
         let at = format!("--prefix={prefix}/");
-        self.run_git(&["read-tree", &at, "-u", reference]).map(drop)
+        self.write_git(&["read-tree", &at, "-u", reference])
     }
 }
 

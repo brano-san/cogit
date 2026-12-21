@@ -192,7 +192,28 @@ impl RepoHandle {
         }
     }
 
-    pub fn gitlink_stages(&self, path: &str) -> Result<Option<String>> {
+    pub fn resolve_gitlink(
+        &self,
+        path: &str,
+        side: Option<ConflictSide>,
+        expected: Option<&ConflictStages>,
+    ) -> Result<Option<(String, String)>> {
+        let Some((lines, target)) = self.gitlink_recovery(path, side)? else {
+            return Ok(None);
+        };
+        self.check_stages(path, expected)?;
+        if side == Some(ConflictSide::Base) && target.is_none() {
+            return Err(GitError::InvalidState(format!("{path} has no Base side")));
+        }
+        let index = self.stage_gitlink(path, target)?;
+        Ok(Some((lines, index)))
+    }
+
+    fn gitlink_recovery(
+        &self,
+        path: &str,
+        side: Option<ConflictSide>,
+    ) -> Result<Option<(String, Option<gix::ObjectId>)>> {
         let index = self.current_index()?;
         let stages = path_stages(&index, path);
         if !stages[1..]
@@ -216,7 +237,34 @@ impl RepoHandle {
                 entry.stage_raw()
             ));
         }
-        Ok(Some(lines))
+        let target = match side {
+            Some(side) => stages[side.stage() as usize].map(|entry| entry.id),
+            None => {
+                let root = self.root().join(path);
+                if root.try_exists()? {
+                    Some(Self::open_exact(&root)?.resolve_commit("HEAD")?)
+                } else {
+                    None
+                }
+            }
+        };
+        Ok(Some((lines, target)))
+    }
+
+    fn stage_gitlink(&self, path: &str, target: Option<gix::ObjectId>) -> Result<String> {
+        if let Some(oid) = target {
+            // `add` would stage the submodule's current HEAD, not the side's commit.
+            self.write_git_literal(&[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{oid},{path}"),
+            ])?;
+            Ok(format!("0:160000:{oid};"))
+        } else {
+            self.write_git_literal(&["update-index", "--force-remove", "--", path])?;
+            Ok(String::new())
+        }
     }
 
     pub fn restore_gitlink(&self, path: &str, index: &str, stages: &str) -> Result<()> {
@@ -225,8 +273,7 @@ impl RepoHandle {
                 "{path} changed since the submodule was resolved."
             )));
         }
-        self.run_git_fed(&["update-index", "-z", "--index-info"], stages.as_bytes())
-            .map(drop)
+        self.write_git_fed(&["update-index", "-z", "--index-info"], stages.as_bytes())
     }
 
     pub fn worktree_identity(&self, path: &str) -> Result<Option<String>> {
@@ -235,7 +282,7 @@ impl RepoHandle {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err.into()),
             Ok(meta) if meta.is_file() => Ok(Some(
-                self.run_git_literal(&["hash-object", "--no-filters", "--", path])?
+                self.run_git_data_literal(&["hash-object", "--no-filters", "--", path])?
                     .stdout
                     .trim()
                     .to_owned(),
@@ -282,39 +329,23 @@ impl RepoHandle {
         side: ConflictSide,
         expected: Option<&ConflictStages>,
     ) -> Result<()> {
+        if self.resolve_gitlink(path, Some(side), expected)?.is_some() {
+            return Ok(());
+        }
         self.check_stages(path, expected)?;
         let index = self.current_index()?;
-        let entry = path_stages(&index, path)[side.stage() as usize]
-            .map(|entry| self.stage_entry(path, entry))
-            .transpose()?;
+        let entry = path_stages(&index, path)[side.stage() as usize];
         if entry.is_none() {
             if side == ConflictSide::Base || !self.conflicted_paths()?.iter().any(|p| p == path) {
                 return Err(GitError::InvalidState(format!(
                     "{path} has no {side:?} side"
                 )));
             }
-            if self.gitlink_stages(path)?.is_some() {
-                return self
-                    .run_git_literal(&["update-index", "--force-remove", "--", path])
-                    .map(drop);
-            }
-            return self.run_git_literal(&["rm", "-q", "--", path]).map(drop);
-        }
-        if let Some((oid, EntryKind::Submodule)) = entry {
-            // `add` would stage the submodule's current HEAD, not the side's commit.
-            let oid = String::from_utf8_lossy(&oid);
-            return self
-                .run_git_literal(&[
-                    "update-index",
-                    "--add",
-                    "--cacheinfo",
-                    &format!("160000,{oid},{path}"),
-                ])
-                .map(drop);
+            return self.write_git_literal(&["rm", "-q", "--", path]);
         }
         let stage = format!("--stage={}", side.stage() as u8);
-        self.run_git_literal(&["checkout-index", "-f", &stage, "--", path])?;
-        self.run_git_literal(&["add", "--", path]).map(drop)
+        self.write_git_literal(&["checkout-index", "-f", &stage, "--", path])?;
+        self.write_git_literal(&["add", "--", path])
     }
 
     /// Staged and checked out in one step, or `git merge --continue` refuses a file that
@@ -327,13 +358,12 @@ impl RepoHandle {
     ) -> Result<()> {
         let blob = self.conflict_blob(path, text, expected)?;
         let mode = self.conflict_mode(path)?;
-        self.run_git_literal(&[
+        self.write_git_literal(&[
             "update-index",
             "--cacheinfo",
             &format!("{mode},{blob},{path}"),
         ])?;
-        self.run_git_literal(&["checkout-index", "-f", "-u", "--", path])
-            .map(drop)
+        self.write_git_literal(&["checkout-index", "-f", "-u", "--", path])
     }
 
     /// The solver's Save: the working file gets the text, through the same filters a
@@ -387,8 +417,9 @@ impl RepoHandle {
         // Into the index first, as it is: the text is the repository's form already, and a
         // second pass through `add`'s clean filter (`working-tree-encoding`) would spoil it
         // after the file was overwritten. The checkout then writes the working form.
-        let blob = self.run_git_fed(
+        let blob = self.run_git_data_fed_with_env(
             &["hash-object", "-w", "--no-filters", "--stdin"],
+            &[],
             shaped_like(text, like).as_bytes(),
         )?;
         Ok(blob.stdout.trim().to_owned())
@@ -413,7 +444,7 @@ impl RepoHandle {
         if crate::blobs::is_symlink(&file) || !file.is_file() {
             return Ok(None);
         }
-        let kept = self.run_git_literal(&["hash-object", "-w", "--no-filters", "--", path])?;
+        let kept = self.run_git_data_literal(&["hash-object", "-w", "--no-filters", "--", path])?;
         Ok(Some(kept.stdout.trim().to_owned()))
     }
 
@@ -422,9 +453,7 @@ impl RepoHandle {
     pub fn unresolve(&self, path: &str, kept: Option<&str>, resolved: bool) -> Result<()> {
         let Some(kept) = kept else {
             if resolved {
-                return self
-                    .run_git_literal(&["checkout", "-m", "--", path])
-                    .map(drop);
+                return self.write_git_literal(&["checkout", "-m", "--", path]);
             }
             return match std::fs::remove_file(self.root().join(path)) {
                 Ok(()) => Ok(()),
@@ -440,7 +469,7 @@ impl RepoHandle {
             .map_err(|err| GitError::Internal(format!("cannot read the kept {path}: {err}")))?
             .detach()
             .data;
-        if resolved && let Err(err) = self.run_git_literal(&["checkout", "-m", "--", path]) {
+        if resolved && let Err(err) = self.write_git_literal(&["checkout", "-m", "--", path]) {
             tracing::warn!(error = ?err, path, "the conflict cannot be recreated");
             if self.blob_in_index(path)?.is_some() {
                 return Err(err);
@@ -472,4 +501,29 @@ impl RepoHandle {
         };
         Ok((blob.take_data(), kind))
     }
+}
+
+#[test]
+fn mark_uses_captured_child_even_if_checkout_changes() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let path = "vendor/lib";
+    let tip = f.git(&["-C", path, "rev-parse", "HEAD"]).unwrap();
+    let input = format!(
+        "0 {}\t{path}\0{}",
+        "0".repeat(40),
+        (1..=3)
+            .map(|i| format!("160000 {} {i}\t{path}\0", i.to_string().repeat(40)))
+            .collect::<String>()
+    );
+    repo.write_git_fed(&["update-index", "-z", "--index-info"], input.as_bytes())
+        .unwrap();
+    let before = f.git(&["ls-files", "-u"]).unwrap();
+    let (stages, target) = repo.gitlink_recovery(path, None).unwrap().unwrap();
+    f.git(&["-C", path, "checkout", "--detach", "HEAD~1"])
+        .unwrap();
+    let guard = repo.stage_gitlink(path, target).unwrap();
+    assert_eq!(f.git(&["rev-parse", ":vendor/lib"]).unwrap(), tip);
+    repo.restore_gitlink(path, &guard, &stages).unwrap();
+    assert_eq!(f.git(&["ls-files", "-u"]).unwrap(), before);
 }

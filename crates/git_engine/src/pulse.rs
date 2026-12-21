@@ -134,7 +134,7 @@ impl RepoHandle {
             "--recurse-submodules=no",
         ]);
         let refusal = askpass_refusal(self.has_own_ssh_command());
-        self.run_git_with_env(&args, &quiet_env(&refusal)).map(drop)
+        self.write_git_with_env(&args, &quiet_env(&refusal))
     }
 
     /// The server's branch tips, as `git ls-remote --heads` lists them; nothing is written.

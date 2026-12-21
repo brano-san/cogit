@@ -55,7 +55,7 @@ impl RepoHandle {
         }
         args.extend(["--end-of-options", source]);
 
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     /// `git merge a b c`. A conflict is refused by Git as a whole; the error says so above
@@ -98,7 +98,7 @@ impl RepoHandle {
         args.push("--end-of-options");
         args.extend(sources);
 
-        self.run_git(&args).map(drop).map_err(|err| match err {
+        self.write_git(&args).map_err(|err| match err {
             GitError::Command(mut failed)
                 if failed.stdout.contains(OCTOPUS_FAILED)
                     || failed.stderr.contains(OCTOPUS_FAILED) =>

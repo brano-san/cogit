@@ -79,3 +79,53 @@ fn nothing_selected_is_refused() {
     assert_eq!(text(&f), EDITED);
     assert!(state.stashes(repo).unwrap().is_empty());
 }
+
+#[cfg(not(feature = "loopback"))]
+#[test]
+fn int_reverse_and_forward_apply_keep_exactly_one_copy() {
+    for stash in [false, true] {
+        let f = two_added_lines();
+        let (state, repo) = open(&f);
+        let check = || {
+            let log = state.command_log();
+            let warnings: Vec<_> = log
+                .iter()
+                .filter(|e| e.summary.contains("Incomplete stderr"))
+                .collect();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].severity, git_engine::Severity::Warning);
+            assert!(warnings[0].command.contains("apply --unidiff-zero"));
+            state.clear_command_log();
+        };
+        git_engine::children::fail_pipe_for(
+            &[
+                "apply",
+                "--unidiff-zero",
+                "--whitespace=nowarn",
+                "--reverse",
+                "-",
+            ],
+            true,
+        );
+        if stash {
+            state
+                .stash_hunks(repo, &[request(vec![2])], "chosen")
+                .unwrap();
+        } else {
+            state.discard_selection(repo, &request(vec![2])).unwrap();
+        }
+        check();
+        assert_eq!(text(&f), "content 0\nsecond added\n");
+        assert_eq!(state.stashes(repo).unwrap().len(), usize::from(stash));
+        let id = state.safety_log()[0].id;
+        git_engine::children::fail_pipe_for(
+            &["apply", "--unidiff-zero", "--whitespace=nowarn", "-"],
+            true,
+        );
+        state.undo_entry(repo, id).unwrap();
+        check();
+        assert!(state.undo_entry(repo, id).is_err());
+        assert_eq!(text(&f), EDITED);
+        assert!(state.stashes(repo).unwrap().is_empty());
+    }
+}

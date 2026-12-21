@@ -786,7 +786,7 @@ impl AppState {
             .graph_fingerprint(&mut request)
             .inspect_err(|err| tracing::error!(error = ?err, context = "graph cache: refs"))
             .ok();
-        #[cfg(test)]
+        #[cfg(all(test, not(feature = "loopback")))]
         if let Some(start) = AFTER_FINGERPRINT.take() {
             start();
         }
@@ -1894,11 +1894,12 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loopback")))]
 thread_local! {
     static AFTER_FINGERPRINT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(not(feature = "loopback"))]
 #[test]
 fn merge_started_after_fingerprinting_cannot_poison_cache() {
     let f = std::rc::Rc::new(test_fixtures::conflicted().unwrap());

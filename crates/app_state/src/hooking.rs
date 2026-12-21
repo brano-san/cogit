@@ -48,8 +48,7 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         self.handle(repo)?
-            .run_git(&["config", "core.hooksPath", path])
-            .map(drop)
+            .write_git(&["config", "core.hooksPath", path])
     }
 
     /// Wiring up a team's hooks is two steps, and the second is the one people forget.

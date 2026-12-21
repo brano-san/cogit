@@ -420,20 +420,13 @@ impl RepoHandle {
         let auth = self.auth_for_push(&options.remote, &credential);
         let args = push_args(options);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        match self.stream(&auth, &args, &mut on_line) {
-            Ok(()) if options.notes => self.mirror_notes(&options.remote),
-            Ok(()) => Ok(PushOutcome {
-                notes_rejected: None,
-            }),
-            Err(GitError::Command(failure))
-                if options.notes && only_notes_refused(&output_text(&failure)) =>
-            {
-                Ok(PushOutcome {
-                    notes_rejected: Some(output_text(&failure)),
-                })
-            }
-            Err(err) => Err(err),
+        if options.notes {
+            return self.push_with_notes(&options.remote, &args, &auth, on_line);
         }
+        self.stream(&auth, &args, &mut on_line)?;
+        Ok(PushOutcome {
+            notes_rejected: None,
+        })
     }
 
     /// What the dialog's push would do, and its record for the output window.
@@ -455,7 +448,7 @@ impl RepoHandle {
         &self,
         remote: &str,
         credential: impl Fn(&str) -> Option<crate::Credential>,
-        mut on_line: impl FnMut(&str),
+        on_line: impl FnMut(&str),
     ) -> Result<PushOutcome> {
         if self.refs_under(LOCAL_NOTES).is_empty() {
             return Ok(PushOutcome {
@@ -464,14 +457,26 @@ impl RepoHandle {
         }
         let auth = self.auth_for_push(remote, &credential);
         let args = ["push", "--progress", remote, NOTES_REFSPEC];
-        match self.stream(&auth, &args, &mut on_line) {
-            Ok(()) => self.mirror_notes(remote),
-            Err(GitError::Command(failure)) if only_notes_refused(&output_text(&failure)) => {
-                Ok(PushOutcome {
-                    notes_rejected: Some(output_text(&failure)),
-                })
-            }
-            Err(err) => Err(err),
+        self.push_with_notes(remote, &args, &auth, on_line)
+    }
+
+    fn push_with_notes(
+        &self,
+        remote: &str,
+        args: &[&str],
+        auth: &[(String, String)],
+        on_line: impl FnMut(&str),
+    ) -> Result<PushOutcome> {
+        let Some(failure) = self.write_with_complete_refusal(args, auth, on_line)? else {
+            return self.mirror_notes(remote);
+        };
+        let output = output_text(&failure);
+        if only_notes_refused(&output) {
+            Ok(PushOutcome {
+                notes_rejected: Some(output),
+            })
+        } else {
+            Err(GitError::Command(failure))
         }
     }
 
@@ -479,7 +484,7 @@ impl RepoHandle {
     fn mirror_notes(&self, remote: &str) -> Result<PushOutcome> {
         for (name, id) in self.refs_under(LOCAL_NOTES) {
             let mirror = format!("{}{}", notes_mirror(remote), &name[LOCAL_NOTES.len()..]);
-            self.run_git(&["update-ref", &mirror, &id])?;
+            self.write_git(&["update-ref", &mirror, &id])?;
         }
         Ok(PushOutcome {
             notes_rejected: None,
@@ -509,14 +514,14 @@ impl RepoHandle {
                 .into_iter()
                 .find(|(name, _)| *name == ours_name)
             else {
-                self.run_git(&["update-ref", &ours_name, &theirs])?;
+                self.write_git(&["update-ref", &ours_name, &theirs])?;
                 continue;
             };
             if ours == theirs || self.is_ancestor(&theirs, &ours)? {
                 continue;
             }
             if self.is_ancestor(&ours, &theirs)? {
-                self.run_git(&["update-ref", &ours_name, &theirs, &ours])?;
+                self.write_git(&["update-ref", &ours_name, &theirs, &ours])?;
             } else {
                 diverged.push(namespace.to_owned());
             }
@@ -533,10 +538,10 @@ impl RepoHandle {
     pub fn merge_notes(&self, remote: &str, namespace: &str) -> Result<()> {
         let theirs = format!("{}{namespace}", notes_mirror(remote));
         let ours = format!("{LOCAL_NOTES}{namespace}");
-        match self.run_git(&["notes", "--ref", &ours, "merge", &theirs]) {
+        match self.write_git(&["notes", "--ref", &ours, "merge", &theirs]) {
             Ok(_) => Ok(()),
             Err(err) => {
-                if let Err(abort) = self.run_git(&["notes", "--ref", &ours, "merge", "--abort"]) {
+                if let Err(abort) = self.write_git(&["notes", "--ref", &ours, "merge", "--abort"]) {
                     tracing::error!(error = ?abort, context = "aborting a notes merge");
                 }
                 Err(err)
@@ -601,13 +606,16 @@ impl RepoHandle {
         let asked = push_tags_args(options);
         let mut args: Vec<&str> = self.background_options();
         args.extend(asked.iter().map(String::as_str));
-        match self.read_git_with(&args, &env) {
-            Ok(stdout) => Ok(tags_in_porcelain(&stdout)),
-            Err(GitError::Command(failure)) if failure.stdout.contains('\t') => {
-                Ok(tags_in_porcelain(&failure.stdout))
+        let started = std::time::Instant::now();
+        let output = self.push_probe(&args, &env, started)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() {
+            let err = self.failed(crate::redact_command(&args), &output, started);
+            if !stdout.contains('\t') {
+                return Err(err);
             }
-            Err(err) => Err(err),
         }
+        Ok(tags_in_porcelain(&stdout))
     }
 
     /// Whether the remote takes `--atomic` (`atomic_answer`), asked as quietly as the tags are.
@@ -626,11 +634,27 @@ impl RepoHandle {
         let asked = push_atomic_args(options);
         let mut args: Vec<&str> = self.background_options();
         args.extend(asked.iter().map(String::as_str));
-        match self.read_git_with(&args, &env) {
-            Ok(_) => Ok(Some(true)),
-            Err(GitError::Command(failure)) => Ok(atomic_answer(&failure.stdout, &failure.stderr)),
-            Err(err) => Err(err),
+        let started = std::time::Instant::now();
+        let output = self.push_probe(&args, &env, started)?;
+        if output.status.success() {
+            return Ok(Some(true));
         }
+        let _ = self.failed(crate::redact_command(&args), &output, started);
+        Ok(atomic_answer(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        ))
+    }
+
+    fn push_probe(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        started: std::time::Instant,
+    ) -> Result<std::process::Output> {
+        let mut process = self.git_process(true);
+        process.args(args).envs(env.iter().copied());
+        self.raw_output(&mut process, args, None, started)
     }
 
     /// Git keeps no record of a fetch: FETCH_HEAD's time while its lines name the remote's
@@ -838,7 +862,7 @@ impl RepoHandle {
     /// Absent means automatic; cleared only when it is there.
     fn forget_choice(&self, key: &str) -> Result<()> {
         if self.local_choice(key).is_some() {
-            self.run_git(&["config", "--local", "--unset-all", key])?;
+            self.write_git(&["config", "--local", "--unset-all", key])?;
         }
         Ok(())
     }
@@ -866,7 +890,7 @@ impl RepoHandle {
             None => self.forget_choice("cogit.pushRemote")?,
         }
         for (key, value) in pairs {
-            self.run_git(&["config", "--local", "--replace-all", "--", key, value])?;
+            self.write_git(&["config", "--local", "--replace-all", "--", key, value])?;
         }
         Ok(())
     }
@@ -902,6 +926,60 @@ mod tests {
         };
         f(&mut options);
         push_args(&options)
+    }
+
+    #[test]
+    fn incomplete_notes_rejection_is_a_push_failure() {
+        let f = test_fixtures::with_remote().unwrap();
+        let bare = f.git(&["config", "--get", "remote.origin.url"]).unwrap();
+        f.git_in(
+            std::path::Path::new(bare.trim()),
+            &["notes", "add", "-m", "remote", "main"],
+        )
+        .unwrap();
+        f.git(&["notes", "add", "-m", "local", "HEAD"]).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let repo = RepoHandle::open(f.path())
+            .unwrap()
+            .with_journal(std::sync::Arc::new(move |r| send.send(r).unwrap()));
+        let options = PushOptions {
+            remote: "origin".into(),
+            local: "main".into(),
+            branch: "main".into(),
+            notes: true,
+            ..PushOptions::default()
+        };
+        repo.write_hook("pre-push", "#!/bin/sh\necho ' ! [rejected] refs/notes/commits -> refs/notes/commits (fetch first)' >&2\necho ' ! [rejected] main -> main (non-fast-forward)' >&2\nexit 1\n").unwrap();
+        crate::network::CUT_REJECTION.set(true);
+        let result = repo.push_options(&options, |_| None, |_| {});
+        let entry = receive.try_recv().unwrap();
+        assert!(entry.stderr.contains("refs/notes/commits"));
+        assert!(!entry.stderr.contains("main -> main"));
+        assert!(entry.stderr.contains("Incomplete stderr"));
+        assert!(matches!(result, Err(GitError::Command(err)) if err.id == entry.id));
+        repo.set_hook_enabled("pre-push", false).unwrap();
+        crate::children::FAIL_PIPE.set(Some(true));
+        assert!(matches!(
+            repo.push_notes("origin", |_| None, |_| {}),
+            Err(GitError::Command(_))
+        ));
+    }
+
+    #[test]
+    fn incomplete_porcelain_cannot_answer_push_previews() {
+        let f = test_fixtures::linear(1).unwrap();
+        let repo = RepoHandle::open(f.path()).unwrap();
+        let options = PushOptions {
+            remote: ".".into(),
+            local: "main".into(),
+            branch: "main".into(),
+            tags: TagsMode::All,
+            ..PushOptions::default()
+        };
+        crate::children::FAIL_PIPE.set(Some(true));
+        assert!(repo.push_tags_preview(&options, |_| None).is_err());
+        crate::children::FAIL_PIPE.set(Some(false));
+        assert!(repo.push_atomic_support(&options, |_| None).is_err());
     }
 
     #[test]

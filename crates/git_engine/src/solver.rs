@@ -289,7 +289,7 @@ impl RepoHandle {
                 "{path} is not conflicted"
             )));
         }
-        self.run_git_literal(&["add", "--", path]).map(drop)
+        self.write_git_literal(&["add", "--", path])
     }
 }
 

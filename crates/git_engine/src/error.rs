@@ -109,6 +109,18 @@ pub enum GitError {
     Unavailable(String),
 }
 
+impl GitError {
+    pub(crate) fn with_recovery(self, note: &str) -> Self {
+        match self {
+            Self::Command(mut cmd) => {
+                cmd.summary = format!("{} {note}", cmd.summary);
+                Self::Command(cmd)
+            }
+            err => Self::InvalidState(format!("{err} {note}")),
+        }
+    }
+}
+
 impl From<std::io::Error> for GitError {
     fn from(err: std::io::Error) -> Self {
         Self::Io(err.to_string())

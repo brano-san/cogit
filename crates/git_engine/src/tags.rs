@@ -43,12 +43,12 @@ impl RepoHandle {
         if let Some(target) = &request.target {
             args.push(target);
         }
-        self.run_git(&args).map(drop)
+        self.write_git(&args)
     }
 
     pub fn delete_tag(&self, name: &str) -> Result<()> {
         let name = require(name)?;
-        self.run_git(&["tag", "--delete", name]).map(drop)
+        self.write_git(&["tag", "--delete", name])
     }
 
     pub fn delete_remote_tag(

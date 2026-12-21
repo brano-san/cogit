@@ -1,7 +1,7 @@
 //! The Welcome dialog: what a picked folder is, and `git init` for one that is not a
 //! repository (writes go through the system git).
 
-use crate::{CommandSink, GitOutput, RepoHandle, Result};
+use crate::{CommandSink, RepoHandle, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -40,13 +40,18 @@ pub fn init_repository(path: &Path, journal: Option<&CommandSink>) -> Result<Pat
     tracing::info!(%command, "running git");
     let mut process = crate::runner::git_command();
     process.current_dir(std::env::temp_dir()).args(args);
-    let output = crate::children::output(&mut process)
-        .map_err(|err| crate::runner::process_error(path, journal, &command, started, err))?;
-    let record = GitOutput::from_process(path, command, &output, started);
+    let record = crate::runner::process_record(
+        path,
+        journal,
+        &command,
+        started,
+        crate::runner::OutputUse::Status,
+        crate::children::output(&mut process),
+    )?;
     if let Some(sink) = journal {
         sink(record.clone());
     }
-    if output.status.success() {
+    if record.exit_code == Some(0) {
         Ok(path.to_path_buf())
     } else {
         Err(record.into())

@@ -1,6 +1,6 @@
 use crate::{GitError, RepoHandle, Result, StashEntry};
 use std::io::Write;
-use std::process::{Output, Stdio};
+use std::process::Stdio;
 
 impl RepoHandle {
     pub fn rename_stash(&self, oid: &str, message: &str) -> Result<()> {
@@ -30,14 +30,20 @@ impl RepoHandle {
 
     pub fn stash_drop(&self, oid: &str) -> Result<StashEntry> {
         let entries = self.stashes()?;
+        let at = Self::unique_stash(&entries, oid)?;
         let mut next = entries.clone();
-        let at = next
-            .iter()
-            .position(|e| e.oid == oid)
-            .ok_or_else(crate::stash::gone)?;
         let dropped = next.remove(at);
         self.restack(&entries, &next)?;
         Ok(dropped)
+    }
+
+    pub(crate) fn unique_stash(entries: &[StashEntry], oid: &str) -> Result<usize> {
+        let mut matches = entries.iter().enumerate().filter(|(_, e)| e.oid == oid);
+        let (at, _) = matches.next().ok_or_else(crate::stash::gone)?;
+        if matches.next().is_some() {
+            return Err(GitError::InvalidState("This stash occurs more than once. Choose the exact entry in Git before removing it.".into()));
+        }
+        Ok(at)
     }
 
     fn restack(&self, entries: &[StashEntry], next: &[StashEntry]) -> Result<()> {
@@ -66,11 +72,18 @@ impl RepoHandle {
         let mut committing = false;
         let result = (|| {
             if let Some(top) = entries.first() {
-                self.take_stash_list(entries, &top.oid, &changes("create"), &mut committing)?;
+                self.take_stash_list(
+                    entries,
+                    &top.oid,
+                    &prefix,
+                    &changes("create"),
+                    &mut committing,
+                )?;
             }
             let mut first_error = None;
             for e in next.iter().rev() {
-                if let Err(err) = self.run_git(&["stash", "store", "--message", &e.message, &e.oid])
+                if let Err(err) =
+                    self.write_git(&["stash", "store", "--message", &e.message, &e.oid])
                 {
                     tracing::error!(error = ?err, oid = %e.oid, %prefix, "could not restore stash entry");
                     first_error.get_or_insert(err);
@@ -97,17 +110,11 @@ impl RepoHandle {
             }
             let note = format!("Original stash entries are saved under {prefix}.");
             tracing::error!(?err, %note, "stash list update failed");
-            return Err(match err {
-                GitError::Command(mut cmd) => {
-                    cmd.summary = format!("{} {note}", cmd.summary);
-                    GitError::Command(cmd)
-                }
-                err => GitError::InvalidState(format!("{err} {note}")),
-            });
+            return Err(err.with_recovery(&note));
         }
         if !pins.is_empty()
             && let Err(err) =
-                self.run_git_fed(&["update-ref", "--stdin"], changes("delete").as_bytes())
+                self.write_git_fed(&["update-ref", "--stdin"], changes("delete").as_bytes())
         {
             tracing::error!(?err, %prefix, "stash recovery refs retained");
         }
@@ -118,6 +125,7 @@ impl RepoHandle {
         &self,
         entries: &[StashEntry],
         top: &str,
+        prefix: &str,
         create: &str,
         committing: &mut bool,
     ) -> Result<()> {
@@ -130,16 +138,15 @@ impl RepoHandle {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = crate::children::spawn(&mut process).map_err(crate::runner::not_started)?;
-        let mut input = child.stdin.take();
         let mut decision = Err(crate::stash::gone());
-        if let Some(pipe) = input.as_mut()
+        if let Some(pipe) = child.stdin.as_mut()
             && let Err(err) = writeln!(pipe, "start\n{create}delete refs/stash {top}\nprepare")
         {
             decision = Err(err.into());
-            input = None;
+            child.stdin = None;
         }
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let completion = crate::children::collect(child, |error, chunk| {
+        let mut completion = crate::children::collect_interactive(child, |error, chunk, input| {
             if error {
                 stderr.extend_from_slice(chunk);
                 return;
@@ -160,22 +167,37 @@ impl RepoHandle {
                 }
             }
         })?;
-        let status = completion.status;
-        let complete = completion.errors.is_empty();
-        stderr.extend_from_slice(completion.errors.as_bytes());
-        let output = Output {
-            status,
-            stdout,
-            stderr,
+        let command = crate::runner::redact_command(&args);
+        let sent = *committing && decision.is_ok();
+        let acknowledged = stdout.ends_with(b"commit: ok\n") || stdout.ends_with(b"commit: ok\r\n");
+        let confirmed = sent
+            && completion.status.success()
+            && (acknowledged || {
+                completion
+                    .errors
+                    .push_str("\nIncomplete stdout: missing commit acknowledgment.");
+                matches!(self.repo.try_find_reference("refs/stash"), Ok(None))
+                    && entries.iter().enumerate().all(|(i, entry)| {
+                        self.repo
+                            .find_reference(format!("{prefix}/{i}").as_str())
+                            .is_ok_and(|r| r.try_id().is_some_and(|id| id == entry.oid))
+                    })
+            });
+        let usage = if confirmed {
+            crate::runner::OutputUse::Status
+        } else {
+            crate::runner::OutputUse::Data
         };
-        let result = crate::GitOutput::from_process(
+        let result = crate::runner::process_record(
             self.root(),
-            crate::runner::redact_command(&args),
-            &output,
+            self.journal(),
+            &command,
             started,
-        );
+            usage,
+            completion.output(stdout, stderr),
+        )?;
         self.journal_entry(result.clone());
-        if !status.success() || !complete {
+        if result.exit_code != Some(0) {
             return Err(result.into());
         }
         decision
@@ -210,6 +232,77 @@ impl RepoHandle {
         }
         Ok(())
     }
+}
+
+#[test]
+fn int_restacks_journal_incomplete_update_ref() {
+    let f = test_fixtures::with_stashes(2).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let repo = RepoHandle::open(f.path())
+        .unwrap()
+        .with_journal(std::sync::Arc::new(move |out| send.send(out).unwrap()));
+    let before = repo.stashes().unwrap();
+    crate::children::fail_pipe_for(&["update-ref", "--no-deref", "--stdin"], true);
+    let dropped = repo.stash_drop(&before[0].oid).unwrap();
+    let live = repo.stashes().unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].oid, before[1].oid);
+    let warnings: Vec<_> = receive
+        .try_iter()
+        .filter(|r| r.severity == crate::Severity::Warning)
+        .collect();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].summary.contains("Incomplete stderr"));
+    assert!(warnings[0].stdout.contains("commit: ok"));
+    repo.restore_stash(&dropped).unwrap();
+    assert_eq!(repo.stashes().unwrap(), before);
+    assert!(
+        f.git(&["for-each-ref", "refs/cogit/restack"])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn int_restack_lost_commit_ack() {
+    let f = test_fixtures::with_stashes(2).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let before = repo.stashes().unwrap();
+    crate::children::LOSE_COMMIT.set(true);
+    let dropped = repo.stash_drop(&before[0].oid).unwrap();
+    assert_eq!(repo.stashes().unwrap()[0].oid, before[1].oid);
+    repo.restore_stash(&dropped).unwrap();
+    assert_eq!(repo.stashes().unwrap(), before);
+}
+
+#[test]
+fn int_lost_prepare_releases_locks() {
+    let f = test_fixtures::with_stashes(2).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let before = repo.stashes().unwrap();
+    let root = f.path().to_owned();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let repo = RepoHandle::open(&root).unwrap();
+        let entries = repo.stashes().unwrap();
+        crate::children::LOSE_PREPARE.set(true);
+        send.send(repo.restack(&entries, &entries)).unwrap();
+    });
+    let GitError::Command(err) = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap()
+        .unwrap_err()
+    else {
+        panic!()
+    };
+    assert!(err.stderr.contains("lost prepare"));
+    assert_eq!(repo.stashes().unwrap(), before);
+    assert!(
+        f.git(&["for-each-ref", "refs/cogit/restack"])
+            .unwrap()
+            .is_empty()
+    );
+    repo.rename_stash(&before[0].oid, "after abort").unwrap();
 }
 
 #[test]
@@ -275,6 +368,36 @@ fn same_top_does_not_hide_an_intervening_stash() {
     assert_eq!(changed.len(), 4);
     assert!(repo.restack(&before, &before).is_err());
     assert_eq!(repo.stashes().unwrap(), changed);
+}
+
+#[test]
+fn pop_uses_entry_after_intervening_push() {
+    let f = test_fixtures::with_stashes(2).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let first = repo.stashes().unwrap()[0].clone();
+    let root = f.path().to_owned();
+    let repo = repo.with_journal(std::sync::Arc::new(move |entry| {
+        if entry.command.contains("stash apply") {
+            std::fs::write(root.join("other"), "new").unwrap();
+            assert!(
+                test_fixtures::git_command_in(&root)
+                    .args(["stash", "push", "-u", "-m", "external", "--", "other"])
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        }
+    }));
+    let dropped = repo.stash_pop(&first.oid, false).unwrap();
+    assert_eq!(dropped.index, 1);
+    repo.restore_stash(&dropped).unwrap();
+    let after = repo.stashes().unwrap();
+    assert!(after[0].message.contains("external"));
+    assert_eq!(
+        (&after[1].oid, &after[1].message),
+        (&first.oid, &first.message)
+    );
 }
 
 #[test]

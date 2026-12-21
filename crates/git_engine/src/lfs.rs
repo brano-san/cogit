@@ -145,7 +145,7 @@ impl RepoHandle {
 
     pub fn lfs_op(&self, op: &LfsOp) -> Result<()> {
         match op {
-            LfsOp::Install => self.run_git(&["lfs", "install", "--local"]).map(drop),
+            LfsOp::Install => self.write_git(&["lfs", "install", "--local"]),
             LfsOp::Track { pattern } => {
                 let pattern = pattern.trim();
                 if pattern.is_empty() || pattern.starts_with('-') {
@@ -153,11 +153,11 @@ impl RepoHandle {
                         "\"{pattern}\" is not a file pattern"
                     )));
                 }
-                self.run_git(&["lfs", "track", "--", pattern]).map(drop)
+                self.write_git(&["lfs", "track", "--", pattern])
             }
             LfsOp::Lock { paths } => self.lfs_each("lock", paths),
             LfsOp::Unlock { paths } => self.lfs_each("unlock", paths),
-            LfsOp::Prune => self.run_git(&["lfs", "prune"]).map(drop),
+            LfsOp::Prune => self.write_git(&["lfs", "prune"]),
         }
     }
 

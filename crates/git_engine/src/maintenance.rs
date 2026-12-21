@@ -1,5 +1,5 @@
 use crate::RepoHandle;
-use crate::runner::{GitOutput, redact_command};
+use crate::runner::{OutputUse, process_record, redact_command};
 
 impl RepoHandle {
     /// Whether git would have run `maintenance run --auto` at the end of a commit.
@@ -26,7 +26,14 @@ impl RepoHandle {
         let mut command = self.base_git(&args);
 
         let started = std::time::Instant::now();
-        let output = match self.raw_output(&mut command, &args, None, started) {
+        let output = match process_record(
+            self.root(),
+            self.journal(),
+            &redact_command(&args),
+            started,
+            OutputUse::Status,
+            crate::children::output(&mut command),
+        ) {
             Ok(output) => output,
             Err(err) => {
                 tracing::error!(error = ?err, context = "auto maintenance after a commit");
@@ -35,15 +42,10 @@ impl RepoHandle {
         };
         // Mostly there is nothing to do and nothing said. When there is, the journal gets
         // it, as it got it inside the commit's own stderr before.
-        if output.status.success() && output.stdout.is_empty() && output.stderr.is_empty() {
+        if output.exit_code == Some(0) && output.stdout.is_empty() && output.stderr.is_empty() {
             return;
         }
-        self.journal_entry(GitOutput::from_process(
-            self.root(),
-            redact_command(&args),
-            &output,
-            started,
-        ));
+        self.journal_entry(output);
     }
 }
 

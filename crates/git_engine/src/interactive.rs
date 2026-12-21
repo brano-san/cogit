@@ -238,7 +238,7 @@ impl RepoHandle {
             .map_err(|err| GitError::Internal(format!("cannot read HEAD: {err}")))?
             .detach();
         if head == target {
-            self.run_git(&[
+            self.write_git(&[
                 "-c",
                 "maintenance.auto=false",
                 "commit",
@@ -249,7 +249,7 @@ impl RepoHandle {
         }
         let base = self.rewrite_base(target, rev)?;
         let fixup = format!("--fixup={target}");
-        self.run_git(&["-c", "maintenance.auto=false", "commit", &fixup])?;
+        self.write_git(&["-c", "maintenance.auto=false", "commit", &fixup])?;
         Ok(Some((target.to_string(), base)))
     }
 
@@ -400,12 +400,11 @@ impl RepoHandle {
                     .to_owned()
             }
         };
-        self.run_git(&["update-ref", "ORIG_HEAD", &head])?;
+        self.write_git(&["update-ref", "ORIG_HEAD", &head])?;
 
         // Git runs the sequence editor through a shell with the todo path appended, so
         // copying our file over it is all the "editing" that is needed.
-        let result = self.run_git_with_env(args, &[("GIT_SEQUENCE_EDITOR", &editor)]);
-        result.map(drop)
+        self.write_git_with_env(args, &[("GIT_SEQUENCE_EDITOR", &editor)])
     }
 }
 

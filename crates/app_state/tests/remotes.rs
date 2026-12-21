@@ -117,6 +117,8 @@ fn with_two_remotes(f: &test_fixtures::Fixture) -> tempfile::TempDir {
     f.git(&["remote", "add", "upstream", &bare]).unwrap();
     f.git(&["push", "upstream", "HEAD:refs/heads/release"])
         .unwrap();
+    f.git(&["update-ref", "-d", "refs/remotes/upstream/release"])
+        .unwrap();
     f.git(&["update-ref", "-d", "refs/remotes/origin/main"])
         .unwrap();
     dir
@@ -169,4 +171,27 @@ fn an_added_remote_is_listed_at_once_and_its_command_is_in_the_journal() {
     );
     let err = state.add_remote(repo, "mirror", &url).unwrap_err();
     assert!(err.to_string().contains("already"), "{err}");
+}
+
+#[test]
+fn default_pull_without_upstream_respects_skip_fetch_all() {
+    let (f, state, repo) = with_new_branch("topic");
+    let _upstream = with_two_remotes(&f);
+    assert!(branch(&state, repo, BranchKind::Remote, "upstream/release").is_none());
+    f.git(&["config", "remote.upstream.skipFetchAll", "true"])
+        .unwrap();
+    let head = f.oid("HEAD").unwrap();
+    state
+        .pull(
+            repo,
+            "upstream",
+            false,
+            &NetworkStop::default(),
+            None,
+            |_| {},
+        )
+        .unwrap();
+    assert!(branch(&state, repo, BranchKind::Remote, "origin/main").is_some());
+    assert!(branch(&state, repo, BranchKind::Remote, "upstream/release").is_none());
+    assert_eq!(f.oid("HEAD").unwrap(), head);
 }

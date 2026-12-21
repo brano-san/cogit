@@ -125,7 +125,16 @@ impl AppState {
                 .keep_files(&files)
                 .map_err(|err| backup_failed("discarding", &err))?;
             handle.discard(paths)?;
-            let left = handle.file_hashes(paths)?;
+            let left = handle.file_hashes(paths).map_err(|err| {
+                crate::safety::retain_blobs(
+                    handle,
+                    files
+                        .iter()
+                        .zip(&kept)
+                        .map(|(path, id)| (path.as_str(), id.as_str())),
+                    err,
+                )
+            })?;
             self.record(
                 repo,
                 format!("Discard {}", named(paths)),

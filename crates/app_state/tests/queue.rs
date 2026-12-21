@@ -600,14 +600,30 @@ fn linked_gc_keeps_hidden_child_undo() {
         )
         .unwrap();
     let linked = state.open_repository(&path).unwrap().repo;
-    let file = state.root_of(child).unwrap().join("fresh");
     let bytes = b"unique child bytes\x00";
-    std::fs::write(&file, bytes).unwrap();
-    state
-        .move_to_trash(child, &["fresh".into()], |paths| {
-            std::fs::remove_file(&paths[0])
-        })
-        .unwrap();
+    let root = state.root_of(child).unwrap();
+    let file = if state.is_remote(child) {
+        let file = root.join("file1.txt");
+        state
+            .reset_to(child, "HEAD~1", git_engine::ResetMode::Hard)
+            .unwrap();
+        assert!(!file.exists());
+        std::fs::write(&file, bytes).unwrap();
+        state
+            .reset_to(child, "ORIG_HEAD", git_engine::ResetMode::Hard)
+            .unwrap();
+        assert_ne!(std::fs::read(&file).unwrap(), bytes);
+        file
+    } else {
+        let file = root.join("fresh");
+        std::fs::write(&file, bytes).unwrap();
+        state
+            .move_to_trash(child, &["fresh".into()], |paths| {
+                std::fs::remove_file(&paths[0])
+            })
+            .unwrap();
+        file
+    };
     state
         .run_maintenance(
             linked,

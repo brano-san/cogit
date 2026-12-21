@@ -451,9 +451,9 @@ impl RepoHandle {
             "--no-deref",
             "--stdin",
         ];
-        self.run_git_fed(&pin_args, create.as_bytes())?;
+        self.write_git_fed(&pin_args, create.as_bytes())?;
         let result = self.gc_steps(options, prune, &git_dirs, &seen, &mut on_line);
-        let release = self.run_git_fed(&pin_args, delete.as_bytes());
+        let release = self.write_git_fed(&pin_args, delete.as_bytes());
         result.and(release.map(drop))
     }
 
@@ -467,7 +467,7 @@ impl RepoHandle {
     ) -> Result<()> {
         if options.clear_stashes {
             on_line("Clearing saved stashes…");
-            self.run_git(&["stash", "clear"])?;
+            self.write_git(&["stash", "clear"])?;
         }
         if options.clear_lost_commits || options.clear_recovery_stashes {
             on_line("Checking Cogit recovery references…");
@@ -593,7 +593,7 @@ impl RepoHandle {
             }
         }
         if !delete.is_empty() {
-            self.run_git_fed(&["update-ref", "--no-deref", "--stdin"], delete.as_bytes())?;
+            self.write_git_fed(&["update-ref", "--no-deref", "--stdin"], delete.as_bytes())?;
         }
         Ok(())
     }
@@ -645,7 +645,7 @@ impl RepoHandle {
                     "--",
                 ];
                 args.extend(batch.iter().map(String::as_str));
-                self.run_git(&args)?;
+                self.write_git(&args)?;
             }
         }
         Ok(())
