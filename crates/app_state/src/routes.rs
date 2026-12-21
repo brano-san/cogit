@@ -93,6 +93,25 @@ macro_rules! routed {
 }
 
 macro_rules! route {
+    (@fallback fetch_target $agent:ident $state:ident $repo:ident;) => {
+        if !$agent.fetch_target {
+            let names = $state.remotes($repo)?;
+            let upstream = $state.repo_refs($repo)
+                .inspect_err(|err| tracing::warn!(error = ?err, context = "legacy fetch target"))
+                .ok().and_then(|refs| {
+                    let git_engine::Head::Branch { name, .. } = refs.head else { return None };
+                    refs.branches.into_iter().find(|branch| branch.kind == git_engine::BranchKind::Local && branch.name == name)
+                        .and_then(|branch| branch.upstream)
+                });
+            return Ok((names, upstream));
+        }
+    };
+    (@fallback diff_preview $agent:ident $state:ident $repo:ident; $($args:tt)*) => {
+        if !$agent.diff_preview {
+            return $state.diff_file($repo, $($args)*).map(|diff| (diff, None));
+        }
+    };
+    (@fallback $name:ident $agent:ident $state:ident $repo:ident; $($args:tt)*) => {};
     (@munch [$call:ident $agent:ident] [attributions] $name:ident $local:ident [$answer:ty] [] [] [] [] [] [None] [None]; $($rest:tt)*) => {
         route!(@munch [$call $agent] [blame_reply] $name $local [$answer] [] [#[serde(default)] compact: bool, #[serde(default)] indexed: bool,] [compact: true, indexed: true,] [] [] [None] [None]; $($rest)*);
     };
@@ -257,11 +276,14 @@ macro_rules! route {
             pub fn $name(&self, repo: RepoId, $($p)*) -> $answer {
                 match self.remote(repo) {
                     None => self.$local(repo, $($c)*),
-                    Some($agent) => route!(@send [$($compact)?] $agent
-                        &Request::Repo(RepoCall::$name($name { repo: $agent.id(), $($o)* })),
-                        $stop,
-                        $sink,
-                    ),
+                    Some($agent) => {
+                        route!(@fallback $name $agent self repo; $($c)*);
+                        route!(@send [$($compact)?] $agent
+                            &Request::Repo(RepoCall::$name($name { repo: $agent.id(), $($o)* })),
+                            $stop,
+                            $sink,
+                        )
+                    },
                 }
             }
         }
@@ -433,6 +455,7 @@ routed! {
     fn repo_status() -> Result<git_engine::RepoStatus, GitError> = local_repo_status;
     fn message_context(subjects: usize) -> Result<git_engine::MessageContext, GitError> = local_message_context;
     fn worktree_files(view: git_engine::WorktreeView) -> Result<std::sync::Arc<git_engine::WorktreeFiles>, GitError> = local_worktree_files, compact;
+    fn fetch_target() -> Result<(Vec<String>, Option<String>), GitError> = local_fetch_target;
     fn repo_refs() -> Result<RepoRefs, GitError> = local_repo_refs, compact;
 fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_bisect_start;
     fn bisect_mark(mark: BisectMark, rev: Option<&str>) -> Result<(), GitError> = local_bisect_mark;
@@ -468,6 +491,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn resolve_conflict(path: &str, side: git_engine::ConflictSide, expected: Option<&git_engine::ConflictStages>) -> Result<(), git_engine::GitError> = local_resolve_conflict;
     fn resolve_conflict_text(path: &str, text: &str, expected: Option<&git_engine::ConflictStages>) -> Result<(), git_engine::GitError> = local_resolve_conflict_text;
     fn save_conflict_text(path: &str, text: &str, expected: Option<&git_engine::ConflictStages>) -> Result<(), git_engine::GitError> = local_save_conflict_text;
+    fn diff_preview(spec: &git_engine::DiffSpec, path: &str, options: &diff_engine::DiffOptions) -> Result<crate::DiffPreview, git_engine::GitError> = local_diff_preview, lines;
     fn diff_file(spec: &git_engine::DiffSpec, path: &str, options: &diff_engine::DiffOptions) -> Result<diff_engine::FileDiff, git_engine::GitError> = local_diff_file, lines;
     fn diff_edited(spec: &git_engine::DiffSpec, path: &str, text: &str, shape: git_engine::editable::Shape, options: &diff_engine::DiffOptions) -> Result<diff_engine::FileDiff, git_engine::GitError> = local_diff_edited, lines;
     fn file_content(spec: &git_engine::DiffSpec, path: &str, limit: Option<u64>) -> Result<FileContent, git_engine::GitError> = local_file_content;

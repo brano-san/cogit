@@ -80,6 +80,8 @@ impl RepoHandle {
         view: WorktreeView,
         skip_submodules: bool,
     ) -> Result<WorktreeFiles> {
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Status);
         let mut files = WorktreeFiles::default();
         if self.repo.is_bare() {
             return Ok(files);

@@ -353,6 +353,8 @@ impl RepoHandle {
         before: &gix::Tree<'_>,
         after: &gix::Tree<'_>,
     ) -> Result<HashMap<String, String>> {
+        #[cfg(test)]
+        COMPARISONS.set(COMPARISONS.get() + 1);
         let files = self.files_between_trees(before, after, crate::DEFAULT_SIMILARITY)?;
         let mut sources = HashMap::new();
         for file in files {
@@ -521,6 +523,8 @@ impl RepoHandle {
         let mut blob = object.try_into_blob().map_err(|err| {
             GitError::Internal(format!("cannot read {path} from the index: {err}"))
         })?;
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Blob);
         Ok(Some(blob.take_data()))
     }
 
@@ -530,6 +534,10 @@ impl RepoHandle {
     /// exists and cannot be read is an error: shown as absent it looks deleted. A symbolic
     /// link is its target path, as git records it, never the file it points at.
     pub(crate) fn blob_on_disk(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        self.read_disk(path, None)
+    }
+
+    fn read_disk(&self, path: &str, limit: Option<u64>) -> Result<Option<Vec<u8>>> {
         if self.is_bare() {
             return Ok(None);
         }
@@ -543,8 +551,30 @@ impl RepoHandle {
             );
             return Ok(Some(target.into_owned().into()));
         }
-        match std::fs::read(&file) {
-            Ok(bytes) => Ok(Some(bytes)),
+        let read = if let Some(limit) = limit {
+            use std::io::Read;
+            std::fs::File::open(&file).and_then(|input| {
+                let capacity = input.metadata()?.len().min(limit);
+                let mut bytes = Vec::with_capacity(capacity as usize);
+                input
+                    .take(limit.saturating_add(1))
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > limit {
+                    return Err(std::io::Error::other(
+                        "File grew beyond the image size limit",
+                    ));
+                }
+                Ok(bytes)
+            })
+        } else {
+            std::fs::read(&file)
+        };
+        match read {
+            Ok(bytes) => {
+                #[cfg(feature = "test-probes")]
+                crate::probes::hit(crate::probes::Operation::Disk);
+                Ok(Some(bytes))
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound || file.is_dir() => Ok(None),
             Err(err) => Err(GitError::Io(format!("cannot read {path}: {err}"))),
         }
@@ -569,12 +599,50 @@ impl RepoHandle {
         let mut blob = object
             .try_into_blob()
             .map_err(|err| GitError::Internal(format!("cannot read {path}: {err}")))?;
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Blob);
         Ok(Some(blob.take_data()))
     }
 }
 
 pub(crate) fn is_symlink(path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+type Sources = std::sync::Arc<HashMap<String, String>>;
+
+#[derive(Clone, Debug)]
+pub struct RenameProjection {
+    before: gix::ObjectId,
+    after: gix::ObjectId,
+    sources: Sources,
+}
+
+impl RenameProjection {
+    pub(crate) fn from_files(
+        before: gix::ObjectId,
+        after: gix::ObjectId,
+        files: &[crate::FileEntry],
+    ) -> Option<Self> {
+        let mut budget = 1024_usize * 1024;
+        let mut sources = HashMap::new();
+        for file in files {
+            if let Some(old) = &file.old_path {
+                budget = budget.checked_sub(old.len() + file.path.len())?;
+                if sources.len() >= 4096 {
+                    return None;
+                }
+                sources
+                    .entry(file.path.clone())
+                    .or_insert_with(|| old.clone());
+            }
+        }
+        Some(Self {
+            before,
+            after,
+            sources: std::sync::Arc::new(sources),
+        })
+    }
 }
 
 /// A [`DiffSpec`] resolved for a batch of paths (`RepoHandle::diff_snapshot`).
@@ -585,7 +653,7 @@ pub struct DiffSnapshot<'repo> {
     renames: Renames,
     index: Option<gix::worktree::IndexPersistedOrInMemory>,
     /// New path to old, for every rename and copy; found the first time a path needs it.
-    sources: std::cell::OnceCell<HashMap<String, String>>,
+    sources: std::cell::OnceCell<Sources>,
 }
 
 impl std::fmt::Debug for DiffSnapshot<'_> {
@@ -608,6 +676,7 @@ impl<'repo> Side<'repo> {
         Self::Tree(SnapshotTree {
             tree,
             last: std::cell::RefCell::default(),
+            batch: HashMap::new(),
         })
     }
 }
@@ -615,6 +684,7 @@ impl<'repo> Side<'repo> {
 struct SnapshotTree<'repo> {
     tree: gix::Tree<'repo>,
     last: std::cell::RefCell<(String, TreeLookup)>,
+    batch: HashMap<Vec<u8>, TreeLookup>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -624,9 +694,25 @@ struct TreeLookup {
 }
 
 fn tree_lookup(tree: &gix::Tree<'_>, path: &str) -> Result<TreeLookup> {
-    let entry = tree
-        .lookup_entry_by_path(path)
-        .map_err(|err| GitError::Internal(format!("cannot look up {path}: {err}")))?;
+    #[cfg(test)]
+    let entry = {
+        struct Component<'a>(&'a [u8]);
+        impl PartialEq<gix::bstr::BStr> for Component<'_> {
+            fn eq(&self, name: &gix::bstr::BStr) -> bool {
+                DECODED.set(DECODED.get() + 1);
+                self.0 == name
+            }
+        }
+        COPIED.set(COPIED.get() + tree.data.len());
+        tree.lookup_entry(
+            std::path::Path::new(path)
+                .components()
+                .map(|c| Component(c.as_os_str().as_encoded_bytes())),
+        )
+    };
+    #[cfg(not(test))]
+    let entry = tree.lookup_entry_by_path(path);
+    let entry = entry.map_err(|err| GitError::Internal(format!("cannot look up {path}: {err}")))?;
     Ok(TreeLookup {
         exists: entry.is_some(),
         blob: entry
@@ -636,7 +722,54 @@ fn tree_lookup(tree: &gix::Tree<'_>, path: &str) -> Result<TreeLookup> {
 }
 
 impl SnapshotTree<'_> {
+    fn prepare<'a>(&mut self, paths: impl Iterator<Item = &'a str>, cancelled: &dyn Fn() -> bool) {
+        if self.tree.data.len() < 32 * 1024 {
+            return;
+        }
+        let mut wanted = HashMap::new();
+        for (i, path) in paths.take(4096).enumerate() {
+            if i % 256 == 0 && cancelled() {
+                return;
+            }
+            if !matches!(path, "" | "." | "..") && !path.contains(['/', '\\', ':', '\0']) {
+                wanted.insert(path.as_bytes().to_vec(), TreeLookup::default());
+            }
+        }
+        if wanted.len() < 8 {
+            return;
+        }
+        let mut remaining = wanted.len();
+        for (i, entry) in self.tree.iter().enumerate() {
+            if i % 256 == 0 && cancelled() {
+                return;
+            }
+            #[cfg(test)]
+            DECODED.set(DECODED.get() + 1);
+            let Ok(entry) = entry else { return };
+            let name: &[u8] = entry.filename();
+            if let Some(slot) = wanted.get_mut(name)
+                && !slot.exists
+            {
+                slot.exists = true;
+                slot.blob = entry
+                    .mode()
+                    .is_blob_or_symlink()
+                    .then(|| entry.oid().to_owned());
+                remaining -= 1;
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        self.batch = wanted;
+    }
+
     fn lookup(&self, path: &str) -> Result<TreeLookup> {
+        if !self.batch.is_empty()
+            && let Some(entry) = self.batch.get(path.as_bytes())
+        {
+            return Ok(*entry);
+        }
         let mut last = self.last.borrow_mut();
         if path.is_empty() || last.0 != path {
             let value = tree_lookup(&self.tree, path)?;
@@ -658,6 +791,26 @@ enum Renames {
 }
 
 impl<'repo> DiffSnapshot<'repo> {
+    pub fn prepare_roots<'a>(
+        &mut self,
+        old: impl Iterator<Item = &'a str>,
+        new: impl Iterator<Item = &'a str>,
+        cancelled: &dyn Fn() -> bool,
+    ) {
+        if let (Side::Tree(before), Side::Tree(after)) = (&mut self.old, &mut self.new) {
+            before.prepare(old, cancelled);
+            after.prepare(new, cancelled);
+        }
+    }
+
+    pub fn reuse_projection(&self, projection: &RenameProjection) {
+        if let (Side::Tree(old), Side::Tree(new)) = (&self.old, &self.new)
+            && (old.tree.id, new.tree.id) == (projection.before, projection.after)
+        {
+            let _ = self.sources.set(projection.sources.clone());
+        }
+    }
+
     /// `RepoHandle::rename_source` for this spec.
     pub fn rename_source(&self, path: &str) -> Result<Option<&str>> {
         let found = match (&self.old, &self.renames, self.index.as_ref()) {
@@ -690,7 +843,7 @@ impl<'repo> DiffSnapshot<'repo> {
                 _ => HashMap::new(),
             };
             // Only `None` was seen above, and nothing else fills it.
-            let _ = self.sources.set(found);
+            let _ = self.sources.set(std::sync::Arc::new(found));
         }
         Ok(self
             .sources
@@ -701,9 +854,18 @@ impl<'repo> DiffSnapshot<'repo> {
 
     /// `RepoHandle::diff_sides_from` for this spec.
     pub fn sides(&self, old_path: &str, path: &str) -> Result<DiffSides> {
+        self.sides_with_limit(old_path, path, None)
+    }
+
+    pub fn sides_with_limit(
+        &self,
+        old_path: &str,
+        path: &str,
+        limit: Option<u64>,
+    ) -> Result<DiffSides> {
         Ok((
-            self.read(&self.old, self.old_at(old_path, path))?,
-            self.read(&self.new, path)?,
+            self.read(&self.old, self.old_at(old_path, path), limit)?,
+            self.read(&self.new, path, limit)?,
         ))
     }
 
@@ -746,11 +908,11 @@ impl<'repo> DiffSnapshot<'repo> {
         }
     }
 
-    fn read(&self, side: &Side<'_>, path: &str) -> Result<Option<Vec<u8>>> {
+    fn read(&self, side: &Side<'_>, path: &str, limit: Option<u64>) -> Result<Option<Vec<u8>>> {
         match self.source(side, path) {
             Source::Tree(tree) => self.handle.blob_data(tree.lookup(path)?.blob, path),
             Source::Index(index) => self.handle.blob_in_state(index, path),
-            Source::Disk => self.handle.blob_on_disk(path),
+            Source::Disk => self.handle.read_disk(path, limit),
             Source::Absent => Ok(None),
         }
     }
@@ -794,4 +956,138 @@ fn tree_of<'repo>(
     rev: impl std::fmt::Display,
 ) -> Result<gix::Tree<'repo>> {
     tree.map_err(|err| GitError::Internal(format!("cannot read the tree of {rev}: {err}")))
+}
+
+#[cfg(test)]
+thread_local! {
+    static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn additions_reuse_the_commit_projection() {
+    let f = test_fixtures::linear(1).unwrap();
+    for i in 0..10 {
+        f.write_file(&format!("add{i}"), "new").unwrap();
+    }
+    f.git(&["add", "."]).unwrap();
+    let oid = f.commit_staged(2, "additions").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let (files, projection) = repo.commit_projection(&oid).unwrap();
+    let spec = DiffSpec::CommitVsParent { oid };
+    COMPARISONS.set(0);
+    for file in &files {
+        let snapshot = repo.diff_snapshot(&spec).unwrap();
+        snapshot.reuse_projection(projection.as_ref().unwrap());
+        assert_eq!(snapshot.rename_source(&file.path).unwrap(), None);
+    }
+    assert_eq!(COMPARISONS.get(), 0);
+}
+
+#[cfg(test)]
+thread_local! {
+    static DECODED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn wide_batch_scans_each_root_once() {
+    let f = test_fixtures::linear(1).unwrap();
+    let paths: Vec<_> = (0..1000).map(|i| format!("0000-name-{i:04}.txt")).collect();
+    for path in &paths {
+        f.write_file(path, "content").unwrap();
+    }
+    f.git(&["add", "."]).unwrap();
+    let a = f.commit_staged(2, "wide").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let spec = DiffSpec::CommitVsCommit { a: a.clone(), b: a };
+    for (indices, expected) in [
+        ([0, 1, 2, 3, 4, 5, 6, 7], 8),
+        ([992, 993, 994, 995, 996, 997, 998, 999], 1000),
+        ([30, 2, 15, 0, 9, 23, 1, 7], 31),
+        ([0, 1, 2, 3, 4, 5, 6, 1000], 1001),
+    ] {
+        let batch = indices.map(|i| format!("0000-name-{i:04}.txt"));
+        let measure = |prepare, cancel| {
+            let mut snapshot = repo.diff_snapshot(&spec).unwrap();
+            DECODED.set(0);
+            COPIED.set(0);
+            if prepare {
+                let names = batch.iter().map(String::as_str);
+                snapshot.prepare_roots(names.clone(), names, &|| cancel);
+            }
+            let sizes = batch
+                .each_ref()
+                .map(|path| snapshot.sizes(path, path).unwrap());
+            (sizes, DECODED.get(), COPIED.get())
+        };
+        let base = measure(false, false);
+        assert_eq!(base, measure(true, true));
+        let result = measure(true, false);
+        assert!(base.1 > result.1);
+        assert_eq!(base.0, result.0);
+        assert!(base.2 >= 16 * 32768);
+        assert_eq!((result.1, result.2), (2 * expected, 0));
+    }
+}
+
+#[test]
+fn mixed_projection_falls_back_to_rewrites() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("tracked", "before").unwrap();
+    f.git(&["add", "tracked"]).unwrap();
+    f.commit_staged(2, "tracked").unwrap();
+    f.write_file("tracked", "completely changed").unwrap();
+    f.write_file("added", "unrelated").unwrap();
+    f.git(&["add", "."]).unwrap();
+    let oid = f.commit_staged(3, "mixed").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let (_, projection) = repo.commit_projection(&oid).unwrap();
+    assert!(projection.is_none());
+    COMPARISONS.set(0);
+    let snapshot = repo
+        .diff_snapshot(&DiffSpec::CommitVsParent { oid })
+        .unwrap();
+    assert_eq!(snapshot.rename_source("added").unwrap(), None);
+    assert_eq!(COMPARISONS.get(), 1);
+}
+
+#[test]
+fn exact_rename_projection_is_bound_to_both_trees() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("source", "original").unwrap();
+    f.git(&["add", "source"]).unwrap();
+    let first = f.commit_staged(2, "tracked").unwrap();
+    f.git(&["mv", "source", "target"]).unwrap();
+    let oid = f.commit_staged(3, "renamed").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let (_, projection) = repo.commit_projection(&oid).unwrap();
+    let projection = projection.unwrap();
+    let renamed = repo
+        .diff_snapshot(&DiffSpec::CommitVsParent { oid })
+        .unwrap();
+    renamed.reuse_projection(&projection);
+    COMPARISONS.set(0);
+    assert_eq!(renamed.rename_source("target").unwrap(), Some("source"));
+    assert_eq!(COMPARISONS.get(), 0);
+    let old = repo
+        .diff_snapshot(&DiffSpec::CommitVsParent { oid: first })
+        .unwrap();
+    old.reuse_projection(&projection);
+    assert_eq!(old.rename_source("target").unwrap(), None);
+    assert_eq!(COMPARISONS.get(), 1);
+}
+
+#[test]
+fn growing_disk_input_is_bounded_after_preflight() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("preview", "123").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let snapshot = repo.diff_snapshot(&DiffSpec::WorkTreeVsIndex).unwrap();
+    assert_eq!(snapshot.sizes("preview", "preview").unwrap().1, Some(3));
+    f.write_file("preview", "12345678").unwrap();
+    assert!(
+        snapshot
+            .sides_with_limit("preview", "preview", Some(4))
+            .is_err()
+    );
 }

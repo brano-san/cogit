@@ -93,7 +93,7 @@ impl RepoHandle {
             .map(|commit| commit.id)
     }
 
-    pub(crate) fn graph_tips(&self) -> Result<Vec<gix::ObjectId>> {
+    pub(crate) fn graph_tips(&self, heads: &crate::GraphHeads) -> Result<Vec<gix::ObjectId>> {
         let platform = self
             .repo
             .references()
@@ -110,10 +110,8 @@ impl RepoHandle {
             .map_err(|err| GitError::Internal(format!("cannot list remote branches: {err}")))?;
         collect_tips(remote, &mut tips);
 
-        if let Ok(head) = self.repo.head_id() {
-            tips.push(head.detach());
-        }
-        tips.extend(self.merge_head());
+        tips.extend(heads.head);
+        tips.extend(heads.merge);
 
         tips.sort_unstable();
         tips.dedup();
@@ -127,6 +125,10 @@ impl RepoHandle {
     /// tips and stop at the same commits; a fetch that moved only `origin/*` leaves a
     /// "HEAD only" graph as it was.
     pub fn refs_fingerprint(&self, query: &crate::CommitQuery) -> Result<u64> {
+        self.graph_fingerprint(&mut crate::GraphRequest::new(query))
+    }
+
+    pub fn graph_fingerprint(&self, request: &mut crate::GraphRequest<'_>) -> Result<u64> {
         use std::hash::{Hash as _, Hasher as _};
         fn add(hasher: &mut impl std::hash::Hasher, reference: &gix::Reference<'_>) {
             reference.name().as_bstr().hash(hasher);
@@ -137,8 +139,8 @@ impl RepoHandle {
         }
 
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        if query.visible_refs.is_some() {
-            let tips = self.tips_for(query)?;
+        if request.query().visible_refs.is_some() {
+            let tips = request.resolve(self)?;
             tips.ids.hash(&mut hasher);
             tips.skipped
                 .iter()
@@ -159,11 +161,8 @@ impl RepoHandle {
                 add(&mut hasher, &reference);
             }
         }
-        if let Ok(head) = self.repo.find_reference("HEAD") {
-            add(&mut hasher, &head);
-        }
         // Starting a merge moves no ref, and the graph draws the merged branch then (07 §4).
-        self.merge_head().hash(&mut hasher);
+        request.heads(self).hash(&mut hasher);
         self.shallow_commits().hash(&mut hasher);
         Ok(hasher.finish())
     }

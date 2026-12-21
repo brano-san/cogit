@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 
-const commands = { diffFile: vi.fn() };
+const diffFile = vi.fn();
+const commands = {
+  diffFile,
+  diffPreview: vi.fn(async (...args: unknown[]) => {
+    const reply = await diffFile(...args);
+    return reply.status === "ok" ? { ...reply, data: [reply.data, null] } : reply;
+  }),
+};
 
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("$lib/ipc/bindings", () => ({ commands }));

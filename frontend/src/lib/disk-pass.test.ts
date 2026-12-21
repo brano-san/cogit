@@ -42,6 +42,18 @@ function context(over: Partial<DiskPassContext> = {}) {
 const kinds = (...list: ChangeKind[]) => new Set(list);
 
 describe("answering watcher events", () => {
+  it("starts Worktrees while Files can still share its walk", async () => {
+    let finish!: () => void;
+    const pending = new Promise<typeof STATE>((resolve) => (finish = () => resolve(STATE)));
+    const t = context({ loadWorktree: () => pending });
+    const pass = runDiskPass(t.context, kinds("workingTree"));
+    const starts = t.log.filter((step) => step === "refreshWorktrees").length;
+    finish();
+    await pass;
+    expect(starts).toBe(1);
+    expect(t.log.filter((step) => step === "refreshWorktrees")).toHaveLength(1);
+  });
+
   it("reads the refs once, without reopening, and the status once, for a commit made elsewhere", async () => {
     const t = context();
 

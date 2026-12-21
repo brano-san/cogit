@@ -265,10 +265,11 @@ impl RepoHandle {
         urls: &[&str],
         credential: impl Fn(&str) -> Option<crate::Credential>,
     ) -> Self {
-        let modules = self.submodules().unwrap_or_default();
-        let known = modules
-            .iter()
-            .map(|module| module.resolved_url.as_deref().unwrap_or(&module.url));
+        let modules = self
+            .module_urls()
+            .inspect_err(|err| tracing::warn!(error = ?err, context = "submodule credentials"))
+            .unwrap_or_default();
+        let known = modules.iter().map(|(_, url)| url.as_str());
         self.signed = urls
             .iter()
             .copied()
@@ -330,6 +331,24 @@ impl RepoHandle {
         Ok(Head::Branch { name, oid })
     }
 
+    #[must_use]
+    pub fn head_upstream(&self) -> Option<String> {
+        let head = self
+            .repo
+            .head_ref()
+            .inspect_err(|err| tracing::warn!(error = ?err, context = "fetch target"))
+            .ok()??;
+        if head.try_id().is_none() || !head.name().as_bstr().starts_with(b"refs/heads/") {
+            return None;
+        }
+        let tracking = self
+            .repo
+            .branch_remote_tracking_ref_name(head.name(), gix::remote::Direction::Fetch)?
+            .inspect_err(|err| tracing::warn!(error = ?err, context = "fetch tracking branch"))
+            .ok()?;
+        Some(tracking.shorten().to_string())
+    }
+
     pub fn branches(&self) -> Result<Vec<Branch>> {
         self.branch_list(true)
     }
@@ -339,6 +358,32 @@ impl RepoHandle {
     /// only names, tips and upstreams — a search as the user types, a branch to delete.
     pub fn branches_without_divergence(&self) -> Result<Vec<Branch>> {
         self.branch_list(false)
+    }
+
+    #[must_use]
+    pub fn direct_ref_oid(&self, name: &str) -> Option<String> {
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Direct);
+        let reference = self
+            .repo
+            .try_find_reference(name)
+            .inspect_err(|err| tracing::warn!(error = ?err, name, context = "mainline lookup"))
+            .ok()??;
+        if reference.name().as_bstr() != name.as_bytes() {
+            return None;
+        }
+        let path = self.common_dir().join(name);
+        let file = path.file_name()?;
+        if path.is_file()
+            && path.with_file_name(file.to_ascii_uppercase()).is_file()
+            && !std::fs::read_dir(path.parent()?)
+                .ok()?
+                .flatten()
+                .any(|entry| entry.file_name() == file)
+        {
+            return None;
+        }
+        reference.try_id().map(|id| id.detach().to_string())
     }
 
     fn branch_tips(&self) -> Result<(Vec<Branch>, usize)> {
@@ -381,6 +426,8 @@ impl RepoHandle {
     }
 
     fn branch_list(&self, divergence: bool) -> Result<Vec<Branch>> {
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Branches);
         let (mut branches, local_count) = self.branch_tips()?;
         let reader = divergence.then(|| crate::graph_walk::CommitReader::new(&self.repo));
         let mut graph = reader
@@ -603,6 +650,8 @@ impl RepoHandle {
     }
 
     pub fn tags(&self) -> Result<Vec<Tag>> {
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Tags);
         self.tags_matching(|_| true)
     }
 

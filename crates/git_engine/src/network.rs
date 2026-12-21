@@ -474,7 +474,7 @@ impl Streamed<'_> {
         silence: Duration,
     ) -> Result<()> {
         let (out, _) = self.stream_git(process, args, on_line, Some(silence))?;
-        self.settle(out, true)
+        self.journal_success(out)
     }
 
     pub(crate) fn run_local(
@@ -484,7 +484,7 @@ impl Streamed<'_> {
         on_line: impl FnMut(&str),
     ) -> Result<()> {
         let (out, _) = self.stream_git(process, args, on_line, None)?;
-        self.settle(out, true)
+        self.journal_success(out)
     }
 
     pub(crate) fn run_recorded(
@@ -495,7 +495,8 @@ impl Streamed<'_> {
         silence: Duration,
     ) -> Result<GitOutput> {
         let (out, _) = self.stream_git(process, args, on_line, Some(silence))?;
-        self.settle(out.clone(), true)?;
+        let out = self.settle(out)?;
+        (self.journal)(out.clone());
         Ok(out)
     }
 
@@ -509,18 +510,20 @@ impl Streamed<'_> {
         silence: Duration,
     ) -> Result<String> {
         let (out, stdout) = self.stream_git(process, args, on_line, Some(silence))?;
-        self.settle(out, false)?;
+        self.settle(out)?;
         Ok(stdout)
     }
 
-    fn settle(&self, out: GitOutput, journal_success: bool) -> Result<()> {
-        let succeeded = out.exit_code == Some(0);
-        if journal_success || !succeeded {
-            (self.journal)(out.clone());
+    fn journal_success(&self, out: GitOutput) -> Result<()> {
+        (self.journal)(self.settle(out)?);
+        Ok(())
+    }
+
+    fn settle(&self, out: GitOutput) -> Result<GitOutput> {
+        if out.exit_code == Some(0) {
+            return Ok(out);
         }
-        if succeeded {
-            return Ok(());
-        }
+        (self.journal)(out.clone());
         if self.cancelled() {
             return Err(GitError::Cancelled(out.command));
         }
@@ -667,7 +670,7 @@ impl Progress {
                 continue;
             }
             let at = offset + i;
-            let decoded = crate::output_text::decode(&self.all[self.start..at]);
+            let decoded = crate::output_text::decoded(&self.all[self.start..at]);
             let line = decoded.trim_end();
             self.start = at + 1;
             if !line.is_empty() {
@@ -678,7 +681,7 @@ impl Progress {
 
     /// The last unterminated line, and everything as one text.
     fn finish(self, on_line: &mut impl FnMut(&str)) -> String {
-        let rest = crate::output_text::decode(&self.all[self.start..]);
+        let rest = crate::output_text::decoded(&self.all[self.start..]);
         if !rest.trim().is_empty() {
             on_line(&crate::output_text::normalise(rest.trim_end()));
         }
@@ -881,4 +884,19 @@ mod tests {
 
         assert_eq!(lines, ["Counting 1%", "Counting 2%", "done"]);
     }
+}
+
+#[test]
+fn journal_receives_original_buffers() {
+    let root = std::path::Path::new(".");
+    let out = GitOutput::record(root, "git fetch".into(), Some(0), "data", "progress", 0);
+    let buffers = (out.stdout.as_ptr(), out.stderr.as_ptr());
+    let saved = std::cell::Cell::new(None);
+    let stream = Streamed {
+        root,
+        stop: None,
+        journal: &|entry| saved.set(Some((entry.stdout.as_ptr(), entry.stderr.as_ptr()))),
+    };
+    stream.journal_success(out).unwrap();
+    assert_eq!(saved.get(), Some(buffers));
 }

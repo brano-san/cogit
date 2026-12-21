@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { noRemote, runGuarded, type RunHost } from "./network-runs";
+import { trackedRemote, noRemote, runGuarded, type RunHost } from "./network-runs";
+
+vi.mock("$lib/ipc", () => ({ fetchTarget: vi.fn() }));
+
+it("selects the longest tracked name from one target read", async () => {
+  const { fetchTarget } = await import("$lib/ipc");
+  vi.mocked(fetchTarget).mockResolvedValueOnce([["origin", "team", "team/up"], "team/up/topic"]);
+  expect(await trackedRemote(1 as never)).toBe("team/up");
+  expect(fetchTarget).toHaveBeenCalledOnce();
+});
 
 function host(epoch = 1) {
   const state = { epoch };

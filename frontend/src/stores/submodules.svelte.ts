@@ -3,6 +3,8 @@ import { listSubmodules, updateSubmodule, type RepoId, type Submodule } from "$l
 import { moduleForest } from "$stores/module-forest.svelte";
 import { moduleMemory } from "$stores/module-memory.svelte";
 
+type Retry = () => Promise<void>;
+
 class SubmoduleStore {
   /** Keyed by the path from the top repository down; `""` is the repository itself.
       Only the nodes somebody opened are in here: a repository with nine submodules,
@@ -53,43 +55,69 @@ class SubmoduleStore {
 
   /** Hands the tree to a repository. Called when one is activated from the list, and
       never when a submodule is opened from inside the tree. */
-  async own(repo: RepoId, root: string): Promise<void> {
-    const generation = ++this.#generation;
+  async own(repo: RepoId, root: string): Promise<Retry | undefined> {
+    ++this.#generation;
     this.#handOver(root);
     this.#repo = repo;
     this.#root = root;
     this.open = null;
     this.children = moduleForest.trees.get(root) ?? new Map();
-    const read = new Map<string, readonly Submodule[]>();
-    for (const key of ["", ...moduleMemory.expanded(root)]) {
-      // A failed read keeps what the list already knew of the node.
-      read.set(key, await listSubmodules(repo, key).catch(() => this.children.get(key) ?? []));
-      if (generation !== this.#generation) return;
-    }
-    this.children = read;
+    return this.#read();
   }
 
   /** Re-reads what is on screen. Every mutation lands here, so collapsing the tree each
       time would mean the tree is only ever open between two commits. */
-  async refresh(): Promise<void> {
+  async refresh(activation?: Promise<Retry | undefined>): Promise<void> {
+    if (activation) {
+      const retry = await activation;
+      await retry?.();
+    } else {
+      await this.#read();
+    }
+  }
+
+  async #read(): Promise<Retry | undefined> {
     const repo = this.#repo;
     if (repo === null) return;
     const generation = this.#generation;
     const ticket = ++this.#refreshes;
-    const read = new Map<string, readonly Submodule[]>(
-      await Promise.all(
-        ["", ...this.expanded].map(
-          async (key) => [key, await listSubmodules(repo, key).catch(() => this.children.get(key) ?? [])] as const,
-        ),
-      ),
-    );
-    if (generation !== this.#generation || ticket !== this.#refreshes) return;
+    const current = () => generation === this.#generation && ticket === this.#refreshes;
+    const load = (key: string) => listSubmodules(repo, key).catch(() => undefined);
+    const keys = ["", ...this.expanded];
+    const results = await Promise.all(keys.map(load));
+    if (!current()) return;
+    const failed = new Set<string>();
+    const read = new Map<string, readonly Submodule[]>();
+    for (const [i, key] of keys.entries()) {
+      // A failed read keeps what the list already knew of the node.
+      if (!results[i]) failed.add(key);
+      const children = results[i] ?? this.children.get(key);
+      if (children) read.set(key, children);
+    }
     // A node opened while this read was on its way is not in it; its own read is newer.
     for (const key of this.expanded) {
       const opened = this.children.get(key);
       if (!read.has(key) && opened) read.set(key, opened);
     }
     this.children = read;
+    if (!failed.size) return;
+    return async () => {
+      const visible = () => new Set(this.rows.filter((row) => row.expanded).map((row) => row.key));
+      while (current() && failed.size) {
+        const retry = failed.has("") ? [""] : [...visible()].filter((key) => failed.has(key));
+        if (!retry.length) return;
+        for (const key of retry) failed.delete(key);
+        const rows = await Promise.all(retry.map(load));
+        if (!current()) return;
+        const open = visible();
+        const updated = new Map(this.children);
+        for (const [i, key] of retry.entries()) {
+          const children = rows[i];
+          if (children && (key === "" || open.has(key))) updated.set(key, children);
+        }
+        this.children = updated;
+      }
+    };
   }
 
   async enter(
@@ -119,8 +147,8 @@ class SubmoduleStore {
     if (this.#repo === null || this.children.has(key)) return;
     const generation = this.#generation;
     // Not initialised: nothing to read, and the row already says why.
-    const found = await listSubmodules(this.#repo, key).catch(() => []);
-    if (generation === this.#generation) this.children = new Map(this.children).set(key, found);
+    const found = await listSubmodules(this.#repo, key).catch(() => undefined);
+    if (found && generation === this.#generation) this.children = new Map(this.children).set(key, found);
   }
 
   async update(repo: RepoId, path: string, init: boolean): Promise<void> {

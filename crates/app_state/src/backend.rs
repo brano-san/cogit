@@ -350,9 +350,7 @@ pub(crate) fn host_of(root: &Path) -> Option<Host> {
     }
     let host = Host::of(root);
     #[cfg(feature = "loopback")]
-    if !matches!(&host, Some(Host::Ssh { .. })) {
-        return loopback().or(host);
-    }
+    let host = host.or_else(loopback);
     host
 }
 
@@ -904,6 +902,8 @@ pub(crate) struct Remote {
     pub(crate) stage_snapshot: bool,
     pub(crate) bulk_modes: bool,
     pub(crate) group_reads: bool,
+    pub(crate) fetch_target: bool,
+    pub(crate) diff_preview: bool,
     pub(crate) packed_lines: bool,
     pub(crate) graph_wire: Option<u32>,
     agent: Arc<Agent>,
@@ -1126,6 +1126,10 @@ struct Opened<T = RepoSummary> {
     #[serde(default)]
     bulk_modes: bool,
     #[serde(default)]
+    fetch_target: bool,
+    #[serde(default)]
+    diff_preview: bool,
+    #[serde(default)]
     packed_lines: bool,
     #[serde(default)]
     graph_wire: Option<u32>,
@@ -1148,6 +1152,8 @@ impl Opened {
             group_reads: self.group_reads,
             stage_snapshot: self.stage_snapshot,
             bulk_modes: self.bulk_modes,
+            fetch_target: self.fetch_target,
+            diff_preview: self.diff_preview,
             packed_lines: self.packed_lines,
             graph_wire: self.graph_wire,
             agent,
@@ -1181,6 +1187,8 @@ fn opened(
         group_reads: true,
         stage_snapshot: true,
         bulk_modes: true,
+        fetch_target: true,
+        diff_preview: true,
         packed_lines: true,
         graph_wire: Some(crate::graph_wire::WIRE_VERSION),
         lane,
@@ -2177,14 +2185,14 @@ mod wsl_tests {
             false
         });
         let remote = old.remote(Arc::new(Agent {
+            launch: Arc::default(),
+            visibility: Mutex::new(Some(None)),
             host,
             key: None,
             pid: 0,
             client: Some(Arc::new(client)),
             leaving: Arc::default(),
             words: Arc::default(),
-            launch: Arc::default(),
-            visibility: Mutex::new(Some(None)),
         }));
         state.remotes.write().insert(repo, remote);
         let result = state.export_read_only(repo, &oid, "file0.txt", cache.path());
@@ -2399,3 +2407,97 @@ mod wsl_tests {
 #[cfg(test)]
 #[path = "lifecycle_tests.rs"]
 mod lifecycle_tests;
+
+#[cfg(all(test, not(feature = "loopback")))]
+#[test]
+fn missing_read_capabilities_fall_back_independently() {
+    let f = test_fixtures::linear(2).unwrap();
+    f.git(&["remote", "add", "origin", "https://example.org/origin"])
+        .unwrap();
+    f.git(&["remote", "add", "team", "https://example.org/team"])
+        .unwrap();
+    f.git(&["config", "branch.main.remote", "team"]).unwrap();
+    f.git(&["config", "branch.main.merge", "refs/heads/topic"])
+        .unwrap();
+    let path = "preview.png";
+    let old = b"\x89PNG\r\n\x1a\nold";
+    let new = b"\x89PNG\r\n\x1a\nnew";
+    std::fs::write(f.path().join(path), old).unwrap();
+    f.git(&["add", path]).unwrap();
+    std::fs::write(f.path().join(path), new).unwrap();
+    let local = AppState::new();
+    let summary = local.open_repository(f.path()).unwrap();
+    let id = summary.repo;
+    let calls = Mutex::new(Vec::new());
+    let (input, send) = std::io::pipe().unwrap();
+    let (receive, output) = std::io::pipe().unwrap();
+    std::thread::scope(|scope| {
+        let server = scope.spawn(|| {
+            agent::serve(
+                input,
+                output,
+                |_| {},
+                |request, call| {
+                    calls.lock().push(crate::agent_log::call_name(&request));
+                    serve_agent(&local, request, call)
+                },
+            )
+        });
+        let agent = Arc::new(Agent {
+            launch: Arc::default(),
+            visibility: Mutex::new(Some(None)),
+            host: Host::Loopback(Default::default()),
+            key: None,
+            pid: 0,
+            client: Some(Arc::new(agent::Client::connect(receive, send).unwrap())),
+            leaving: Default::default(),
+            words: Default::default(),
+        });
+        let state = AppState::new();
+        for (fetch, preview) in [(true, true), (false, true), (true, false), (false, false)] {
+            let mut value = serde_json::json!({"summary":summary});
+            if fetch {
+                value["fetch_target"] = true.into();
+            }
+            if preview {
+                value["diff_preview"] = true.into();
+            }
+            let opened: Opened = serde_json::from_value(value).unwrap();
+            state
+                .remotes
+                .write()
+                .insert(id, opened.remote(agent.clone()));
+            let (names, upstream) = state.fetch_target(id).unwrap();
+            assert_eq!(names, ["origin", "team"]);
+            assert_eq!(upstream.as_deref(), Some("team/topic"));
+            let spec = git_engine::DiffSpec::WorkTreeVsIndex;
+            let (diff, images) = state
+                .diff_preview(id, &spec, path, &Default::default())
+                .unwrap();
+            assert!(matches!(diff, diff_engine::FileDiff::Image { .. }));
+            assert_eq!(images.is_some(), preview);
+            let pair = images.unwrap_or_else(|| state.image_sides(id, &spec, path).unwrap());
+            assert_eq!(
+                pair,
+                (
+                    Some(diff_engine::data_url("image/png", old)),
+                    Some(diff_engine::data_url("image/png", new))
+                )
+            );
+            let mut expected = if fetch {
+                vec!["Repo.fetch_target"]
+            } else {
+                vec!["Repo.remotes", "Repo.repo_refs"]
+            };
+            if preview {
+                expected.push("Repo.diff_preview");
+            } else {
+                expected.extend(["Repo.diff_file", "Repo.image_sides"]);
+            }
+            assert_eq!(std::mem::take(&mut *calls.lock()), expected);
+        }
+        state.remotes.write().clear();
+        drop(agent);
+        server.join().unwrap().unwrap();
+    });
+}

@@ -141,7 +141,7 @@ impl AppState {
                 &spec,
                 &entry.path,
                 &options,
-                None,
+                crate::diffing::Input::Original,
             )?;
             let mut notes: Vec<String> = Vec::new();
             if entry.status == FileStatus::Renamed

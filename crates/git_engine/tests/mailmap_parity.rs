@@ -224,8 +224,8 @@ fn blame_shows_the_authors_git_log_shows() {
 
     for line in open(&m).blame("story.txt", "HEAD").unwrap() {
         assert_eq!(
-            (line.author, line.email),
-            git[&line.oid],
+            (line.author.to_string(), line.email.to_string()),
+            git[line.oid.as_ref()],
             "line {}",
             line.line
         );

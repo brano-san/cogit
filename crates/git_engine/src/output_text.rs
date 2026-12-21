@@ -284,28 +284,30 @@ pub fn shown(text: &str) -> String {
 /// (a hook run under `CREATE_NO_WINDOW` writes OEM bytes), otherwise lossy.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> String {
+    decoded(bytes).into_owned()
+}
+
+pub(crate) fn decoded(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     decode_with(bytes, oem_code_page())
 }
 
-fn decode_with(bytes: &[u8], code_page: Option<u32>) -> String {
+fn decode_with(bytes: &[u8], code_page: Option<u32>) -> std::borrow::Cow<'_, str> {
     // A cut inside a character at the very end is still UTF-8 (the head of a trimmed hook output).
     match std::str::from_utf8(bytes) {
-        Ok(text) => return text.to_owned(),
-        Err(err) if err.error_len().is_none() => {
-            return String::from_utf8_lossy(bytes).into_owned();
-        }
+        Ok(text) => return std::borrow::Cow::Borrowed(text),
+        Err(err) if err.error_len().is_none() => return String::from_utf8_lossy(bytes),
         Err(_) => {}
     }
     if let Some(page) = code_page {
         if let Some(encoding) = encoding_rs::Encoding::for_label(format!("cp{page}").as_bytes()) {
-            return encoding.decode_without_bom_handling(bytes).0.into_owned();
+            return encoding.decode_without_bom_handling(bytes).0;
         }
         #[cfg(windows)]
         if let Some(text) = native_decode(bytes, page) {
-            return text;
+            return std::borrow::Cow::Owned(text);
         }
     }
-    String::from_utf8_lossy(bytes).into_owned()
+    String::from_utf8_lossy(bytes)
 }
 
 #[cfg(windows)]
@@ -389,4 +391,11 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn progress_borrows_valid_bytes() {
+    let bytes = b"Receiving objects 25%";
+    let decoded = decode_with(bytes, Some(866));
+    assert_eq!(decoded.as_ptr(), bytes.as_ptr());
 }

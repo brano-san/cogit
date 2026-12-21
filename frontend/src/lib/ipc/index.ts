@@ -559,6 +559,10 @@ export async function fileContent(repo: RepoId, spec: DiffSpec, path: string, li
   return unwrap(await commands.fileContent(repo, spec, path, limit));
 }
 
+export async function diffPreview(repo: RepoId, spec: DiffSpec, path: string, options: DiffOptions) {
+  return unwrap(await commands.diffPreview(repo, spec, path, options));
+}
+
 export async function diffFile(
   repo: RepoId,
   spec: DiffSpec,
@@ -566,6 +570,10 @@ export async function diffFile(
   options: DiffOptions = DEFAULT_DIFF_OPTIONS,
 ) {
   return unwrap(await commands.diffFile(repo, spec, path, options));
+}
+
+export async function fetchTarget(repo: RepoId) {
+  return unwrap(await commands.fetchTarget(repo));
 }
 
 export async function repoRefs(repo: RepoId) {

@@ -161,8 +161,8 @@ impl GitOutput {
             repo,
             command,
             output.status.code(),
-            &crate::output_text::decode(&output.stdout),
-            &crate::output_text::decode(&output.stderr),
+            &crate::output_text::decoded(&output.stdout),
+            &crate::output_text::decoded(&output.stderr),
             elapsed_ms(started),
         )
     }

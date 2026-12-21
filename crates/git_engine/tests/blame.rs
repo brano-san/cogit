@@ -41,9 +41,9 @@ fn a_line_is_attributed_to_the_commit_that_introduced_it() {
 
     let blame = repo.blame("story.txt", "HEAD").unwrap();
 
-    assert_eq!(blame[0].summary, "first line");
-    assert_eq!(blame[1].summary, "second line");
-    assert_eq!(blame[2].summary, "third line");
+    assert_eq!(blame[0].summary.as_ref(), "first line");
+    assert_eq!(blame[1].summary.as_ref(), "second line");
+    assert_eq!(blame[2].summary.as_ref(), "third line");
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn the_author_and_date_come_along() {
 
     let blame = open(&f).blame("story.txt", "HEAD").unwrap();
 
-    assert_eq!(blame[0].author, test_fixtures::AUTHOR_NAME);
+    assert_eq!(blame[0].author.as_ref(), test_fixtures::AUTHOR_NAME);
     assert!(blame[0].timestamp > 0);
 }
 
@@ -76,8 +76,8 @@ fn an_untouched_line_keeps_its_original_commit_after_later_edits() {
 
     let blame = repo.blame("story.txt", "HEAD").unwrap();
 
-    assert_eq!(blame[0].summary, "first line");
-    assert_eq!(blame[2].summary, "shout the third line");
+    assert_eq!(blame[0].summary.as_ref(), "first line");
+    assert_eq!(blame[2].summary.as_ref(), "shout the third line");
 }
 
 #[test]
@@ -146,5 +146,8 @@ fn blame_follows_the_file_across_a_rename() {
     let lines = repo.blame("b.txt", "HEAD").unwrap();
 
     assert_eq!(lines.len(), 3);
-    assert!(lines.iter().all(|line| line.oid == wrote), "{lines:#?}");
+    assert!(
+        lines.iter().all(|line| line.oid.as_ref() == wrote),
+        "{lines:#?}"
+    );
 }

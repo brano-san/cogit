@@ -113,9 +113,9 @@ impl Serialize for Compact<&Vec<BlameLine>> {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Indexed<T> {
+struct Indexed<T, L = T> {
     commits: Vec<(T, T, T, T, i64)>,
-    lines: Vec<(u32, T, usize)>,
+    lines: Vec<(u32, L, usize)>,
 }
 
 const METADATA_BUDGET: usize = 256 * 1024 * 1024;
@@ -130,10 +130,10 @@ fn index_blame(rows: &[BlameLine]) -> Option<Indexed<&str>> {
     let mut budget = METADATA_BUDGET;
     for row in rows {
         let key = (
-            row.oid.as_str(),
-            row.summary.as_str(),
-            row.author.as_str(),
-            row.email.as_str(),
+            row.oid.as_ref(),
+            row.summary.as_ref(),
+            row.author.as_ref(),
+            row.email.as_ref(),
             row.timestamp,
         );
         budget = budget.checked_sub(key.0.len() + key.1.len() + key.2.len() + key.3.len())?;
@@ -181,9 +181,10 @@ impl<'de> Deserialize<'de> for Blame {
             }
 
             fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Blame, A::Error> {
-                let Indexed { commits, lines } = Indexed::<String>::deserialize(
-                    serde::de::value::MapAccessDeserializer::new(map),
-                )?;
+                let Indexed { commits, lines } =
+                    Indexed::<std::sync::Arc<str>, String>::deserialize(
+                        serde::de::value::MapAccessDeserializer::new(map),
+                    )?;
                 let mut out = Vec::with_capacity(lines.len());
                 let mut budget = METADATA_BUDGET;
                 for (line, text, i) in lines {
@@ -246,10 +247,10 @@ fn indexed_blame_keeps_complete_metadata_and_reads_both_legacy_shapes() {
         .map(|line| BlameLine {
             line,
             text: format!("line {line} \r\n"),
-            oid: "a".repeat(40),
-            summary: format!("summary {}", line % 2),
+            oid: "a".repeat(40).into(),
+            summary: format!("summary {}", line % 2).into(),
             author: "José".into(),
-            email: format!("{}@example.org", line % 3),
+            email: format!("{}@example.org", line % 3).into(),
             timestamp: -42,
         })
         .collect();
@@ -260,13 +261,17 @@ fn indexed_blame_keeps_complete_metadata_and_reads_both_legacy_shapes() {
         assert_eq!(serde_json::from_str::<Blame>(body.get()).unwrap().0, rows);
         if indexed {
             assert!(body.get().len() < compact_len);
+            let decoded = serde_json::from_str::<Blame>(body.get()).unwrap().0;
+            let ids: std::collections::HashSet<_> =
+                decoded.iter().map(|line| line.oid.as_ptr()).collect();
+            assert_eq!(ids.len(), 6);
         } else {
             compact_len = body.get().len();
         }
     }
     assert!(index_blame(&rows[..8]).is_none());
     for row in &mut rows {
-        row.oid = row.line.to_string();
+        row.oid = row.line.to_string().into();
     }
     assert!(index_blame(&rows).is_none());
     rows[0].oid = rows[1].oid.clone();

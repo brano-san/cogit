@@ -242,3 +242,40 @@ describe("ContentSearch", () => {
     expect(run).not.toHaveBeenCalled();
   });
 });
+
+it("coalesces a dense burst and flushes the exact count on done", () => {
+  const { runs, run, cancel } = backend();
+  const search = new ContentSearch(() => REPO, run, cancel);
+  search.set({ text: "hit", regex: false, scope: "all" });
+  vi.advanceTimersByTime(SETTLE_MS);
+  const emit = runs[0]!.emit;
+  const snapshots = new Set();
+  for (let i = 0; i < 1000; i++) {
+    emit({ kind: "matches", matches: [{ path: String(i), line: 1, preview: "hit" }] });
+    snapshots.add(search.hits);
+  }
+  expect(snapshots.size).toBeLessThanOrEqual(2);
+  emit({ kind: "done", total: 1000, cancelled: false });
+  expect(search.hits?.size).toBe(1000);
+  search.set(null);
+  vi.advanceTimersByTime(50);
+  expect(search.hits).toBeNull();
+});
+
+it("cancels a queued publication on replacement and failure", async () => {
+  const { runs, run, cancel } = backend();
+  const search = new ContentSearch(() => REPO, run, cancel);
+  for (const text of ["first", "second"]) {
+    search.set({ text, regex: false, scope: "all" });
+    vi.advanceTimersByTime(SETTLE_MS);
+    const current = runs.at(-1)!;
+    for (const line of [1, 2]) {
+      current.emit({ kind: "matches", matches: [{ path: text, line, preview: text }] });
+    }
+    expect(search.hits?.get(text)).toBe(1);
+    if (text === "second") current.fail(new Error("interrupted"));
+  }
+  await vi.advanceTimersByTimeAsync(50);
+  expect(search.error).toBe("interrupted");
+  expect(search.hits?.size).toBe(0);
+});

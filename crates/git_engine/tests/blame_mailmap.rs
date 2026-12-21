@@ -37,7 +37,7 @@ fn authors(f: &test_fixtures::Fixture) -> Vec<(String, String)> {
         .blame("story.txt", "HEAD")
         .unwrap()
         .into_iter()
-        .map(|line| (line.author, line.email))
+        .map(|line| (line.author.to_string(), line.email.to_string()))
         .collect()
 }
 

@@ -1,5 +1,5 @@
 use crate::blame_origins::{PreviousFile, is_uncommitted};
-use crate::line_match::{BlockMatch, LineHunk, align, find_block, line_hunks};
+use crate::line_match::{BlockMatch, LineHunk, align, block_keys, find_block, line_hunks};
 use crate::{FileStatus, GitError, RepoHandle, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -101,13 +101,6 @@ const MAX_COPY_SOURCES: usize = 200;
 /// A candidate this good ends the search before the sweep over untouched files.
 const STRONG: f32 = 0.75;
 
-struct Found {
-    kind: OriginKind,
-    path: String,
-    matched: BlockMatch,
-    source: Vec<String>,
-}
-
 impl RepoHandle {
     /// Where the block stood before `query.commit`, best guesses first; `None` once
     /// `cancelled` says the answer is no longer wanted (R-281).
@@ -139,7 +132,14 @@ impl RepoHandle {
             return Ok(Some(report(query, block, Vec::new(), None)));
         };
 
-        let mut found = Vec::new();
+        let keys = block_keys(block);
+        let mut candidates = Vec::new();
+        let offset = query.line.saturating_sub(query.from) as usize;
+        let mut strong = false;
+        let mut add = |kind, path: &str, matched: BlockMatch, source: &[String]| {
+            strong |= matched.score >= STRONG;
+            candidates.push(candidate(kind, path, &matched, source, &parent, offset));
+        };
         let mut appeared_at = None;
         if let Some(previous) = &previous
             && let Some(before) = self.text_lines(&previous.oid, &previous.path)?
@@ -156,13 +156,8 @@ impl RepoHandle {
                 .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end));
 
             if let Some(removed) = removed.clone() {
-                let matched = in_place(block, &before, removed);
-                found.push(Found {
-                    kind: OriginKind::Modified,
-                    path: previous.path.clone(),
-                    matched,
-                    source: before.clone(),
-                });
+                let matched = in_place(&keys, &before, removed);
+                add(OriginKind::Modified, &previous.path, matched, &before);
             } else {
                 let at = touching
                     .first()
@@ -173,25 +168,19 @@ impl RepoHandle {
                     line: line_number(at.min(before.len().saturating_sub(1))),
                 });
             }
-            for matched in find_block(block, &before, removed) {
+            for matched in find_block(&keys, &before, removed) {
                 let kind = if removed_by(&hunks, &matched.source) {
                     OriginKind::Moved
                 } else {
                     OriginKind::Copied
                 };
-                found.push(Found {
-                    kind,
-                    path: previous.path.clone(),
-                    matched,
-                    source: before.clone(),
-                });
+                add(kind, &previous.path, matched, &before);
             }
         }
 
         let mut searched: HashSet<String> = [query.path.clone()].into_iter().collect();
         searched.extend(previous.as_ref().map(|p| p.path.clone()));
         let changed = self.changed_files(&query.commit)?;
-        let strong = |found: &[Found]| found.iter().any(|f| f.matched.score >= STRONG);
         for (old, new, deleted) in changed {
             if cancelled() {
                 return Ok(None);
@@ -208,7 +197,7 @@ impl RepoHandle {
                     continue;
                 }
             };
-            let matches = find_block(block, &source, None);
+            let matches = find_block(&keys, &source, None);
             if matches.is_empty() {
                 continue;
             }
@@ -225,16 +214,11 @@ impl RepoHandle {
                     Some(hunks) if !removed_by(hunks, &matched.source) => OriginKind::Copied,
                     _ => OriginKind::Moved,
                 };
-                found.push(Found {
-                    kind,
-                    path: old.clone(),
-                    matched,
-                    source: source.clone(),
-                });
+                add(kind, &old, matched, &source);
             }
         }
 
-        if !strong(&found) {
+        if !strong {
             for path in self.copy_sources(&parent, &query.path, &searched) {
                 if cancelled() {
                     return Ok(None);
@@ -245,13 +229,15 @@ impl RepoHandle {
                 if !readable(&source) {
                     continue;
                 }
-                for matched in find_block(block, &source, None).into_iter().take(PER_FILE) {
-                    found.push(Found {
-                        kind: OriginKind::Copied,
-                        path: path.clone(),
-                        matched,
-                        source: source.clone(),
-                    });
+                for matched in find_block(&keys, &source, None).into_iter().take(PER_FILE) {
+                    candidates.push(candidate(
+                        OriginKind::Copied,
+                        &path,
+                        &matched,
+                        &source,
+                        &parent,
+                        offset,
+                    ));
                 }
             }
         }
@@ -259,11 +245,6 @@ impl RepoHandle {
             return Ok(None);
         }
 
-        let offset = (query.line.saturating_sub(query.from)) as usize;
-        let candidates = found
-            .into_iter()
-            .map(|found| candidate(&found, &parent, offset))
-            .collect();
         Ok(Some(report(query, block, candidates, appeared_at)))
     }
 
@@ -382,8 +363,14 @@ fn in_place(block: &[String], before: &[String], removed: Range<usize>) -> Block
     found
 }
 
-fn candidate(found: &Found, parent: &str, offset: usize) -> OriginCandidate {
-    let matched = &found.matched;
+fn candidate(
+    kind: OriginKind,
+    path: &str,
+    matched: &BlockMatch,
+    source: &[String],
+    parent: &str,
+    offset: usize,
+) -> OriginCandidate {
     let status = |alike: f32| {
         if alike >= 1.0 {
             LineMatch::Same
@@ -401,7 +388,7 @@ fn candidate(found: &Found, parent: &str, offset: usize) -> OriginCandidate {
         .clone()
         .map(|at| OriginText {
             line: line_number(at),
-            text: found.source.get(at).cloned().unwrap_or_default(),
+            text: source.get(at).cloned().unwrap_or_default(),
             status: matched
                 .pairs
                 .iter()
@@ -412,16 +399,16 @@ fn candidate(found: &Found, parent: &str, offset: usize) -> OriginCandidate {
         .collect();
     let score = percent(matched.score);
     OriginCandidate {
-        kind: found.kind,
+        kind,
         rev: parent.to_owned(),
-        path: found.path.clone(),
+        path: path.to_owned(),
         from: line_number(matched.source.start),
         to: line_number(matched.source.end.saturating_sub(1)),
         score,
         likelihood: likelihood(score),
         deeper: Some(DeeperTarget {
             rev: parent.to_owned(),
-            path: found.path.clone(),
+            path: path.to_owned(),
             line: line_number(map_line(matched, offset)),
         }),
         block,

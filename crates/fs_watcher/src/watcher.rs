@@ -123,7 +123,7 @@ impl RepoWatcher {
         // the tree and eat the inotify budget (W-05).
         let mut debouncer = RecommendedWatcher::new(
             move |event| enqueue(&tx, event),
-            notify::Config::default().with_follow_symlinks(false),
+            watch_config(cfg!(target_os = "linux")),
         )
         .map_err(|source| WatchError::Start {
             path: root.display().to_string(),
@@ -982,4 +982,30 @@ mod tests {
 
         assert!(seen >= 3, "{seen} batches in 600 ms of steady writes");
     }
+}
+
+fn watch_config(linux: bool) -> notify::Config {
+    let config = notify::Config::default().with_follow_symlinks(false);
+    if linux {
+        let mask = config.event_kinds() - notify::EventKindMask::ACCESS_OPEN;
+        config.with_event_kinds(mask)
+    } else {
+        config
+    }
+}
+
+#[test]
+fn linux_skips_open_and_keeps_close() {
+    use notify::EventKindMask as Mask;
+    let defaults = notify::Config::default().event_kinds();
+    assert_eq!(watch_config(false).event_kinds(), defaults);
+    assert_eq!(
+        watch_config(true).event_kinds(),
+        defaults - Mask::ACCESS_OPEN
+    );
+    assert!(
+        watch_config(true)
+            .event_kinds()
+            .contains(Mask::ACCESS_CLOSE)
+    );
 }

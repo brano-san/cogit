@@ -63,7 +63,14 @@ impl AppState {
         files: &[ReviewPath],
     ) -> Result<Vec<LineCounts>, GitError> {
         let handle = self.handle(repo)?;
-        let snapshot = handle.diff_snapshot(spec)?;
+        let mut snapshot = handle.diff_snapshot(spec)?;
+        snapshot.prepare_roots(
+            files
+                .iter()
+                .map(|file| file.old_path.as_deref().unwrap_or(&file.path)),
+            files.iter().map(|file| file.path.as_str()),
+            &|| false,
+        );
         let mut counts = Vec::with_capacity(files.len());
         for batch in files.chunks(COUNTED_TOGETHER) {
             let sides = batch

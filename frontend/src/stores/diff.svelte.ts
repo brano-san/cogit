@@ -1,6 +1,6 @@
 import {
   type CogitError,
-  diffFile,
+  diffPreview,
   imageSides,
   type DiffOptions,
   type DiffSpec,
@@ -137,11 +137,13 @@ class DiffStore {
       };
       const open = diffEdit.openFor(repo, spec, path);
       const revision = diffEdit.revision;
-      const result = open ? await this.#edited(repo, spec, open, options) : await diffFile(repo, spec, path, options);
+      const [result, preview] = open
+        ? [await this.#edited(repo, spec, open, options), null] as const
+        : await diffPreview(repo, spec, path, options);
       if (generation !== this.#generation) return;
       // Typed since this text was sent: the diff of the newer one is on its way.
       if (open && revision !== diffEdit.revision) return;
-      const images = result.kind === "image" ? await imageSides(repo, spec, path) : null;
+      const images = result.kind === "image" ? (preview ?? await imageSides(repo, spec, path)) : null;
       if (generation !== this.#generation) return;
       // The same file again keeps its `#shown`: a view reading it would start over (scroll,
       // selection, open folds) on every re-diff of it: a stage, a discard, a change on disk.

@@ -10,12 +10,13 @@ use crate::GraphChunk;
 /// (F-561, R-575).
 pub(crate) fn lay_out(
     handle: &git_engine::RepoHandle,
-    query: &git_engine::CommitQuery,
+    mut request: git_engine::GraphRequest<'_>,
     chunk_size: usize,
     rows: git_engine::GraphRows<'_, '_>,
     topology: Option<&mut dyn git_engine::Topology>,
     mut on_chunk: impl FnMut(GraphChunk) -> bool,
 ) -> Result<Vec<git_engine::SkippedRef>, git_engine::GitError> {
+    let query = request.query();
     let flat = query.filters_rows();
     let lines = flat && query.view.filtered_graph;
     let shown = (flat && !lines).then(|| handle.shown_filter(query));
@@ -31,11 +32,16 @@ pub(crate) fn lay_out(
         query.long_link_rows.unwrap_or(0)
     };
     // The long-link window is also how far a new line's length is known (07 §3).
-    let mut cursor = graph_engine::LayoutCursor::with_mainline(mainline_of(handle, query))
-        .with_long_links(long_links);
+    let mut cursor = graph_engine::LayoutCursor::with_mainline(mainline_of(
+        handle,
+        request.heads(handle).head,
+        query,
+        shown.as_ref(),
+    ))
+    .with_long_links(long_links);
     let mut cancelled = false;
-    let mut view = graph_view(handle, query, flat)?;
-    let mut tree = WorkingTree::of(handle, query, flat, first_parent);
+    let mut view = graph_view(handle, &mut request, flat)?;
+    let mut tree = WorkingTree::of(request.heads(handle), query, flat, first_parent);
     // A shallow boundary or an unreadable parent: a line to it ends in an arrow (07 §4).
     let cut = git_engine::CutParents::default();
     let carry = rows.text || flat;
@@ -67,11 +73,16 @@ pub(crate) fn lay_out(
         };
         let mut nodes: Vec<graph_engine::CommitNode<git_engine::ObjectId>> = commits
             .into_iter()
-            .map(|c| graph_engine::CommitNode {
+            .enumerate()
+            .map(|(index, c)| graph_engine::CommitNode {
                 hidden: if let Some(shown) = &shown {
                     c.parents
                         .iter()
-                        .filter(|parent| !shown.shows_id(handle, **parent))
+                        .filter(|parent| {
+                            hidden_parent(**parent, laid.get(index + 1).map(|node| node.id), |id| {
+                                shown.shows_id(handle, id)
+                            })
+                        })
                         .copied()
                         .collect()
                 } else if cut.is_empty() {
@@ -126,8 +137,8 @@ pub(crate) fn lay_out(
         keep
     };
 
-    let skipped = handle.graph_commits_passing(
-        query,
+    let skipped = handle.walk_graph(
+        request.with_filter(shown.as_ref()),
         chunk_size,
         rows,
         lines.then_some(&passed),
@@ -158,16 +169,16 @@ pub(crate) fn lay_out(
 /// filtered list is flat already.
 fn graph_view(
     handle: &git_engine::RepoHandle,
-    query: &git_engine::CommitQuery,
+    request: &mut git_engine::GraphRequest<'_>,
     flat: bool,
 ) -> Result<Option<graph_engine::ViewFilter<git_engine::ObjectId>>, git_engine::GitError> {
-    let view = &query.view;
+    let view = &request.query().view;
     if flat || view.first_parent || !view.collapse_merged {
         return Ok(None);
     }
-    let roots = handle.walk_tips(query)?;
+    let roots = request.roots(handle)?;
     Ok(Some(graph_engine::ViewFilter::collapse_merged(
-        roots,
+        roots.iter().copied(),
         view.expanded
             .iter()
             .filter_map(|hex| git_engine::ObjectId::from_hex(hex.as_bytes()).ok()),
@@ -178,7 +189,9 @@ fn graph_view(
 /// one from there down. It picks no column; the top commit has column 0 (R-783).
 fn mainline_of(
     handle: &git_engine::RepoHandle,
+    head: Option<git_engine::ObjectId>,
     query: &git_engine::CommitQuery,
+    filter: Option<&git_engine::ShownBy<'_>>,
 ) -> Option<git_engine::ObjectId> {
     let ticked = |name: &str| {
         query
@@ -188,25 +201,18 @@ fn mainline_of(
     };
     // `head()`, not the branch marked as HEAD: a detached HEAD is a line worth keeping
     // straight too, and it belongs to no branch.
-    let head = match handle.head().ok()? {
-        git_engine::Head::Branch { oid, .. } | git_engine::Head::Detached { oid } => Some(oid),
-        git_engine::Head::Unborn { .. } => None,
-    }
-    .filter(|_| ticked("HEAD"));
+    let head = head.filter(|_| ticked("HEAD")).map(|id| id.to_string());
     let tip = head.or_else(|| {
-        let branches = handle.branches_without_divergence().ok()?;
-        let locals: Vec<(&str, &str)> = branches
-            .iter()
-            .filter(|branch| {
-                branch.kind == git_engine::BranchKind::Local
-                    && ticked(&format!("refs/heads/{}", branch.name))
-            })
-            .map(|branch| (branch.name.as_str(), branch.oid.as_str()))
-            .collect();
-        graph_engine::mainline_tip(&locals, None)
+        graph_engine::MAINLINE_NAMES.into_iter().find_map(|name| {
+            let full = format!("refs/heads/{name}");
+            if !ticked(&full) {
+                return None;
+            }
+            handle.direct_ref_oid(&full)
+        })
     })?;
     // Lines through left-out commits keep the main line on HEAD's first parents all the way.
-    let shown = !query.filters_rows() || query.view.filtered_graph || handle.shown_by(query, &tip);
+    let shown = filter.is_none_or(|filter| filter.shows(handle, &tip));
     shown
         .then(|| git_engine::ObjectId::from_hex(tip.as_bytes()).ok())
         .flatten()
@@ -230,7 +236,7 @@ struct WorkingTree {
 
 impl WorkingTree {
     fn of(
-        handle: &git_engine::RepoHandle,
+        heads: &git_engine::GraphHeads,
         query: &git_engine::CommitQuery,
         flat: bool,
         first_parent: bool,
@@ -242,12 +248,9 @@ impl WorkingTree {
         if flat || !ticked {
             return None;
         }
-        let merge = handle.merge_head()?;
-        let head_hex = match handle.head().ok()? {
-            git_engine::Head::Branch { oid, .. } | git_engine::Head::Detached { oid } => oid,
-            git_engine::Head::Unborn { .. } => return None,
-        };
-        let head = git_engine::ObjectId::from_hex(head_hex.as_bytes()).ok()?;
+        let merge = heads.merge?;
+        let head = heads.head?;
+        let head_hex = head.to_string();
         let oid = git_engine::ObjectId::null(head.kind());
         let mut parents = git_engine::Parents::from_buf([head, merge]);
         if first_parent {
@@ -309,4 +312,112 @@ impl WorkingTree {
         });
         taken
     }
+}
+
+fn hidden_parent(
+    parent: git_engine::ObjectId,
+    next: Option<git_engine::ObjectId>,
+    shows: impl FnOnce(git_engine::ObjectId) -> bool,
+) -> bool {
+    next != Some(parent) && !shows(parent)
+}
+
+#[test]
+fn direct_lookup_ignores_symbolic_branches() {
+    let f = test_fixtures::linear(2).unwrap();
+    let repo = git_engine::RepoHandle::open(f.path()).unwrap();
+    f.git(&["branch", "fallback", "HEAD~1"]).unwrap();
+    f.git(&["symbolic-ref", "refs/heads/alias", "refs/heads/fallback"])
+        .unwrap();
+    assert_eq!(repo.direct_ref_oid("refs/heads/alias"), None);
+    let fallback = f.oid("HEAD~1").unwrap();
+    assert_eq!(
+        repo.direct_ref_oid("refs/heads/fallback"),
+        Some(fallback.clone())
+    );
+    f.git(&["pack-refs", "--all"]).unwrap();
+    assert_eq!(repo.direct_ref_oid("refs/heads/fallback"), Some(fallback));
+}
+
+#[test]
+fn mainline_respects_loose_branch_case_before_and_after_packing() {
+    let f = test_fixtures::linear(2).unwrap();
+    let main = f.oid("main").unwrap();
+    f.git(&["branch", "Master", "HEAD~1"]).unwrap();
+    f.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"])
+        .unwrap();
+    for pack in [false, true] {
+        if pack {
+            f.git(&["pack-refs", "--all"]).unwrap();
+        }
+        let repo = git_engine::RepoHandle::open(f.path()).unwrap();
+        assert!(matches!(
+            repo.head().unwrap(),
+            git_engine::Head::Unborn { .. }
+        ));
+        assert_eq!(
+            mainline_of(&repo, None, &Default::default(), None)
+                .unwrap()
+                .to_string(),
+            main
+        );
+    }
+}
+
+#[test]
+fn builder_counts_real_multichunk_layout_operations() {
+    use git_engine::probes::{Operation::*, trace};
+    let f = test_fixtures::linear(9).unwrap();
+    f.git(&["tag", "visible"]).unwrap();
+    f.git(&["tag", "blob", "HEAD:file0.txt"]).unwrap();
+    let state = crate::AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let mut baseline = None;
+    let mut counts = Vec::new();
+    for (flat, collapsed) in [(false, false), (true, false), (false, true)] {
+        let tip = if collapsed {
+            "refs/heads/main"
+        } else {
+            "refs/tags/visible"
+        };
+        let mut query = git_engine::CommitQuery {
+            visible_refs: Some(vec![tip.into(), "refs/tags/blob".into()]),
+            text: flat.then(|| "commit".into()),
+            text_in: git_engine::TextFields {
+                message: true,
+                notes: true,
+                refs: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        query.view.collapse_merged = collapsed;
+        let generation = state.begin_graph();
+        let (skipped, events) = trace(|| {
+            state
+                .build_graph(repo, &query, generation, 3, |_| true)
+                .unwrap()
+        });
+        counts.push(
+            [Branches, Direct, Matcher, Predicate, Tips]
+                .map(|op| events.iter().filter(|&&e| e == op).count()),
+        );
+        let window = state.graph_window(repo, generation, 0, 20).unwrap();
+        assert_eq!(window.commits.len(), 9);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "refs/tags/blob");
+        let ids = window
+            .commits
+            .into_iter()
+            .map(|row| row.oid)
+            .collect::<Vec<_>>();
+        let arrows = window
+            .rows
+            .iter()
+            .map(|row| row.segments.iter().map(|s| s.arrow).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let result = (ids, arrows, skipped);
+        assert_eq!(baseline.get_or_insert_with(|| result.clone()), &result);
+    }
+    assert_eq!(counts, [[0, 0, 0, 0, 1], [0, 0, 1, 2, 1], [0, 1, 0, 0, 1]]);
 }

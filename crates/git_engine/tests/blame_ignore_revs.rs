@@ -40,7 +40,7 @@ fn blamed_to(f: &test_fixtures::Fixture) -> Vec<String> {
         .blame("story.txt", "HEAD")
         .unwrap()
         .into_iter()
-        .map(|line| line.oid)
+        .map(|line| line.oid.to_string())
         .collect()
 }
 
@@ -146,6 +146,6 @@ fn ignoring_the_root_preserves_every_original_line() {
     assert_eq!(lines.len(), 3);
     for (line, text) in lines.iter().zip(["one", "two", "three"]) {
         assert_eq!(line.text, text);
-        assert_eq!(line.oid, root);
+        assert_eq!(line.oid.as_ref(), root);
     }
 }

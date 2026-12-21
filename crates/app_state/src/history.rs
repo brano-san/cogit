@@ -3,6 +3,12 @@
 
 use crate::{AppState, RepoId};
 
+#[derive(Default)]
+pub(crate) struct ProjectionCache {
+    ticket: u64,
+    pub(crate) entry: Option<(RepoId, git_engine::RenameProjection)>,
+}
+
 impl AppState {
     pub(crate) fn local_commit_messages(
         &self,
@@ -25,7 +31,24 @@ impl AppState {
         repo: RepoId,
         rev: &str,
     ) -> Result<Vec<git_engine::FileEntry>, git_engine::GitError> {
-        self.handle(repo)?.commit_files(rev)
+        let handle = self.handle(repo)?;
+        let ticket = {
+            let mut cache = self.projection.lock();
+            cache.ticket = cache.ticket.wrapping_add(1);
+            cache.ticket
+        };
+        let (files, projection) = handle.commit_projection(rev)?;
+        let retired = {
+            let repos = self.repos.read();
+            let mut cache = self.projection.lock();
+            if cache.ticket == ticket && repos.contains_key(&repo) {
+                std::mem::replace(&mut cache.entry, projection.map(|p| (repo, p)))
+            } else {
+                None
+            }
+        };
+        drop(retired);
+        Ok(files)
     }
 
     pub(crate) fn local_tree_files(
@@ -141,4 +164,55 @@ impl AppState {
         self.handle(repo)?
             .investigate(path, from, to, limit as usize)
     }
+}
+
+#[test]
+fn late_commit_files_cannot_evict_active_projection() {
+    use git_engine::probes::{Operation::Comparison, observe, trace};
+    let f = test_fixtures::linear(1).unwrap();
+    let commit = |i| {
+        f.git(&["add", "."]).unwrap();
+        f.commit_staged(i, "edit").unwrap()
+    };
+    f.write_file("tracked", "one").unwrap();
+    commit(2);
+    f.write_file("tracked", "two").unwrap();
+    f.write_file("mixed", "other").unwrap();
+    let a = commit(3);
+    for path in ["x", "y"] {
+        f.write_file(path, path).unwrap();
+    }
+    let b = commit(4);
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let (ready, wait) = std::sync::mpsc::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
+    let limit = std::time::Duration::from_secs(30);
+    std::thread::scope(|scope| {
+        let first = std::cell::Cell::new(true);
+        let slow = scope.spawn(|| {
+            observe(
+                move |op| {
+                    if op == Comparison && first.replace(false) {
+                        ready.send(()).unwrap();
+                        paused.recv_timeout(limit).unwrap();
+                    }
+                },
+                || state.commit_files(repo, &a).unwrap(),
+            )
+        });
+        wait.recv_timeout(limit).unwrap();
+        assert_eq!(state.commit_files(repo, &b).unwrap().len(), 2);
+        resume.send(()).unwrap();
+        assert_eq!(slow.join().unwrap().len(), 2);
+    });
+    let spec = git_engine::DiffSpec::CommitVsParent { oid: b };
+    let (_, events) = trace(|| {
+        for path in ["x", "y"] {
+            state
+                .diff_preview(repo, &spec, path, &Default::default())
+                .unwrap();
+        }
+    });
+    assert_eq!(events.iter().filter(|&&op| op == Comparison).count(), 0);
 }

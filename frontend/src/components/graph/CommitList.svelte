@@ -223,21 +223,30 @@
   $effect(() => {
     const oid = selection.oid;
     untrack(() => {
-      if (oid !== picks.cursor) picks = oid === null ? NO_ITEMS : single(oid);
+      if (oid !== picks.cursor) {
+        graph.beginSelection();
+        picks = oid === null ? NO_ITEMS : single(oid);
+      }
     });
   });
 
   $effect(() => registerSelectAll("graph", () => void selectEveryCommit()));
 
   async function selectEveryCommit() {
+    const walk = graph.walk;
+    const version = graph.beginSelection();
     const all = await firstOids(graph, graph.total);
+    if (walk !== graph.walk || version !== graph.selectionVersion || walk?.repo !== repository.current?.repo) return;
     if (all.length > 0) picks = selectEvery(picks, all);
   }
 
   /** Ctrl-click, Shift-click and Shift+arrow: the range is read off the rows between. */
   async function pickWith(repo: RepoId, oid: string, modifiers: { ctrl: boolean; shift: boolean }) {
+    const walk = graph.walk;
+    const version = graph.beginSelection();
     const from = picks.anchor ?? selection.oid;
     const span = modifiers.shift && !modifiers.ctrl && from !== null ? await oidsBetween(graph, from, oid) : null;
+    if (walk !== graph.walk || version !== graph.selectionVersion || repo !== repository.current?.repo || span?.length === 0) return;
     picks = clickItem(
       picks.ids.size === 0 && from !== null ? single(from) : picks,
       oid,
@@ -640,10 +649,13 @@
     if (nextRow(0, event.key, graph.total, page) === null) return;
 
     event.preventDefault();
+    const version = graph.beginSelection();
+    const walk = graph.walk;
+    const stale = () => version !== graph.selectionVersion || walk !== graph.walk || id !== repository.current?.repo;
     void keyTarget(graph, picks.cursor ?? selection.oid, event.key, graph.total, page).then((target) => {
-      if (target === null) return;
+      if (target === null || stale()) return;
       void graph.entry(target).then((row) => {
-        if (!row) return;
+        if (!row || stale()) return;
         if (event.shiftKey) return pickWith(id, row.commit.oid, { ctrl: false, shift: true });
         picks = single(row.commit.oid);
         return pick(id, row.commit.oid);
@@ -740,6 +752,7 @@
       void pickWith(repo, oid, { ctrl, shift: event.shiftKey });
       return;
     }
+    graph.beginSelection();
     if (oid !== null) picks = single(oid);
     // Clicking the selected commit again brings its details back into Diff (#7).
     if (oid !== null && oid === selection.oid) selection.showDetails();
@@ -763,6 +776,7 @@
     }
     const oid = clickedCommit(row, headerRows, (at) => graph.rowAt(at)?.commit.oid, wtAt);
     if (oid === undefined) return;
+    graph.beginSelection();
     if (oid === null) {
       if (!onworktreecontext) return;
       selection.showWorkingTree();
@@ -810,6 +824,7 @@
   function jump(oid: string | undefined) {
     const repo = repository.current?.repo;
     if (!oid || repo === undefined) return;
+    graph.beginSelection();
     graph.requestReveal(oid);
     void pick(repo, oid);
   }
@@ -839,6 +854,7 @@
     if (graph.stale) return;
     const repo = repository.current?.repo;
     if (repo !== undefined) void pick(repo, oid);
+    graph.beginSelection();
     onrefcontext(label, oid, event.clientX, event.clientY);
   }
 </script>

@@ -781,10 +781,15 @@ impl AppState {
         let started = std::time::Instant::now();
         let handle = self.handle(repo)?;
         // Before the walk: a ref moving during it leaves an older print, never a newer one.
+        let mut request = git_engine::GraphRequest::new(query);
         let refs = handle
-            .refs_fingerprint(query)
+            .graph_fingerprint(&mut request)
             .inspect_err(|err| tracing::error!(error = ?err, context = "graph cache: refs"))
             .ok();
+        #[cfg(test)]
+        if let Some(start) = AFTER_FINGERPRINT.take() {
+            start();
+        }
         let mailmap = handle.mailmap();
         let encoding = handle.commit_encoding().map(str::to_owned);
         // A filtered list needs the text to match; a graph reads it by window (R-302).
@@ -957,7 +962,7 @@ impl AppState {
         let mut visit = self.topology.get().map(crate::topology::Store::visit);
         let skipped = crate::graph_layout::lay_out(
             &handle,
-            query,
+            request,
             chunk_size,
             rows,
             visit
@@ -1886,5 +1891,51 @@ mod tests {
         f.write_file(".mailmap", "Clara <fixture@cogit.test>\n")
             .unwrap();
         assert_eq!(open(), (33, "Clara".into()));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_FINGERPRINT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+#[test]
+fn merge_started_after_fingerprinting_cannot_poison_cache() {
+    let f = std::rc::Rc::new(test_fixtures::conflicted().unwrap());
+    f.git(&["merge", "--abort"]).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let query = CommitQuery {
+        visible_refs: Some(vec!["HEAD".into()]),
+        ..Default::default()
+    };
+    let start = f.clone();
+    AFTER_FINGERPRINT.set(Some(Box::new(move || {
+        assert!(start.git(&["merge", "--no-edit", "dev"]).is_err());
+        assert_eq!(start.oid("MERGE_HEAD").unwrap(), start.oid("dev").unwrap());
+    })));
+    for repeat in [false, true] {
+        let generation = state.begin_graph();
+        let mut kept = Vec::new();
+        state
+            .build_graph(repo, &query, generation, 1, |p| {
+                kept.push(p.kept);
+                true
+            })
+            .unwrap();
+        if !repeat {
+            f.git(&["merge", "--abort"]).unwrap();
+        } else {
+            assert_eq!(kept, [2]);
+        }
+        assert!(state.graph_working_tree(repo, generation).is_none());
+        assert_eq!(
+            state
+                .graph_window(repo, generation, 0, 10)
+                .unwrap()
+                .commits
+                .len(),
+            2
+        );
     }
 }

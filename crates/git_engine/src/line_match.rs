@@ -74,20 +74,26 @@ const MAX_OCCURRENCES: usize = 24;
 /// Every place `block` plausibly came from in `source`, best first. `exclude` hides
 /// matches that mostly overlap a range already accounted for.
 pub(crate) fn find_block(
-    block: &[String],
+    block_keys: &[String],
     source: &[String],
     exclude: Option<Range<usize>>,
 ) -> Vec<BlockMatch> {
-    let block_keys: Vec<String> = block.iter().map(|line| key(line)).collect();
     let source_keys: Vec<String> = source.iter().map(|line| key(line)).collect();
 
     let mut index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for line in block_keys.iter().filter(|line| weight(line) >= 0.5) {
+        index.entry(line.as_str()).or_default();
+    }
     for (at, line) in source_keys.iter().enumerate() {
-        if weight(line) >= 0.5 {
-            index.entry(line.as_str()).or_default().push(at);
+        if let Some(positions) = index.get_mut(line.as_str())
+            && positions.len() <= MAX_OCCURRENCES
+        {
+            positions.push(at);
         }
     }
 
+    #[cfg(test)]
+    POSITIONS.set(index.values().map(Vec::len).sum());
     let mut votes: HashMap<isize, f32> = HashMap::new();
     for (i, line) in block_keys.iter().enumerate() {
         let Some(found) = index.get(line.as_str()) else {
@@ -103,17 +109,17 @@ pub(crate) fn find_block(
     let mut diagonals: Vec<(isize, f32)> = votes.into_iter().collect();
     diagonals.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
-    let slack = (block.len() / 2).max(3);
+    let slack = (block_keys.len() / 2).max(3);
     let mut found: Vec<BlockMatch> = Vec::new();
     for (diagonal, _) in diagonals.into_iter().take(MAX_DIAGONALS) {
         let start = usize::try_from(diagonal - signed(slack)).unwrap_or(0);
-        let end = usize::try_from(diagonal + signed(block.len() + slack))
+        let end = usize::try_from(diagonal + signed(block_keys.len() + slack))
             .unwrap_or(0)
             .min(source.len());
         if start >= end {
             continue;
         }
-        let Some(candidate) = align_keys(&block_keys, &source_keys, start..end) else {
+        let Some(candidate) = align_keys(block_keys, &source_keys, start..end) else {
             continue;
         };
         if candidate.score < MIN_SCORE
@@ -143,13 +149,12 @@ pub(crate) fn find_block(
 
 /// Scores `block` against one fixed window of `source`: the lines replaced in place.
 pub(crate) fn align(
-    block: &[String],
+    normalized: &[String],
     source: &[String],
     window: Range<usize>,
 ) -> Option<BlockMatch> {
-    let block_keys: Vec<String> = block.iter().map(|line| key(line)).collect();
     let source_keys: Vec<String> = source.iter().map(|line| key(line)).collect();
-    align_keys(&block_keys, &source_keys, window)
+    align_keys(normalized, &source_keys, window)
 }
 
 fn align_keys(block: &[String], source: &[String], window: Range<usize>) -> Option<BlockMatch> {
@@ -217,6 +222,10 @@ fn pair_unchanged(
             *pair = Some((offset + j, 1.0));
         }
     }
+}
+
+pub(crate) fn block_keys(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|line| key(line)).collect()
 }
 
 fn key(line: &str) -> String {
@@ -300,7 +309,7 @@ mod tests {
 
     #[test]
     fn an_identical_block_is_found_where_it_sits() {
-        let found = find_block(&lines(BLOCK), &source_with(BLOCK), None);
+        let found = find_block(&block_keys(&lines(BLOCK)), &source_with(BLOCK), None);
 
         assert_eq!(found[0].source, 2..8);
         assert!(found[0].score > 0.95, "{found:?}");
@@ -312,7 +321,7 @@ mod tests {
             .replace("math.sin(radians)", "math.sin(radians) + offset")
             .replace("local radians", "    local radians");
 
-        let found = find_block(&lines(BLOCK), &source_with(&edited), None);
+        let found = find_block(&block_keys(&lines(BLOCK)), &source_with(&edited), None);
 
         assert_eq!(found[0].source, 2..8);
         assert!(found[0].score > 0.75, "{found:?}");
@@ -324,7 +333,11 @@ mod tests {
 
     #[test]
     fn a_closing_brace_alone_matches_nothing() {
-        let found = find_block(&lines("}"), &lines("fn a() {\n}\nfn b() {\n}"), None);
+        let found = find_block(
+            &block_keys(&lines("}")),
+            &lines("fn a() {\n}\nfn b() {\n}"),
+            None,
+        );
 
         assert!(found.is_empty(), "{found:?}");
     }
@@ -334,7 +347,7 @@ mod tests {
         let mut source = lines("local radians = math.rad(angle)\nprint('elsewhere')");
         source.extend(source_with(BLOCK));
 
-        let found = find_block(&lines(BLOCK), &source, None);
+        let found = find_block(&block_keys(&lines(BLOCK)), &source, None);
 
         assert_eq!(found[0].source, 4..10);
         assert!(found.len() <= 2);
@@ -348,7 +361,7 @@ mod tests {
 
     #[test]
     fn an_excluded_range_hides_the_match_inside_it() {
-        let found = find_block(&lines(BLOCK), &source_with(BLOCK), Some(2..8));
+        let found = find_block(&block_keys(&lines(BLOCK)), &source_with(BLOCK), Some(2..8));
 
         assert!(found.is_empty(), "{found:?}");
     }
@@ -401,4 +414,19 @@ mod tests {
             ]
         );
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static POSITIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn missing_anchors_keep_no_positions() {
+    let source: Vec<_> = (0..1000).map(|i| format!("statement{i}")).collect();
+    assert!(find_block(&["unrelated".to_owned()], &source, None).is_empty());
+    assert_eq!(POSITIONS.get(), 0);
+    let repeated = vec!["statement".to_owned(); MAX_OCCURRENCES + 50];
+    assert!(find_block(&repeated[..2], &repeated, None).is_empty());
+    assert_eq!(POSITIONS.get(), MAX_OCCURRENCES + 1);
 }

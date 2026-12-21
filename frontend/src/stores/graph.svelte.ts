@@ -1,9 +1,11 @@
+import { shortOid } from "$lib/format";
 import { untrack } from "svelte";
 import { sameData } from "$lib/same-data";
 import {
   type CogitError,
   EMPTY_QUERY,
   graphRowOf,
+  graphRows,
   graphWindow,
   graphWorkingTree,
   loadGraph,
@@ -41,8 +43,9 @@ interface Walk {
   total: number;
   complete: boolean;
   blocks: Map<number, GraphBlock>;
+  selected?: Map<string, number>;
   /** Blocks on their way, so a second caller waits for the same answer. */
-  asking: Map<number, Promise<void>>;
+  asking: Map<number, Promise<GraphBlock | undefined>>;
   /** The commit the list opens at instead of its top; `row` once the walk has reached it. */
   reveal: { oid: string; row: number | null; looking: boolean } | null;
   /** A merge in progress: the Working Tree row the walk laid out; asked for until found. */
@@ -104,6 +107,7 @@ class GraphStore {
   #next: Walk | null = null;
   #range = { start: 0, end: 0 };
   #loads = 0;
+  #selections = 0;
 
   constructor() {
     // No load of the repository being left may take the screen or report after it, its
@@ -220,6 +224,14 @@ class GraphStore {
     return null;
   }
 
+  replayItems(ordered: readonly string[], rows: ReadonlyMap<string, number>): string[] {
+    return ordered.map((oid) => {
+      const at = rows.get(oid);
+      const summary = at === undefined ? undefined : this.rowAt(at)?.commit.summary;
+      return summary ? `${shortOid(oid)} ${summary}` : shortOid(oid);
+    });
+  }
+
   async indexOf(oid: string): Promise<number | null> {
     const near = this.loadedIndexOf(oid);
     if (near !== null) return near;
@@ -253,8 +265,74 @@ class GraphStore {
   /** A row a key press moves to may be off the loaded blocks. */
   async entry(index: number): Promise<GraphEntry | undefined> {
     const shown = this.#shown;
-    if (shown && !this.rowAt(index)) await this.#fetch(shown, Math.floor(index / BLOCK));
-    return this.rowAt(index);
+    if (!shown) return;
+    const row = this.rowAt(index);
+    if (row) return row;
+    const block = await this.#fetch(shown, Math.floor(index / BLOCK));
+    if (shown === this.#shown && block && index % BLOCK < block.length) return block.entry(index % BLOCK);
+  }
+
+  beginSelection() {
+    this.#selections++;
+    return this.selectionVersion;
+  }
+
+  get selectionVersion() {
+    return this.#loads + this.#selections;
+  }
+
+  async rangeOids(from: number, to: number): Promise<string[]> {
+    const shown = this.#shown;
+    const version = this.selectionVersion;
+    if (!shown) return [];
+    const result: string[] = [];
+    const start = from;
+    while (from <= to) {
+      const index = Math.floor(from / BLOCK);
+      const end = Math.min(BLOCK, to - index * BLOCK + 1);
+      let block = shown.blocks.get(index);
+      if (!block || block.length < end) block = await this.#fetch(shown, index);
+      if (!block || block.length < end || shown !== this.#shown || version !== this.selectionVersion) return [];
+      for (let at = from % BLOCK; at < end; at++) result.push(block.oid(at));
+      from = index * BLOCK + end;
+    }
+    shown.selected = new Map(result.map((oid, i) => [oid, start + i]));
+    return result;
+  }
+
+  async selectionRows(oids: readonly string[]): Promise<Map<string, number>> {
+    const shown = this.#shown;
+    const version = this.#loads;
+    const stale = () => version !== this.#loads || shown !== this.#shown || shown?.repo !== repository.current?.repo;
+    const changed = () => new Error("The graph changed. Select the commits again.");
+    if (!shown || shown.generation === null || stale()) throw changed();
+    const rows = new Map<string, number>();
+    const wanted = new Set(oids);
+    for (const oid of wanted) {
+      const row = shown.selected?.get(oid);
+      if (row === undefined) continue;
+      rows.set(oid, row);
+      wanted.delete(oid);
+    }
+    for (const [index, block] of shown.blocks) {
+      if (!wanted.size) break;
+      for (let i = 0; i < block.length; i++) {
+        const oid = block.oid(i);
+        if (wanted.delete(oid)) rows.set(oid, index * BLOCK + i);
+      }
+    }
+    const missing = [...wanted];
+    for (let at = 0; at < missing.length; at += 500) {
+      const batch = missing.slice(at, at + 500);
+      const positions = await graphRows(shown.repo, shown.generation, batch);
+      if (stale()) throw changed();
+      for (const [i, oid] of batch.entries()) {
+        const row = positions === null ? await graphRowOf(shown.repo, shown.generation, oid) : positions[i];
+        if (row == null || stale()) throw changed();
+        rows.set(oid, row);
+      }
+    }
+    return rows;
   }
 
   /** `reveal`: the list opens at that commit, its rows already there, when the history has it. */
@@ -444,22 +522,24 @@ class GraphStore {
     this.#promote(of);
   }
 
-  async #fetch(of: Walk, index: number): Promise<void> {
+  async #fetch(of: Walk, index: number): Promise<GraphBlock | undefined> {
     if (of.generation === null) return;
     const pending = of.asking.get(index);
     if (pending) return await pending;
     const request = this.#window(of, index);
     of.asking.set(index, request);
-    await request;
+    return request;
   }
 
-  async #window(of: Walk, index: number): Promise<void> {
+  async #window(of: Walk, index: number): Promise<GraphBlock | undefined> {
     if (of.generation === null) return;
     let served: number;
+    let received: GraphBlock;
     try {
       const block = await graphWindow(of.repo, of.generation, index * BLOCK, BLOCK);
       if (!block) return;
       of.blocks.set(index, block);
+      received = block;
       served = block.total;
       this.#adopt(of, block);
       this.#evict(of);
@@ -475,6 +555,7 @@ class GraphStore {
     const live = of === this.#shown || of === this.#next;
     if (live && served < of.total && this.#wanted(of).includes(index)) void this.#fetch(of, index);
     this.#promote(of);
+    return received;
   }
 
   /** A window counts the rows Rust had when it cut them: the count never lags the rows. */

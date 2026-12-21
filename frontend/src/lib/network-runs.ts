@@ -1,5 +1,5 @@
-import { listRemotes, repoRefs, type RepoId } from "$lib/ipc";
-import { currentRemote, headRemote } from "$lib/toolbar-prefs";
+import { fetchTarget, type RepoId } from "$lib/ipc";
+import { currentRemote } from "$lib/toolbar-prefs";
 
 /** What a Fetch, Pull, Push or Sync lends from the app around it. */
 export interface RunHost {
@@ -35,9 +35,6 @@ export function noRemote(kind: "fetch" | "pull" | "push"): [message: string, tit
 /** For a repository the panels may not show: the remote its HEAD branch tracks, else
     `origin`, else the first — what Pull in the toolbar uses for the one on screen. */
 export async function trackedRemote(id: RepoId): Promise<string | null> {
-  const [names, refs] = await Promise.all([
-    listRemotes(id).catch(() => [] as string[]),
-    repoRefs(id).catch(() => null),
-  ]);
-  return refs ? headRemote(refs, names) : currentRemote(null, names);
+  const target = await fetchTarget(id).catch(() => null);
+  return target ? currentRemote(target[1], target[0]) : null;
 }

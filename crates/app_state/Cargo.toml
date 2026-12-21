@@ -53,6 +53,7 @@ windows-registry.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+git_engine = { workspace = true, features = ["test-probes"] }
 test_fixtures.workspace = true
 
 [target.'cfg(target_env = "musl")'.dependencies]

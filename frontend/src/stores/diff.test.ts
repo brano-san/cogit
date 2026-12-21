@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const diffFile = vi.fn();
 const commands = {
-  diffFile: vi.fn(),
+  diffFile,
+  diffPreview: vi.fn(async (...args: unknown[]) => {
+    const reply = await diffFile(...args);
+    return reply.status === "ok" ? { ...reply, data: [reply.data, null] } : reply;
+  }),
   diffEdited: vi.fn(),
   readEditable: vi.fn(),
   imageSides: vi.fn(),
@@ -338,6 +343,13 @@ describe("diff view preferences", () => {
 
 describe("clicking from one image to another", () => {
   beforeEach(() => diff.clear());
+
+  it("uses images returned with the classified diff", async () => {
+    commands.diffPreview.mockResolvedValueOnce({ status: "ok", data: [{ kind: "image" }, ["old", "new"]] });
+    await diff.load(REPO, SPEC, "preview.png");
+    expect(diff.images).toEqual(["old", "new"]);
+    expect(commands.imageSides).not.toHaveBeenCalled();
+  });
 
   // The pictures take a second round trip; the first file's used to land under the second.
   it("never shows the first image's pictures under the second", async () => {

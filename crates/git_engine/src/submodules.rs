@@ -232,6 +232,20 @@ impl RepoHandle {
         Ok(out)
     }
 
+    pub(crate) fn module_urls(&self) -> Result<Vec<(String, String)>> {
+        let mut urls: Vec<_> = self
+            .modules()?
+            .into_iter()
+            .filter_map(|module| {
+                let path = module.path().ok()?.to_string();
+                let raw = url(&module);
+                Some((path, resolved(&module, &raw).unwrap_or(raw)))
+            })
+            .collect();
+        urls.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(urls)
+    }
+
     pub(crate) fn module_links(&self) -> Result<Vec<(String, String)>> {
         let mut links: Vec<_> = self
             .modules()?
@@ -294,7 +308,11 @@ impl RepoHandle {
 
     /// `init` also registers the submodule in `.git/config`, which a plain update skips.
     pub fn update_submodule(&self, path: &str, init: bool) -> Result<()> {
-        if !self.submodules()?.iter().any(|module| module.path == path) {
+        if !self.modules()?.iter().any(|module| {
+            module
+                .path()
+                .is_ok_and(|value| String::from_utf8_lossy(&value) == path)
+        }) {
             return Err(GitError::InvalidState(format!("no submodule at {path}")));
         }
         let flags: &[&str] = if init { &["--init"] } else { &[] };
@@ -304,6 +322,8 @@ impl RepoHandle {
     /// A deinitialised submodule leaves an empty directory; `open_exact` refuses it rather
     /// than discovering its way up into the parent.
     fn submodule_state(&self, path: &str) -> Option<Inside> {
+        #[cfg(test)]
+        CHILDREN.set(CHILDREN.get() + 1);
         let inner = RepoHandle::open_exact(&self.root().join(path)).ok()?;
         let (oid, branch) = match inner.head().ok()? {
             crate::Head::Branch { oid, name } => (Some(oid), Some(name)),
@@ -347,4 +367,32 @@ mod relative_url_tests {
         );
         assert_eq!(resolve_relative_url("https://x/y", base), None);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static CHILDREN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn signing_and_validation_skip_children() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file(".gitmodules", "[submodule \"z\"]\npath = z\nurl = https://example.org/z\n[submodule \"a\"]\npath = a\nurl = https://example.org/a\n").unwrap();
+    let seen = std::cell::RefCell::new(Vec::new());
+    CHILDREN.set(0);
+    let repo = RepoHandle::open(f.path())
+        .unwrap()
+        .signed_for_submodules(&["explicit"], |url| {
+            seen.borrow_mut().push(url.to_owned());
+            None
+        });
+    assert_eq!(
+        seen.into_inner(),
+        ["explicit", "https://example.org/a", "https://example.org/z"]
+    );
+    assert!(matches!(
+        repo.update_submodule("missing", true),
+        Err(GitError::InvalidState(_))
+    ));
+    assert_eq!(CHILDREN.get(), 0);
 }

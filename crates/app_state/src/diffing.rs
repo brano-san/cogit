@@ -64,9 +64,39 @@ pub(crate) fn patch_of(
     })
 }
 
+pub type ImageSides = (Option<String>, Option<String>);
+pub type DiffPreview = (diff_engine::FileDiff, Option<ImageSides>);
+
+pub(crate) enum Input<'a> {
+    Original,
+    Edited(Vec<u8>),
+    Preview(&'a mut Option<ImageSides>),
+}
+
+fn encode_images(old: Option<Vec<u8>>, new: Option<Vec<u8>>) -> ImageSides {
+    let encode = |bytes: Option<Vec<u8>>| {
+        bytes.and_then(|data| {
+            diff_engine::image_mime(&data).map(|mime| diff_engine::data_url(mime, &data))
+        })
+    };
+    (encode(old), encode(new))
+}
+
 const DIFFED_TOGETHER: usize = 256;
 
 impl AppState {
+    pub(crate) fn local_diff_preview(
+        &self,
+        repo: RepoId,
+        spec: &git_engine::DiffSpec,
+        path: &str,
+        options: &diff_engine::DiffOptions,
+    ) -> Result<DiffPreview, git_engine::GitError> {
+        let mut images = None;
+        let diff = self.diff_with(repo, spec, path, options, Input::Preview(&mut images))?;
+        Ok((diff, images))
+    }
+
     pub(crate) fn local_diff_file(
         &self,
         repo: RepoId,
@@ -74,7 +104,7 @@ impl AppState {
         path: &str,
         options: &diff_engine::DiffOptions,
     ) -> Result<diff_engine::FileDiff, git_engine::GitError> {
-        self.diff_with(repo, spec, path, options, None)
+        self.diff_with(repo, spec, path, options, Input::Original)
     }
 
     /// The working file as the editor holds it: the bytes its save would write stand in
@@ -89,7 +119,7 @@ impl AppState {
         options: &diff_engine::DiffOptions,
     ) -> Result<diff_engine::FileDiff, git_engine::GitError> {
         let edited = git_engine::editable::encode(text, shape)?;
-        self.diff_with(repo, spec, path, options, Some(edited))
+        self.diff_with(repo, spec, path, options, Input::Edited(edited))
     }
 
     fn diff_with(
@@ -98,10 +128,16 @@ impl AppState {
         spec: &git_engine::DiffSpec,
         path: &str,
         options: &diff_engine::DiffOptions,
-        edited: Option<Vec<u8>>,
+        input: Input<'_>,
     ) -> Result<diff_engine::FileDiff, git_engine::GitError> {
         let handle = self.handle(repo)?;
         let snapshot = handle.diff_snapshot(spec)?;
+        if matches!(spec, git_engine::DiffSpec::CommitVsParent { .. })
+            && let Some((owner, projection)) = self.projection.lock().entry.as_ref()
+            && *owner == repo
+        {
+            snapshot.reuse_projection(projection);
+        }
         diff_in(
             &handle,
             &snapshot,
@@ -109,7 +145,7 @@ impl AppState {
             spec,
             path,
             options,
-            edited,
+            input,
         )
     }
 }
@@ -121,14 +157,19 @@ pub(crate) fn diff_in(
     spec: &git_engine::DiffSpec,
     path: &str,
     options: &diff_engine::DiffOptions,
-    edited: Option<Vec<u8>>,
+    input: Input<'_>,
 ) -> Result<diff_engine::FileDiff, git_engine::GitError> {
     let old_path = snapshot.rename_source(path)?.unwrap_or(path);
     if let Some(diff) = too_large(snapshot.sizes(old_path, path)?, options.text_limit()) {
         return Ok(named(diff, snapshot, (old_path, path)));
     }
-    let (old, new) = snapshot.sides(old_path, path)?;
-    let new = edited.or(new);
+    let limit = matches!(input, Input::Preview(_)).then_some(diff_engine::MAX_IMAGE_BYTES);
+    let (old, new) = snapshot.sides_with_limit(old_path, path, limit)?;
+    let (new, images) = match input {
+        Input::Edited(bytes) => (Some(bytes), None),
+        Input::Original => (new, None),
+        Input::Preview(images) => (new, Some(images)),
+    };
     if old.is_none() && new.is_none() {
         return pointer_diff(handle, spec, path);
     }
@@ -152,14 +193,20 @@ pub(crate) fn diff_in(
             &content(attributes.content(path)),
         ),
     };
-    Ok(finish_diff(
+    let diff = finish_diff(
         diff,
         handle,
         snapshot,
         spec,
         (old_path, path),
         (old.is_some(), new.is_some()),
-    ))
+    );
+    if let Some(images) = images
+        && matches!(diff, diff_engine::FileDiff::Image { .. })
+    {
+        *images = Some(encode_images(old, new));
+    }
+    Ok(diff)
 }
 
 fn finish_diff(
@@ -236,7 +283,11 @@ impl AppState {
         }
         // The spec resolved once for every path: per path it cost a revision walk, an
         // index read and, for each path the old tree lacks, a tree diff with renames.
-        let snapshot = handle.diff_snapshot(spec)?;
+        let mut snapshot = handle.diff_snapshot(spec)?;
+        let names = paths.iter().map(String::as_str);
+        snapshot.prepare_roots(names.clone(), names, &|| {
+            !self.diff_request_is_current(repo, request)
+        });
         let mut attributes = handle.diff_attributes();
         // Per text diff, in its order: the old path of a rename, and which sides exist,
         // for a file whose bytes are equal.
@@ -474,13 +525,22 @@ impl AppState {
         spec: &git_engine::DiffSpec,
         path: &str,
     ) -> Result<(Option<String>, Option<String>), git_engine::GitError> {
-        let (old, new) = self.handle(repo)?.diff_sides(spec, path)?;
-        let encode = |bytes: Option<Vec<u8>>| {
-            bytes.and_then(|data| {
-                diff_engine::image_mime(&data).map(|mime| diff_engine::data_url(mime, &data))
-            })
-        };
-        Ok((encode(old), encode(new)))
+        let handle = self.handle(repo)?;
+        let snapshot = handle.diff_snapshot(spec)?;
+        let old_path = snapshot.rename_source(path)?.unwrap_or(path);
+        if too_large(
+            snapshot.sizes(old_path, path)?,
+            diff_engine::MAX_IMAGE_BYTES,
+        )
+        .is_some()
+        {
+            return Err(git_engine::GitError::InvalidState(
+                "Image exceeds the preview size limit".to_owned(),
+            ));
+        }
+        let (old, new) =
+            snapshot.sides_with_limit(old_path, path, Some(diff_engine::MAX_IMAGE_BYTES))?;
+        Ok(encode_images(old, new))
     }
 }
 
@@ -686,4 +746,50 @@ fn pointer_diff(
 
 fn absent(path: &str) -> git_engine::GitError {
     git_engine::GitError::InvalidState(format!("{path} is absent from both sides of the diff"))
+}
+
+#[test]
+fn preview_reads_image_sides_once() {
+    let f = test_fixtures::linear(1).unwrap();
+    let path = "image.png";
+    use git_engine::probes::{
+        Operation::{Blob, Disk},
+        trace,
+    };
+    let old = b"\x89PNG\r\n\x1a\nold";
+    let new = b"\x89PNG\r\n\x1a\nnew";
+    std::fs::write(f.path().join(path), old).unwrap();
+    f.git(&["add", path]).unwrap();
+    std::fs::write(f.path().join(path), new).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let spec = git_engine::DiffSpec::WorkTreeVsIndex;
+    let ((diff, images), events) = trace(|| {
+        state
+            .diff_preview(repo, &spec, path, &Default::default())
+            .unwrap()
+    });
+    let ((legacy, pair), before) = trace(|| {
+        (
+            state
+                .diff_file(repo, &spec, path, &Default::default())
+                .unwrap(),
+            state.image_sides(repo, &spec, path).unwrap(),
+        )
+    });
+    assert!(matches!(diff, diff_engine::FileDiff::Image { .. }));
+    assert_eq!(
+        serde_json::to_value(diff).unwrap(),
+        serde_json::to_value(legacy).unwrap()
+    );
+    assert_eq!(images.unwrap(), pair);
+    assert_eq!(
+        pair,
+        (
+            Some(diff_engine::data_url("image/png", old)),
+            Some(diff_engine::data_url("image/png", new))
+        )
+    );
+    assert_eq!(before, [Blob, Disk, Blob, Disk]);
+    assert_eq!(events, [Blob, Disk]);
 }

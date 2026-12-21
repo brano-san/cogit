@@ -68,6 +68,7 @@ export class ContentSearch {
   #generation = 0;
   #operation: number | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #publication: ReturnType<typeof setTimeout> | undefined;
   #repo: () => RepoId | null;
   #run: Runner;
   #cancel: Canceller;
@@ -104,6 +105,8 @@ export class ContentSearch {
 
   #stop(): void {
     clearTimeout(this.#timer);
+    clearTimeout(this.#publication);
+    this.#publication = undefined;
     this.#generation += 1;
     if (this.#operation !== null) void this.#cancel(this.#operation);
     this.#operation = null;
@@ -119,6 +122,13 @@ export class ContentSearch {
     const found = new Map<string, number>();
     const current = () => generation === this.#generation;
 
+    let first = true;
+    const flush = () => {
+      if (!current()) return;
+      clearTimeout(this.#publication);
+      this.#publication = undefined;
+      this.hits = new Map(found);
+    };
     const onChunk = (chunk: SearchChunk) => {
       if (chunk.kind === "started") {
         if (current()) this.#operation = chunk.id;
@@ -128,23 +138,29 @@ export class ContentSearch {
       if (!current()) return;
       if (chunk.kind === "matches") {
         for (const match of chunk.matches) found.set(match.path, (found.get(match.path) ?? 0) + 1);
+        if (first) flush();
+        else this.#publication ??= setTimeout(flush, 16);
+        first = false;
       } else {
+        flush();
         this.#generation += 1;
         this.#operation = null;
         this.busy = false;
       }
       this.error = null;
-      this.hits = new Map(found);
     };
 
     try {
       await this.#run(repo, query, onChunk);
+      if (current() && this.#publication !== undefined) flush();
     } catch (err) {
       if (!current()) return;
       this.#generation += 1;
       this.#operation = null;
       this.busy = false;
       this.error = err instanceof Error ? err.message : String(err);
+      clearTimeout(this.#publication);
+      this.#publication = undefined;
       this.hits = new Map();
     }
   }

@@ -51,6 +51,8 @@ fn compact_replies_are_opt_in_and_decode_as_the_same_dtos() {
         let value: Value = serde_json::from_str(answer.get()).unwrap();
         assert_eq!(value["verified_cleanup"], true);
         assert_eq!(value["packed_lines"], true);
+        assert_eq!(value["fetch_target"], true);
+        assert_eq!(value["diff_preview"], true);
         let summary: app_state::RepoSummary =
             serde_json::from_value(value["summary"].clone()).unwrap();
         (answer.get().len(), summary)
@@ -134,6 +136,9 @@ fn paired_agent_preserves_file_and_graph_results_and_gates_cleanup() {
     ] {
         f.write_file("base.txt", "changed\n").unwrap();
         f.write_file("α.txt", "test\n").unwrap();
+        std::fs::write(f.path().join("preview.png"), b"\x89PNG\r\n\x1a\nold").unwrap();
+        f.git(&["add", "preview.png"]).unwrap();
+        std::fs::write(f.path().join("preview.png"), b"\x89PNG\r\n\x1a\nnew").unwrap();
         let (local, remote) = (AppState::new(), AppState::new());
         let near = local.open_repository(f.path()).unwrap();
         let far = remote.open_repository_on(&host, f.path()).unwrap();
@@ -155,6 +160,28 @@ fn paired_agent_preserves_file_and_graph_results_and_gates_cleanup() {
             ))
         };
         assert_eq!(files(&local, x), files(&remote, y));
+        assert_eq!(
+            local.fetch_target(x).unwrap(),
+            remote.fetch_target(y).unwrap()
+        );
+        let spec = git_engine::DiffSpec::WorkTreeVsIndex;
+        let options = diff_engine::DiffOptions::default();
+        for path in ["base.txt", "preview.png"] {
+            let expected = local.diff_preview(x, &spec, path, &options).unwrap();
+            let (diff, images) = remote.diff_preview(y, &spec, path, &options).unwrap();
+            if path == "preview.png" && legacy.is_none() {
+                assert!(matches!(images, Some((Some(_), Some(_)))));
+            }
+            let images = if legacy.is_some()
+                && images.is_none()
+                && matches!(diff, diff_engine::FileDiff::Image { .. })
+            {
+                Some(remote.image_sides(y, &spec, path).unwrap())
+            } else {
+                images
+            };
+            assert_eq!(json(&expected), json(&(diff, images)));
+        }
         let folder = test_fixtures::tempdir().unwrap();
         let marker = folder.path().join("unrelated.txt");
         std::fs::write(&marker, "keep").unwrap();

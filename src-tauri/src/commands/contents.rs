@@ -90,6 +90,22 @@ pub async fn file_content(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn diff_preview(
+    state: tauri::State<'_, crate::AppContext>,
+    repo: RepoId,
+    spec: DiffSpec,
+    path: String,
+    options: DiffOptions,
+) -> Result<app_state::DiffPreview, GitError> {
+    let app_state = state.state.clone();
+    blocking("diff_preview", move || {
+        app_state.diff_preview(repo, &spec, &path, &options)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn diff_file(
     state: tauri::State<'_, crate::AppContext>,
     repo: RepoId,

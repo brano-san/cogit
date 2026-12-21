@@ -97,6 +97,7 @@ export const commands = {
 	commitMessages: (repo: RepoId, oids: string[]) => typedError<string[] | null, GitError>(__TAURI_INVOKE("commit_messages", { repo, oids })),
 	commitFiles: (repo: RepoId, rev: string) => typedError<FileEntry_Serialize[], GitError>(__TAURI_INVOKE("commit_files", { repo, rev })),
 	diffFile: (repo: RepoId, spec: DiffSpec, path: string, options: DiffOptions_Deserialize) => typedError<FileDiff_Serialize, GitError>(__TAURI_INVOKE("diff_file", { repo, spec, path, options })),
+	diffPreview: (repo: RepoId, spec: DiffSpec, path: string, options: DiffOptions_Deserialize) => typedError<[FileDiff_Serialize, [string | null, string | null] | null], GitError>(__TAURI_INVOKE("diff_preview", { repo, spec, path, options })),
 	/**  An unchanged or ignored file shown whole in the Diff panel; `limit` is Show anyway's. */
 	fileContent: (repo: RepoId, spec: DiffSpec, path: string, limit: number | null) => typedError<FileContent, GitError>(__TAURI_INVOKE("file_content", { repo, spec, path, limit })),
 	/**  The working file being edited, diffed as its save would write it (F-722). */
@@ -104,6 +105,7 @@ export const commands = {
 	worktreeFiles: (repo: RepoId, view: WorktreeView) => typedError<WorktreeFiles_Serialize, GitError>(__TAURI_INVOKE("worktree_files", { repo, view })),
 	/**  The counters and the conflicted paths from one read, for the refresh after a mutation. */
 	workingState: (repo: RepoId) => typedError<WorkingState_Serialize, GitError>(__TAURI_INVOKE("working_state", { repo })),
+	fetchTarget: (repo: RepoId) => typedError<[string[], string | null], GitError>(__TAURI_INVOKE("fetch_target", { repo })),
 	/**  Refs and state without reopening the repository, for the refresh after a commit. */
 	repoRefs: (repo: RepoId) => typedError<RepoRefs_Serialize, GitError>(__TAURI_INVOKE("repo_refs", { repo })),
 	stagePaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_paths", { repo, paths })),

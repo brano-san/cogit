@@ -148,6 +148,14 @@ impl AppState {
         self.open_with(handle, path, None, watch, began, true)
     }
 
+    pub(crate) fn local_fetch_target(
+        &self,
+        repo: RepoId,
+    ) -> Result<(Vec<String>, Option<String>), git_engine::GitError> {
+        let handle = self.handle(repo)?;
+        Ok((handle.remotes()?, handle.head_upstream()))
+    }
+
     /// `open_repository` without the status, the registration and the watcher: after a
     /// commit only these moved, and the status is read by the refresh that follows.
     pub(crate) fn local_repo_refs(&self, repo: RepoId) -> Result<RepoRefs, git_engine::GitError> {
@@ -648,10 +656,10 @@ impl AppState {
     }
 
     fn unregister_if(&self, id: RepoId, owner: Option<RepoId>) -> bool {
-        loop {
+        let retired = loop {
             let route = self.remote(id);
             let _lifecycle = route.as_ref().map(crate::backend::Remote::lifecycle);
-            let remote = {
+            let (remote, retired) = {
                 let mut repos = self.repos.write();
                 let mut routes = self.remotes.write();
                 match (route.as_ref(), routes.get(&id)) {
@@ -665,7 +673,7 @@ impl AppState {
                 if owner.is_some() && (open.listed || open.owner != owner) {
                     return false;
                 }
-                self.walks.forget(&open.root);
+                let retired = self.walks.forget(&open.root);
                 let mut history = self.closes.lock();
                 history.count += 1;
                 let at = history.count;
@@ -673,13 +681,20 @@ impl AppState {
                     history.last.insert(open.root.clone(), at);
                 }
                 repos.remove(&id);
-                routes.remove(&id)
+                (routes.remove(&id), retired)
             };
             if let Some(remote) = remote {
                 self.forget_remote(remote);
             }
-            break;
-        }
+            break retired;
+        };
+        drop(retired);
+        let retired = self
+            .projection
+            .lock()
+            .entry
+            .take_if(|(owner, _)| *owner == id);
+        drop(retired);
         self.handles.forget(id);
         self.forget_row(id);
         self.worktree_leftovers.lock().remove(&id);
@@ -1060,5 +1075,41 @@ mod tests {
         state.register(PathBuf::from("/b"), "b".into());
         let ids: Vec<u32> = state.list().iter().map(|r| r.id.0).collect();
         assert_eq!(ids, vec![1, 2]);
+    }
+}
+
+#[test]
+fn fetch_target_skips_ref_lists() {
+    let f = test_fixtures::linear(2).unwrap();
+    f.git(&["remote", "add", "team/up", "https://example.org/repo"])
+        .unwrap();
+    let git_engine::Head::Branch { name, .. } = git_engine::RepoHandle::open(f.path())
+        .unwrap()
+        .head()
+        .unwrap()
+    else {
+        panic!()
+    };
+    f.git(&["config", &format!("branch.{name}.remote"), "team/up"])
+        .unwrap();
+    f.git(&[
+        "config",
+        &format!("branch.{name}.merge"),
+        "refs/heads/topic",
+    ])
+    .unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    use git_engine::probes::{
+        Operation::{Branches, Tags},
+        trace,
+    };
+    let (_, before) = trace(|| state.repo_refs(repo).unwrap());
+    let ((names, upstream), events) = trace(|| state.fetch_target(repo).unwrap());
+    assert_eq!(names, ["team/up"]);
+    assert_eq!(upstream.as_deref(), Some("team/up/topic"));
+    if !state.is_remote(repo) {
+        assert_eq!(before, [Branches, Tags]);
+        assert!(events.is_empty(), "{events:?}");
     }
 }

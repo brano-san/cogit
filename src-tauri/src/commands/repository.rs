@@ -152,6 +152,16 @@ pub async fn show_repository(
     .await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn fetch_target(
+    state: tauri::State<'_, crate::AppContext>,
+    repo: RepoId,
+) -> Result<(Vec<String>, Option<String>), GitError> {
+    let app_state = state.state.clone();
+    blocking("fetch_target", move || app_state.fetch_target(repo)).await
+}
+
 /// Refs and state without reopening the repository, for the refresh after a commit.
 #[tauri::command]
 #[specta::specta]

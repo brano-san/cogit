@@ -5,6 +5,7 @@ import {
   authorProblem,
   baseBefore,
   fullMessage,
+  selectedMessages,
   modifyPlan,
   rewordPlan,
   squashPlan,
@@ -67,4 +68,38 @@ describe("fullMessage", () => {
     expect(fullMessage({ summary: "Subject", body: "Body" })).toBe("Subject\n\nBody");
     expect(fullMessage({ summary: "Subject", body: "" })).toBe("Subject");
   });
+});
+
+it("bounds message requests and keeps clipboard order", async () => {
+  const ids = Array.from({ length: 1000 }, (_, i) => String(i));
+  let active = 0;
+  let peak = 0;
+  const details = async (summary: string) => {
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    active--;
+    return { summary, body: "" };
+  };
+  const messages = await selectedMessages(ids, async () => null, details);
+  expect(messages).toBe(ids.join("\n\n"));
+  expect(peak).toBe(1);
+  let calls = 0;
+  expect(await selectedMessages(ids, async (group) => {
+    calls++;
+    expect(group.length).toBeLessThanOrEqual(100);
+    return group.slice(0, 50);
+  }, details)).toBe(messages);
+  expect(calls).toBe(20);
+});
+
+it("resumes projections after one oversized message", async () => {
+  const ids = Array.from({ length: 100 }, (_, i) => String(i));
+  const large = "x".repeat(1024 * 1024 + 1);
+  const reads: string[] = [];
+  const text = await selectedMessages(ids, async (group) => group[0] === "0" ? [] : group, async (id) => {
+    reads.push(id);
+    return { summary: large, body: "" };
+  });
+  expect(reads).toEqual(["0"]);
+  expect(text).toBe([large, ...ids.slice(1)].join("\n\n"));
 });

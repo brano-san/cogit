@@ -173,3 +173,93 @@ describe("re-reading the submodule tree", () => {
     expect(submodules.top).toEqual([{ path: "k" }, { path: "new" }]);
   });
 });
+
+it("keeps a refresh newer than the activation", async () => {
+  const opening = submodules.own(A, "C:/delayed");
+  const release = held.get("submodules:1:")!;
+  const newer = submodules.refresh();
+  answer("submodules:1:", [{ path: "new" }]);
+  await newer;
+  release([{ path: "old" }]);
+  await opening;
+  expect(submodules.top).toEqual([{ path: "new" }]);
+});
+
+it("uses the activation read once for every expanded node", async () => {
+  const { moduleMemory } = await import("./module-memory.svelte");
+  const { listSubmodules } = await import("$lib/ipc");
+  moduleMemory.setNode("C:/startup", "child", true);
+  vi.mocked(listSubmodules).mockClear().mockResolvedValueOnce([]).mockResolvedValueOnce([])
+    .mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+  const opening = submodules.own(A, "C:/startup");
+  await opening;
+  await submodules.refresh(opening);
+  expect(listSubmodules).toHaveBeenCalledTimes(2);
+});
+
+it("retries only failed visible nodes after activation", async () => {
+  const { moduleMemory } = await import("./module-memory.svelte");
+  const { listSubmodules } = await import("$lib/ipc");
+  moduleMemory.setNode("C:/retry", "child", true);
+  const list = vi.mocked(listSubmodules).mockReset();
+  list.mockRejectedValueOnce(new Error("busy")).mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ path: "child" }] as never);
+  const activation = submodules.own(A, "C:/retry");
+  await activation;
+  await submodules.refresh(activation);
+  expect(list.mock.calls).toEqual([[A, ""], [A, "child"], [A, ""]]);
+  expect(submodules.top).toEqual([{ path: "child" }]);
+});
+
+it("discards a retry when the tree switches owners", async () => {
+  const { listSubmodules } = await import("$lib/ipc");
+  let release!: () => void;
+  const list = vi.mocked(listSubmodules).mockReset();
+  list.mockRejectedValueOnce(new Error("busy")).mockImplementationOnce(() =>
+    new Promise((resolve) => (release = () => resolve([{ path: "old" }] as never))),
+  ).mockResolvedValueOnce([{ path: "new" }] as never);
+  const refresh = submodules.refresh(submodules.own(A, "C:/before"));
+  await flushed();
+  expect(list).toHaveBeenCalledTimes(2);
+  await submodules.own(B, "C:/after");
+  release();
+  await refresh;
+  expect(submodules.top).toEqual([{ path: "new" }]);
+});
+
+it("leaves a failed child available for a later expansion", async () => {
+  const { moduleMemory } = await import("./module-memory.svelte");
+  const { listSubmodules } = await import("$lib/ipc");
+  const root = "C:/reopen";
+  moduleMemory.opened(root);
+  const list = vi.mocked(listSubmodules).mockReset();
+  list.mockResolvedValueOnce([{ path: "child" }] as never)
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockResolvedValueOnce([{ path: "nested" }] as never);
+  await submodules.own(A, root);
+  const child = submodules.rows[0]!;
+  await submodules.toggle(child);
+  await submodules.toggle(child);
+  await submodules.toggle(child);
+  expect(submodules.children.get("child")).toEqual([{ path: "nested" }]);
+});
+
+it("retries visible descendants after recovering their parent", async () => {
+  const { moduleMemory } = await import("./module-memory.svelte");
+  const { listSubmodules } = await import("$lib/ipc");
+  const root = "C:/visible";
+  moduleMemory.opened(root);
+  moduleMemory.setNode(root, "child", true);
+  moduleMemory.setNode(root, "removed", true);
+  const list = vi.mocked(listSubmodules).mockReset();
+  list.mockRejectedValueOnce(new Error("busy"))
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockResolvedValueOnce([{ path: "child" }] as never)
+    .mockResolvedValueOnce([]);
+  list.mockResolvedValueOnce([]);
+  const activation = submodules.own(A, root);
+  await submodules.refresh(activation);
+  expect(list.mock.calls.slice(3)).toEqual([[A, ""], [A, "child"]]);
+  expect(submodules.children.get("child")).toEqual([]);
+});

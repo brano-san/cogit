@@ -37,6 +37,13 @@ const commands = {
       },
     };
   }),
+  graphRows: vi.fn(async (_repo: number, generation: number, ids: string[]) => ({
+    status: "ok",
+    data: ids.map((id) => {
+      const row = built.get(generation)?.indexOf(id) ?? -1;
+      return row < 0 ? null : row;
+    }) as (number | null)[] | null,
+  })),
   graphRowOf: vi.fn(async (_repo: number, generation: number, oid: string) => {
     const at = generation === generations ? (built.get(generation)?.indexOf(oid) ?? -1) : -1;
     return { status: "ok", data: at < 0 ? null : at };
@@ -849,4 +856,91 @@ it.each([true, false])("ignores an outgoing graph failure before promotion: %s",
   }
   expect(oids()).toEqual(["b"]);
   expect(graph.error).toBeNull();
+});
+
+it("reads selected OIDs once per block even when the viewport evicts them", async () => {
+  const { firstOids, oidsBetween } = await import("$lib/graph-selection");
+  const history = ids(15001, "c");
+  const done = graph.load(A);
+  await last().send(history, true);
+  last().finish();
+  await done;
+  graph.show(12800, 12850);
+  for (let i = 55; i < 104; i++) await graph.entry(i * 128);
+  commands.graphWindow.mockClear();
+  const picked = await firstOids(graph, history.length);
+  expect(commands.graphWindow.mock.calls.length).toBe(40);
+  expect(picked).toEqual(history.slice(0, 5000));
+  expect(await oidsBetween(graph, "c15000", "c14800")).toEqual(history.slice(14800));
+  expect(graph.loadedRows()).toBeLessThanOrEqual(48 * 128);
+});
+
+it("orders an evicted selection without a scan per commit", async () => {
+  const { firstOids } = await import("$lib/graph-selection");
+  const history = ids(8000, "q");
+  const done = graph.load(A);
+  await last().send(history, true);
+  last().finish();
+  await done;
+  const picked = await firstOids(graph, 1000);
+  graph.show(7800, 7850);
+  for (let i = 12; i < 62; i++) await graph.entry(i * 128);
+  commands.graphRowOf.mockClear();
+  const rows = await graph.selectionRows(picked);
+  const positions = [...rows.values()];
+  const scans = vi.spyOn(graph, "loadedIndexOf");
+  const items = graph.replayItems(picked, rows);
+  const count = scans.mock.calls.length;
+  scans.mockRestore();
+  expect(items).toHaveLength(picked.length);
+  expect(items[0]).toBe((await import("$lib/format")).shortOid(picked[0]!));
+  expect(count).toBe(0);
+  expect(positions).toEqual(picked.map((_, i) => i));
+  expect(commands.graphRowOf.mock.calls.length).toBe(0);
+});
+
+it("batches unordered misses, rejects missing rows and supports legacy agents", async () => {
+  const history = ids(4000, "w");
+  const done = graph.load(A);
+  await last().send(history, true);
+  last().finish();
+  await done;
+  commands.graphRows.mockClear();
+  const picked = history.slice(-1001).reverse();
+  const rows = await graph.selectionRows([...picked, picked[0]!]);
+  expect(commands.graphRows.mock.calls.map((call) => call[2].length)).toEqual([500, 500, 1]);
+  expect(rows.get("w3999")).toBe(3999);
+  await expect(graph.selectionRows(["missing"])).rejects.toThrow("graph changed");
+  commands.graphRows.mockResolvedValueOnce({ status: "ok", data: null });
+  expect((await graph.selectionRows(["w3998"])).get("w3998")).toBe(3998);
+});
+
+it("abandons ranges and group actions on a repository switch", async () => {
+  const history = ids(4000, "s");
+  const done = graph.load(A);
+  await last().send(history, true);
+  last().finish();
+  await done;
+  const range = graph.rangeOids(3000, 3200);
+  const group = graph.selectionRows(["s3998"]);
+  open(B);
+  expect(await range).toEqual([]);
+  await expect(group).rejects.toThrow("graph changed");
+});
+
+it("abandons slow Ctrl+A and Shift ranges on a newer intent in the same walk", async () => {
+  const { firstOids, oidsBetween } = await import("$lib/graph-selection");
+  const history = ids(8000, "q");
+  const done = graph.load(A);
+  await last().send(history, true);
+  last().finish();
+  await done;
+  const all = firstOids(graph, history.length);
+  graph.beginSelection();
+  expect(await all).toEqual([]);
+  const old = oidsBetween(graph, "q2", "q7000");
+  graph.beginSelection();
+  const next = oidsBetween(graph, "q2", "q5");
+  expect(await old).toBeNull();
+  expect(await next).toEqual(history.slice(2, 6));
 });

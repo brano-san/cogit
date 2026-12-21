@@ -86,7 +86,7 @@ pub use credentials::{
     CredentialStore, KnownCredential, SecretError, SignIn, SshKeys, SshRepositoryKey,
     credential_host, credential_target, host_input, host_of, private_keys, ssh_host, ssh_keys,
 };
-pub use diffing::FileContent;
+pub use diffing::{DiffPreview, FileContent, ImageSides};
 pub use graph_cache::{GraphProgress, GraphReport, GraphWindow, PROGRESS_EVERY, throttled};
 pub use host_keys::HostKeyAsk;
 pub use hosting::{CiCheck, CiState, CiStatus};
@@ -310,6 +310,7 @@ pub struct AppState {
     /// Each repository's quiet window, outliving its watchers (see `fs_watcher::Silence`).
     silences: parking_lot::Mutex<HashMap<RepoId, fs_watcher::Silence>>,
     walks: walks::Walks,
+    projection: parking_lot::Mutex<history::ProjectionCache>,
     journal: Arc<RwLock<std::collections::VecDeque<git_engine::GitOutput>>>,
     safety: RwLock<Vec<safety::Undoable>>,
     next_entry_id: AtomicU32,
@@ -387,6 +388,7 @@ impl AppState {
             recently_shown: parking_lot::Mutex::new(Vec::new()),
             silences: parking_lot::Mutex::new(HashMap::new()),
             walks: walks::Walks::default(),
+            projection: parking_lot::Mutex::default(),
             journal: Arc::new(RwLock::new(std::collections::VecDeque::with_capacity(
                 JOURNAL_CAPACITY,
             ))),

@@ -96,12 +96,15 @@ async function cascade(
   let state: WorkingState | null = null;
   if (plan.worktree && context.workingFiles()) {
     steps.start();
-    state = await context.loadWorktree(id);
+    const files = context.loadWorktree(id);
+    context.refreshWorktrees(id);
+    state = await files;
     steps.end("files");
     if (left()) return false;
     context.freshened(["files", "commit"]);
+  } else {
+    context.refreshWorktrees(id);
   }
-  context.refreshWorktrees(id);
 
   // The file list above carried the counters; without it `afterMutation` reads them.
   // `git stash` in a terminal moves only refs/stash: Stashes and Lost Commits read it too.

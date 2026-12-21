@@ -211,6 +211,8 @@ impl RepoHandle {
         if needle.is_empty() {
             return None;
         }
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Matcher);
         let refs = if query.text_in.refs {
             self.matching_ref_tips(&needle)
         } else {

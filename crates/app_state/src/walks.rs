@@ -15,7 +15,7 @@ pub(crate) enum Spare {
     Leave,
 }
 
-struct Walk {
+pub(crate) struct Walk {
     epoch: u64,
     done: OnceLock<Option<Arc<WorktreeFiles>>>,
     spare: AtomicBool,
@@ -36,10 +36,12 @@ impl Walk {
     }
 }
 
+type Jobs = Arc<parking_lot::Mutex<HashMap<PathBuf, Arc<Walk>>>>;
+
 #[derive(Default)]
 pub(crate) struct Walks {
     epoch: Arc<AtomicU64>,
-    by_root: parking_lot::Mutex<HashMap<PathBuf, Arc<Walk>>>,
+    by_root: Jobs,
 }
 
 pub(crate) struct OpenWalk<'a> {
@@ -100,15 +102,19 @@ impl Walks {
         Some(opening)
     }
 
-    pub(crate) fn forget(&self, root: &std::path::Path) {
-        let removed = self.by_root.lock().remove(root);
-        drop(removed);
+    pub(crate) fn forget(&self, root: &std::path::Path) -> Option<Arc<Walk>> {
+        self.by_root.lock().remove(root)
     }
 
     fn reserve(&self, root: &std::path::Path, spare: Spare) -> Reservation {
         let epoch = self.epoch.load(Ordering::Acquire);
+        let mut retired = Vec::new();
         let mut by_root = self.by_root.lock();
-        by_root.retain(|_, walk| walk.joinable(epoch));
+        retired.extend(
+            by_root
+                .extract_if(|_, walk| !walk.joinable(epoch))
+                .map(|(_, walk)| walk),
+        );
         let mut save = spare == Spare::Make;
         if let Some(walk) = by_root.get(root) {
             if walk.done.get().is_none() {
@@ -130,14 +136,18 @@ impl Walks {
             spare: AtomicBool::new(save),
             finished: OnceLock::new(),
         });
-        by_root.insert(root.to_path_buf(), Arc::clone(&walk));
-        Reservation::Lead(Leader(walk))
+        retired.extend(by_root.insert(root.to_path_buf(), Arc::clone(&walk)));
+        Reservation::Lead(Leader(walk, self.by_root.clone()))
     }
 
     fn walk(&self, handle: &RepoHandle, spare: Spare) -> Result<Arc<WorktreeFiles>, GitError> {
         match self.reserve(handle.root(), spare) {
             Reservation::Lead(leader) => return leader.read(handle),
             Reservation::Join(walk) => {
+                #[cfg(all(test, not(feature = "loopback")))]
+                if let Some(resume) = tests::JOINED.take() {
+                    assert!(resume.send(()).is_ok());
+                }
                 if let Some(files) = walk.done.wait() {
                     return Ok(Arc::clone(files));
                 }
@@ -152,13 +162,22 @@ enum Reservation {
     Join(Arc<Walk>),
 }
 
-struct Leader(Arc<Walk>);
+struct Leader(Arc<Walk>, Jobs);
 
 impl Leader {
     fn read(self, handle: &RepoHandle) -> Result<Arc<WorktreeFiles>, GitError> {
         let result = handle.worktree_files().map(Arc::new);
         let _ = self.0.finished.set(Instant::now());
         let _ = self.0.done.set(result.as_ref().ok().map(Arc::clone));
+        if !self.0.spare() || result.is_err() {
+            let mut jobs = self.1.lock();
+            if jobs
+                .get(handle.root())
+                .is_some_and(|job| Arc::ptr_eq(job, &self.0))
+            {
+                jobs.remove(handle.root());
+            }
+        }
         result
     }
 }
@@ -192,6 +211,89 @@ impl AppState {
 #[cfg(all(test, not(feature = "loopback")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_walk_releases_files_without_another_request() {
+        let f = test_fixtures::linear(1).unwrap();
+        let handle = RepoHandle::open(f.path()).unwrap();
+        let walks = Walks::default();
+        for kind in [Spare::Take, Spare::Leave] {
+            let result = walks.walk(&handle, kind).unwrap();
+            let held = Arc::downgrade(&result);
+            drop(result);
+            assert_eq!(held.strong_count(), 0);
+        }
+    }
+
+    thread_local! {
+        pub(super) static JOINED: std::cell::Cell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn overlapping_panels_share_one_status_read() {
+        use git_engine::probes::{Operation::Status, observe, trace};
+        let fixture = test_fixtures::linear(2).unwrap();
+        fixture.write_file("new.txt", "change").unwrap();
+        let state = AppState::new();
+        let id = state.open_repository(fixture.path()).unwrap().repo;
+        if let Some(opening) = state.walks.forget(state.handle(id).unwrap().root()) {
+            opening.done.wait();
+        }
+        let files = || {
+            state
+                .worktree_files(id, Default::default())
+                .unwrap()
+                .change_counts()
+        };
+        let trees = || {
+            let entries = state.worktrees(id).unwrap();
+            let here = entries.iter().find(|e| e.is_current).unwrap();
+            (here.changed, here.untracked)
+        };
+        let (_, events) = trace(|| assert_eq!(files(), trees()));
+        assert_eq!(events.iter().filter(|&&e| e == Status).count(), 2);
+        for invalidated in [false, true] {
+            let (entered, wait) = std::sync::mpsc::channel();
+            let (resume, paused) = std::sync::mpsc::channel();
+            let limit = Duration::from_secs(30);
+            let reads = Arc::new(AtomicU64::new(0));
+            std::thread::scope(|scope| {
+                let lead = reads.clone();
+                let first = scope.spawn(|| {
+                    observe(
+                        move |op| {
+                            if op == Status && lead.fetch_add(1, Ordering::Relaxed) == 0 {
+                                entered.send(()).unwrap();
+                                paused.recv_timeout(limit).unwrap();
+                            }
+                        },
+                        files,
+                    )
+                });
+                wait.recv_timeout(limit).unwrap();
+                if invalidated {
+                    state.walks.moved();
+                }
+                JOINED.set(Some(resume.clone()));
+                let other = reads.clone();
+                let second = observe(
+                    move |op| {
+                        if op == Status {
+                            other.fetch_add(1, Ordering::Relaxed);
+                            resume.send(()).unwrap();
+                        }
+                    },
+                    trees,
+                );
+                JOINED.take();
+                assert_eq!(first.join().unwrap(), second);
+            });
+            assert_eq!(
+                reads.load(Ordering::Relaxed),
+                if invalidated { 2 } else { 1 }
+            );
+        }
+    }
 
     #[test]
     fn review_failed_open_releases_its_own_reservation() {

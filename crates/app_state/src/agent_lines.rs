@@ -185,6 +185,18 @@ impl PackedLines for FileDiff {
     }
 }
 
+impl PackedLines for crate::DiffPreview {
+    type Wire = (Diff, Option<crate::ImageSides>);
+
+    fn pack(self) -> Self::Wire {
+        (self.0.pack(), self.1)
+    }
+
+    fn unpack(wire: Self::Wire) -> Self {
+        (FileDiff::unpack(wire.0), wire.1)
+    }
+}
+
 impl PackedLines for DiffBatch {
     type Wire = Option<Vec<(String, Diff)>>;
 

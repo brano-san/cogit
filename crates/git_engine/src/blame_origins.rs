@@ -141,7 +141,27 @@ impl RepoHandle {
     /// Diffs each source against its previous version: a line in a hunk that also
     /// removed lines was modified, one in a pure insertion was added.
     fn mark_changes(&self, report: &mut BlameReport, ignore_whitespace: bool) {
-        let mut modified: HashMap<u32, Vec<bool>> = HashMap::new();
+        let mut by_source = Vec::new();
+        if report
+            .sources
+            .iter()
+            .filter(|s| s.previous.is_some())
+            .nth(1)
+            .is_some()
+        {
+            by_source.resize_with(report.sources.len(), Vec::new);
+            for (index, line) in report.lines.iter().enumerate() {
+                let source = line.source as usize;
+                if report
+                    .sources
+                    .get(source)
+                    .is_some_and(|source| source.previous.is_some())
+                {
+                    by_source[source].push(index);
+                }
+            }
+        }
+        let mut flags = Vec::new();
         for (index, source) in report.sources.iter().enumerate() {
             let Some(previous) = &source.previous else {
                 continue;
@@ -166,7 +186,8 @@ impl RepoHandle {
                     line.retain(|c| !c.is_whitespace());
                 }
             }
-            let mut flags = vec![false; after.len()];
+            flags.clear();
+            flags.resize(after.len(), false);
             for hunk in line_hunks(&before, &after) {
                 let old = &before[hunk.before.start as usize..hunk.before.end as usize];
                 let new = &after[hunk.after.start as usize..hunk.after.end as usize];
@@ -176,17 +197,34 @@ impl RepoHandle {
                     }
                 }
             }
-            modified.insert(u32::try_from(index).unwrap_or(u32::MAX), flags);
-        }
-
-        for line in &mut report.lines {
-            let flagged = modified
-                .get(&line.source)
-                .and_then(|flags| flags.get(line.orig_line.saturating_sub(1) as usize))
-                .copied()
-                .unwrap_or(false);
-            if flagged {
-                line.change = LineChange::Modified;
+            #[cfg(test)]
+            {
+                let groups = by_source.capacity() * size_of::<Vec<usize>>()
+                    + by_source
+                        .iter()
+                        .map(|rows| rows.capacity() * size_of::<usize>())
+                        .sum::<usize>();
+                HELD.set(HELD.get().max(flags.capacity() + groups));
+            }
+            let mark = |line: &mut OriginLine| {
+                if flags
+                    .get(line.orig_line.saturating_sub(1) as usize)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    line.change = LineChange::Modified;
+                }
+            };
+            if let Some(rows) = by_source.get(index) {
+                for &row in rows {
+                    mark(&mut report.lines[row]);
+                }
+            } else {
+                report
+                    .lines
+                    .iter_mut()
+                    .filter(|line| line.source as usize == index)
+                    .for_each(mark);
             }
         }
     }
@@ -438,4 +476,61 @@ mod tests {
         assert!(is_uncommitted(UNCOMMITTED));
         assert!(!is_uncommitted(&oid));
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn flags_hold_one_revision() {
+    let f = test_fixtures::linear(1).unwrap();
+    let mut lines = vec!["original content"; 100];
+    for i in 0..=4 {
+        lines[i] = ["zero", "one", "two", "three", "four"][i];
+        f.write_file("tracked", &lines.join("\n")).unwrap();
+        f.git(&["add", "tracked"]).unwrap();
+        f.commit_staged(i as i64 + 2, "edit").unwrap();
+    }
+    let repo = RepoHandle::open(f.path()).unwrap();
+    HELD.set(0);
+    let report = repo.blame_origins("tracked", Some("HEAD"), false).unwrap();
+    assert_eq!(report.sources.len(), 5);
+    assert!(
+        report.lines[1..5]
+            .iter()
+            .all(|l| l.change == LineChange::Modified)
+    );
+    assert!(
+        report.lines[5..]
+            .iter()
+            .all(|l| l.change == LineChange::Added)
+    );
+    assert!(HELD.get() < 400);
+}
+
+#[test]
+fn dense_source_needs_only_flags() {
+    let f = test_fixtures::linear(1).unwrap();
+    for (i, text) in ["before", "after"].into_iter().enumerate() {
+        f.write_file("tracked", &vec![text; 1024].join("\n"))
+            .unwrap();
+        f.git(&["add", "tracked"]).unwrap();
+        f.commit_staged(i as i64 + 2, "replace").unwrap();
+    }
+    HELD.set(0);
+    let report = RepoHandle::open(f.path())
+        .unwrap()
+        .blame_origins("tracked", Some("HEAD"), false)
+        .unwrap();
+    assert_eq!(report.sources.len(), 1);
+    assert_eq!(report.lines.len(), 1024);
+    assert!(
+        report
+            .lines
+            .iter()
+            .all(|l| l.change == LineChange::Modified)
+    );
+    assert_eq!(HELD.get(), 1024);
 }

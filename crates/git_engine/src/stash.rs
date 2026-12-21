@@ -382,7 +382,12 @@ impl RepoHandle {
             return Err(GitError::InvalidState(format!("{stash} is not a stash")));
         };
         let (base, index) = (self.tree_of(base)?, self.tree_of(index)?);
+        if base.id() == index.id() {
+            return Ok(Vec::new());
+        }
         let entry = |tree: &gix::Tree<'_>, path: &str| {
+            #[cfg(test)]
+            LOOKUPS.set(LOOKUPS.get() + 1);
             tree.lookup_entry_by_path(path)
                 .map_err(|err| GitError::Internal(format!("cannot look up {path}: {err}")))
                 .map(|entry| entry.map(|entry| (entry.mode(), entry.object_id())))
@@ -687,4 +692,28 @@ impl RepoHandle {
             untracked_rev: untracked_rev.map(|oid| oid.to_string()),
         })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn identical_stash_trees_skip_lookups() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("tracked", "before").unwrap();
+    f.git(&["add", "tracked"]).unwrap();
+    f.commit_staged(2, "tracked").unwrap();
+    f.write_file("tracked", "after").unwrap();
+    f.git(&["stash", "push"]).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    LOOKUPS.set(0);
+    let paths = vec!["tracked".to_owned(); 100];
+    assert!(
+        repo.staged_in_stash("refs/stash", &paths)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(LOOKUPS.get(), 0);
 }

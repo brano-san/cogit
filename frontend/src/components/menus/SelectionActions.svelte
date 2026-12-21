@@ -7,6 +7,7 @@
   import {
     cherryPick,
     commitDetails,
+    commitMessages,
     mergeInto,
     mergeOctopus,
     popupContextMenu,
@@ -14,7 +15,6 @@
     type RepoId,
   } from "$lib/ipc";
   import { pushTo } from "$lib/ipc/ref-ops";
-  import { shortOid } from "$lib/format";
   import { appDeleteHost } from "$lib/ref-delete-host";
   import { runDeletion } from "$lib/ref-delete-run";
   import { branchPushes, type PushBranch } from "$lib/push-branches";
@@ -30,7 +30,7 @@
     selectionQuestion,
     toggleSelected,
   } from "$lib/ref-selection";
-  import { fullMessage } from "$lib/rewrite-plans";
+  import { selectedMessages } from "$lib/rewrite-plans";
   import { askMerge } from "$lib/merge-choice";
   import {
     branchMergeSources,
@@ -61,7 +61,7 @@
 
   let { input, afterRefChange, reloadGraph }: Props = $props();
 
-  type Target = { kind: "commits"; oids: readonly string[] } | { kind: "refs"; nodes: readonly RefNode[] };
+  type Target = { kind: "commits"; oids: readonly string[]; version: number; walk: typeof graph.walk } | { kind: "refs"; nodes: readonly RefNode[] };
 
   /** The chosen id comes back as a `menu-command` event, after the popup has closed. */
   let target: Target | null = null;
@@ -77,7 +77,7 @@
 
   /** `oids` in any order: what the menu needs is only that there are several. */
   export async function commitsContext(oids: readonly string[], x: number, y: number) {
-    target = { kind: "commits", oids };
+    target = { kind: "commits", oids, version: graph.selectionVersion, walk: graph.walk };
     const primary = commit.oid && oids.includes(commit.oid) ? commit.oid : oids[0] ?? null;
     const tools = oids.length === 2 ? await userTools.menus("commit", repository.current?.repo ?? null, {
       file: null, commit: primary, commit2: otherCommit(primary, new Set(oids)), branch: headBranch(),
@@ -146,7 +146,7 @@
   /** True when the id came from one of these menus and has been taken care of. */
   export function run(id: string): boolean {
     if (!id.startsWith(SELECTION_MENU_PREFIX)) return false;
-    void act(id.slice(SELECTION_MENU_PREFIX.length));
+    void act(id.slice(SELECTION_MENU_PREFIX.length)).catch((err) => errors.report(err, "Could not act on the selection"));
     return true;
   }
 
@@ -173,16 +173,7 @@
 
   /** The graph row of each commit: a larger row is an older commit. */
   async function rowsOf(oids: readonly string[]): Promise<Map<string, number>> {
-    const found = await Promise.all(
-      oids.map(async (oid) => [oid, graph.loadedIndexOf(oid) ?? (await graph.indexOf(oid))] as const),
-    );
-    return new Map(found.map(([oid, row]) => [oid, row ?? 0]));
-  }
-
-  function summaryOf(oid: string): string {
-    const at = graph.loadedIndexOf(oid);
-    const summary = at === null ? undefined : graph.rowAt(at)?.commit.summary;
-    return summary ? `${shortOid(oid)} ${summary}` : shortOid(oid);
+    return graph.selectionRows(oids);
   }
 
   async function replay(id: RepoId, oids: readonly string[], pick: boolean) {
@@ -195,7 +186,7 @@
         ? `Cherry-pick ${ordered.length} commits onto the current branch, oldest first?`
         : `Revert ${ordered.length} commits, newest first? Each makes a commit of its own.`,
       confirm: verb,
-      items: ordered.map(summaryOf),
+      items: graph.replayItems(ordered, rows),
     });
     if (!go) return;
     await attempt(pick ? "Cherry-pick failed" : "Revert failed", () =>
@@ -209,6 +200,9 @@
     const at = target;
     if (!id || !at) return;
     if (at.kind === "commits") {
+      if (at.version !== graph.selectionVersion || at.walk !== graph.walk) {
+        throw new Error("The graph changed. Select the commits again.");
+      }
       switch (name) {
         case "merge":
           // Newest first, as the graph lists them: the parents and the message follow it.
@@ -226,8 +220,7 @@
         case "copy-message": {
           const ordered = replayOrder(await rowsOf(at.oids), at.oids, "newest-first");
           try {
-            const details = await Promise.all(ordered.map((oid) => commitDetails(id, oid)));
-            return copy(details.map(fullMessage).join("\n\n"));
+            return copy(await selectedMessages(ordered, (oids) => commitMessages(id, oids), (oid) => commitDetails(id, oid)));
           } catch (err) {
             errors.report(err, "Could not copy the messages");
             return;

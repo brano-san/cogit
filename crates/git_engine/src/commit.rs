@@ -494,12 +494,36 @@ impl RepoHandle {
         after: &gix::Tree<'_>,
         similarity: u32,
     ) -> Result<Vec<FileEntry>> {
-        let plain = Self::tree_changes(before, after, None)?;
+        self.compared_trees(before, after, similarity)
+            .map(|(files, _)| files)
+    }
+
+    pub fn commit_projection(
+        &self,
+        rev: &str,
+    ) -> Result<(Vec<FileEntry>, Option<crate::RenameProjection>)> {
+        let (before, after) = commit_trees(&self.repo, rev)?;
+        let (files, exact) = self.compared_trees(&before, &after, DEFAULT_SIMILARITY)?;
+        let projection = if exact {
+            crate::RenameProjection::from_files(before.id, after.id, &files)
+        } else {
+            None
+        };
+        Ok((files, projection))
+    }
+
+    fn compared_trees(
+        &self,
+        before: &gix::Tree<'_>,
+        after: &gix::Tree<'_>,
+        similarity: u32,
+    ) -> Result<(Vec<FileEntry>, bool)> {
+        let (plain, _) = Self::tree_changes(before, after, None)?;
         let has_destinations = plain.iter().any(|file| file.status == FileStatus::Added);
         let has_sources = plain
             .iter()
             .any(|file| matches!(file.status, FileStatus::Deleted | FileStatus::Modified));
-        let mut files = if has_destinations && has_sources {
+        let (mut files, exact) = if has_destinations && has_sources {
             Self::tree_changes(
                 before,
                 after,
@@ -511,18 +535,21 @@ impl RepoHandle {
                 }),
             )?
         } else {
-            plain
+            (plain, has_destinations)
         };
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(files)
+        Ok((files, exact))
     }
 
     fn tree_changes(
         before: &gix::Tree<'_>,
         after: &gix::Tree<'_>,
         rewrites: Option<gix::diff::Rewrites>,
-    ) -> Result<Vec<FileEntry>> {
+    ) -> Result<(Vec<FileEntry>, bool)> {
         let mut files = Vec::new();
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Comparison);
+        let mut exact = true;
         before
             .changes()
             .map_err(|err| GitError::Internal(format!("cannot start a tree diff: {err}")))?
@@ -532,12 +559,19 @@ impl RepoHandle {
             })
             .for_each_to_obtain_tree(after, |change| {
                 if let Some(entry) = to_entry(&change) {
+                    exact = exact
+                        && matches!(
+                            change,
+                            gix::object::tree::diff::Change::Rewrite {
+                                source_id, id, copy: false, ..
+                            } if source_id == id
+                        );
                     files.push(entry);
                 }
                 Ok::<_, gix::Error>(ControlFlow::Continue(()))
             })
             .map_err(|err| GitError::Internal(format!("tree diff failed: {err}")))?;
-        Ok(files)
+        Ok((files, exact))
     }
 
     pub(crate) fn tree_of(&self, oid: gix::ObjectId) -> Result<gix::Tree<'_>> {

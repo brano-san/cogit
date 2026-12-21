@@ -149,7 +149,7 @@ fn a_stop_between_batches_works_without_a_single_match() {
             }
             (id, crate::Parents::new(), 0)
         });
-        repo.stream_rows(&query, 200, walk, rows, |_| panic!())
+        repo.stream_rows(&query, None, 200, walk, rows, |_| panic!())
             .unwrap();
         assert!(stop.is_stopped());
         assert!(passed.take().len() <= SCAN_BATCH);
@@ -296,20 +296,30 @@ impl RepoHandle {
     /// Every tip peeled to a commit; a ref that names none is reported, not fatal (R-157).
     /// The commits the walk for `query` starts from, as hex ids.
     pub fn walk_tips(&self, query: &CommitQuery) -> Result<Vec<gix::ObjectId>> {
-        Ok(self.tips_for(query)?.ids)
+        Ok(self.tips_for(query, &GraphHeads::read(self))?.ids)
     }
 
-    pub(crate) fn tips_for(&self, query: &CommitQuery) -> Result<Tips> {
+    pub(crate) fn tips_for(&self, query: &CommitQuery, heads: &GraphHeads) -> Result<Tips> {
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Tips);
+        #[cfg(test)]
+        RESOLUTIONS.set(RESOLUTIONS.get() + 1);
         let Some(names) = query.visible_refs.as_deref() else {
             return Ok(Tips {
-                ids: self.graph_tips()?,
+                ids: self.graph_tips(heads)?,
                 ..Tips::default()
             });
         };
 
         let mut tips = Tips::default();
         for rev in names {
-            let Ok(id) = crate::repo::rev_id(&self.repo, rev.as_str()) else {
+            let Some(id) = (if rev == "HEAD" {
+                heads
+                    .head
+                    .map(|id| gix::prelude::ObjectIdExt::attach(id, &self.repo))
+            } else {
+                crate::repo::rev_id(&self.repo, rev.as_str()).ok()
+            }) else {
                 tracing::debug!(rev, "a ticked ref no longer resolves");
                 continue;
             };
@@ -325,7 +335,7 @@ impl RepoHandle {
         }
         // With HEAD comes the branch a merge in progress takes in: drawn as merged (07 §4).
         if names.iter().any(|name| name == "HEAD") {
-            tips.ids.extend(self.merge_head());
+            tips.ids.extend(heads.merge);
         }
         if !tips.skipped.is_empty() {
             tracing::warn!(
@@ -380,6 +390,26 @@ impl RepoHandle {
         topology: Option<&mut dyn crate::Topology>,
         on_chunk: impl FnMut(Vec<GraphCommit>) -> bool,
     ) -> Result<Vec<SkippedRef>> {
+        self.walk_graph(
+            GraphRequest::new(query),
+            chunk_size,
+            rows,
+            passed,
+            topology,
+            on_chunk,
+        )
+    }
+
+    pub fn walk_graph(
+        &self,
+        mut request: GraphRequest<'_>,
+        chunk_size: usize,
+        rows: GraphRows<'_, '_>,
+        passed: Option<&PassedCommits>,
+        topology: Option<&mut dyn crate::Topology>,
+        on_chunk: impl FnMut(Vec<GraphCommit>) -> bool,
+    ) -> Result<Vec<SkippedRef>> {
+        let query = request.query;
         let GraphRows {
             reuse,
             record,
@@ -388,9 +418,16 @@ impl RepoHandle {
         } = rows;
         // Rows without text cannot be matched against a filter.
         let text = text || query.filters_rows();
-        let Tips { ids: tips, skipped } = self.tips_for(query)?;
+        let heads = request
+            .heads
+            .take()
+            .unwrap_or_else(|| GraphHeads::read(self));
+        let Tips { ids: tips, skipped } = match request.tips {
+            Some(tips) => tips,
+            None => self.tips_for(query, &heads)?,
+        };
         if !tips.is_empty() && !self.graph_stopped() {
-            let head = self.first_of(&tips);
+            let head = heads.first_of(&tips);
             let mut uncached;
             let objects = if text {
                 &self.repo
@@ -403,7 +440,7 @@ impl RepoHandle {
             // A filtered list shows matches from every line, the merged ones too (#26).
             let first_parent = query.view.first_parent && !query.filters_rows();
             let shallow = self.shallow_commits();
-            let merging = head.zip(self.merge_head()).filter(|_| !first_parent);
+            let merging = head.zip(heads.merge).filter(|_| !first_parent);
             if let Some(cache) = topology
                 && !reader.has_graph()
                 && !query.view.date_order
@@ -480,7 +517,7 @@ impl RepoHandle {
                         crate::graph_walk::decoder(objects, pool),
                     );
                 }
-                self.stream_rows(query, chunk_size, ordered, rows, on_chunk)?;
+                self.stream_rows(query, request.shown, chunk_size, ordered, rows, on_chunk)?;
                 return Ok(skipped);
             }
             let read = |id| {
@@ -529,18 +566,9 @@ impl RepoHandle {
                 }
                 (None, false) => Box::new(in_graph_order(walk, head, first_parent)),
             };
-            self.stream_rows(query, chunk_size, ordered, rows, on_chunk)?;
+            self.stream_rows(query, request.shown, chunk_size, ordered, rows, on_chunk)?;
         }
         Ok(skipped)
-    }
-
-    /// HEAD, when it is a tip: `first` has to be in the walk, or all of it is read up front.
-    pub(crate) fn first_of(&self, tips: &[gix::ObjectId]) -> Option<gix::ObjectId> {
-        self.repo
-            .head_id()
-            .ok()
-            .map(gix::Id::detach)
-            .filter(|head| tips.contains(head))
     }
 
     fn graph_stopped(&self) -> bool {
@@ -552,6 +580,7 @@ impl RepoHandle {
     fn stream_rows(
         &self,
         query: &CommitQuery,
+        shown: Option<&ShownBy<'_>>,
         chunk_size: usize,
         walk: impl Iterator<Item = (gix::ObjectId, crate::Parents, i64)>,
         mut rows: Rows<'_>,
@@ -561,30 +590,44 @@ impl RepoHandle {
         let stopped = || self.graph_stopped();
         let mut chunk = Vec::with_capacity(chunk_size);
         // Once per walk: a `stat` per row would cost more than reading the commit.
-        let mailmap = if rows.text {
-            self.mailmap()
+        let prepared;
+        let ShownBy {
+            mailmap,
+            filter,
+            text,
+            ..
+        } = if let Some(shown) = shown {
+            shown
         } else {
-            std::sync::Arc::default()
+            prepared = ShownBy {
+                query,
+                filter: RowFilter::of(query),
+                mailmap: if rows.text {
+                    self.mailmap()
+                } else {
+                    std::sync::Arc::default()
+                },
+                text: self.text_match(query),
+            };
+            &prepared
         };
-        let filter = RowFilter::of(query);
-        let text = self.text_match(query);
         let encoding = rows.text.then(|| self.commit_encoding()).flatten();
         let read = |repo: &gix::Repository,
                     trees: &gix::Repository,
                     id,
                     names: &mut crate::Names,
                     last: &mut Option<PathEntry>| {
-            crate::history::inspect_commit(repo, id, encoding, &mailmap, |view| {
+            crate::history::inspect_commit(repo, id, encoding, mailmap, |view| {
                 // The path last, because it costs two tree lookups per candidate.
                 (filter.matches(&view)
                     && text
                         .as_ref()
-                        .is_none_or(|text| text.matches(repo, &view, &mailmap))
+                        .is_none_or(|text| text.matches(repo, &view, mailmap))
                     && query
                         .path
                         .as_deref()
                         .is_none_or(|path| Self::touches(trees, view.object, path, last)))
-                .then(|| (view.time, view.into_text(&mailmap, names)))
+                .then(|| (view.time, view.into_text(mailmap, names)))
             })
         };
         let mut emit = |id, parents: crate::Parents, matched: Option<(i64, CommitText)>| {
@@ -807,6 +850,8 @@ impl ShownBy<'_> {
 
     #[must_use]
     pub fn shows_id(&self, handle: &RepoHandle, id: gix::ObjectId) -> bool {
+        #[cfg(feature = "test-probes")]
+        crate::probes::hit(crate::probes::Operation::Predicate);
         // Matched where it lies in the object: nothing is copied for a yes or a no.
         crate::history::inspect_commit(
             &handle.repo,
@@ -855,6 +900,79 @@ impl PassedCommits {
     }
 }
 
+#[derive(Debug, Hash)]
+pub struct GraphHeads {
+    pub head: Option<gix::ObjectId>,
+    pub merge: Option<gix::ObjectId>,
+    name: Option<gix::bstr::BString>,
+}
+
+impl GraphHeads {
+    fn read(repo: &RepoHandle) -> Self {
+        let head = repo.repo.head().ok();
+        Self {
+            head: head.as_ref().and_then(|h| h.id()).map(gix::Id::detach),
+            name: head
+                .as_ref()
+                .and_then(|h| h.referent_name())
+                .map(|n| n.as_bstr().to_owned()),
+            merge: repo.merge_head(),
+        }
+    }
+
+    /// HEAD, when it is a tip: `first` has to be in the walk, or all of it is read up front.
+    fn first_of(&self, tips: &[gix::ObjectId]) -> Option<gix::ObjectId> {
+        self.head.filter(|head| tips.contains(head))
+    }
+}
+
+#[derive(Debug)]
+pub struct GraphRequest<'q> {
+    query: &'q CommitQuery,
+    tips: Option<Tips>,
+    heads: Option<GraphHeads>,
+    shown: Option<&'q ShownBy<'q>>,
+}
+
+impl<'q> GraphRequest<'q> {
+    #[must_use]
+    pub fn new(query: &'q CommitQuery) -> Self {
+        Self {
+            query,
+            tips: None,
+            heads: None,
+            shown: None,
+        }
+    }
+
+    #[must_use]
+    pub fn query(&self) -> &'q CommitQuery {
+        self.query
+    }
+
+    #[must_use]
+    pub fn with_filter(mut self, shown: Option<&'q ShownBy<'q>>) -> Self {
+        self.shown = shown;
+        self
+    }
+
+    pub fn heads(&mut self, repo: &RepoHandle) -> &GraphHeads {
+        self.heads.get_or_insert_with(|| GraphHeads::read(repo))
+    }
+
+    pub(crate) fn resolve(&mut self, repo: &RepoHandle) -> Result<&Tips> {
+        let heads = self.heads.get_or_insert_with(|| GraphHeads::read(repo));
+        Ok(match &mut self.tips {
+            Some(tips) => tips,
+            empty => empty.insert(repo.tips_for(self.query, heads)?),
+        })
+    }
+
+    pub fn roots(&mut self, repo: &RepoHandle) -> Result<&[gix::ObjectId]> {
+        Ok(&self.resolve(repo)?.ids)
+    }
+}
+
 /// The commits a walk starts from.
 #[derive(Debug, Default)]
 pub(crate) struct Tips {
@@ -869,4 +987,41 @@ pub struct GraphRows<'r, 'h> {
     pub record: Option<&'h mut WalkedHistory>,
     pub text: bool,
     pub cut: Option<&'h CutParents>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn collapsed_selection_resolves_once() {
+    let f = test_fixtures::linear(2).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let query = CommitQuery {
+        visible_refs: Some(vec!["HEAD".into()]),
+        ..Default::default()
+    };
+    RESOLUTIONS.set(0);
+    let mut request = GraphRequest::new(&query);
+    let stamp = repo.graph_fingerprint(&mut request).unwrap();
+    let roots = request.roots(&repo).unwrap().to_vec();
+    f.write_file("fresh", "new").unwrap();
+    f.git(&["add", "fresh"]).unwrap();
+    f.commit_staged(3, "new tip").unwrap();
+    let rows = GraphRows {
+        reuse: None,
+        record: None,
+        text: false,
+        cut: None,
+    };
+    let mut ids = Vec::new();
+    repo.walk_graph(request, 128, rows, None, None, |chunk| {
+        ids.extend(chunk.iter().map(|c| c.id));
+        true
+    })
+    .unwrap();
+    assert_eq!(roots, &ids[..1]);
+    assert_eq!(RESOLUTIONS.get(), 1);
+    assert_ne!(stamp, repo.refs_fingerprint(&query).unwrap());
 }

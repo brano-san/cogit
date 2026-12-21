@@ -802,6 +802,7 @@
     rereadDiff = true,
     before: Promise<unknown> = Promise.resolve(),
     refsMoved = true,
+    activation?: ReturnType<typeof submodules.own>,
   ) {
     void diff.afterWrite(paths, rereadDiff);
     const id = repository.current?.repo;
@@ -817,7 +818,7 @@
       id && refsMoved ? network.refresh(id) : Promise.resolve(),
       // A checkout anywhere, in Branches or a terminal, moves which flow branch HEAD is on.
       id && refsMoved ? flow.refresh(id) : Promise.resolve(),
-      submodules.refresh(),
+      submodules.refresh(activation),
       id ? conflicts.refresh(id, conflicted ?? undefined) : Promise.resolve(),
       output.refreshProblems(),
       safety.refresh(),
@@ -2379,7 +2380,7 @@ ${event.error}`,
       refs.adopt(opened.root, buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() }));
       // One opened anew shows its submodules (R-546).
       if (!wasOpen.has(opened.root)) moduleMemory.opened(opened.root);
-      void submodules.own(opened.repo, opened.root);
+      const activation = submodules.own(opened.repo, opened.root);
       checkHealth(opened);
       session.setActive(opened.root);
       session.opened(opened.root);
@@ -2390,7 +2391,7 @@ ${event.error}`,
       const files = worktree.load(opened.repo);
       await Promise.all([
         timed(story, "repository list", () => repository.refreshList()),
-        timed(story, "everything else", async () => afterMutation([], await files, true, graphShown)),
+        timed(story, "everything else", async () => afterMutation([], await files, true, graphShown, true, activation)),
       ]);
       trace(story, "activate: done");
     } else {
@@ -2450,7 +2451,7 @@ ${event.error}`,
     const epoch = repository.epoch;
     trace(story, "switch: showing what was kept, checking it");
     refs.adopt(opened.root, buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() }));
-    if (!ownTree) void submodules.own(opened.repo, opened.root);
+    const activation = ownTree ? undefined : submodules.own(opened.repo, opened.root);
     checkHealth(opened);
     session.setActive(opened.root);
     session.opened(opened.root);
@@ -2466,7 +2467,7 @@ ${event.error}`,
       if (now && !sameGraphRefs(opened, now)) void reloadGraph();
       const state = await files;
       if (repository.epoch !== epoch) return;
-      await afterMutation([], state, true, graphShown);
+      await afterMutation([], state, true, graphShown, true, activation);
     });
     watch.stop(`${repository.current?.branches.length ?? 0} refs`);
     trace(story, "switch: done");

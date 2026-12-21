@@ -45,3 +45,24 @@ export function authorProblem(name: string, email: string): string | null {
 export function fullMessage(details: { summary: string; body: string }): string {
   return details.body === "" ? details.summary : `${details.summary}\n\n${details.body}`;
 }
+
+export async function selectedMessages(
+  ids: readonly string[],
+  batch: (oids: string[]) => Promise<string[] | null>,
+  legacy: (oid: string) => Promise<{ summary: string; body: string }>,
+): Promise<string> {
+  const messages: string[] = [];
+  while (messages.length < ids.length) {
+    const next = ids.slice(messages.length, messages.length + 100);
+    const group = await batch(next);
+    if (group === null) {
+      for (const oid of next) messages.push(fullMessage(await legacy(oid)));
+    } else if (group.length === 0) {
+      messages.push(fullMessage(await legacy(next[0]!)));
+    } else {
+      if (group.length > next.length) throw new Error("Invalid commit message batch.");
+      messages.push(...group);
+    }
+  }
+  return messages.join("\n\n");
+}

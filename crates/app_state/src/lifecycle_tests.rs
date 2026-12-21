@@ -89,6 +89,8 @@ fn serving(
                             group_reads: true,
                             stage_snapshot: true,
                             bulk_modes: true,
+                            fetch_target: true,
+                            diff_preview: true,
                             native_roots: true,
                             lane: None,
                             common_dir: None,
@@ -144,6 +146,8 @@ fn serving(
         group_reads: true,
         stage_snapshot: true,
         bulk_modes: true,
+        fetch_target: true,
+        diff_preview: true,
         packed_lines: true,
         graph_wire: Some(crate::graph_wire::WIRE_VERSION),
     };
