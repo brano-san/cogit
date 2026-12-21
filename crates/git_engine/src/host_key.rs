@@ -229,7 +229,7 @@ fn open_desk() -> std::io::Result<Desk> {
 fn new_token() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|err| std::io::Error::other(err.to_string()))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(faster_hex::hex_string(&bytes))
 }
 
 fn same(a: &str, b: &str) -> bool {

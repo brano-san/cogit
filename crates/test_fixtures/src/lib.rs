@@ -890,6 +890,42 @@ fn allow_local_submodules(f: &Fixture) -> Result<()> {
         .map(drop)
 }
 
+pub fn isolated_git(
+    config: Option<&str>,
+    extra: &[(&str, &str)],
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    const CASE: &str = "COGIT_ISOLATED_GIT_TEST";
+    let thread = std::thread::current();
+    let name = thread
+        .name()
+        .ok_or_else(|| std::io::Error::other("Missing test name"))?;
+    if std::env::var(CASE).as_deref() == Ok(name) {
+        let global = std::env::var_os("GIT_CONFIG_GLOBAL")
+            .ok_or_else(|| std::io::Error::other("Missing isolated config"))?;
+        let path = std::path::PathBuf::from(global);
+        std::fs::write(path.with_extension("started"), [])?;
+        return Ok(Some(path));
+    }
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("gitconfig");
+    if let Some(text) = config {
+        std::fs::write(&path, text)?;
+    }
+    let status = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(CASE, name)
+        .env("GIT_CONFIG_GLOBAL", &path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .envs(extra.iter().copied())
+        .status()?;
+    if !status.success() || !path.with_extension("started").exists() {
+        return Err(std::io::Error::other(format!(
+            "Isolated test {name} did not complete successfully ({status})"
+        )));
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

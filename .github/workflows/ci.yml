@@ -107,6 +107,13 @@ jobs:
             exit "$status"
           fi
 
+      - name: Verify generated IPC bindings
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo run --locked -p cogit -F bindings --bin export-bindings
+          git diff --exit-code -- frontend/src/lib/ipc/bindings.ts
+
       - name: Type-check the frontend
         run: npm --prefix frontend run check
 

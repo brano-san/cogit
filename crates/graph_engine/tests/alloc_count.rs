@@ -22,7 +22,7 @@ fn note(bytes: usize) {
         if on.get() {
             let _ = COUNT.try_with(|count| {
                 let (n, b) = count.get();
-                count.set((n + 1, b + bytes as u64));
+                count.set((n.saturating_add(1), b.saturating_add(bytes as u64)));
             });
         }
     });
@@ -201,4 +201,14 @@ fn allocations_of_a_repaint() {
         );
     }
     println!("paint digest {:016x}", hasher.finish());
+}
+
+#[test]
+fn counters_saturate() {
+    COUNT.set((u64::MAX, u64::MAX));
+    ON.set(true);
+    note(1);
+    ON.set(false);
+    assert_eq!(COUNT.get(), (u64::MAX, u64::MAX));
+    COUNT.set((0, 0));
 }

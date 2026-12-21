@@ -1,6 +1,6 @@
 //! Include submodules. A submodule on the same disk is a local path, which git refuses by
 //! default (R-442); only this binary's global config lifts it.
-#![allow(unsafe_code, clippy::unwrap_used)]
+#![allow(clippy::unwrap_used)]
 
 use git_engine::{
     CloneRequest, CommandSink, GitError, GitOutput, NetworkStop, RepoHandle, SubmoduleOp,
@@ -10,15 +10,6 @@ use git_engine::{
 type GitResult<T> = Result<T, GitError>;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-
-fn allow_local_submodules(config: &Path) {
-    let global = config.join("gitconfig");
-    std::fs::write(&global, "[protocol \"file\"]\n\tallow = always\n").unwrap();
-    // SAFETY: nextest runs each test in its own process, and this is its only thread then.
-    unsafe {
-        std::env::set_var("GIT_CONFIG_GLOBAL", &global);
-    }
-}
 
 fn request(source: &Path, target: &Path) -> CloneRequest {
     CloneRequest {
@@ -46,7 +37,11 @@ fn clone_journaled(request: &CloneRequest) -> (GitResult<PathBuf>, Vec<GitOutput
 #[test]
 fn a_clone_is_ready_before_its_submodules_and_one_failing_spares_the_rest() {
     let config = tempfile::tempdir().unwrap();
-    allow_local_submodules(config.path());
+    let Some(_) =
+        test_fixtures::isolated_git(Some("[protocol \"file\"]\n\tallow = always\n"), &[]).unwrap()
+    else {
+        return;
+    };
     let f = test_fixtures::with_submodule().unwrap();
     let nowhere = config
         .path()
@@ -113,8 +108,11 @@ fn a_clone_that_fails_itself_stays_an_error() {
 
 #[test]
 fn a_clone_with_submodules_checks_them_out() {
-    let config = tempfile::tempdir().unwrap();
-    allow_local_submodules(config.path());
+    let Some(_) =
+        test_fixtures::isolated_git(Some("[protocol \"file\"]\n\tallow = always\n"), &[]).unwrap()
+    else {
+        return;
+    };
     let f = test_fixtures::with_submodule().unwrap();
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("app");
@@ -152,8 +150,11 @@ fn a_clone_with_submodules_checks_them_out() {
 
 #[test]
 fn the_submodules_of_a_partial_clone_are_partial_too() {
-    let config = tempfile::tempdir().unwrap();
-    allow_local_submodules(config.path());
+    let Some(_) =
+        test_fixtures::isolated_git(Some("[protocol \"file\"]\n\tallow = always\n"), &[]).unwrap()
+    else {
+        return;
+    };
     let f = test_fixtures::with_submodule().unwrap();
     f.git(&["config", "uploadpack.allowFilter", "true"])
         .unwrap();

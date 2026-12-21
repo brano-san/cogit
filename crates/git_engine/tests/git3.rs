@@ -1,4 +1,4 @@
-#![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use git_engine::{
     CloneRequest, FolderKind, GitError, NetworkStop, RepoHandle, SharedRepo, clone_repository,
@@ -33,14 +33,6 @@ fn refusal(result: Result<impl std::fmt::Debug, GitError>) -> String {
     match result {
         Err(GitError::Unavailable(text)) => text,
         other => panic!("expected Cogit's own refusal, got {other:?}"),
-    }
-}
-
-fn own_global(dir: &Path, text: &str) {
-    let global = dir.join("gitconfig");
-    std::fs::write(&global, text).unwrap();
-    unsafe {
-        std::env::set_var("GIT_CONFIG_GLOBAL", &global);
     }
 }
 
@@ -102,7 +94,9 @@ const GIT3_DEFAULTS: &str = "[init]\n\
 #[test]
 fn init_makes_a_repository_cogit_can_read_whatever_the_defaults() {
     let home = tempfile::tempdir().unwrap();
-    own_global(home.path(), GIT3_DEFAULTS);
+    let Some(_) = test_fixtures::isolated_git(Some(GIT3_DEFAULTS), &[]).unwrap() else {
+        return;
+    };
     let folder = home.path().join("fresh");
 
     init_repository(&folder, None).unwrap();
@@ -113,7 +107,9 @@ fn init_makes_a_repository_cogit_can_read_whatever_the_defaults() {
 #[test]
 fn a_clone_is_a_repository_cogit_can_read_whatever_the_defaults() {
     let home = tempfile::tempdir().unwrap();
-    own_global(home.path(), GIT3_DEFAULTS);
+    let Some(_) = test_fixtures::isolated_git(Some(GIT3_DEFAULTS), &[]).unwrap() else {
+        return;
+    };
     let server = test_fixtures::linear(2).unwrap();
     let target: PathBuf = home.path().join("copy");
     let request = CloneRequest {
@@ -134,8 +130,9 @@ fn a_clone_is_a_repository_cogit_can_read_whatever_the_defaults() {
 
 #[test]
 fn a_bare_repository_still_runs_git_when_bare_ones_must_be_explicit() {
-    let home = tempfile::tempdir().unwrap();
-    own_global(home.path(), GIT3_DEFAULTS);
+    let Some(_) = test_fixtures::isolated_git(Some(GIT3_DEFAULTS), &[]).unwrap() else {
+        return;
+    };
     let f = test_fixtures::bare().unwrap();
     let repo = RepoHandle::open(f.path()).unwrap();
 

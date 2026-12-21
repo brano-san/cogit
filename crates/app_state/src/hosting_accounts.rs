@@ -93,7 +93,7 @@ fn new_id() -> String {
             .map_or(0, |elapsed| elapsed.as_nanos());
         return format!("{nanos:x}");
     }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::hex::encode(&bytes)
 }
 
 fn proxy() -> Option<String> {

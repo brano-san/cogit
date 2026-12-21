@@ -1,5 +1,5 @@
 // clippy.toml's allow-unwrap-in-tests does not reach helpers beside `#[test]` fns.
-#![allow(unsafe_code, clippy::unwrap_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Preferences ▸ Network (F-942): written to the global config, recorded in Output.
 
@@ -7,11 +7,9 @@ use app_state::AppState;
 
 #[test]
 fn a_global_proxy_is_written_and_journalled_without_its_password() {
-    let dir = tempfile::TempDir::new().unwrap();
-    // SAFETY: nextest runs each test in its own process, and this is its only thread then.
-    unsafe {
-        std::env::set_var("GIT_CONFIG_GLOBAL", dir.path().join("gitconfig"));
-    }
+    let Some(_) = test_fixtures::isolated_git(None, &[]).unwrap() else {
+        return;
+    };
     let state = AppState::new();
 
     state

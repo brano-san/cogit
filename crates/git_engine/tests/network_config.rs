@@ -1,21 +1,11 @@
 // clippy.toml's allow-unwrap-in-tests does not reach helpers beside `#[test]` fns.
-#![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Preferences ▸ Network (F-942): proxy and TLS keys in the user's global Git config.
 
 use git_engine::{CommandSink, GitOutput, global_network_settings, set_global_setting};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
-/// A global config of the test's own; nextest gives each test its own process.
-fn own_global(dir: &Path) -> PathBuf {
-    let global = dir.join("gitconfig");
-    // SAFETY: nextest runs each test in its own process, and this is its only thread then.
-    unsafe {
-        std::env::set_var("GIT_CONFIG_GLOBAL", &global);
-    }
-    global
-}
+use std::sync::{Arc, Mutex};
 
 fn value(key: &str) -> Option<String> {
     global_network_settings()
@@ -35,8 +25,9 @@ fn journal() -> (CommandSink, Arc<Mutex<Vec<GitOutput>>>) {
 
 #[test]
 fn nothing_set_reads_as_unset_keys_even_without_a_file() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let global = own_global(dir.path());
+    let Some(global) = test_fixtures::isolated_git(None, &[]).unwrap() else {
+        return;
+    };
     assert!(!global.exists());
 
     let keys: Vec<(String, Option<String>)> = global_network_settings()
@@ -57,8 +48,9 @@ fn nothing_set_reads_as_unset_keys_even_without_a_file() {
 
 #[test]
 fn a_value_is_written_to_the_global_file_and_empty_removes_it() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let global = own_global(dir.path());
+    let Some(global) = test_fixtures::isolated_git(None, &[]).unwrap() else {
+        return;
+    };
 
     set_global_setting("http.sslverify", Some("false"), None).unwrap();
     set_global_setting("http.sslCAInfo", Some(" C:/certs/corp.pem "), None).unwrap();
@@ -83,8 +75,9 @@ fn a_value_is_written_to_the_global_file_and_empty_removes_it() {
 
 #[test]
 fn removing_what_is_not_there_runs_nothing() {
-    let dir = tempfile::TempDir::new().unwrap();
-    own_global(dir.path());
+    let Some(_) = test_fixtures::isolated_git(None, &[]).unwrap() else {
+        return;
+    };
     let (sink, seen) = journal();
 
     set_global_setting("http.proxy", None, Some(&sink)).unwrap();
@@ -94,8 +87,9 @@ fn removing_what_is_not_there_runs_nothing() {
 
 #[test]
 fn only_the_offered_keys_are_written() {
-    let dir = tempfile::TempDir::new().unwrap();
-    own_global(dir.path());
+    let Some(_) = test_fixtures::isolated_git(None, &[]).unwrap() else {
+        return;
+    };
 
     let err = set_global_setting("core.editor", Some("vim"), None).unwrap_err();
 
@@ -104,8 +98,9 @@ fn only_the_offered_keys_are_written() {
 
 #[test]
 fn the_journal_shows_the_proxy_with_its_password_hidden() {
-    let dir = tempfile::TempDir::new().unwrap();
-    own_global(dir.path());
+    let Some(_) = test_fixtures::isolated_git(None, &[]).unwrap() else {
+        return;
+    };
     let (sink, seen) = journal();
 
     set_global_setting(
@@ -131,8 +126,9 @@ fn the_journal_shows_the_proxy_with_its_password_hidden() {
 
 #[test]
 fn global_git_defaults_round_trip() {
-    let dir = tempfile::TempDir::new().unwrap();
-    own_global(dir.path());
+    let Some(_) = test_fixtures::isolated_git(None, &[]).unwrap() else {
+        return;
+    };
     for (key, input) in [
         ("http.sslCert", "client.pem"),
         ("http.sslKey", "client.key"),
