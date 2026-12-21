@@ -9,7 +9,7 @@ pub fn open(path: &str) -> std::io::Result<()> {
     tracing::info!(path, "opening on the desktop");
     match desktop::open_command(Platform::current(), path) {
         Some(launch) => desktop::spawn(&launch, None),
-        None => shell_execute(&desktop::native_path(Platform::Windows, path)),
+        None => shell_execute(&desktop::native_path(Platform::Windows, path), None),
     }
 }
 
@@ -24,18 +24,18 @@ pub fn reveal(path: &str) -> std::io::Result<()> {
     }
     let native = std::path::PathBuf::from(desktop::native_path(platform, path));
     std::fs::symlink_metadata(&native)?;
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("shell-reveal".into()).spawn(move || {
         if let Err(err) = tauri_plugin_opener::reveal_item_in_dir(&native) {
             tracing::warn!(error = %err, path = %native.display(), "cannot reveal in the file manager");
         }
-    });
+    })?;
     Ok(())
 }
 
 /// The default verb, with no UI of the shell's own: a failure is reported like any other.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn shell_execute(path: &str) -> std::io::Result<()> {
+pub(crate) fn shell_execute(path: &str, verb: Option<&str>) -> std::io::Result<()> {
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
@@ -45,19 +45,23 @@ fn shell_execute(path: &str) -> std::io::Result<()> {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows_core::{HSTRING, PCWSTR};
 
-    let file = HSTRING::from(path);
+    let file = shell_target(path)?;
+    let verb = verb.map(HSTRING::from);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: u32::try_from(std::mem::size_of::<SHELLEXECUTEINFOW>()).unwrap_or(u32::MAX),
         // A blocking-pool thread: the shell finishes before it returns, not on its own later.
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpFile: PCWSTR(file.as_ptr()),
+        lpVerb: verb.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
     // SAFETY: COM is initialized for the call and released after it when this call took it;
-    // `file` outlives the call and is the only pointer set.
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if verb.is_some() {
+            com.ok().map_err(std::io::Error::other)?;
+        }
         let result = ShellExecuteExW(&raw mut info);
         if com.is_ok() {
             CoUninitialize();
@@ -67,10 +71,27 @@ fn shell_execute(path: &str) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn shell_execute(path: &str) -> std::io::Result<()> {
+fn shell_execute(path: &str, _verb: Option<&str>) -> std::io::Result<()> {
     Err(std::io::Error::other(format!(
         "no shell to open {path} with"
     )))
+}
+
+#[cfg(windows)]
+fn shell_target(path: &str) -> std::io::Result<windows_core::HSTRING> {
+    if path.contains('\0') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "A shell target cannot contain NUL",
+        ));
+    }
+    Ok(windows_core::HSTRING::from(path))
+}
+
+#[cfg(windows)]
+#[test]
+fn shell_rejects_embedded_nul() {
+    assert!(shell_target("file\0suffix").is_err());
 }
 
 #[cfg(all(test, windows))]

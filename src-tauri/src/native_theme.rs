@@ -79,7 +79,8 @@ fn parse_rgb(hex: &str) -> Option<u32> {
 /// starts the variable goes, and what it said is returned for the log.
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
-pub fn take_gtk_theme() -> Option<String> {
+#[allow(unsafe_code, clippy::missing_safety_doc)]
+pub unsafe fn take_gtk_theme() -> Option<String> {
     let theme = std::env::var("GTK_THEME").ok()?;
     // SAFETY: called at the start of `run()`, while the process is single-threaded.
     unsafe { std::env::remove_var("GTK_THEME") };

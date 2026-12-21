@@ -155,6 +155,24 @@ pub fn existing_or_open(
     Ok(None)
 }
 
+pub(crate) fn require_main<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> tauri::Result<tauri::WebviewWindow<R>> {
+    app.get_webview_window(MAIN)
+        .ok_or(tauri::Error::WindowNotFound)
+}
+
+pub(crate) fn initialize_hidden<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    setup: impl FnOnce() -> tauri::Result<()>,
+) -> tauri::Result<()> {
+    setup().inspect_err(|_| {
+        if let Err(err) = window.destroy() {
+            tracing::warn!(error=?err,"cannot remove a new child window");
+        }
+    })
+}
+
 /// Same as [`open`], with a menu bar of the window's own.
 pub fn open_with_menu<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -164,6 +182,7 @@ pub fn open_with_menu<R: tauri::Runtime>(
     shape: Shape,
     menu: &'static [Submenu],
 ) -> tauri::Result<String> {
+    require_main(app)?;
     if let Some(spare) = crate::spare_window::claim(app) {
         let label = spare.label().to_owned();
         let mut kinds = KINDS.lock();
@@ -189,6 +208,7 @@ pub fn open_with_menu<R: tauri::Runtime>(
             }
         }
     }
+    require_main(app)?;
     let label = format!("{kind}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     // Without a menu of its own the window inherits the application's. An empty one still
     // draws a blank bar, so it is taken off again before the window is first shown.
@@ -203,30 +223,32 @@ pub fn open_with_menu<R: tauri::Runtime>(
         .min_inner_size(shape.min_width, shape.min_height)
         .center()
         .build()?;
-    // Not shown yet, so the move is invisible. `.center()` alone picks the primary monitor.
-    if let Some(main) = tauri::Manager::get_webview_window(app, MAIN) {
-        crate::window_place::centre_on_monitor_of(&window, &main);
-    }
-    #[cfg(target_os = "macos")]
-    app.state::<crate::menu::macos_window::WindowMenus<R>>()
-        .remember(&label, bar);
-    #[cfg(not(target_os = "macos"))]
-    if menu.is_empty() {
-        window.remove_menu()?;
-    }
-    #[cfg(windows)]
-    {
-        crate::webview2::harden(&window);
-        crate::webview2::install_child_accelerators(
-            &window,
-            accelerator_table(window.label(), menu),
-        );
-    }
-    if READY_FIRST.contains(&kind) {
-        hold(app, window.label());
-    } else {
-        window.show()?;
-    }
+    initialize_hidden(&window, || {
+        // Not shown yet, so the move is invisible. `.center()` alone picks the primary monitor.
+        crate::window_place::centre_on_monitor_of(&window, &require_main(app)?);
+        #[cfg(target_os = "macos")]
+        app.state::<crate::menu::macos_window::WindowMenus<R>>()
+            .remember(&label, bar);
+        #[cfg(not(target_os = "macos"))]
+        if menu.is_empty() {
+            window.remove_menu()?;
+        }
+        #[cfg(windows)]
+        {
+            crate::webview2::harden(&window);
+            crate::webview2::install_child_accelerators(
+                &window,
+                accelerator_table(window.label(), menu),
+            );
+        }
+        require_main(app)?;
+        if READY_FIRST.contains(&kind) {
+            hold(app, window.label());
+        } else {
+            window.show()?;
+        }
+        Ok(())
+    })?;
     Ok(window.label().to_owned())
 }
 

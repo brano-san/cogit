@@ -1,5 +1,7 @@
 mod accelerators;
 mod blame_window;
+#[cfg(windows)]
+mod callback;
 mod child_window;
 mod commands;
 mod commit_window;
@@ -21,6 +23,8 @@ mod portable_mode;
 #[cfg_attr(not(feature = "portable"), allow(dead_code))]
 mod portable_window_state;
 mod profile;
+#[cfg(windows)]
+mod recovery;
 mod recycle_bin;
 #[cfg(windows)]
 mod renderer_failure;
@@ -506,14 +510,17 @@ pub fn report_fatal(err: &anyhow::Error) {
     fatal::report(err.as_ref());
 }
 
-pub fn run() -> anyhow::Result<()> {
+#[allow(unsafe_code, clippy::missing_safety_doc)]
+pub unsafe fn run() -> anyhow::Result<()> {
     // First: the environment is read once by everything that follows (portable build only).
-    let portable = portable_mode::activate()?;
+    let portable = unsafe { portable_mode::activate() }?;
     // Also before GTK: no session bus (WSLg) means dconf warns on every settings write.
     #[cfg(target_os = "linux")]
-    portable::quiet_gsettings_without_a_bus();
+    unsafe {
+        portable::quiet_gsettings_without_a_bus()
+    };
     #[cfg(target_os = "linux")]
-    let gtk_theme = native_theme::take_gtk_theme();
+    let gtk_theme = unsafe { native_theme::take_gtk_theme() };
 
     // Before the builder: without the runtime no window can exist, so the user is told here.
     #[cfg(windows)]
@@ -799,7 +806,7 @@ pub fn dispatch_menu_command(app: &tauri::AppHandle, id: &str) {
 fn webview2_version() -> Option<String> {
     #[cfg(windows)]
     {
-        webview2::browser_version()
+        tauri::webview_version().ok().filter(|v| !v.is_empty())
     }
     #[cfg(not(windows))]
     {

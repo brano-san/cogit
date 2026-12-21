@@ -52,16 +52,16 @@ fn build<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
         PAGE.to_owned(),
     )
     .build()?;
-    #[cfg(not(target_os = "macos"))]
-    window.remove_menu()?;
-    #[cfg(windows)]
-    crate::webview2::harden(&window);
-    // The main window closed while this was built: its close loop has run, and a hidden
-    // window left behind kept the process alive.
-    if app.get_webview_window(MAIN).is_none() {
-        window.destroy()?;
-    }
-    Ok(())
+    crate::child_window::initialize_hidden(&window, || {
+        #[cfg(not(target_os = "macos"))]
+        window.remove_menu()?;
+        #[cfg(windows)]
+        crate::webview2::harden(&window);
+        // The main window closed while this was built: its close loop has run, and a hidden
+        // window left behind kept the process alive.
+        crate::child_window::require_main(app)?;
+        Ok(())
+    })
 }
 
 pub async fn wait<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) -> Option<String> {
@@ -129,11 +129,23 @@ impl<R: tauri::Runtime> Spare<R> {
             &window,
             crate::child_window::accelerator_table(window.label(), menu),
         );
-        if answer.send(page_address(&url)).is_err() {
-            tracing::warn!(window = window.label(), "the spare window stopped waiting");
-        }
+        crate::child_window::require_main(app)?;
+        handoff(answer, page_address(&url))?;
         if show { window.show() } else { Ok(()) }
     }
+}
+
+fn handoff(answer: tokio::sync::oneshot::Sender<String>, page: String) -> std::io::Result<()> {
+    answer
+        .send(page)
+        .map_err(|_| std::io::Error::other("The spare window stopped waiting"))
+}
+
+#[test]
+fn disconnected_spare_refuses_conversion() {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    drop(receiver);
+    assert!(handoff(sender, "/page".into()).is_err());
 }
 
 #[cfg(test)]

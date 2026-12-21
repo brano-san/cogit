@@ -321,7 +321,8 @@ static ACTIVE: OnceLock<Active> = OnceLock::new();
 
 /// Creates the folders and points the process at them. Before any other thread exists:
 /// `set_var` is not thread-safe, and GTK, Tauri and the logger read the variables once.
-pub fn activate(layout: Layout) -> Result<&'static Layout, Error> {
+#[allow(unsafe_code, clippy::missing_safety_doc)]
+pub unsafe fn activate(layout: Layout) -> Result<&'static Layout, Error> {
     if let Some(active) = ACTIVE.get() {
         return Ok(&active.layout);
     }
@@ -333,7 +334,7 @@ pub fn activate(layout: Layout) -> Result<&'static Layout, Error> {
         write_fontconfig_bridge(&layout);
     }
     for (name, value) in &plan.set {
-        set_var(name, value);
+        unsafe { set_var(name, value) };
     }
     let active = ACTIVE.get_or_init(|| Active {
         layout,
@@ -368,7 +369,7 @@ fn write_fontconfig_bridge(layout: &Layout) {
 }
 
 #[allow(unsafe_code)]
-fn set_var(name: &str, value: &OsStr) {
+unsafe fn set_var(name: &str, value: &OsStr) {
     // SAFETY: called from `activate`, at the start of `run()`, while the process is
     // single-threaded.
     unsafe { std::env::set_var(name, value) }
@@ -388,7 +389,8 @@ pub fn needs_memory_gsettings(
 }
 
 /// First thing in `run()`, like `activate`: single-threaded, before GTK reads the environment.
-pub fn quiet_gsettings_without_a_bus() {
+#[allow(unsafe_code, clippy::missing_safety_doc)]
+pub unsafe fn quiet_gsettings_without_a_bus() {
     let bus_socket_exists =
         std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("bus").exists());
     if needs_memory_gsettings(
@@ -396,7 +398,7 @@ pub fn quiet_gsettings_without_a_bus() {
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
         bus_socket_exists,
     ) {
-        set_var("GSETTINGS_BACKEND", OsStr::new("memory"));
+        unsafe { set_var("GSETTINGS_BACKEND", OsStr::new("memory")) };
     }
 }
 

@@ -73,12 +73,20 @@ fn the_write_leaves_no_temporary_file_behind() {
     let home = dir();
     write_key(home.path(), "settings", json!({ "theme": "dark" })).unwrap();
 
-    let left: Vec<_> = std::fs::read_dir(home.path())
+    let mut left: Vec<_> = std::fs::read_dir(home.path())
         .unwrap()
         .filter_map(Result::ok)
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(left, vec!["settings.json".to_owned()], "{left:?}");
+    left.sort();
+    assert_eq!(left, ["settings.json", "settings.lock"]);
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(home.path().join("settings.lock"))
+        .unwrap()
+        .try_lock()
+        .unwrap();
 }
 
 #[test]

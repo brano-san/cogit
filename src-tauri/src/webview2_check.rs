@@ -34,7 +34,7 @@ pub fn message() -> String {
 /// and ends the process.
 #[cfg(windows)]
 pub fn require() {
-    if is_present(crate::webview2::browser_version().as_deref()) {
+    if is_present(crate::webview2_version().as_deref()) {
         return;
     }
     native::offer_download();
@@ -44,12 +44,9 @@ pub fn require() {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod native {
-    use super::{DOWNLOAD_URL, TITLE, message};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONERROR, MB_YESNO, MessageBoxW, SW_SHOWNORMAL,
-    };
-    use windows_core::{HSTRING, w};
+    use super::{TITLE, download_result, message};
+    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_YESNO, MessageBoxW};
+    use windows_core::HSTRING;
 
     pub fn offer_download() {
         let answer = unsafe {
@@ -60,19 +57,41 @@ mod native {
                 MB_YESNO | MB_ICONERROR,
             )
         };
-        if answer == IDYES {
+        if let Err(error) = download_result(answer == IDYES, |url| {
+            crate::shell_open::shell_execute(url, Some("open"))
+        }) {
             unsafe {
-                ShellExecuteW(
+                MessageBoxW(
                     None,
-                    w!("open"),
-                    &HSTRING::from(DOWNLOAD_URL),
-                    None,
-                    None,
-                    SW_SHOWNORMAL,
+                    &HSTRING::from(error),
+                    &HSTRING::from(TITLE),
+                    MB_ICONERROR,
                 );
             }
         }
     }
+}
+
+#[cfg(any(test, windows))]
+fn download_result(
+    yes: bool,
+    open: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Result<(), String> {
+    if yes {
+        open(DOWNLOAD_URL).map_err(|err|format!("Cannot open the download page: {err}\n\nOpen this address in a browser:\n{DOWNLOAD_URL}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_download_names_the_url() {
+    assert!(download_result(false, |_| panic!()).is_ok());
+    let error = download_result(true, |url| {
+        assert_eq!(url, DOWNLOAD_URL);
+        Err(std::io::Error::other("no association"))
+    })
+    .unwrap_err();
+    assert!(error.contains(DOWNLOAD_URL) && error.contains("no association"));
 }
 
 #[cfg(test)]

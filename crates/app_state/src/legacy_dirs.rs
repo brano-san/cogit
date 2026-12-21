@@ -166,37 +166,22 @@ pub fn app_folder_pairs(old: &str, new: &str) -> Vec<(PathBuf, PathBuf)> {
 }
 
 fn base_dirs() -> Vec<PathBuf> {
-    let env = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let home = || env("HOME");
-    if cfg!(windows) {
-        ["APPDATA", "LOCALAPPDATA"]
-            .iter()
-            .filter_map(|n| env(n))
-            .collect()
-    } else if cfg!(target_os = "macos") {
-        home()
-            .map(|h| {
-                vec![
-                    h.join("Library/Application Support"),
-                    h.join("Library/Caches"),
-                    h.join("Library/Logs"),
-                ]
-            })
-            .unwrap_or_default()
-    } else {
-        [
-            ("XDG_CONFIG_HOME", ".config"),
-            ("XDG_DATA_HOME", ".local/share"),
-            ("XDG_CACHE_HOME", ".cache"),
-        ]
-        .iter()
-        .filter_map(|(var, fallback)| env(var).or_else(|| home().map(|h| h.join(fallback))))
+    #[cfg(windows)]
+    let roots = [dirs::config_dir(), dirs::data_local_dir()];
+    #[cfg(target_os = "macos")]
+    let roots = [
+        dirs::config_dir(),
+        dirs::data_dir(),
+        dirs::cache_dir(),
+        dirs::home_dir().map(|dir| dir.join("Library/Logs")),
+    ];
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let roots = [dirs::config_dir(), dirs::data_dir(), dirs::cache_dir()];
+    roots
+        .into_iter()
+        .flatten()
+        .filter(|dir| dir.is_absolute())
         .collect()
-    }
 }
 
 pub fn log_outcomes(outcomes: &[(PathBuf, Migration)]) {
@@ -225,4 +210,27 @@ pub fn log_outcomes(outcomes: &[(PathBuf, Migration)]) {
             }
         }
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn legacy_profile_ignores_missing_environment() {
+    const FLAG: &str = "COGIT_PROFILE_OVERRIDE";
+    if std::env::var_os(FLAG).is_some() {
+        assert!(!app_folder_pairs("a", "b").is_empty());
+        return;
+    }
+    assert!(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "legacy_dirs::legacy_profile_ignores_missing_environment"
+            ])
+            .env(FLAG, "1")
+            .env_remove("APPDATA")
+            .env_remove("LOCALAPPDATA")
+            .status()
+            .unwrap()
+            .success()
+    );
 }

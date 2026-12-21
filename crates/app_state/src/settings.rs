@@ -129,6 +129,30 @@ pub fn write_key(config_dir: &Path, key: &str, value: Value) -> std::io::Result<
     let _writing = WRITING.lock();
 
     std::fs::create_dir_all(config_dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(config_dir.join("settings.lock"))?;
+    let started = std::time::Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock)
+                if started.elapsed() < std::time::Duration::from_secs(3) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Another process is writing settings",
+                ));
+            }
+            Err(std::fs::TryLockError::Error(err)) => return Err(err),
+        }
+    }
     // A file that cannot be read right now (locked by a scanner, say) is not an empty one:
     // writing over it would lose every other setting.
     let mut document = match stored(config_dir)? {
@@ -151,12 +175,21 @@ pub fn write_key(config_dir: &Path, key: &str, value: Value) -> std::io::Result<
 
     // Through a neighbour and a rename: a crash mid-write leaves the old file whole
     // rather than a half-written one the next start cannot parse.
-    let temporary = config_dir.join(format!("{FILE}.writing"));
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, file_in(config_dir))?;
+    publish_snapshot(&file_in(config_dir), text.as_bytes())?;
     if key == "settings" {
         set_network_preferences(&document[key]);
     }
+    Ok(())
+}
+
+pub fn publish_snapshot(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = file
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Missing settings directory"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    temporary.write_all(bytes)?;
+    temporary.persist(file).map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -319,4 +352,66 @@ fn review_proxy_follows_the_last_persisted_settings() {
         assert!(write_key(dir.path(), "settings", unsafe_settings).is_err());
         assert_eq!(network_proxy(false).as_deref(), Some(""));
     }
+}
+
+#[test]
+fn profile_writers_publish_distinct_keys() {
+    const DIR: &str = "COGIT_WRITE_TEST_DIR";
+    const KEY: &str = "COGIT_WRITE_TEST_KEY";
+    if let Some(dir) = std::env::var_os(DIR) {
+        let key = std::env::var(KEY).unwrap();
+        let dir = Path::new(&dir);
+        std::fs::write(dir.join(&key), []).unwrap();
+        write_key(dir, &key, Value::Bool(true)).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let lock = std::fs::File::create(path.join("settings.lock")).unwrap();
+    lock.lock().unwrap();
+    let neighbor = path.join("settings.json.writing");
+    std::fs::write(&neighbor, b"other").unwrap();
+    let keys = ["first", "second"];
+    let mut children = keys.map(|key| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "settings::profile_writers_publish_distinct_keys"])
+            .env(DIR, path)
+            .env(KEY, key)
+            .spawn()
+            .unwrap()
+    });
+    let start = std::time::Instant::now();
+    while keys.iter().any(|k| !path.join(k).exists()) && start.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let published = file_in(path).exists();
+    drop(lock);
+    for child in &mut children {
+        assert!(child.wait().unwrap().success());
+    }
+    assert!(!published);
+    assert_eq!(std::fs::read(neighbor).unwrap(), b"other");
+    assert_eq!(
+        try_read_document(path).unwrap(),
+        serde_json::json!({"first":true,"second":true})
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn denied_replacement_preserves_settings_and_cleans_the_neighbor() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = file_in(dir.path());
+    publish_snapshot(&path, b"old").unwrap();
+    let locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    assert!(publish_snapshot(&path, b"new").is_err());
+    drop(locked);
+    assert_eq!(std::fs::read(path).unwrap(), b"old");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }

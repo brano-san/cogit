@@ -16,33 +16,15 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
     COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
-    GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2_13, ICoreWebView2_19,
-    ICoreWebView2Settings3, ICoreWebView2Settings4, ICoreWebView2Settings5, ICoreWebView2Settings6,
+    ICoreWebView2_13, ICoreWebView2_19, ICoreWebView2Settings3, ICoreWebView2Settings4,
+    ICoreWebView2Settings5, ICoreWebView2Settings6,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_RMENU, VK_SHIFT,
 };
 use windows_core::Interface as _;
-use windows_core::{PCWSTR, PWSTR};
 
 use crate::accelerators::Modifiers;
-
-/// `None` means the runtime is missing or too old to answer — which is itself the answer
-/// to a report about a window that never painted.
-#[must_use]
-pub fn browser_version() -> Option<String> {
-    let mut version = PWSTR::null();
-
-    // A null folder asks about the installed runtime rather than a bundled copy.
-    unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.ok()?;
-
-    if version.is_null() {
-        return None;
-    }
-
-    let text = webview2_com::take_pwstr(version);
-    (!text.is_empty()).then_some(text)
-}
 
 pub fn follow_system_theme<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
     let reached = window.with_webview(|platform| {
@@ -214,7 +196,7 @@ fn install<R: tauri::Runtime>(
         let controller = platform.controller();
 
         let mut token = 0_i64;
-        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| crate::callback::com(|| {
             let Some(args) = args else {
                 return Ok(());
             };
@@ -226,7 +208,7 @@ fn install<R: tauri::Runtime>(
             }
 
             Ok(())
-        }));
+        })));
 
         if let Err(err) = unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut token) } {
             tracing::warn!(error = %err, "cannot watch accelerator keys; menu shortcuts will not fire");

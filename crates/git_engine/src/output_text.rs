@@ -289,19 +289,38 @@ pub fn decode(bytes: &[u8]) -> String {
 
 fn decode_with(bytes: &[u8], code_page: Option<u32>) -> String {
     // A cut inside a character at the very end is still UTF-8 (the head of a trimmed hook output).
-    if std::str::from_utf8(bytes).is_ok() || incomplete_at_end(bytes) {
-        return String::from_utf8_lossy(bytes).into_owned();
+    match std::str::from_utf8(bytes) {
+        Ok(text) => return text.to_owned(),
+        Err(err) if err.error_len().is_none() => {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        Err(_) => {}
     }
-    code_page
-        .and_then(|page| encoding_rs::Encoding::for_label(format!("cp{page}").as_bytes()))
-        .map_or_else(
-            || String::from_utf8_lossy(bytes).into_owned(),
-            |encoding| encoding.decode_without_bom_handling(bytes).0.into_owned(),
-        )
+    if let Some(page) = code_page {
+        if let Some(encoding) = encoding_rs::Encoding::for_label(format!("cp{page}").as_bytes()) {
+            return encoding.decode_without_bom_handling(bytes).0.into_owned();
+        }
+        #[cfg(windows)]
+        if let Some(text) = native_decode(bytes, page) {
+            return text;
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn incomplete_at_end(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes).is_err_and(|err| err.error_len().is_none())
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn native_decode(bytes: &[u8], page: u32) -> Option<String> {
+    use windows::Win32::Globalization::{MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+    i32::try_from(bytes.len()).ok()?;
+    let convert =
+        |out| unsafe { MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, out) };
+    let size = convert(None);
+    if size <= 0 {
+        return None;
+    }
+    let mut buffer = vec![0; size as usize];
+    (convert(Some(&mut buffer)) == size).then(|| String::from_utf16_lossy(&buffer))
 }
 
 #[cfg(windows)]
@@ -318,6 +337,19 @@ fn oem_code_page() -> Option<u32> {
 #[cfg(not(windows))]
 fn oem_code_page() -> Option<u32> {
     None
+}
+
+#[cfg(windows)]
+#[test]
+fn native_oem_pages_preserve_diagnostics() {
+    for (page, bytes, expected) in [
+        (936, &[0xd6, 0xd0][..], "中"),
+        (949, &[0xb0, 0xa1], "가"),
+        (850, &[0x82], "é"),
+    ] {
+        assert_eq!(decode_with(bytes, Some(page)), expected);
+    }
+    assert_eq!(decode_with(&[0x82], Some(99999)), "�");
 }
 
 #[cfg(test)]

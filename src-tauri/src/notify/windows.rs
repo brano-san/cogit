@@ -14,7 +14,7 @@ use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
+    CoUninitialize, IPersistFile, STGM_READ,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
@@ -121,11 +121,8 @@ fn known_folder(folder: &GUID) -> windows::core::Result<PathBuf> {
     // SAFETY: the returned string is copied, then freed with the allocator that made it.
     unsafe {
         let raw = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None)?;
-        let path = raw.to_string();
-        CoTaskMemFree(Some(raw.0 as *const _));
-        Ok(PathBuf::from(
-            path.map_err(|_| windows::core::Error::empty())?,
-        ))
+        let owner = webview2_com::CoTaskMemPWSTR::from(raw);
+        Ok(shortcut_path(owner.as_ref().as_pcwstr().as_wide()))
     }
 }
 
@@ -139,7 +136,7 @@ fn shortcut_target(lnk: &Path) -> windows::core::Result<Option<PathBuf>> {
         let mut buf = [0u16; 1024];
         link.GetPath(&mut buf, std::ptr::null_mut(), 0)?;
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Ok((len > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len]))))
+        Ok((len > 0).then(|| shortcut_path(&buf[..len])))
     }
 }
 
@@ -190,8 +187,10 @@ pub fn show(
             let toast = ToastNotification::CreateToastNotification(&document)?;
             toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
                 move |_, _| {
-                    on_click();
-                    Ok(())
+                    crate::callback::com(|| {
+                        on_click();
+                        Ok(())
+                    })
                 },
             ))?;
             ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(id))?
@@ -210,4 +209,22 @@ pub fn show(
         .recv()
         .map_err(|err| err.to_string())
         .and_then(|shown| shown)
+}
+
+fn shortcut_path(units: &[u16]) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt as _;
+    PathBuf::from(std::ffi::OsString::from_wide(units))
+}
+
+#[test]
+fn shortcut_keeps_native_units() {
+    use std::os::windows::ffi::OsStrExt as _;
+    let units = [0x0061, 0xd800];
+    assert_eq!(
+        shortcut_path(&units)
+            .as_os_str()
+            .encode_wide()
+            .collect::<Vec<_>>(),
+        units
+    );
 }

@@ -65,7 +65,8 @@ fn main() {
             };
         }
     }
-    if let Err(err) = cogit_lib::run() {
+    #[allow(unsafe_code)]
+    if let Err(err) = unsafe { cogit_lib::run() } {
         cogit_lib::report_fatal(&err);
         std::process::exit(1);
     }

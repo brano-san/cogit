@@ -12,7 +12,10 @@
 // is the documented exception, and it holds no Git logic of its own.
 #![allow(unsafe_code)]
 
+use crate::recovery::{Controller, Permit};
+use std::sync::Arc;
 use tauri::Manager as _;
+type Dispatch = tokio::sync::mpsc::UnboundedSender<(Permit, Option<Failure>)>;
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
@@ -137,6 +140,47 @@ fn read(args: Option<&ICoreWebView2ProcessFailedEventArgs>) -> Failure {
 pub fn install(window: &tauri::WebviewWindow) {
     let app = window.app_handle().clone();
     let started = std::time::Instant::now();
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let identity = hwnd.0 as usize;
+    let controller_state = Arc::new(Controller::default());
+    let (queue, mut events) = tokio::sync::mpsc::unbounded_channel::<(Permit, Option<Failure>)>();
+    let replies = queue.downgrade();
+    tauri::async_runtime::spawn(async move {
+        while let Some((permit, failure)) = events.recv().await {
+            let handle = app.clone();
+            let replies = replies.clone();
+            if let Err(err) = app.run_on_main_thread(move || {
+                if !permit.current()
+                    || handle
+                        .get_webview_window("main")
+                        .and_then(|w| w.hwnd().ok())
+                        .is_none_or(|hwnd| hwnd.0 as usize != identity)
+                {
+                    return;
+                }
+                match failure {
+                    Some(failure) if is_hung(failure.kind) => {
+                        if let Some(queue) = replies.upgrade() {
+                            offer_wait(permit, queue);
+                        }
+                    }
+                    Some(failure) => {
+                        // The reload comes before the explanation, not after it. WebView2 puts its own
+                        // error page up the moment the renderer dies — a page in the system language,
+                        // about "this page", in an application that has none. Reloading first is what
+                        // makes sure the user never reads it.
+                        reload_webview(&handle);
+                        offer_reload(&handle, &failure);
+                    }
+                    None => reload_webview(&handle),
+                }
+            }) {
+                tracing::error!(error=%err,"cannot answer a renderer failure on the main thread");
+            }
+        }
+    });
 
     let subscribed = window.with_webview(move |platform| {
         let controller = platform.controller();
@@ -150,9 +194,11 @@ pub fn install(window: &tauri::WebviewWindow) {
 
         let mut token = 0_i64;
         let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
-            let failure = read(args.as_ref());
-            announce(&app, &failure, started.elapsed());
-            Ok(())
+            crate::callback::com(|| {
+                let failure = read(args.as_ref());
+                announce(&controller_state, &queue, failure, started.elapsed());
+                Ok(())
+            })
         }));
 
         if let Err(err) = unsafe { core.add_ProcessFailed(&handler, &mut token) } {
@@ -166,7 +212,12 @@ pub fn install(window: &tauri::WebviewWindow) {
 }
 
 /// Writes the record, then asks the user what to do about it.
-fn announce(app: &tauri::AppHandle, failure: &Failure, uptime: std::time::Duration) {
+fn announce(
+    controller: &Arc<Controller>,
+    queue: &Dispatch,
+    failure: Failure,
+    uptime: std::time::Duration,
+) {
     // The renderer is gone, so nothing in the page can report this: the record has to be
     // written from here. In a debug build the host-side sampler's figures are in the same
     // log under `kind=procmem`; a release build has none.
@@ -181,26 +232,15 @@ fn announce(app: &tauri::AppHandle, failure: &Failure, uptime: std::time::Durati
 
     // Everything below has to leave this callback first. It runs inside the COM event
     // dispatch on the UI thread, and a dialog opened from there never reaches the screen.
-    let handle = app.clone();
-    let failure = failure.clone();
-
-    let queued = app.run_on_main_thread(move || {
-        if is_hung(failure.kind) {
-            offer_wait(&handle);
-            return;
-        }
-        if can_reload(failure.kind) {
-            // The reload comes before the explanation, not after it. WebView2 puts its own
-            // error page up the moment the renderer dies — a page in the system language,
-            // about "this page", in an application that has none. Reloading first is what
-            // makes sure the user never reads it.
-            reload_webview(&handle);
-            offer_reload(&handle, &failure);
-        }
-    });
-
-    if let Err(err) = queued {
-        tracing::error!(error = %err, "cannot answer a renderer failure on the main thread");
+    if failure.kind == "browser-process-exited" {
+        drop(controller.reserve(true));
+        return;
+    }
+    if (is_hung(failure.kind) || can_reload(failure.kind))
+        && let Some(permit) = controller.reserve(can_reload(failure.kind))
+        && queue.send((permit, Some(failure))).is_err()
+    {
+        tracing::error!("renderer recovery dispatcher stopped");
     }
 }
 
@@ -241,21 +281,29 @@ fn reload_message(reason: &str) -> String {
     )
 }
 
-fn offer_wait(app: &tauri::AppHandle) {
-    let handle = app.clone();
-    app.dialog()
-        .message(WAIT_MESSAGE)
-        .title("Cogit")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            WAIT_BUTTONS.0.to_owned(),
-            WAIT_BUTTONS.1.to_owned(),
-        ))
-        .show(move |wait| {
-            if !wait {
-                reload_webview(&handle);
-            }
-        });
+fn offer_wait(permit: Permit, queue: Dispatch) {
+    tauri::async_runtime::spawn(async move {
+        let answer = rfd::AsyncMessageDialog::new()
+            .set_description(WAIT_MESSAGE)
+            .set_title("Cogit")
+            .set_level(rfd::MessageLevel::Warning)
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                WAIT_BUTTONS.0.to_owned(),
+                WAIT_BUTTONS.1.to_owned(),
+            ))
+            .show()
+            .await;
+        answer_wait(answer, permit, queue);
+    });
+}
+
+fn answer_wait(answer: rfd::MessageDialogResult, permit: Permit, queue: Dispatch) {
+    if matches!(answer, rfd::MessageDialogResult::Custom(label) if label == WAIT_BUTTONS.1)
+        && permit.current()
+        && queue.send((permit, None)).is_err()
+    {
+        tracing::error!("renderer recovery dispatcher stopped");
+    }
 }
 
 /// The session lives in the webview's own storage on disk, so a reload comes back to the
@@ -287,6 +335,27 @@ fn reveal_log(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_reload_reaches_the_queue() {
+        let controller = Arc::new(Controller::default());
+        let (queue, mut events) = tokio::sync::mpsc::unbounded_channel();
+        use rfd::MessageDialogResult::{Cancel, Custom};
+        for (answer, reload) in [
+            (Custom(WAIT_BUTTONS.0.into()), false),
+            (Cancel, false),
+            (rfd::MessageDialogResult::default(), false),
+            (Custom(WAIT_BUTTONS.1.into()), true),
+        ] {
+            let permit = controller.reserve(false).unwrap();
+            answer_wait(answer.clone(), permit, queue.clone());
+            assert_eq!(events.try_recv().is_ok(), reload, "{answer:?}");
+        }
+        let stale = controller.reserve(false).unwrap();
+        let _exit = controller.reserve(true).unwrap();
+        answer_wait(Custom(WAIT_BUTTONS.1.into()), stale, queue);
+        assert!(events.try_recv().is_err());
+    }
 
     #[test]
     fn the_failure_dialogs_are_in_english() {

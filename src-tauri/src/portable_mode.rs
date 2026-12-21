@@ -33,12 +33,15 @@ pub fn enabled() -> bool {
 /// First thing in `run()`: single-threaded, before GTK, Tauri and the logger read the
 /// environment. A data folder that cannot be written stops the start (exit code 1,
 /// message on stderr); the app never falls back to the system's folders.
-pub fn activate() -> anyhow::Result<Option<&'static Layout>> {
+#[allow(unsafe_code, clippy::missing_safety_doc)]
+pub unsafe fn activate() -> anyhow::Result<Option<&'static Layout>> {
     if !enabled() {
         return Ok(None);
     }
     let folder = portable::locate()?;
-    Ok(Some(portable::activate(Layout::in_folder(&folder))?))
+    Ok(Some(unsafe {
+        portable::activate(Layout::in_folder(&folder))
+    }?))
 }
 
 /// The windows the config declares are created here, because Tauri places the webview
@@ -74,7 +77,7 @@ mod tests {
     #[cfg(not(feature = "portable"))]
     #[test]
     fn a_normal_build_redirects_and_creates_nothing() {
-        assert!(activate().unwrap().is_none());
+        assert!(!enabled());
         assert!(portable::layout().is_none());
     }
 

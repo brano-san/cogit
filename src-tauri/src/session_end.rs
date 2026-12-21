@@ -58,30 +58,37 @@ unsafe extern "system" fn subclass(
     _id: usize,
     data: usize,
 ) -> LRESULT {
-    match message {
-        WM_QUERYENDSESSION => {
-            let context = unsafe { &*(data as *const Context) };
-            if let Some(reason) = blocker(&context.app) {
-                hold(hwnd, &reason, &context.app);
-                return LRESULT(0);
+    let veto = crate::callback::contain(|| {
+        match message {
+            WM_QUERYENDSESSION => {
+                let context = unsafe { &*(data as *const Context) };
+                if let Some(reason) = blocker(&context.app) {
+                    hold(hwnd, &reason, &context.app);
+                    return true;
+                }
+                let _ = unsafe { ShutdownBlockReasonDestroy(hwnd) };
+                // Windows takes wsl.exe and ssh.exe down next; their agents are not lost (R-1013).
+                if let Some(context) = context.app.try_state::<crate::AppContext>() {
+                    context.state.end_of_session(true);
+                }
             }
-            let _ = unsafe { ShutdownBlockReasonDestroy(hwnd) };
-            // Windows takes wsl.exe and ssh.exe down next; their agents are not lost (R-1013).
-            if let Some(context) = context.app.try_state::<crate::AppContext>() {
-                context.state.end_of_session(true);
+            WM_ENDSESSION if wparam.0 == 0 => {
+                let context = unsafe { &*(data as *const Context) };
+                if let Some(context) = context.app.try_state::<crate::AppContext>() {
+                    context.state.end_of_session(false);
+                }
             }
+            WM_NCDESTROY => unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID);
+                drop(Box::from_raw(data as *mut Context));
+            },
+            _ => {}
         }
-        WM_ENDSESSION if wparam.0 == 0 => {
-            let context = unsafe { &*(data as *const Context) };
-            if let Some(context) = context.app.try_state::<crate::AppContext>() {
-                context.state.end_of_session(false);
-            }
-        }
-        WM_NCDESTROY => unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID);
-            drop(Box::from_raw(data as *mut Context));
-        },
-        _ => {}
+        false
+    })
+    .unwrap_or(message == WM_QUERYENDSESSION);
+    if veto {
+        return LRESULT(0);
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
