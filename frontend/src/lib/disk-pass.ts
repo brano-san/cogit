@@ -6,8 +6,7 @@ export interface DiskPassContext {
   repo: () => RepoId | null;
   /** `repository.epoch`: a change of it means the panels show another repository now. */
   epoch: () => number;
-  /** Whether a commit is selected, in which case the Files panel shows that commit. */
-  commitSelected: () => boolean;
+  workingFiles: () => boolean;
   /** The refs and the state, read without going through `opening` (R-316). */
   refreshRefs: () => Promise<void>;
   resetProtection: () => void;
@@ -95,7 +94,7 @@ async function cascade(
   context.freshened(["repositories", "refs"]);
 
   let state: WorkingState | null = null;
-  if (plan.worktree && !context.commitSelected()) {
+  if (plan.worktree && context.workingFiles()) {
     steps.start();
     state = await context.loadWorktree(id);
     steps.end("files");

@@ -156,7 +156,8 @@
   import { generateMessageBlocker } from "$stores/ai-message.svelte";
   import { masterPassword } from "$stores/master-password.svelte";
   import { serviceInput } from "$lib/ai-config";
-  import { commitFileMenu, shownRow, worktreeFileMenu } from "$lib/file-menu";
+  import { isChange } from "$lib/stage-all";
+  import { commitFileMenu, menuRows, modeSelection, worktreeFileMenu } from "$lib/file-menu";
   import { fileName, runFileMenuCommand, type FileActions, type FileScope } from "$lib/file-actions";
   import { listedMessage } from "$lib/file-dialogs";
   import * as fileMenus from "$lib/ipc/file-menus";
@@ -258,6 +259,7 @@
     openCommitWindow,
     runMenuCommand,
     stageMode,
+    stageModes,
     openSolverWindow,
     openCompareWindow,
     popupContextMenu,
@@ -768,7 +770,7 @@
     repo: () => repository.current?.repo ?? null,
     epoch: () => repository.epoch,
     report: (err) => errors.report(err, "Could not change the working tree"),
-    loadWorktree: (id) => worktree.load(id),
+    loadWorktree: (id) => worktree.load(id, true),
     after: (paths, state) => afterMutation(paths, state),
   };
   diff.useMutation(mutation);
@@ -788,7 +790,7 @@
       watcher is quiet right after our own writes, so the file list would stay as it was. */
   async function afterWorkingTreeChange(paths: string[] = []) {
     const id = repository.current?.repo;
-    const state = id ? await worktree.load(id) : null;
+    const state = id ? await worktree.load(id, true) : null;
     await afterMutation(paths, state);
   }
 
@@ -856,18 +858,20 @@
   });
 
   /** What the toolbar's rules read; recomputed on every selection change (task #31). */
+  const stageable = $derived(worktree.unstaged.filter(isChange));
+  const quietFiles = $derived(worktree.found.concat(worktree.unstaged.filter((file) => !isChange(file))));
   const toolbarFacts = $derived<ToolbarFacts>({
     repository: repo !== null,
     remote: Boolean(network.primary),
     onWorkingTree: onWorkingTree && (layout.arrangement.files === "worktree" || stashView.contents === null),
     ...splitMarked({
       marked: markedFiles,
-      unstaged: worktree.unstaged,
+      unstaged: stageable,
       staged: worktree.staged,
-      unchanged: worktree.found,
+      unchanged: quietFiles,
       bySection: markedBySection,
     }),
-    unstaged: worktree.unstaged.map((file) => file.path),
+    unstaged: stageable.map((file) => file.path),
     staged: worktree.staged.map((file) => file.path),
     commit: commit.oid,
     head: headOid,
@@ -1396,7 +1400,7 @@ ${event.error}`,
       {
         repo: () => repository.current?.repo ?? null,
         epoch: () => repository.epoch,
-        commitSelected: () => commit.oid !== null,
+        workingFiles: () => onWorkingTree,
         refreshRefs: () => repository.refreshRefs(),
         resetProtection: () => {
           protection = new Map();
@@ -1404,7 +1408,7 @@ ${event.error}`,
         },
         hooksOpen: () => hooks.open,
         refreshHooks: (id) => void hooks.refresh(id),
-        loadWorktree: (id) => worktree.load(id),
+        loadWorktree: (id) => worktree.load(id, true),
         refreshWorktrees: (id) => void worktrees.refresh(id),
         // `refreshDiff` follows and reads the diff itself.
         afterMutation: (state, refsMoved) => afterMutation([], state, false, Promise.resolve(), refsMoved),
@@ -1480,20 +1484,21 @@ ${event.error}`,
       confirm: "Discard",
       warning: true,
     });
-    if (!confirmed) return;
-    await mutate((repo) => worktree.discard(repo, paths), paths, true);
+    if (!confirmed || repository.current?.repo !== id) return;
+    await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
   }
 
   /** Toolbar Discard asks in the app's own modal, focus on Cancel (R-255). */
   async function discardFromToolbar(paths: string[]) {
-    if (paths.length === 0) return;
+    const id = repository.current?.repo;
+    if (!id || paths.length === 0) return;
     const go = await confirmation.ask({
       title: "Discard Changes",
       message: discardQuestion(paths),
       confirm: "Discard",
       warning: true,
     });
-    if (go) await mutate((repo) => worktree.discard(repo, paths), paths, true);
+    if (go && repository.current?.repo === id) await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
   }
 
   /** To the Recycle Bin, from the menu and the list's own Delete button alike (#40). */
@@ -1508,8 +1513,8 @@ ${event.error}`,
       confirm: "Delete",
       warning: true,
     });
-    if (!confirmed) return;
-    await mutate((repo) => fileMenus.moveToTrash(repo, paths), paths);
+    if (!confirmed || repository.current?.repo !== id) return;
+    await mutate((repo) => fileMenus.moveToTrash(repo, paths), paths, false, id);
   }
 
   /** False when nothing was committed: the box keeps the message for another try. */
@@ -1612,7 +1617,7 @@ ${event.error}`,
     await repository.refreshRefs();
     if (repository.epoch !== epoch) return;
     void graph.load(id, graph.query);
-    const state = await worktree.load(id);
+    const state = await worktree.load(id, true);
     if (repository.epoch !== epoch) return;
     await afterMutation([], state);
   }
@@ -1813,42 +1818,48 @@ ${event.error}`,
   /** The same for a submodule of a repository the panels do not own, by root and key. */
   let foreignOpening: string | null = null;
 
-  async function openModule(row: import("$lib/module-tree").ModuleRow) {
+  async function openModule(row: import("$lib/module-tree").ModuleRow, foreign: import("$lib/ipc").RepoSummary | null = null) {
+    const epoch = repository.epoch;
+    const offer = async () => {
+      if (!foreign) return offerInitialise(row.key);
+      if (await askInitialize(row.key) && repository.epoch === epoch) await updateForeignModule(foreign.root, row, true);
+    };
     const step = moduleClick(row.module.state, {
       key: row.key,
       // A worktree of the submodule opened from Worktrees leaves `open` as it was.
-      shown: worktrees.ownerRoot === null ? submodules.open : null,
-      opening: moduleOpening,
+      shown: !foreign && worktrees.ownerRoot === null ? submodules.open : null,
+      opening: foreign ? null : moduleOpening,
     });
     if (step === "offer") {
-      await offerInitialise(row.key);
+      await offer();
       return;
     }
     if (step === "stay") return;
     moduleOpening = row.key;
     try {
-      const epoch = repository.epoch;
-      const opened = await openedModule(row.key);
+      const opened = await openedModule(row.key, foreign?.repo ?? submodules.owner, offer);
       // Clicked somewhere else meanwhile: taking the submodule now would overtake that.
       if (!opened || repository.epoch !== epoch) return;
+      await submodules.enter(foreign, row.key, leaveEditors, async () => {
+        if (foreign) repository.keep(foreign);
 
-      // Everything except the tree: it belongs to the repository in the list, and the click
-      // came from it (doc/12-risks.md, R-129).
-      forgetPanelsKeepingTheTree();
-      worktrees.ownerRoot = null;
-      submodules.open = row.key;
-      if (submodules.ownerRoot !== null) moduleMemory.openModule(moduleRoot(submodules.ownerRoot, row.key));
-      repository.keep();
-      repository.adopt(opened);
-      if (health.checkedRepo !== submodules.owner) {
-        const owner = repository.openRepos.find(entry => entry.repo === submodules.owner);
-        checkHealth(owner ?? opened);
-      }
-      refs.adopt(opened.root, buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() }));
-      void reloadGraph();
-      void refs.loadUrls(opened.repo);
-      void worktrees.refresh(opened.repo);
-      await afterMutation();
+        // Everything except the tree: it belongs to the repository in the list, and the click
+        // came from it (doc/12-risks.md, R-129).
+        forgetPanelsKeepingTheTree();
+        worktrees.ownerRoot = null;
+        if (submodules.ownerRoot !== null) moduleMemory.openModule(moduleRoot(submodules.ownerRoot, row.key));
+        repository.keep();
+        repository.adopt(opened);
+        if (health.checkedRepo !== submodules.owner) {
+          const owner = repository.openRepos.find(entry => entry.repo === submodules.owner);
+          checkHealth(owner ?? opened);
+        }
+        refs.adopt(opened.root, buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() }));
+        void reloadGraph();
+        void refs.loadUrls(opened.repo);
+        void worktrees.refresh(opened.repo);
+        await afterMutation();
+      });
     } finally {
       if (moduleOpening === row.key) moduleOpening = null;
     }
@@ -1871,10 +1882,7 @@ ${event.error}`,
         return;
       }
       if (repository.epoch !== epoch) return;
-      await submodules.own(owner.repo, owner.root);
-      if (repository.epoch !== epoch) return;
-      repository.keep(owner);
-      await openModule(submodules.rows.find((each) => each.key === row.key) ?? row);
+      await openModule(row, owner);
       void repository.refreshList();
     } finally {
       if (foreignOpening === target) foreignOpening = null;
@@ -1910,15 +1918,14 @@ ${event.error}`,
   /** The repository behind a node of the submodule tree, opened but not listed. The key
       is from the tree's owner, not from whichever submodule the panels show: that mix-up
       is what made every submodule after the first one fail (R-149). */
-  async function openedModule(key: string) {
-    const owner = submodules.owner;
+  async function openedModule(key: string, owner = submodules.owner, offer = () => offerInitialise(key)) {
     if (!owner) return null;
     try {
       return await openSubmodule(owner, key);
     } catch (err) {
       const detail = (err as { detail?: import("$lib/ipc").GitError }).detail;
       if (detail?.kind === "moduleUnavailable" && detail.data.reason === "notInitialised") {
-        await offerInitialise(key);
+        await offer();
         return null;
       }
       errors.report(err, "Could not open the submodule");
@@ -1947,14 +1954,15 @@ ${event.error}`,
   }
 
   /** Never changes the repository unasked: the answer is a question (R-149). */
-  const initialiser = new ModuleInitialiser({
-    owner: () => submodules.owner,
-    ask: (key) =>
+  const askInitialize = (key: string) =>
       confirmation.ask({
         title: "Submodule is not initialized",
         message: `Submodule ${key} is not initialized. Initialize and check it out now?`,
         confirm: "Initialize",
-      }),
+      });
+  const initialiser = new ModuleInitialiser({
+    owner: () => submodules.owner,
+    ask: askInitialize,
     update: async (key) => {
       const row = submodules.rows.find((entry) => entry.key === key);
       if (row) await refreshSubmodule(row);
@@ -2304,7 +2312,7 @@ ${event.error}`,
     if (!id) return;
     // A conflicted file has three sides; a two-sided diff of it says nothing useful.
     if (conflicts.paths.includes(path)) {
-      if (conflicts.path === path || !(await conflicts.leave())) return;
+      if (conflicts.path === path || !(await leaveEditors())) return;
       if (repository.current?.repo !== id) return;
       diff.clear();
       void conflicts.open(id, path);
@@ -2355,6 +2363,7 @@ ${event.error}`,
   async function openInPanels(root: string): Promise<string | null> {
     const story = `open:${root}`;
     trace(story, "activate: panels cleared");
+    if (!(await leaveEditors())) return null;
     const shownBefore = repository.current?.repo;
     forgetPanels();
     worktrees.ownerRoot = null;
@@ -2390,7 +2399,7 @@ ${event.error}`,
     }
     watch.stop(`${repository.current?.branches.length ?? 0} refs`);
     const shownNow = repository.current?.repo;
-    if (shownNow !== undefined && shownNow === shownBefore && commit.oid === null) void worktree.load(shownNow);
+    if (shownNow !== undefined && shownNow === shownBefore && onWorkingTree) void worktree.load(shownNow, true);
     // A failed open leaves the previous repository on screen.
     return repository.error ? null : (repository.current?.root ?? null);
   }
@@ -2422,6 +2431,7 @@ ${event.error}`,
   }
 
   async function comeBack(root: string) {
+    if (!(await leaveEditors())) return;
     const story = `open:${root}`;
     const ownTree = submodules.ownerRoot === root;
     if (ownTree) forgetPanelsKeepingTheTree();
@@ -2832,13 +2842,15 @@ ${event.error}`,
     const id = repository.current?.repo;
     if (!id) return;
     const { clientX: x, clientY: y } = event;
-    const block = await desktopBlock(repository.current!.root);
-    if (repository.current?.repo !== id) return;
     const paths = fileScope(path, section);
+    const epoch = repository.epoch;
+    const block = await desktopBlock(repository.current!.root);
+    if (repository.current?.repo !== id || epoch !== repository.epoch) return;
     const info = desktop.info;
 
     if (!onWorkingTree) {
-      const rowOf = (each: string) => shownRow(each, rows, commit.files);
+      const { hits } = menuRows(paths, rows, commit.files);
+      const rowOf = (each: string) => hits.get(each);
       const statuses = paths.map((each) => rowOf(each)?.status ?? "modified");
       const clicked = rowOf(path);
       fileTarget = { path, paths, statuses, rev: commit.oid, oldPath: clicked?.oldPath ?? null };
@@ -2857,20 +2869,20 @@ ${event.error}`,
 
     const index = section === "Staged";
     const own = index ? worktree.staged : worktree.unstaged;
-    const every = [...own, ...worktree.staged, ...worktree.unstaged, ...worktree.found];
-    const statuses = paths.map((each) => every.find((file) => file.path === each)?.status ?? "modified");
-    const oldPath = every.find((file) => file.path === path)?.oldPath ?? null;
+    const selected = menuRows(paths, own, index ? worktree.unstaged : worktree.staged, worktree.found);
+    const statuses = paths.map((each) => selected.hits.get(each)?.status ?? "modified");
+    const oldPath = selected.hits.get(path)?.oldPath ?? null;
     fileTarget = { path, paths, statuses, rev: null, oldPath };
     fileSection = index ? "index" : "worktree";
     const items = worktreeFileMenu({
       section: index ? "index" : "worktree",
       statuses,
-      staged: paths.some((each) => worktree.staged.some((file) => file.path === each)),
-      unstaged: paths.some((each) => worktree.unstaged.some((file) => file.path === each)),
+      staged: index ? selected.inFirst : selected.inSecond,
+      unstaged: index ? selected.inSecond : selected.inFirst,
       fileManager: info.fileManager,
       desktopBlock: block,
       editBlocked: refusal(editRoute(rowFile(path), rowPlace(path))),
-      modeChanged: paths.some((each) => worktree.unstaged.some((file) => file.path === each && file.modeChange !== null)),
+      modeChanged: selected.hasModeChange(worktree.unstaged),
     });
     const tools = await userTools.menus("file", id, { file: path, files: paths, commit: null, branch: toolBranch }, block);
     if (repository.current?.repo === id) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
@@ -3065,6 +3077,7 @@ ${event.error}`,
   // one: Discard in B, A's config saved over B's.
   $effect(() =>
     repository.onLeave(() => {
+      fileTarget = null;
       leaveRepositoryDialogs();
       stale = new Set();
       // The Commit box seeds an empty draft from it, under the next repository's key.
@@ -3265,6 +3278,7 @@ ${event.error}`,
     const ownerRoot = worktrees.ownerRoot ?? listed;
     const same = (a: string, b: string | null) =>
       b !== null && a.replaceAll("\\", "/") === b.replaceAll("\\", "/");
+    if (!(await leaveEditors())) return;
     forgetPanelsKeepingTheTree(true);
     worktrees.ownerRoot = same(opened.root, ownerRoot) ? null : ownerRoot;
     worktrees.selected = entry.path;
@@ -3459,19 +3473,31 @@ ${event.error}`,
     moduleMemory.closeModulesUnder(root);
   }
 
-  async function closeListed(target: RepoMenuSubject) {
+  async function leaveEditors(): Promise<boolean> {
+    const epoch = repository.epoch;
+    const id = repository.current?.repo;
+    const current = () => epoch === repository.epoch && id === repository.current?.repo;
+    if (diffEdit.active && (!(await diffEdit.leave()) || !current())) return false;
+    if (conflicts.path && !(await conflicts.leave())) return false;
+    return current() && !diffEdit.active && !conflicts.path;
+  }
+
+  async function closeListed(target: RepoMenuSubject): Promise<boolean> {
     if (target.kind === "submodule") {
+      if (!(await leaveEditors())) return false;
       moduleMemory.closeModule(target.root);
       repoPulse.forget(target.root);
       await backToModuleOwner();
-      return;
+      return true;
     }
     const { overview } = target;
-    if (!overview) return;
+    if (!overview) return false;
+    const wasActive = holdsPanels(overview, panelsNow());
+    if (wasActive && (!(await leaveEditors()) || !holdsPanels(overview, panelsNow()))) return false;
+    if (!repository.openRepos.some((item) => item.repo === overview.repo && item.root === overview.root)) return false;
     repoList.closed(target.root);
     moduleMemory.setOpen(target.root, false);
     closeModulesOf(target.root);
-    const wasActive = holdsPanels(overview, panelsNow());
     const neighbor = neighborAfterClose(session.repositories, target.root);
     const last = wasActive && repository.openRepos.every((entry) => entry.repo === overview.repo);
     if (wasActive) {
@@ -3494,12 +3520,13 @@ ${event.error}`,
       if (wasActive && repository.phase.kind === "closed" && repository.openRepos.some((entry) => entry.root === target.root)) {
         await activate(target.root);
       }
-      return;
+      return false;
     }
-    if (!wasActive || repository.phase.kind !== "closed") return;
+    if (!wasActive || repository.phase.kind !== "closed") return true;
     const next = neighbor && session.repositories.includes(neighbor) ? neighbor : session.repositories[0];
     if (next) await activate(next);
     else if (!last) graph.clear();
+    return true;
   }
 
   function selectTab(root: string) {
@@ -3528,8 +3555,9 @@ ${event.error}`,
           await repository.refreshList();
         }
         const entry = repository.openRepos.find((candidate) => candidate.root === item);
-        if (entry) await closeListed({ kind: "repository", root: item, overview: entry });
-        else if (!(repository.phase.kind === "opening" && repository.phase.root === item)) session.closeTab(item);
+        if (entry) {
+          if (!(await closeListed({ kind: "repository", root: item, overview: entry }))) return;
+        } else if (!(repository.phase.kind === "opening" && repository.phase.root === item)) session.closeTab(item);
       }
     } catch (err) {
       errors.report(err, "Could not close the repository");
@@ -3595,10 +3623,7 @@ ${event.error}`,
         confirm: "Remove",
       }));
     if (!yes) return;
-    if (target.overview) {
-      repoList.closed(target.root);
-      await closeListed(target);
-    }
+    if (target.overview && !(await closeListed(target))) return;
     repoList.forget(target.root);
     session.closeTab(target.root);
     moduleMemory.forget(target.root);
@@ -3996,7 +4021,6 @@ ${event.error}`,
     const checked = cloneWizard.credential;
     cloneWizard.close();
     welcome.close();
-    let cloned: RepoId | null = null;
     const target = request.target;
     const arrived = () => (cloneWizard.underway = cloneWizard.underway.filter((path) => path !== target));
     cloneWizard.underway = [...cloneWizard.underway, target];
@@ -4010,17 +4034,15 @@ ${event.error}`,
       open: async (root) => {
         opening = true;
         try {
-          await activate(root);
-          cloned = repository.current?.repo ?? null;
+          return (await activate(root)) === null ? null : repository.current;
         } finally {
           opening = false;
           arrived();
         }
       },
       report: (err, title) => errors.report(err, title),
-      submodules: async () => (cloned ? (await listSubmodules(cloned)).map((module) => module.path) : []),
-      initialize: async (_root, path) => {
-        if (!cloned) return;
+      submodules: async (cloned) => (await listSubmodules(cloned)).map((module) => module.path),
+      initialize: async (cloned, path) => {
         try {
           await submoduleOp(cloned, "initialize", [path]);
         } finally {
@@ -4039,14 +4061,25 @@ ${event.error}`,
   async function stageModeOnly(paths: string[]) {
     const id = repository.current?.repo;
     if (!id) return;
-    for (const path of paths) {
-      const file = worktree.unstaged.find((entry) => entry.path === path);
-      if (!file?.modeChange) continue;
-      await stageMode(id, path, file.modeChange === "executable").catch((err) =>
-        errors.report(err, "Could not stage the mode change"),
-      );
+    const epoch = repository.epoch;
+    const changes = modeSelection(paths, worktree.unstaged);
+    if (!changes.length) return;
+    const title = "Could not stage the mode change";
+    try {
+      const issues = changes.length > 1 ? await stageModes(id, changes) : null;
+      if (issues === null) {
+        for (const [path, bit] of changes) {
+          if (repository.epoch !== epoch || repository.current?.repo !== id) break;
+          await stageMode(id, path, bit).catch((err) => errors.report(err, title));
+        }
+      } else {
+        for (const issue of issues) errors.message(issue, title);
+      }
+    } catch (err) {
+      errors.report(err, title);
+    } finally {
+      if (repository.epoch === epoch && repository.current?.repo === id) await afterWorkingTreeChange(paths);
     }
-    await afterWorkingTreeChange(paths);
   }
 
   /** Read on opening a repository and after its settings are saved, not on every refresh:
@@ -4097,6 +4130,7 @@ ${event.error}`,
         await closeListed({ kind: "repository", root: listed.root, overview: listed });
         return;
       }
+      if (!(await leaveEditors()) || repository.current?.repo !== step.repo) return;
       commit.clear();
       diff.clear();
       health.clear();
@@ -4120,7 +4154,7 @@ ${event.error}`,
   function unsavedWork(): string | null {
     return unsavedSummary({
       hook: hooks.dirty ? hooks.editing : null,
-      merge: conflicts.regions.length > 0 ? conflicts.path : null,
+      merge: conflicts.unsaved ? conflicts.path : null,
       edited: diffEdit.dirty ? diffEdit.target : null,
       // The Hooks dialog is dirty for the same hook, which is named already.
       dialogs: modals.unsaved.filter((title) => !(hooks.dirty && title === "Hooks")),
@@ -4973,9 +5007,11 @@ ${event.error}`,
               const id = repository.current?.repo;
               if (id && conflicts.path) openSolverAt(conflicts.path);
             }}
-            onresolveText={(text) => {
+            onresolveText={async (text) => {
               const id = repository.current?.repo;
-              if (id) void conflicts.write(id, text).then(() => afterWorkingTreeChange());
+              if (!id || !(await conflicts.write(id, text))) return false;
+              await afterWorkingTreeChange();
+              return true;
             }}
           >
             {#snippet fallback()}

@@ -5,6 +5,9 @@
 
   interface Props {
     path: string;
+    saving: boolean;
+    stale: boolean;
+    onclose: () => void;
     base: string | null;
     ours: string | null;
     theirs: string | null;
@@ -18,14 +21,14 @@
     missingOurs?: boolean;
     missingTheirs?: boolean;
     onresolve: (side: ConflictSide) => void;
-    onresolveText: (text: string) => void;
+    onresolveText: (text: string) => Promise<boolean>;
     /** Opens the Conflict Solver for this file. */
     onsolver?: () => void;
     /** Whether a hand edit is open and not saved, whenever that changes. */
     onunsaved?: (unsaved: boolean) => void;
   }
 
-  let { path, base, ours, theirs, binary = false, kind = "regular", tooLarge = false, missingOurs, missingTheirs, onresolve, onresolveText, onsolver, onunsaved }: Props = $props();
+  let { path, saving, stale, onclose, base, ours, theirs, binary = false, kind = "regular", tooLarge = false, missingOurs, missingTheirs, onresolve, onresolveText, onsolver, onunsaved }: Props = $props();
 
   let editing = $state(false);
   let draft = $state("");
@@ -46,9 +49,8 @@
     editing = true;
   }
 
-  function save() {
-    onresolveText(draft);
-    editing = false;
+  async function save() {
+    if (await onresolveText(draft)) editing = false;
   }
 </script>
 
@@ -58,16 +60,16 @@
     <span class="warn">conflicted</span>
     <span class="grow"></span>
     {#if editing}
-      <button type="button" class="btn sm" onclick={() => (editing = false)}>Cancel</button>
-      <button type="button" class="btn sm" onclick={save}>Save resolution</button>
+      <button type="button" class="btn sm" disabled={saving} onclick={() => stale ? onclose() : (editing = false)}>Cancel</button>
+      <button type="button" class="btn sm" disabled={saving || stale} onclick={save}>Save resolution</button>
     {:else}
       {#if onsolver}
-        <button type="button" class="btn sm" onclick={onsolver} title="Open the Conflict Solver for this file">Resolve…</button>
+        <button type="button" class="btn sm" disabled={saving} onclick={onsolver} title="Open the Conflict Solver for this file">Resolve…</button>
       {/if}
       <button
         type="button"
         class="btn sm"
-        disabled={binary || tooLarge}
+        disabled={saving || binary || tooLarge}
         title={tooLarge
           ? "Too large to edit here: take one side whole"
           : binary
@@ -78,12 +80,14 @@
       <button
         type="button"
         class="btn sm"
+        disabled={saving}
         title={oursGone ? "Ours deleted the file: taking it deletes the file" : undefined}
         onclick={() => onresolve("ours")}>{oursGone ? "Take ours (delete)" : "Take ours"}</button
       >
       <button
         type="button"
         class="btn sm"
+        disabled={saving}
         title={theirsGone ? "Theirs deleted the file: taking it deletes the file" : undefined}
         onclick={() => onresolve("theirs")}>{theirsGone ? "Take theirs (delete)" : "Take theirs"}</button
       >
@@ -91,7 +95,8 @@
   </div>
 
   {#if editing}
-    <textarea bind:value={draft} spellcheck="false" aria-label="Resolved content"></textarea>
+    {#if stale}<p role="status">Copy your edits, then cancel and reopen the conflict.</p>{/if}
+    <textarea readonly={saving || stale} bind:value={draft} spellcheck="false" aria-label="Resolved content"></textarea>
   {:else}
     <div class="columns">
       {#each sides as side (side.id)}

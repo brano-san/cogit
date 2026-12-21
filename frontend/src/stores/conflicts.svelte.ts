@@ -1,5 +1,6 @@
 import {
   conflictedPaths,
+  workingState,
   conflictText,
   mergePreview,
   resolveConflict,
@@ -13,6 +14,7 @@ import {
   type Region,
   type RepoId,
 } from "$lib/ipc";
+import { verifiedNames } from "$lib/file-view";
 import { confirmation } from "./confirm.svelte";
 import { notices } from "$stores/notices.svelte";
 
@@ -37,6 +39,8 @@ class ConflictStore {
   /** Sides picked or text edited in the view on screen, not written yet. The views say so
       through `markUnsaved`; only they hold the picks. */
   unsaved = $state(false);
+  stale = $state(false);
+  saving = $state(false);
   /** What rerere did with the conflicts listed; `null` while there are none (D6). */
   rerere = $state.raw<RerereStatus | null>(null);
   /** The repository `paths` was read for; `null` until it is: an empty list after `clear()` is
@@ -58,14 +62,29 @@ class ConflictStore {
   /** `known`: the list a status read of the same moment already brought (R-316). */
   async refresh(repo: RepoId, known?: readonly string[]): Promise<void> {
     const listing = ++this.#listing;
-    const paths = known ? [...known] : await conflictedPaths(repo);
+    let paths = known ? [...known] : await conflictedPaths(repo);
     if (listing !== this.#listing) return;
+    if (paths.some((path) => path.includes("\ufffd"))) {
+      try {
+        const state = await workingState(repo);
+        if (listing !== this.#listing) return;
+        const verified = verifiedNames(state.exactPaths);
+        paths = state.conflicted.filter((path) => !path.includes("\ufffd") || verified.has(path));
+        if (paths.length !== state.conflicted.length) {
+          notices.report(new Error("Update the agent to verify these file names."), "Some conflicts cannot be opened");
+        }
+      } catch (err) {
+        if (listing !== this.#listing) return;
+        paths = [];
+        notices.report(err, "Could not verify the conflicted files");
+      }
+    }
     this.paths = paths;
     this.listedFor = repo;
     const rerere = paths.length > 0 ? await rerereStatus(repo).catch(() => null) : null;
     if (listing !== this.#listing) return;
     this.rerere = rerere;
-    if (this.path && !this.paths.includes(this.path)) this.close();
+    if (this.path && !this.paths.includes(this.path)) this.resolvedElsewhere(this.path);
   }
 
   /** The file on screen is not opened again: that would rebuild the view and drop the
@@ -90,6 +109,8 @@ class ConflictStore {
     }
     if (generation !== this.#generation) return;
 
+    this.saving = false;
+    this.stale = false;
     this.path = path;
     this.base = sides.base;
     this.ours = sides.ours;
@@ -106,26 +127,27 @@ class ConflictStore {
     // A failed merge leaves the three raw sides, which are still worth showing.
     const regions = await mergePreview(repo, path).catch(() => []);
     if (generation !== this.#generation) return;
-    this.regions = regions;
+    if (!this.unsaved && !this.saving) this.regions = regions;
   }
 
   async take(repo: RepoId, side: ConflictSide): Promise<void> {
     await this.#resolve(repo, (path, stages) => resolveConflict(repo, path, side, stages));
   }
 
-  async write(repo: RepoId, text: string): Promise<void> {
-    await this.#resolve(repo, (path, stages) => resolveConflictText(repo, path, text, stages));
+  async write(repo: RepoId, text: string): Promise<boolean> {
+    return this.#resolve(repo, (path, stages) => resolveConflictText(repo, path, text, stages));
   }
 
   /** A refusal keeps the file open with its picks and reaches the notification window:
-      the callers only reload the list after it. A conflict redone since the view was
-      built closes it, so the next click reads the file again. */
+      the callers only reload the list after it. */
   async #resolve(
     repo: RepoId,
     step: (path: string, stages: ConflictStages | null) => Promise<unknown>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const path = this.path;
-    if (!path) return;
+    if (!path || this.saving || this.stale) return false;
+    this.saving = true;
+    const generation = this.#generation;
     const stages = this.stages;
     const cleared = this.#cleared;
     try {
@@ -133,21 +155,29 @@ class ConflictStore {
     } catch (err) {
       notices.report(err, "Could not resolve the conflict");
       const said = err instanceof Error ? err.message : JSON.stringify(err);
-      if (said.includes("changed since") && this.path === path) this.close();
-      return;
+      if (said.includes("changed since") && generation === this.#generation) {
+        if (this.unsaved) this.stale = true;
+        else this.close();
+      }
+      return false;
+    } finally {
+      if (this.stages === stages) this.saving = false;
     }
-    if (cleared !== this.#cleared) return;
+    if (cleared !== this.#cleared) return false;
     // The user may have opened the next file while Git was answering; that one stays.
-    if (this.path === path) this.close();
+    if (generation === this.#generation) this.close();
     // The resolution stands: a list that cannot be read now must not keep the caller from
     // reloading Files and the status after it.
     await this.refresh(repo).catch((err) => notices.report(err, "Could not read the conflicted files"));
+    return true;
   }
 
   /** The merge window saved `path`; the main window may be showing another file by now,
       with sides picked in it. */
   resolvedElsewhere(path: string): void {
-    if (this.path === path) this.close();
+    if (this.path !== path) return;
+    if (this.unsaved) this.stale = true;
+    else this.close();
   }
 
   /** rerere resolved `path` from a recorded resolution. */
@@ -172,7 +202,7 @@ class ConflictStore {
       notices.report(err, "Could not forget the resolution");
       return;
     }
-    if (this.path === path) this.close();
+    this.resolvedElsewhere(path);
     await this.refresh(repo);
   }
 
@@ -183,6 +213,8 @@ class ConflictStore {
   /** Before another file takes the Diff panel: false while the user keeps the merge. */
   async leave(): Promise<boolean> {
     const path = this.path;
+    const generation = this.#generation;
+    if (this.saving) return false;
     if (path === null) return true;
     if (this.unsaved) {
       const go = await confirmation.ask({
@@ -191,7 +223,7 @@ class ConflictStore {
         confirm: "Discard",
         warning: true,
       });
-      if (!go) return false;
+      if (!go || generation !== this.#generation || this.saving) return false;
     }
     if (this.path === path) this.close();
     return true;
@@ -207,6 +239,8 @@ class ConflictStore {
     this.#generation += 1;
     this.#wanted = null;
     this.unsaved = false;
+    this.stale = false;
+    this.saving = false;
     this.path = null;
     this.base = null;
     this.ours = null;

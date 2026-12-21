@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ipc = vi.hoisted(() => ({
   stageAll: vi.fn(async () => {}),
-  stagePaths: vi.fn(async () => {}),
+  stageSnapshot: vi.fn(async () => {}),
   worktreeFiles: vi.fn(async () => ({
     staged: [],
     unstaged: [
@@ -31,16 +31,16 @@ beforeEach(async () => {
 
 describe("staging from the Unstaged list", () => {
   it("stages every row with one git add --all, no path list", async () => {
-    await worktree.stage(REPO, ["b.txt", "a.txt"]);
+    await worktree.stage(REPO, ["b.txt", "a.txt"], false);
 
     expect(ipc.stageAll).toHaveBeenCalledWith(REPO, 2);
-    expect(ipc.stagePaths).not.toHaveBeenCalled();
+    expect(ipc.stageSnapshot).not.toHaveBeenCalled();
   });
 
   it("stages a part by its paths", async () => {
     await worktree.stage(REPO, ["a.txt"]);
 
-    expect(ipc.stagePaths).toHaveBeenCalledWith(REPO, ["a.txt"]);
+    expect(ipc.stageSnapshot).toHaveBeenCalledWith(REPO, ["a.txt"]);
     expect(ipc.stageAll).not.toHaveBeenCalled();
   });
 
@@ -56,7 +56,7 @@ describe("staging from the Unstaged list", () => {
 // failed commit, so the box kept the message and a retry committed twice.
 describe("a write and the read after it", () => {
   it("hands a refused write to the caller and keeps the read error clear", async () => {
-    ipc.stagePaths.mockRejectedValueOnce(new Error("index.lock exists"));
+    ipc.stageSnapshot.mockRejectedValueOnce(new Error("index.lock exists"));
 
     await expect(worktree.stage(REPO, ["a.txt"])).rejects.toThrow("index.lock exists");
 
@@ -66,7 +66,7 @@ describe("a write and the read after it", () => {
   // `git add` with an ignored path among them stages the rest and exits 1; the watcher is
   // quiet for our own write, so the list kept showing them unstaged.
   it("reads the list back after a refused write too", async () => {
-    ipc.stagePaths.mockRejectedValueOnce(new Error("The following paths are ignored"));
+    ipc.stageSnapshot.mockRejectedValueOnce(new Error("The following paths are ignored"));
 
     await expect(worktree.stage(REPO, ["a.txt"])).rejects.toThrow("ignored");
 
@@ -120,4 +120,56 @@ describe("the file list of a repository left", () => {
     await Promise.resolve();
     expect(worktree.unstaged.map((file) => file.path)).toEqual(["a.txt", "b.txt"]);
   });
+});
+
+it("keeps a single selected row explicit even when it is the entire list", async () => {
+  worktree.unstaged = worktree.unstaged.slice(0, 1);
+  await worktree.stage(REPO, ["a.txt"]);
+  expect(ipc.stageSnapshot).toHaveBeenCalledWith(REPO, ["a.txt"]);
+  expect(ipc.stageAll).not.toHaveBeenCalled();
+});
+
+it("rejects an unverified legacy rename source", async () => {
+  const files = await ipc.worktreeFiles();
+  const oldPath = "old\ufffd";
+  const staged = [{ ...files.unstaged[0], oldPath }];
+  ipc.worktreeFiles.mockResolvedValueOnce({ staged, unstaged: [], state: {} } as never);
+  await worktree.load(REPO);
+  expect(worktree.staged).toEqual([]);
+  ipc.worktreeFiles.mockResolvedValueOnce({ staged, unstaged: [], state: { exactPaths: [Array.from(new TextEncoder().encode(oldPath))] } } as never);
+  await worktree.load(REPO);
+  expect(worktree.staged).toEqual(staged);
+});
+
+it("invalidates content after a same-status save without replacing rows", async () => {
+  const rows = worktree.unstaged;
+  const before = worktree.contentEpoch;
+  await worktree.load(REPO, true);
+  expect(worktree.unstaged).toBe(rows);
+  expect(worktree.contentEpoch).not.toBe(before);
+  const saved = worktree.contentEpoch;
+  await worktree.load(REPO);
+  expect(worktree.contentEpoch).toBe(saved);
+});
+
+it("carries a pending disk invalidation through a superseding plain read", async () => {
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof ipc.worktreeFiles>>>();
+  const files = await ipc.worktreeFiles();
+  const before = worktree.contentEpoch;
+  const rows = worktree.unstaged;
+  ipc.worktreeFiles.mockReturnValueOnce(pending.promise);
+  const old = worktree.load(REPO, true);
+  await worktree.load(REPO);
+  pending.resolve(files);
+  expect(await old).toBeNull();
+  expect(worktree.unstaged).toBe(rows);
+  expect(worktree.contentEpoch).toBe(before + 1);
+  await worktree.load(REPO);
+  expect(worktree.contentEpoch).toBe(before + 1);
+});
+
+it("stages the exact source of a rename visible at dispatch", async () => {
+  worktree.unstaged = [{ ...worktree.unstaged[0]!, status: "renamed", oldPath: "old.txt" }];
+  await worktree.stage(REPO, ["a.txt"]);
+  expect(ipc.stageSnapshot).toHaveBeenCalledWith(REPO, ["a.txt", "old.txt"]);
 });

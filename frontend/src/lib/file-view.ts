@@ -267,3 +267,8 @@ export function paneLayout(sections: number, visible: number, separate: boolean)
   const titled = sections > 1;
   return { apart: separate && titled && visible > 0, titled };
 }
+
+export function verifiedNames(paths?: number[][]): Set<string> {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  return new Set(paths?.map((bytes) => decoder.decode(new Uint8Array(bytes))));
+}

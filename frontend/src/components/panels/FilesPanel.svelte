@@ -73,6 +73,10 @@
   const historyTotal = new FileTotalStore();
   const indexTotal = new FileTotalStore();
   const contents = new ContentSearch(() => repository.current?.repo ?? null);
+  $effect(() => {
+    void worktree.contentEpoch;
+    untrack(() => contents.refresh());
+  });
 
   let commitMask = $state("");
   const commitSearch = $derived(!filesView.commit.unchanged && commitMask.trim() !== "");

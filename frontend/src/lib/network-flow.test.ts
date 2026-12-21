@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { STASH_AND_PULL, pullFlow, pushFlow, resolveDivergedNotes, type FlowUi, type NetworkApi } from "./network-flow";
+import { STASH_AND_PULL, runRemotePlan, pullFlow, pushFlow, resolveDivergedNotes, type FlowUi, type NetworkApi } from "./network-flow";
 
 const none = { remote: "origin", diverged: [] as string[] };
 const pushOptions = {
@@ -101,7 +101,7 @@ describe("pull and fetch only", () => {
 describe("push", () => {
   it("does nothing more when the notes went", async () => {
     const { api, ui } = fakes();
-    await pushFlow(api, ui, 1, pushOptions);
+    expect(await pushFlow(api, ui, 1, pushOptions)).toBe("complete");
     expect(ui.ask).not.toHaveBeenCalled();
     expect(api.pushNotes).not.toHaveBeenCalled();
   });
@@ -111,7 +111,7 @@ describe("push", () => {
       pushWith: vi.fn(async () => ({ notesRejected: "! [rejected] refs/notes/commits" })),
       fetchWith: vi.fn(async () => ({ remote: "origin", diverged: ["commits"] })),
     });
-    await pushFlow(api, ui, 1, pushOptions);
+    expect(await pushFlow(api, ui, 1, pushOptions)).toBe("complete");
     expect(vi.mocked(ui.ask).mock.calls[0]![0].message).toContain("! [rejected] refs/notes/commits");
     expect(api.fetchWith).toHaveBeenCalledWith(1, "origin", { tags: false, notes: true });
     expect(api.mergeNotes).toHaveBeenCalledWith(1, "origin", "commits");
@@ -120,7 +120,7 @@ describe("push", () => {
 
   it("stops at a no", async () => {
     const { api, ui } = fakes({ pushWith: vi.fn(async () => ({ notesRejected: "no" })) }, false);
-    await pushFlow(api, ui, 1, pushOptions);
+    expect(await pushFlow(api, ui, 1, pushOptions)).toBe("notesDeclined");
     expect(api.fetchWith).not.toHaveBeenCalled();
   });
 
@@ -129,7 +129,50 @@ describe("push", () => {
       pushWith: vi.fn(async () => ({ notesRejected: "first" })),
       pushNotes: vi.fn(async () => ({ notesRejected: "second" })),
     });
-    await pushFlow(api, ui, 1, pushOptions);
+    expect(await pushFlow(api, ui, 1, pushOptions)).toBe("notesRejected");
     expect(ui.report).toHaveBeenCalledWith("second", "Could not push notes");
   });
+});
+
+it("dispatches default Pull and stops Sync on a gone upstream", async () => {
+  const network = {
+    pull: vi.fn(async () => "upstreamGone" as const),
+    fetch: vi.fn(async () => {}),
+    push: vi.fn(async () => null),
+  };
+  const tracked = vi.fn(async () => true);
+  const remove = vi.fn(async () => {});
+  await runRemotePlan(1, [
+    { kind: "pullDefault", remote: "fork" },
+    { kind: "push", remote: "origin" },
+  ], network, tracked, remove);
+  expect(network.pull).toHaveBeenCalledWith(1, "fork");
+  expect(tracked).not.toHaveBeenCalled();
+  expect(network.push).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  await runRemotePlan(1, [{ kind: "pull", remote: "origin" }], network, tracked, remove);
+  expect(tracked).toHaveBeenCalledWith(1, "origin");
+});
+
+it.each(["fetchWith", "mergeNotes", "pushNotes"] as const)("refreshes branch refs when notes recovery fails in %s", async (step) => {
+  const { runGuarded } = await import("./network-runs");
+  const failure = new Error("notes refused");
+  const { api, ui } = fakes({
+    pushWith: async () => ({ notesRejected: "notes moved" }),
+    fetchWith: async () => ({ remote: "origin", diverged: ["commits"] }),
+    [step]: async () => { throw failure; },
+  });
+  const host = { epoch: () => 1, report: vi.fn(), afterMutation: vi.fn() };
+  const refresh = vi.fn();
+  const epoch = await runGuarded(host, "Could not push", () => pushFlow(api, ui, 1, pushOptions));
+  if (epoch === host.epoch()) refresh(1);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(host.report).not.toHaveBeenCalled();
+  expect(ui.report).toHaveBeenCalledWith(failure, "Branch pushed, but notes recovery failed");
+});
+
+it("propagates an initial push failure", async () => {
+  const { api, ui } = fakes({ pushWith: async () => { throw new Error("branch rejected"); } });
+  await expect(pushFlow(api, ui, 1, pushOptions)).rejects.toThrow("branch rejected");
+  expect(ui.report).not.toHaveBeenCalled();
 });

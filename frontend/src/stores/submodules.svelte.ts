@@ -92,6 +92,19 @@ class SubmoduleStore {
     this.children = read;
   }
 
+  async enter(
+    owner: { repo: RepoId; root: string } | null,
+    key: string,
+    leave: () => Promise<boolean>,
+    adopt: () => void | Promise<void>,
+  ) {
+    const generation = this.#generation;
+    if (!(await leave()) || generation !== this.#generation) return;
+    if (owner) void this.own(owner.repo, owner.root);
+    this.open = key;
+    await adopt();
+  }
+
   async toggle(row: ModuleRow): Promise<void> {
     const root = this.#root;
     if (root === null) return;

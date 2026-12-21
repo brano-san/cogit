@@ -410,6 +410,10 @@ export async function graphWorkingTree(repo: RepoId, generation: number): Promis
   return unwrap(await commands.graphWorkingTree(repo, generation));
 }
 
+export async function graphRows(repo: RepoId, generation: number, oids: string[]) {
+  return unwrap(await commands.graphRows(repo, generation, oids));
+}
+
 export async function graphRowOf(repo: RepoId, generation: number, oid: string) {
   return unwrap(await commands.graphRowOf(repo, generation, oid));
 }
@@ -514,6 +518,10 @@ export async function fileCount(repo: RepoId, rev: string | null) {
 
 const detailReads = new Map<string, Promise<import("./bindings").CommitDetails>>();
 
+export async function commitMessages(repo: RepoId, oids: string[]) {
+  return unwrap(await commands.commitMessages(repo, oids));
+}
+
 export async function commitDetails(repo: RepoId, rev: string) {
   if (!/^[0-9a-f]{40}$/.test(rev)) return unwrap(await commands.commitDetails(repo, rev));
   const key = `${repo}:${rev}`;
@@ -570,6 +578,10 @@ export async function workingState(repo: RepoId) {
 
 export async function worktreeFiles(repo: RepoId, view: WorktreeView) {
   return unwrap(await commands.worktreeFiles(repo, view));
+}
+
+export async function stageSnapshot(repo: RepoId, paths: string[]) {
+  return unwrap(await commands.stageSnapshot(repo, paths));
 }
 
 export async function stagePaths(repo: RepoId, paths: string[]) {
@@ -1539,6 +1551,10 @@ export async function openCompareWindow(url: string, title: string) {
 
 export async function commitTemplate(repo: RepoId) {
   return unwrap(await commands.commitTemplate(repo));
+}
+
+export async function stageModes(repo: RepoId, changes: [string, boolean][]) {
+  return unwrap(await commands.stageModes(repo, changes));
 }
 
 export async function stageMode(repo: RepoId, path: string, executable: boolean) {

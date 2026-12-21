@@ -44,7 +44,7 @@ class DiffEditStore {
   revision = 0;
 
   #pane: Pane | null = null;
-  #last = "";
+  #last: string | null = null;
   #session = 0;
 
   get active(): boolean {
@@ -89,7 +89,7 @@ class DiffEditStore {
   }
 
   currentText(): string {
-    return this.#pane?.text() ?? (this.#last || this.opened?.text || "");
+    return this.#pane?.text() ?? this.#last ?? this.opened?.text ?? "";
   }
 
   /** The menu took Ctrl+S (Stash All) before the page: while the editor has the focus, it
@@ -104,11 +104,14 @@ class DiffEditStore {
       False when the user stays (Cancel) or the save failed; the editor is still open then.
       Not \`cancellable\` when it goes whatever the answer (the repository changed). */
   async leave(cancellable = true): Promise<boolean> {
+    if (this.saving || this.reloading) return false;
     const opened = this.opened;
     if (this.dirty && opened) {
       const choice = await unsavedPrompt.ask("Unsaved Edits", opened.path, cancellable);
-      if (choice === "cancel") return false;
+      if (choice === "cancel" || this.opened !== opened || this.saving || this.reloading) return false;
+      const session = this.#session;
       if (choice === "save" && !(await this.save(this.currentText()))) return false;
+      if (this.#session !== session || (choice === "save" && this.dirty)) return false;
     }
     this.stop();
     return true;
@@ -125,6 +128,8 @@ class DiffEditStore {
 
   stop(): void {
     this.#session++;
+    this.saving = false;
+    this.reloading = false;
     this.target = null;
     this.opened = null;
     this.refused = null;
@@ -132,13 +137,16 @@ class DiffEditStore {
     this.dirty = false;
     this.changedOnDisk = false;
     this.error = null;
-    this.#last = "";
+    this.#last = null;
+    this.#pane = null;
   }
 
   /** `force`: Keep Mine, over whatever is on disk now. True when the file is written. */
   async save(text: string, force = false): Promise<boolean> {
     const opened = this.opened;
     if (!opened || this.saving || this.reloading) return false;
+    const session = this.#session;
+    const revision = this.revision;
     this.saving = true;
     this.error = null;
     try {
@@ -149,15 +157,15 @@ class DiffEditStore {
         return false;
       }
       this.opened = { ...opened, text, stamp: outcome.stamp };
-      this.dirty = false;
+      this.dirty = this.revision !== revision;
       this.changedOnDisk = false;
       this.onSaved?.(opened.path);
       return true;
     } catch (err) {
-      this.error = String(err instanceof Error ? err.message : err);
+      if (this.#session === session) this.error = String(err instanceof Error ? err.message : err);
       return false;
     } finally {
-      this.saving = false;
+      if (this.#session === session) this.saving = false;
     }
   }
 
@@ -179,6 +187,7 @@ class DiffEditStore {
   async reload(): Promise<void> {
     const opened = this.opened;
     if (!opened || this.saving || this.reloading) return;
+    const session = this.#session;
     this.reloading = true;
     this.error = null;
     try {
@@ -189,7 +198,7 @@ class DiffEditStore {
     } catch (err) {
       if (this.opened === opened) this.error = err instanceof Error ? err.message : String(err);
     } finally {
-      this.reloading = false;
+      if (this.#session === session) this.reloading = false;
     }
   }
 
@@ -197,7 +206,7 @@ class DiffEditStore {
     const opened = this.opened;
     if (!opened) return;
     this.opened = { ...opened, base, text, shape, stamp };
-    this.#last = "";
+    this.#last = null;
     this.dirty = false;
     this.changedOnDisk = false;
     this.generation += 1;

@@ -1,5 +1,8 @@
 /** What follows the Pull and Push dialogs' git commands when notes are involved: a
     divergence is asked about, never settled silently. */
+import type { PullOutcome, Pushed, RepoId } from "$lib/ipc";
+import { pullDoneText } from "./toolbar";
+import type { RemoteStep } from "./toolbar-prefs";
 import type { ConfirmRequest } from "$stores/confirm.svelte";
 import type { FetchOptions, NotesFetch, PullOptions, Pulled, PushOptions, PushOutcome } from "$lib/ipc/network-dialogs";
 
@@ -14,7 +17,7 @@ export interface NetworkApi {
 export interface FlowUi {
   ask(request: ConfirmRequest): Promise<boolean>;
   /** A refusal git worded itself, shown whole. */
-  report(message: string, title: string): void;
+  report(message: unknown, title: string): void;
 }
 
 async function mergeAll(api: NetworkApi, repo: number, fetched: NotesFetch): Promise<void> {
@@ -76,9 +79,9 @@ export async function pullFlow(
 
 /** The branch, then the notes. A remote that moved its notes gets one offer: fetch,
     merge, send them again. */
-export async function pushFlow(api: NetworkApi, ui: FlowUi, repo: number, options: PushOptions): Promise<void> {
+export async function pushFlow(api: NetworkApi, ui: FlowUi, repo: number, options: PushOptions): Promise<"complete" | "notesDeclined" | "notesRejected"> {
   const outcome = await api.pushWith(repo, options);
-  if (outcome.notesRejected === null) return;
+  if (outcome.notesRejected === null) return "complete";
   const yes = await ui.ask({
     title: "Notes were rejected",
     message:
@@ -86,9 +89,37 @@ export async function pushFlow(api: NetworkApi, ui: FlowUi, repo: number, option
       `Fetch its notes, merge them with git notes merge and push again?\n\n${outcome.notesRejected}`,
     confirm: "Fetch and merge",
   });
-  if (!yes) return;
-  const fetched = await api.fetchWith(repo, options.remote, { tags: false, notes: true });
-  await mergeAll(api, repo, fetched);
-  const again = await api.pushNotes(repo, options.remote);
-  if (again.notesRejected !== null) ui.report(again.notesRejected, "Could not push notes");
+  if (!yes) return "notesDeclined";
+  try {
+    const fetched = await api.fetchWith(repo, options.remote, { tags: false, notes: true });
+    await mergeAll(api, repo, fetched);
+    const again = await api.pushNotes(repo, options.remote);
+    if (again.notesRejected === null) return "complete";
+    ui.report(again.notesRejected, "Could not push notes");
+  } catch (err) {
+    ui.report(err, "Branch pushed, but notes recovery failed");
+  }
+  return "notesRejected";
+}
+
+export async function runRemotePlan(
+  id: RepoId,
+  plan: readonly RemoteStep[],
+  network: {
+    fetch(id: RepoId, remote: string): Promise<void>;
+    pull(id: RepoId, remote: string): Promise<PullOutcome>;
+    push(id: RepoId, remote: string, force: boolean): Promise<Pushed | null>;
+  },
+  pullWithDefaults: (id: RepoId, remote: string) => Promise<boolean>,
+  deleteMerged: () => Promise<void>,
+): Promise<Pushed | null> {
+  let pushed: Pushed | null = null;
+  for (const step of plan) {
+    if (step.kind === "fetch") await network.fetch(id, step.remote);
+    if (step.kind === "pullDefault" && pullDoneText(await network.pull(id, step.remote)) === null) break;
+    if (step.kind === "pull" && !(await pullWithDefaults(id, step.remote))) break;
+    if (step.kind === "deleteMerged") await deleteMerged();
+    if (step.kind === "push") pushed = await network.push(id, step.remote, false);
+  }
+  return pushed;
 }

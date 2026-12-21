@@ -15,7 +15,7 @@ function context(over: Partial<DiskPassContext> = {}) {
   const base: DiskPassContext = {
     repo: () => "repo" as unknown as RepoId,
     epoch: () => 1,
-    commitSelected: () => false,
+    workingFiles: () => true,
     refreshRefs: note("refreshRefs"),
     resetProtection: () => log.push("resetProtection"),
     hooksOpen: () => false,
@@ -81,7 +81,7 @@ describe("answering watcher events", () => {
   });
 
   it("leaves the counters to be read when no file list was", async () => {
-    const t = context({ commitSelected: () => true });
+    const t = context({ workingFiles: () => false });
 
     await runDiskPass(t.context, kinds("workingTree"));
 
@@ -157,4 +157,14 @@ describe("timing a pass", () => {
     await runDiskPass(ctx, kinds("refs"));
     expect(lines).toEqual(["disk pass refs left after 0ms: refs 0"]);
   });
+});
+
+it("reloads working files for a watcher and F5 with a selected commit in Working Tree layout", async () => {
+  const { EVERYTHING } = await import("./disk-change");
+  const { workingTreeFiles } = await import("./window-layout");
+  const oid = "selected";
+  const t = context({ workingFiles: () => workingTreeFiles("workingTree", oid) });
+  await runDiskPass(t.context, kinds("workingTree"));
+  await runDiskPass(t.context, new Set(EVERYTHING));
+  expect(t.states).toEqual([STATE, STATE]);
 });

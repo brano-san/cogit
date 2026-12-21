@@ -6,6 +6,7 @@ const calls = vi.hoisted(() => ({
 }));
 
 vi.mock("$lib/ipc", () => ({
+  workingState: vi.fn(),
   conflictedPaths: vi.fn(async () => []),
   conflictText: vi.fn(
     (_repo: unknown, path: string) =>
@@ -390,4 +391,71 @@ describe("a list read failing after a resolution went through", () => {
     await expect(conflicts.take(1 as never, "ours")).resolves.toBeUndefined();
     expect(report).toHaveBeenCalledOnce();
   });
+});
+
+it("retains a refused draft and acknowledges a retry despite a list failure", async () => {
+  await opened("a");
+  conflicts.markUnsaved(true);
+  vi.mocked(ipc.resolveConflictText).mockRejectedValueOnce(new Error("locked"));
+  expect(await conflicts.write(1 as never, "draft")).toBe(false);
+  expect(conflicts.unsaved).toBe(true);
+  vi.mocked(ipc.conflictedPaths).mockRejectedValueOnce(new Error("offline"));
+  expect(await conflicts.write(1 as never, "draft")).toBe(true);
+  expect(conflicts.path).toBeNull();
+});
+
+it("keeps stale text available but refuses to resubmit it", async () => {
+  await opened("a");
+  conflicts.markUnsaved(true);
+  vi.mocked(ipc.resolveConflictText).mockRejectedValueOnce(new Error("changed since opening"));
+  await conflicts.write(1 as never, "draft");
+  expect(conflicts.path).toBe("a");
+  expect(conflicts.stale).toBe(true);
+  expect(await conflicts.write(1 as never, "draft")).toBe(false);
+});
+
+it("does not replace a manual resolution with a late preview", async () => {
+  const opening = conflicts.open(1 as never, "a");
+  calls.text.get("a")?.(sides("a"));
+  await vi.waitFor(() => expect(calls.preview.has("a")).toBe(true));
+  conflicts.markUnsaved(true);
+  calls.preview.get("a")?.(region("a"));
+  await opening;
+  expect(conflicts.regions).toEqual([]);
+  expect(conflicts.unsaved).toBe(true);
+});
+
+it("locks a manual draft while saving and ignores duplicate submissions", async () => {
+  await opened("a");
+  conflicts.markUnsaved(true);
+  const pending = Promise.withResolvers<null>();
+  vi.mocked(ipc.resolveConflictText).mockClear().mockReturnValueOnce(pending.promise);
+  const saved = conflicts.write(1 as never, "draft");
+  expect(await conflicts.leave()).toBe(false);
+  expect(await conflicts.write(1 as never, "duplicate")).toBe(false);
+  expect(ipc.resolveConflictText).toHaveBeenCalledOnce();
+  pending.resolve(null);
+  expect(await saved).toBe(true);
+  expect(conflicts.path).toBeNull();
+});
+
+it("preserves a hand edit when another window resolves the same file", async () => {
+  await opened("a");
+  conflicts.markUnsaved(true);
+  conflicts.resolvedElsewhere("a");
+  expect(conflicts.path).toBe("a");
+  expect(conflicts.unsaved).toBe(true);
+  expect(conflicts.stale).toBe(true);
+});
+
+it.each([false, true])("blocks unverified conflict targets on direct and status refresh %s", async (known) => {
+  const name = "bad\ufffd";
+  const paths = [name, "safe"];
+  vi.mocked(ipc.conflictedPaths).mockResolvedValue(paths);
+  vi.mocked(ipc.workingState).mockResolvedValue({ conflicted: paths } as never);
+  await conflicts.refresh(1, known ? paths : undefined);
+  expect(conflicts.paths).toEqual(["safe"]);
+  vi.mocked(ipc.workingState).mockResolvedValue({ conflicted: paths, exactPaths: [[...new TextEncoder().encode(name)]] } as never);
+  await conflicts.refresh(1, known ? paths : undefined);
+  expect(conflicts.paths).toEqual(paths);
 });

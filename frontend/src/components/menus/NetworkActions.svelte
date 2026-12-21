@@ -18,7 +18,7 @@
     type PullChoice,
     type PushChoice,
   } from "$lib/network-dialogs";
-  import { pullFlow, pushFlow, type FlowUi } from "$lib/network-flow";
+  import { pullFlow, pushFlow, runRemotePlan, type FlowUi } from "$lib/network-flow";
   import { noRemote, runGuarded, trackedRemote, type RunHost } from "$lib/network-runs";
   import type { BulkProgress } from "$lib/operations";
   import { fetchAllTargets } from "$lib/repo-list";
@@ -141,13 +141,10 @@
         branch: tracked,
         detached: headless,
       });
-      for (const step of plan) {
-        if (step.kind === "fetch") await network.fetch(id, step.remote);
-        // Local changes kept where they are: the branch did not move, so neither does the rest.
-        if (step.kind === "pull" && !(await pullWithDefaults(id, step.remote))) return;
-        if (step.kind === "deleteMerged") deletedToast(await deleteMergedBranches(id));
-        if (step.kind === "push") pushed = await network.push(id, step.remote, false);
-      }
+      // Local changes kept where they are: the branch did not move, so neither does the rest.
+      pushed = await runRemotePlan(id, plan, network, pullWithDefaults, async () => {
+        deletedToast(await deleteMergedBranches(id));
+      });
     });
     if (ran === null) return;
     if (headless) successToast.show(steps.includes("push") ? syncDoneText(pushed) : FETCHED_DETACHED);
@@ -157,7 +154,7 @@
 
   const flowUi: FlowUi = {
     ask: (request) => confirmation.ask(request),
-    report: (message, title) => errors.message(message, title),
+    report: (message, title) => typeof message === "string" ? errors.message(message, title) : errors.report(message, title),
   };
 
   /** What this repository remembers; a failed read means the plain defaults. */
@@ -187,6 +184,12 @@
     return text !== null;
   }
 
+  async function pushAndNotify(id: RepoId, options: PushOptions) {
+    const result = await pushFlow(networkApi, flowUi, id, options);
+    if (result === "complete") successToast.show("Push succeeded");
+    if (result === "notesDeclined") successToast.show("Branch pushed. Notes were skipped.");
+  }
+
   async function pushWithDefaults(id: RepoId, remote: string) {
     const head = tracked;
     if (!head) {
@@ -202,8 +205,7 @@
       branch: target.remote === remote ? target.branch : head.name,
       hasUpstream: head.upstream !== null,
     });
-    await pushFlow(networkApi, flowUi, id, pushOptionsOf(choice));
-    successToast.show("Push succeeded");
+    await pushAndNotify(id, pushOptionsOf(choice));
   }
 
   export async function openPull() {
@@ -290,8 +292,7 @@
           output.show(await network.run(id, "Pushing (dry run)", (onLine, credential) => pushDryRun(id, options, onLine, credential)));
           return;
         }
-        await pushFlow(networkApi, flowUi, id, options);
-        successToast.show("Push succeeded");
+        await pushAndNotify(id, options);
       });
     } finally {
       hooksDone();

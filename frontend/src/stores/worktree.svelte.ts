@@ -1,5 +1,5 @@
 import { untrack } from "svelte";
-import { backendView, keepFileList, searchFiles } from "$lib/file-view";
+import { backendView, keepFileList, searchFiles, verifiedNames } from "$lib/file-view";
 import { stagesEverything } from "$lib/stage-all";
 import { settings } from "$stores/settings.svelte";
 import { filesView } from "$stores/files-view.svelte";
@@ -8,7 +8,7 @@ import {
   createCommit,
   discardPaths,
   stageAll,
-  stagePaths,
+  stageSnapshot,
   unstagePaths,
   worktreeFiles,
   type FileEntry,
@@ -26,6 +26,8 @@ class WorktreeStore {
   loading = $state(false);
   /** An answer came since `clear()`: until then an empty list says nothing about the tree. */
   loaded = $state(false);
+  contentEpoch = $state(0);
+  #pendingContent: RepoId | null = null;
   error = $state<CogitError | null>(null);
   /** A filter searches a clean working tree: the unchanged files are read as well, into
       `found` — listed, never counted or acted on as changes. */
@@ -48,8 +50,9 @@ class WorktreeStore {
 
   /** The counters and conflicted paths of the same read; `null` when it failed or an
       answer for another read got there first. */
-  async load(repo: RepoId): Promise<WorkingState | null> {
+  async load(repo: RepoId, contentsChanged = false): Promise<WorkingState | null> {
     const generation = ++this.#generation;
+    if (contentsChanged) this.#pendingContent = repo;
     this.#kept = null;
     this.error = null;
     this.loading = true;
@@ -59,6 +62,15 @@ class WorktreeStore {
       const [view, apart] = untrack(() => [backendView(filesView.current), this.everyFile && !filesView.current.unchanged]);
       const files = await worktreeFiles(repo, apart ? { ...view, unchanged: true } : view);
       if (generation !== this.#generation) return null;
+      const verified = verifiedNames(files.state?.exactPaths);
+      for (const section of [files.staged, files.unstaged]) {
+        for (const file of section) {
+          if ((file.path.includes("\ufffd") && !verified.has(file.path)) ||
+              (file.oldPath?.includes("\ufffd") && !verified.has(file.oldPath))) {
+            throw new Error("The agent cannot verify this file name. Update the agent before changing these files.");
+          }
+        }
+      }
       // The search may have stopped while the read was on its way.
       const { unstaged, found } = apart ? searchFiles(files.unstaged, this.everyFile) : { unstaged: files.unstaged, found: [] };
       this.staged = keepFileList(this.staged, files.staged);
@@ -67,6 +79,10 @@ class WorktreeStore {
       if (this.found.length) this.#kept = this.found;
       this.loaded = true;
       this.#listed = repo;
+      if (this.#pendingContent === repo) {
+        this.#pendingContent = null;
+        this.contentEpoch++;
+      }
       return files.state;
     } catch (err) {
       if (generation !== this.#generation) return null;
@@ -94,9 +110,15 @@ class WorktreeStore {
     }
   }
 
-  async stage(repo: RepoId, paths: string[], exact = false): Promise<WorkingState | null> {
+  async stage(repo: RepoId, paths: string[], exact = true): Promise<WorkingState | null> {
     const everything = !exact && stagesEverything(paths, this.unstaged);
-    return this.mutate(repo, () => (everything ? stageAll(repo, paths.length) : stagePaths(repo, paths)));
+    if (everything) return this.mutate(repo, () => stageAll(repo, paths.length));
+    const selected = new Set(paths);
+    for (const row of this.unstaged) {
+      if (row.oldPath && selected.has(row.path)) selected.add(row.oldPath);
+    }
+    const snapshot = [...selected];
+    return this.mutate(repo, () => stageSnapshot(repo, snapshot));
   }
 
   async unstage(repo: RepoId, paths: string[]): Promise<WorkingState | null> {
@@ -112,7 +134,7 @@ class WorktreeStore {
       failed read, so a read failing after a good write does not undo the write's success. */
   async mutate(repo: RepoId, run: () => Promise<unknown>): Promise<WorkingState | null> {
     const cleared = this.#cleared;
-    const readBack = () => (cleared === this.#cleared ? this.load(repo) : Promise.resolve(null));
+    const readBack = () => (cleared === this.#cleared ? this.load(repo, true) : Promise.resolve(null));
     try {
       await run();
     } catch (err) {
@@ -166,6 +188,7 @@ class WorktreeStore {
     this.#listed = null;
     this.#generation += 1;
     this.#cleared += 1;
+    this.#pendingContent = null;
     this.staged = [];
     this.unstaged = [];
     this.found = [];

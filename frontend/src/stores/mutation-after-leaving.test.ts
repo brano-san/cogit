@@ -23,7 +23,7 @@ vi.mock("$lib/ipc", () => {
     listStashes: vi.fn(read("stashes", (repo) => [{ index: 0, message: `of ${String(repo)}` }])),
     removeWorktree: vi.fn(later("remove")),
     listWorktrees: vi.fn(read("worktrees", (repo) => [{ path: `of ${String(repo)}` }])),
-    stagePaths: vi.fn(later("stage")),
+    stageSnapshot: vi.fn(later("stage")),
     createCommit: vi.fn(
       (repo: unknown) => new Promise<void>((_, reject) => refused.set(`commit:${String(repo)}`, reject)),
     ),

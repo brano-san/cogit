@@ -6,6 +6,8 @@ const ipc = vi.hoisted(() => ({
 }));
 const ask = vi.hoisted(() => vi.fn());
 
+vi.mock("$lib/ipc", () => ({ listSubmodules: async () => [] }));
+vi.mock("$lib/ipc/repo-rows", () => ({}));
 vi.mock("$lib/ipc/editable", () => ipc);
 vi.mock("$stores/unsaved-prompt.svelte", () => ({ unsavedPrompt: { ask } }));
 
@@ -86,4 +88,86 @@ describe("diffEdit", () => {
     expect(await diffEdit.leaveFor("a.txt", spec)).toBe(true);
     expect(ask).not.toHaveBeenCalled();
   });
+});
+
+it.each(["", "new"])("preserves detached text %j only for this session", async (text) => {
+  diffEdit.attach({ text: () => text, focused: () => true, save: () => {} });
+  diffEdit.detach();
+  diffEdit.dirty = true;
+  ask.mockResolvedValue("save");
+  ipc.saveEditable.mockResolvedValue({ kind: "saved", stamp: "s2" });
+  expect(await diffEdit.leave()).toBe(true);
+  expect(ipc.saveEditable).toHaveBeenCalledWith(repo, "a.txt", text, shape, "s1", false);
+  await diffEdit.start(repo, spec, "b.txt");
+  expect(diffEdit.currentText()).toBe("a");
+});
+
+
+it("cancels a pending tab close when another editor takes over", async () => {
+  diffEdit.dirty = true;
+  ask.mockResolvedValue("discard");
+  const close = diffEdit.leave();
+  await diffEdit.start(repo, spec, "next.txt");
+  expect(await close).toBe(false);
+  expect(diffEdit.target).toBe("next.txt");
+  expect(ipc.saveEditable).not.toHaveBeenCalled();
+});
+
+it("keeps the active editor while a tab close waits for Save and a stamp refusal", async () => {
+  diffEdit.dirty = true;
+  ask.mockResolvedValue("save");
+  const saved = Promise.withResolvers<{ kind: "changedOnDisk" }>();
+  ipc.saveEditable.mockReturnValueOnce(saved.promise);
+  const close = diffEdit.leave();
+  await Promise.resolve();
+  expect(diffEdit.saving).toBe(true);
+  expect(diffEdit.currentText()).toBe("edited");
+  saved.resolve({ kind: "changedOnDisk" });
+  expect(await close).toBe(false);
+  expect(diffEdit.dirty && diffEdit.active && diffEdit.changedOnDisk).toBe(true);
+});
+
+it("does not close a tab or discard its draft during an in-flight save", async () => {
+  const write = Promise.withResolvers<{ kind: "saved"; stamp: string }>();
+  ipc.saveEditable.mockReturnValueOnce(write.promise);
+  diffEdit.dirty = true;
+  ask.mockResolvedValueOnce("discard");
+  const pending = diffEdit.save("edited");
+  const close = await diffEdit.leave();
+  write.resolve({ kind: "saved", stamp: "s2" });
+  expect(await pending).toBe(true);
+  expect(close).toBe(false);
+  expect(ask).not.toHaveBeenCalled();
+  expect(diffEdit.active).toBe(true);
+});
+
+it.each(["", "new draft"])("saves live edits %j after an in-place reload", async (text) => {
+  ipc.readEditable.mockResolvedValue(file("disk", "s2"));
+  ipc.saveEditable.mockResolvedValue({ kind: "saved", stamp: "s3" });
+  ask.mockReset().mockResolvedValue("save");
+  let value = "disk";
+  diffEdit.attach({ text: () => value, focused: () => true, save: () => {} });
+  await diffEdit.reload();
+  value = text;
+  diffEdit.dirty = true;
+  expect(await diffEdit.leave()).toBe(true);
+  expect(ipc.saveEditable).toHaveBeenCalledWith(repo, "a.txt", text, shape, "s2", false);
+});
+
+it("keeps the original module owner through a canceled foreign switch and saves on close", async () => {
+  const { submodules } = await import("./submodules.svelte");
+  const { holdsPanels } = await import("$lib/repo-click");
+  const a = { repo: 10, root: "/a" };
+  const b = { repo: 20, root: "/b" };
+  await submodules.own(a.repo, a.root);
+  submodules.open = "sub";
+  diffEdit.dirty = true;
+  ask.mockReset().mockResolvedValueOnce("cancel").mockResolvedValueOnce("save");
+  ipc.saveEditable.mockResolvedValue({ kind: "saved", stamp: "s2" });
+  const adopt = vi.fn();
+  await submodules.enter(b, "lib", async () => diffEdit.leave(), adopt);
+  expect(adopt).not.toHaveBeenCalled();
+  expect(holdsPanels(a, { shown: repo, opening: null, moduleOwner: submodules.open ? submodules.owner : null, worktreeOwner: null })).toBe(true);
+  expect(await diffEdit.leave()).toBe(true);
+  expect(ipc.saveEditable).toHaveBeenCalledWith(repo, "a.txt", "edited", shape, "s1", false);
 });

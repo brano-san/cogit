@@ -132,7 +132,7 @@ describe("remotePlan", () => {
   // (R-552): fetching the others first would fetch them twice, and nothing was merged.
   it("pulls a branch that tracks nothing with one step and deletes nothing", () => {
     const branch = { name: "topic", upstream: null, ahead: 0, behind: 0 };
-    expect(remotePlan(["pull"], { ...facts, branch })).toEqual([{ kind: "pull", remote: "origin" }]);
+    expect(remotePlan(["pull"], { ...facts, branch })).toEqual([{ kind: "pullDefault", remote: "origin" }]);
   });
 
   it("refuses up front when there is no remote", () => {

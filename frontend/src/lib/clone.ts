@@ -1,3 +1,5 @@
+import { pathKey } from "./welcome";
+import type { RepoId } from "./ipc";
 import { asCogitError } from "$lib/notices";
 import type { CloneDestination, CloneRequest, RemoteBranches, SignIn } from "$lib/ipc/clone";
 
@@ -187,10 +189,10 @@ export interface CloneRun {
   run: (operation: (onLine: (line: string) => void, credential: SignIn | null) => Promise<string>) => Promise<string>;
   clone: (request: CloneRequest, onLine: (line: string) => void, credential: SignIn | null) => Promise<string>;
   /** Opens the new repository and puts it in the list, as Open does. */
-  open: (root: string) => Promise<unknown>;
+  open: (root: string) => Promise<{ root: string; repo: RepoId } | null>;
   report: (err: unknown, title: string) => void;
-  submodules: (root: string) => Promise<string[]>;
-  initialize: (root: string, path: string) => Promise<unknown>;
+  submodules: (repo: RepoId) => Promise<string[]>;
+  initialize: (repo: RepoId, path: string) => Promise<unknown>;
 }
 
 /** The root it opened, or `null` when the clone failed or was cancelled. */
@@ -202,19 +204,20 @@ export async function runClone(request: CloneRequest, deps: CloneRun): Promise<s
     deps.report(err, "Could not clone the repository");
     return null;
   }
-  await deps.open(root);
-  if (request.submodules) await initializeEach(root, deps);
+  const opened = await deps.open(root);
+  if (!opened || pathKey(opened.root) !== pathKey(root)) return null;
+  if (request.submodules) await initializeEach(opened.repo, deps);
   return root;
 }
 
-async function initializeEach(root: string, deps: CloneRun): Promise<void> {
-  const paths = await deps.submodules(root).catch((err) => {
+async function initializeEach(repo: RepoId, deps: CloneRun): Promise<void> {
+  const paths = await deps.submodules(repo).catch((err) => {
     deps.report(err, "Could not read the submodules");
     return [];
   });
   for (const path of paths) {
     try {
-      await deps.initialize(root, path);
+      await deps.initialize(repo, path);
     } catch (err) {
       deps.report(err, `Could not clone the submodule ${path}`);
       if (asCogitError(err)?.detail.kind === "cancelled") return;

@@ -27,7 +27,7 @@
     onexpand: (whole: boolean) => void;
     onresolve: (side: ConflictSide) => void;
     onpopoutmerge: () => void;
-    onresolveText: (text: string) => void;
+    onresolveText: (text: string) => Promise<boolean>;
     /** `git submodule update --init` for the path the panel is showing. */
     oninitsubmodule: (path: string) => Promise<void>;
     /** Shown when there is nothing to diff: commit details, or why there is nothing. */
@@ -94,21 +94,26 @@
     {active}
   />
 {:else if conflicts.path}
-  <ConflictView
-    path={conflicts.path}
-    base={conflicts.base}
-    ours={conflicts.ours}
-    theirs={conflicts.theirs}
-    binary={conflicts.binary}
-    kind={conflicts.kind}
-    tooLarge={conflicts.tooLarge}
-    missingOurs={conflicts.missingOurs}
-    missingTheirs={conflicts.missingTheirs}
-    onresolve={(side) => onresolve(side)}
-    onresolveText={(text) => onresolveText(text)}
-    onsolver={onpopoutmerge}
-    onunsaved={(unsaved) => conflicts.markUnsaved(unsaved)}
-  />
+  {#key conflicts.stages}
+    <ConflictView
+      saving={conflicts.saving}
+      stale={conflicts.stale}
+      onclose={() => conflicts.close()}
+      path={conflicts.path}
+      base={conflicts.base}
+      ours={conflicts.ours}
+      theirs={conflicts.theirs}
+      binary={conflicts.binary}
+      kind={conflicts.kind}
+      tooLarge={conflicts.tooLarge}
+      missingOurs={conflicts.missingOurs}
+      missingTheirs={conflicts.missingTheirs}
+      onresolve={(side) => onresolve(side)}
+      onresolveText={(text) => onresolveText(text)}
+      onsolver={onpopoutmerge}
+      onunsaved={(unsaved) => conflicts.markUnsaved(unsaved)}
+    />
+  {/key}
 {:else if diff.gone && diff.path}
   <p class="gone detail">File deleted: {diff.path}</p>
 {:else if diff.error && diff.path}

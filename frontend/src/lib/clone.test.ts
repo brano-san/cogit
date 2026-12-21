@@ -192,8 +192,22 @@ describe("running the clone", () => {
     name: "app",
   });
 
+  it.each([null, { root: "/a", repo: 1 }])("skips initialization after a canceled or overtaken activation %j", async (opened) => {
+    const deps = {
+      run: async () => "/b",
+      clone: vi.fn(),
+      open: async () => opened,
+      report: vi.fn(),
+      submodules: vi.fn(async () => ["only-in-a"]),
+      initialize: vi.fn(),
+    };
+    expect(await runClone(request, deps)).toBeNull();
+    expect(deps.submodules).not.toHaveBeenCalled();
+    expect(deps.initialize).not.toHaveBeenCalled();
+  });
+
   it("opens what it cloned", async () => {
-    const open = vi.fn(async () => {});
+    const open = vi.fn(async (root: string) => ({ root, repo: 2 }));
     const deps = {
       run: (operation: (onLine: (line: string) => void, credential: null) => Promise<string>) => operation(() => {}, null),
       clone: vi.fn(async () => "D:\\src\\app"),
@@ -214,7 +228,7 @@ describe("running the clone", () => {
     const deps = {
       run: (operation: (onLine: (line: string) => void, credential: null) => Promise<string>) => operation(() => {}, null),
       clone: vi.fn(async () => Promise.reject(failure)),
-      open: vi.fn(async () => {}),
+      open: vi.fn(async (root: string) => ({ root, repo: 2 })),
       report: vi.fn(),
       submodules: vi.fn(async () => []),
       initialize: vi.fn(async () => {}),
@@ -231,12 +245,13 @@ describe("running the clone", () => {
     const deps = {
       run: (operation: (onLine: (line: string) => void, credential: null) => Promise<string>) => operation(() => {}, null),
       clone: vi.fn(async () => "D:\\src\\app"),
-      open: vi.fn(async () => {
+      open: vi.fn(async (root: string) => {
         order.push("open");
+        return { root, repo: 2 };
       }),
       report: vi.fn(),
       submodules: vi.fn(async () => ["a", "gone", "z"]),
-      initialize: vi.fn(async (_root: string, path: string) => {
+      initialize: vi.fn(async (_repo: number, path: string) => {
         order.push(path);
         if (path === "gone") throw gone;
       }),
@@ -244,6 +259,7 @@ describe("running the clone", () => {
 
     await runClone(request, deps);
 
+    expect(deps.initialize).toHaveBeenCalledWith(2, "a");
     expect(order).toEqual(["open", "a", "gone", "z"]);
     expect(deps.report).toHaveBeenCalledWith(gone, "Could not clone the submodule gone");
   });
@@ -253,7 +269,7 @@ describe("running the clone", () => {
     const deps = {
       run: (operation: (onLine: (line: string) => void, credential: null) => Promise<string>) => operation(() => {}, null),
       clone: vi.fn(async () => "D:\\src\\app"),
-      open: vi.fn(async () => {}),
+      open: vi.fn(async (root: string) => ({ root, repo: 2 })),
       report: vi.fn(),
       submodules: vi.fn(async () => ["a", "b"]),
       initialize: vi.fn(async () => Promise.reject(canceled)),
@@ -268,7 +284,7 @@ describe("running the clone", () => {
     const deps = {
       run: (operation: (onLine: (line: string) => void, credential: null) => Promise<string>) => operation(() => {}, null),
       clone: vi.fn(async () => "D:\\src\\app"),
-      open: vi.fn(async () => {}),
+      open: vi.fn(async (root: string) => ({ root, repo: 2 })),
       report: vi.fn(),
       submodules: vi.fn(async () => ["a"]),
       initialize: vi.fn(async () => {}),

@@ -4,6 +4,8 @@ import { withKeys } from "./context-menu";
 import {
   commitFileMenu,
   shownRow,
+  menuRows,
+  modeSelection,
   worktreeFileMenu,
   type WorktreeFileTarget,
 } from "./file-menu";
@@ -286,4 +288,29 @@ describe("staging only the mode change", () => {
     expect(on(worktreeFileMenu({ ...MODIFIED, modeChanged: true }), "file-stage-mode")).toBe(true);
     expect(on(worktreeFileMenu(MODIFIED), "file-stage-mode")).toBe(false);
   });
+});
+
+it("visits rows linearly for a selection", () => {
+  let visits = 0;
+  const paths = Array.from({ length: 1000 }, (_, i) => String(i));
+  const rows = paths.map((path) => ({ get path() { visits++; return path; } }));
+  const { hits } = menuRows(paths, rows, []);
+  const selected = paths.map((path) => hits.get(path));
+  expect(selected).toEqual(rows);
+  expect(visits).toBeLessThan(4000);
+});
+
+it("keeps section precedence independent of mode and membership", () => {
+  const other = [{ path: "a", modeChange: true }];
+  const first = [{ path: "a", modeChange: false }];
+  const selected = menuRows(["a", "b"], first, other);
+  expect(selected.hits.get("a")).toBe(first[0]);
+  expect(selected.inSecond && selected.hasModeChange(other)).toBe(true);
+});
+
+it("snapshots only regular mode changes in selection order", () => {
+  const files = [{ path: "a", modeChange: "plain" }, { path: "b", modeChange: "executable" }, { path: "c", modeChange: "symlink" }];
+  const modes = modeSelection(["b", "c", "a"], files);
+  files[0]!.modeChange = "executable";
+  expect(modes).toEqual([["b", true], ["a", false]]);
 });

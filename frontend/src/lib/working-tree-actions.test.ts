@@ -68,3 +68,45 @@ describe("runWorkingTreeAction", () => {
     expect(h.mutate).not.toHaveBeenCalled();
   });
 });
+
+it("does not mutate after switching during discard confirmation", async () => {
+  const { host: h } = host();
+  let active = true;
+  h.confirmDiscard = async () => (active = false, true);
+  await runWorkingTreeAction("wt-discard", files, h, () => active);
+  expect(h.mutate).not.toHaveBeenCalled();
+});
+
+it("excludes quiet files from graph actions", async () => {
+  const { host: h } = host();
+  const quiet = ["ignored", "unchanged", "assumeUnchanged", "skipped", "sparse"].map((status) => ({ status, path: status }));
+  const shown = { ...files, unstaged: [...files.unstaged, ...quiet] };
+  await runWorkingTreeAction("wt-discard", shown, h);
+  expect(h.confirmDiscard).toHaveBeenCalledWith(["a.txt"]);
+  await runWorkingTreeAction("wt-stage", shown, h);
+  expect(h.stage).toHaveBeenCalledWith(REPO, ["a.txt", "new.txt"]);
+});
+
+it("drops a superseded graph read and never widens the click", async () => {
+  const { host: h } = host();
+  const shown = { ...files, unstaged: [files.unstaged[0]!] };
+  const load = async () => {
+    shown.unstaged = files.unstaged;
+    return true;
+  };
+  await runWorkingTreeAction("wt-stage", shown, h, () => true, load);
+  expect(h.stage).toHaveBeenCalledWith(REPO, ["a.txt"]);
+  vi.mocked(h.stage).mockClear();
+  await runWorkingTreeAction("wt-stage", shown, h, () => true, async () => false);
+  expect(h.stage).not.toHaveBeenCalled();
+});
+
+it("does not adopt a rename that appeared during the graph refresh", async () => {
+  const { host: h } = host();
+  const shown = { staged: [], unstaged: [{ path: "copy", status: "untracked", oldPath: null as string | null }] };
+  await runWorkingTreeAction("wt-stage", shown, h, () => true, async () => {
+    shown.unstaged = [{ path: "copy", status: "renamed", oldPath: "old" }];
+    return true;
+  });
+  expect(h.stage).not.toHaveBeenCalled();
+});

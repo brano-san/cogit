@@ -82,6 +82,7 @@ export function pullSteps(
 export type RemoteStep =
   | { kind: "fetch"; remote: string }
   | { kind: "pull"; remote: string }
+  | { kind: "pullDefault"; remote: string }
   | { kind: "deleteMerged" }
   | { kind: "push"; remote: string };
 
@@ -117,7 +118,7 @@ export function remotePlan(steps: readonly ("pull" | "push")[], facts: RemoteFac
     }
     // Nothing to merge: the backend fetches every remote in this one step (R-552).
     if (facts.branch && facts.branch.upstream === null) {
-      plan.push({ kind: "pull", remote });
+      plan.push({ kind: "pullDefault", remote });
       continue;
     }
     const { fetch, pull } = pullSteps(facts.scope, facts.remotes, remote);

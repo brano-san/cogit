@@ -124,7 +124,7 @@
     afterRefChange: () => Promise<void>;
     afterMutation: () => Promise<void>;
     /** App's write to the working tree: it names the paths, so the open diff is read again. */
-    mutate: (step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack: boolean) => Promise<boolean>;
+    mutate: (step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack: boolean, repo?: RepoId) => Promise<boolean>;
     reloadGraph: () => Promise<void>;
     /** App's checkout: it knows about worktrees holding the branch and about autostash. */
     checkOut: (request: CheckoutRequest) => Promise<void>;
@@ -179,6 +179,7 @@
   let target: Target | null = null;
   /** A second right-click before the first menu's facts arrive wins. */
   let asked = 0;
+  let worktreeEpoch = -1;
 
 
 
@@ -284,6 +285,7 @@
     const status = repository.current?.status;
     if (!status) return;
     asked += 1;
+    worktreeEpoch = repository.epoch;
     await show({ ...blank(), facts: NO_COMMIT }, workingTreeMenu({
       staged: status.staged,
       modified: status.unstaged,
@@ -482,7 +484,7 @@
     const id = repoId();
     if (!id) return;
     if (name.startsWith("wt-")) {
-      await worktreeAction(id, name);
+      if (worktreeEpoch === repository.epoch) await worktreeAction(id, name);
       return;
     }
     const at = target;
@@ -1141,13 +1143,14 @@
   }
 
   async function worktreeAction(id: RepoId, name: string) {
+    const epoch = repository.epoch;
+    const current = () => repoId() === id && repository.epoch === epoch;
     if (name === "wt-commit") commit.clear();
-    else await worktree.load(id);
     await runWorkingTreeAction(name, worktree, {
       stage: async (repo, paths) => void (await worktree.stage(repo, paths)),
       unstage: async (repo, paths) => void (await worktree.unstage(repo, paths)),
       discard: async (repo, paths) => void (await worktree.discard(repo, paths)),
-      mutate,
+      mutate: (step, paths, readsBack) => mutate(step, paths, readsBack, id),
       confirmDiscard: (paths) =>
         confirmation.ask({
           title: "Discard",
@@ -1158,7 +1161,7 @@
           warning: true,
         }),
       focusCommit: () => commitBox.focus(),
-    });
+    }, current, async () => Boolean(await worktree.load(id)));
   }
 </script>
 

@@ -185,3 +185,44 @@ export function commitFileMenu(at: CommitFileTarget): ContextItem[] {
     item("file-copy-name", "Copy Name"),
   ]);
 }
+
+export function menuRows<F extends { path: string; modeChange?: unknown }>(
+  paths: readonly string[], first: readonly F[], second: readonly F[], extra: readonly F[] = [],
+) {
+  const single = paths.length === 1;
+  const wanted = single ? null : new Set(paths);
+  const hits = new Map<string, F>();
+  function scan(rows: readonly F[]): boolean {
+    let found = false;
+    for (const row of rows) {
+      const path = row.path;
+      if (wanted ? !wanted.has(path) : path !== paths[0]) continue;
+      if (!hits.has(path)) hits.set(path, row);
+      found = true;
+      if (single) break;
+    }
+    return found;
+  }
+  const inFirst = scan(first);
+  const inSecond = scan(second);
+  scan(extra);
+  function hasModeChange(rows: readonly F[]) {
+    return rows.some((row) => row.modeChange != null && (wanted ? wanted.has(row.path) : row.path === paths[0]));
+  }
+  return { hits, inFirst, inSecond, hasModeChange };
+}
+
+export function modeSelection(paths: readonly string[], files: readonly { path: string; modeChange?: string | null }[]): [string, boolean][] {
+  const modes = new Map<string, boolean>();
+  for (const file of files) {
+    if (file.modeChange === "executable" || file.modeChange === "plain") {
+      modes.set(file.path, file.modeChange === "executable");
+    }
+  }
+  const changes: [string, boolean][] = [];
+  for (const path of paths) {
+    const bit = modes.get(path);
+    if (bit !== undefined) changes.push([path, bit]);
+  }
+  return changes;
+}

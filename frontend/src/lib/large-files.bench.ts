@@ -1,4 +1,5 @@
 import { it } from "vitest";
+import { menuRows } from "./file-menu";
 import { sortRows } from "./file-columns";
 import { keepFileList, searchFiles } from "./file-view";
 import type { FileEntry } from "./ipc";
@@ -32,4 +33,16 @@ it("60k file lists", { timeout: 30000 }, async ({ bench }) => {
     keepFileList(before.unstaged, next.unstaged);
     keepFileList(before.found, next.found);
   }).run(options);
+});
+
+it("builds menu selections", { timeout: 30000 }, async ({ bench }) => {
+  for (const n of [10000, 60000]) {
+    const rows = files.slice(0, n);
+    for (const count of [1, 1000, n]) {
+      const paths = rows.slice(-count).map((row) => row.path);
+      await bench(`select ${count} of ${n}`, () => {
+        menuRows(paths, rows, []).hasModeChange(rows);
+      }).run(options);
+    }
+  }
 });
