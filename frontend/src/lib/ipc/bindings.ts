@@ -667,6 +667,7 @@ export const commands = {
 	indexEditorSides: (repo: RepoId, path: string) => typedError<IndexEditorSides, GitError>(__TAURI_INVOKE("index_editor_sides", { repo, path })),
 	/**  A side sent as `null` was not edited and stays as it is. */
 	writeIndexEditor: (repo: RepoId, path: string, index: string | null, worktree: string | null) => typedError<null, GitError>(__TAURI_INVOKE("write_index_editor", { repo, path, index, worktree })),
+	saveIndexEditor: (repo: RepoId, path: string, index: string | null, worktree: string | null, expected: IndexEditorSides) => typedError<null, GitError>(__TAURI_INVOKE("save_index_editor", { repo, path, index, worktree, expected })),
 	readEditable: (repo: RepoId, spec: DiffSpec, path: string) => typedError<EditableFile, GitError>(__TAURI_INVOKE("read_editable", { repo, spec, path })),
 	/**  `stamp`: what `read_editable` gave; `force` writes over a file changed since. */
 	saveEditable: (repo: RepoId, path: string, text: string, shape: Shape, stamp: string, force: boolean) => typedError<SaveOutcome, GitError>(__TAURI_INVOKE("save_editable", { repo, path, text, shape, stamp, force })),

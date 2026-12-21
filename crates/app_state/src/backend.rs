@@ -230,7 +230,7 @@ impl Host {
         }
     }
 
-    fn source_path(&self, source: &str) -> String {
+    pub(crate) fn source_path(&self, source: &str) -> String {
         let windows_drive = source.as_bytes().get(1) == Some(&b':')
             && source
                 .chars()
@@ -795,6 +795,8 @@ fn garbled(err: &serde_json::Error) -> GitError {
 pub(crate) struct Remote {
     preferences: bool,
     verified_cleanup: bool,
+    checked_editor: bool,
+    verified_export: bool,
     pub(crate) packed_lines: bool,
     pub(crate) graph_wire: Option<u32>,
     agent: Arc<Agent>,
@@ -836,7 +838,12 @@ impl Remote {
         on_line: Option<&mut dyn FnMut(&str)>,
     ) -> Result<T, GitError> {
         if let Request::Repo(call) = request {
-            call.check_capabilities(self.preferences, self.verified_cleanup)?;
+            call.check_capabilities(
+                self.preferences,
+                self.verified_cleanup,
+                self.checked_editor,
+                self.verified_export,
+            )?;
         }
         let canceled = || stop.is_some_and(NetworkStop::is_stopped);
         match on_line {
@@ -954,6 +961,10 @@ struct Opened<T = RepoSummary> {
     #[serde(default)]
     verified_cleanup: bool,
     #[serde(default)]
+    checked_editor: bool,
+    #[serde(default)]
+    verified_export: bool,
+    #[serde(default)]
     packed_lines: bool,
     #[serde(default)]
     graph_wire: Option<u32>,
@@ -966,6 +977,8 @@ impl Opened {
         Remote {
             preferences: self.preferences,
             verified_cleanup: self.verified_cleanup,
+            checked_editor: self.checked_editor,
+            verified_export: self.verified_export,
             packed_lines: self.packed_lines,
             graph_wire: self.graph_wire,
             agent,
@@ -994,6 +1007,8 @@ fn opened(
     Ok(to_raw(&Opened {
         preferences: true,
         verified_cleanup: true,
+        checked_editor: true,
+        verified_export: true,
         packed_lines: true,
         graph_wire: Some(crate::graph_wire::WIRE_VERSION),
         lane,
@@ -1784,6 +1799,69 @@ mod wsl_tests {
             assert!(words.lock().exit.is_some());
         }
         SHELL_HOME.replace(None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cr2_old_wsl_agent_cannot_supply_a_stale_read_only_copy() {
+        let f = test_fixtures::linear(1).unwrap();
+        let state = AppState::new();
+        let summary = state.open_repository(f.path()).unwrap();
+        let repo = summary.repo;
+        let old: Opened = serde_json::from_value(
+            serde_json::json!({"summary":summary,"preferences":true,"lane":null}),
+        )
+        .unwrap();
+        let cache = test_fixtures::tempdir().unwrap();
+        let oid = f.oid("HEAD").unwrap();
+        let copy = cache.path().join(&oid[..12]).join("file0.txt");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, "wrong bytes").unwrap();
+        let mut permissions = copy.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&copy, permissions).unwrap();
+        let host = Host::Wsl {
+            distro: "fixture".into(),
+        };
+        let stale = host.source_path(&copy.to_string_lossy());
+        let (mut requests, output) = std::io::pipe().unwrap();
+        let (input, mut replies) = std::io::pipe().unwrap();
+        agent::write_frame(
+            &mut replies,
+            &agent::FromAgent::Welcome {
+                protocol: 5,
+                version: "legacy".into(),
+            },
+        )
+        .unwrap();
+        let client = agent::Client::connect(input, output).unwrap();
+        let responder = std::thread::spawn(move || {
+            let _: Option<agent::ToAgent> = agent::read_frame(&mut requests).unwrap();
+            if let Ok(Some(agent::ToAgent::Call { id, .. })) = agent::read_frame(&mut requests) {
+                let _ = agent::write_frame(
+                    &mut replies,
+                    &agent::FromAgent::Reply {
+                        id,
+                        outcome: Ok(to_raw(&stale)),
+                    },
+                );
+                return true;
+            }
+            false
+        });
+        let remote = old.remote(Arc::new(Agent {
+            host,
+            key: None,
+            pid: 0,
+            client: Some(Arc::new(client)),
+            leaving: Arc::default(),
+            words: Arc::default(),
+        }));
+        state.remotes.write().insert(repo, remote);
+        let result = state.export_read_only(repo, &oid, "file0.txt", cache.path());
+        state.remotes.write().remove(&repo);
+        assert!(matches!(result,Err(GitError::Unavailable(message)) if message.contains("Update")));
+        assert!(!responder.join().unwrap());
     }
 
     type PendingCall = (

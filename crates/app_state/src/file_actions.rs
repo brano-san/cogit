@@ -135,13 +135,21 @@ impl AppState {
     ) -> Result<()> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
-        if let Some(text) = index {
-            handle.write_index_text(path, text)?;
-        }
-        if let Some(text) = worktree {
-            handle.write_worktree_text(path, text)?;
-        }
-        Ok(())
+        let expected = handle.index_editor_sides(path)?;
+        handle.save_editor_pair(path, index, worktree, &expected)
+    }
+
+    pub(crate) fn local_save_index_editor(
+        &self,
+        repo: RepoId,
+        path: &str,
+        index: Option<&str>,
+        worktree: Option<&str>,
+        expected: &IndexEditorSides,
+    ) -> Result<()> {
+        let _quiet = self.quiet(repo);
+        self.handle(repo)?
+            .save_editor_pair(path, index, worktree, expected)
     }
 
     pub(crate) fn local_save_blob(

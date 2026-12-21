@@ -41,6 +41,7 @@ samples! {
     WorktreeView => Self::default(),
     LfsOp => Self::Install,
     BisectMark => Self::Bad,
+    IndexEditorSides => Self::default(),
     IndexFlag => Self::SkipWorktree,
     ResetMode => Self::Mixed,
     SubmoduleOp => Self::Synchronize,

@@ -10,11 +10,12 @@
     path: string;
     sides: IndexEditorSides;
     saving: boolean;
+    onreload?: (() => void) | undefined;
     onsave: (edited: { index: string | null; worktree: string | null }) => void;
     onclose: () => void;
   }
 
-  let { path, sides, saving, onsave, onclose }: Props = $props();
+  let { path, sides, saving, onreload, onsave, onclose }: Props = $props();
 
   const head = $derived(editorSide(sides.head));
   const indexSide = $derived(editorSide(sides.index));
@@ -57,19 +58,19 @@
           <strong>Index</strong>
           <span class="note">{note(indexText, head.text, indexSide.present, "HEAD")}</span>
           <span class="grow"></span>
-          <button type="button" class="btn" title="Put the HEAD version in the index pane" onclick={() => (indexText = head.text)}>← HEAD</button>
-          <button type="button" class="btn" title="Put the working tree version in the index pane" onclick={() => (indexText = worktreeText)}>Working Tree →</button>
+          <button type="button" class="btn" disabled={saving} title="Put the HEAD version in the index pane" onclick={() => (indexText = head.text)}>← HEAD</button>
+          <button type="button" class="btn" disabled={saving} title="Put the working tree version in the index pane" onclick={() => (indexText = worktreeText)}>Working Tree →</button>
         </header>
-        <textarea class="mono" spellcheck="false" bind:value={indexText} aria-label="Index version"></textarea>
+        <textarea class="mono" spellcheck="false" readonly={saving} bind:value={indexText} aria-label="Index version"></textarea>
       </section>
       <section>
         <header>
           <strong>Working Tree</strong>
           <span class="note">{note(worktreeText, indexText, worktreeSide.present, "Index")}</span>
           <span class="grow"></span>
-          <button type="button" class="btn" title="Put the index version in the working tree pane" onclick={() => (worktreeText = indexText)}>← Index</button>
+          <button type="button" class="btn" disabled={saving} title="Put the index version in the working tree pane" onclick={() => (worktreeText = indexText)}>← Index</button>
         </header>
-        <textarea class="mono" spellcheck="false" bind:value={worktreeText} aria-label="Working tree version"></textarea>
+        <textarea class="mono" spellcheck="false" readonly={saving} bind:value={worktreeText} aria-label="Working tree version"></textarea>
       </section>
     </div>
   {/if}
@@ -77,7 +78,10 @@
   {#snippet footer()}
     {#if !sides.binary}<span class="hint">Save writes only the panes you changed.</span>{/if}
     <span class="grow"></span>
-    <button type="button" class="btn" onclick={onclose}>{sides.binary ? "Close" : "Cancel"}</button>
+    {#if onreload}
+      <button type="button" class="btn" disabled={saving} onclick={onreload}>Reload…</button>
+    {/if}
+    <button type="button" class="btn" disabled={saving} onclick={onclose}>{sides.binary ? "Close" : "Cancel"}</button>
     {#if !sides.binary}
       <button type="button" class="btn primary" disabled={!dirty || saving} onclick={submit}>
         {saving ? "Saving…" : "Save"}

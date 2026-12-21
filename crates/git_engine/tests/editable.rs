@@ -82,3 +82,77 @@ fn a_staged_or_committed_side_is_never_editable() {
         EditableFile::Refused { .. }
     ));
 }
+
+#[test]
+fn save_never_truncates_a_linked_file() {
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let EditableFile::Text { shape, stamp, .. } = read(&repo, &DiffSpec::WorkTreeVsIndex) else {
+        panic!()
+    };
+    let alias = f.path().join("alias");
+    std::fs::hard_link(f.path().join("file0.txt"), &alias).unwrap();
+    let saved = repo.save_editable("file0.txt", "new", shape, &stamp, false);
+    assert_eq!(std::fs::read_to_string(alias).unwrap(), "content 0\n");
+    assert!(saved.is_err());
+}
+
+#[test]
+fn cr2_equal_bytes_do_not_authorize_another_destination() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("second", "content 0\n").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let EditableFile::Text { shape, stamp, .. } = read(&repo, &DiffSpec::WorkTreeVsIndex) else {
+        panic!()
+    };
+    for force in [true, false] {
+        assert!(matches!(
+            repo.save_editable("second", "draft", shape.clone(), &stamp, force)
+                .unwrap(),
+            SaveOutcome::ChangedOnDisk
+        ));
+    }
+    let sides = repo.index_editor_sides("file0.txt").unwrap();
+    assert!(
+        repo.save_editor_pair("second", None, Some("draft"), &sides)
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(f.path().join("second")).unwrap(),
+        b"content 0\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cr2_retarget_before_save() {
+    use std::os::unix::fs::symlink;
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    f.write_file("second", "content 0\n").unwrap();
+    let link = f.path().join("link");
+    f.write_file("link", "content 0\n").unwrap();
+    let sides = repo.index_editor_sides("link").unwrap();
+    let EditableFile::Text { shape, stamp, .. } = repo
+        .read_editable(&DiffSpec::WorkTreeVsIndex, "link")
+        .unwrap()
+    else {
+        panic!()
+    };
+    std::fs::remove_file(&link).unwrap();
+    symlink("second", &link).unwrap();
+    assert!(
+        repo.save_editor_pair("link", None, Some("draft"), &sides)
+            .is_err()
+    );
+    for force in [true, false] {
+        assert!(
+            repo.save_editable("link", "draft", shape.clone(), &stamp, force)
+                .is_err()
+        );
+    }
+    assert_eq!(
+        std::fs::read(f.path().join("second")).unwrap(),
+        b"content 0\n"
+    );
+}

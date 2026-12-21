@@ -105,6 +105,10 @@ macro_rules! route {
     (@send [line_reply] $agent:ident $($args:tt)*) => {
         $agent.lines($($args)*)
     };
+    (@reply [export] $call:ident $result:expr) => { answer($result) };
+    (@send [export] $agent:ident &$request:expr, $stop:expr, $sink:expr,) => {
+        export_through(&$agent, $request)
+    };
     (@send [$($mode:ident)?] $agent:ident $($args:tt)*) => {
         $agent.call($($args)*)
     };
@@ -232,6 +236,71 @@ macro_rules! route {
 
 pub(crate) type ConflictsReader = Box<dyn Fn() -> Result<Vec<String>, GitError> + Send>;
 
+fn export_through(
+    remote: &crate::backend::Remote,
+    mut request: Request,
+) -> Result<PathBuf, GitError> {
+    let Request::Repo(RepoCall::export_read_only(call)) = &mut request else {
+        return Err(GitError::Internal("Expected a file export request.".into()));
+    };
+    let desktop = call.dir.clone();
+    let wsl = matches!(remote.host(), crate::Host::Wsl { .. });
+    if wsl {
+        let mapped = remote.host().source_path(&desktop.to_string_lossy());
+        if !mapped.starts_with('/') || mapped.starts_with("//") {
+            return Err(GitError::Unavailable(
+                "WSL cannot access the read-only export folder.".into(),
+            ));
+        }
+        call.dir = PathBuf::from(mapped);
+    }
+    let dir = call.dir.clone();
+    let copy: PathBuf = remote.call(&request, None, None)?;
+    if !wsl {
+        return Ok(copy);
+    }
+    let local = desktop_export(&desktop, &dir, &copy)?;
+    let meta = local.symlink_metadata()?;
+    if !meta.is_file() || !meta.permissions().readonly() {
+        return Err(GitError::Unavailable(
+            "WSL did not publish a read-only file in the desktop cache.".into(),
+        ));
+    }
+    Ok(local)
+}
+
+fn desktop_export(desktop: &Path, dir: &Path, copy: &Path) -> Result<PathBuf, GitError> {
+    let relative = copy.strip_prefix(dir).map_err(|_| {
+        GitError::InvalidState("The exported file is outside the desktop cache.".into())
+    })?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(GitError::InvalidState(
+            "The exported file has an invalid cache path.".into(),
+        ));
+    }
+    Ok(desktop.join(relative))
+}
+
+#[test]
+fn wsl_export_round_trips_the_desktop_folder() {
+    let host = crate::Host::Wsl {
+        distro: "Ubuntu".into(),
+    };
+    let desktop = Path::new(r"D:\Cache Folder");
+    let dir = PathBuf::from(host.source_path(&desktop.to_string_lossy()));
+    assert_eq!(dir, Path::new("/mnt/d/Cache Folder"));
+    assert_eq!(
+        desktop_export(desktop, &dir, &dir.join("old/f")).unwrap(),
+        desktop.join("old/f")
+    );
+    assert!(desktop_export(desktop, &dir, &dir.join("../escape")).is_err());
+    assert!(desktop_export(desktop, &dir, Path::new("/tmp/other")).is_err());
+}
+
 fn desktop_destination(host: &crate::Host, path: &Path) -> Result<PathBuf, GitError> {
     if matches!(host, crate::Host::Ssh { .. }) {
         Err(GitError::InvalidState(
@@ -342,9 +411,10 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn read_editable(legacy_encoding: WireFlag, spec: &git_engine::DiffSpec, path: &str) -> Result<git_engine::editable::EditableFile, GitError> = local_read_editable;
     fn save_editable(path: &str, text: &str, shape: git_engine::editable::Shape, stamp: &str, force: bool) -> Result<git_engine::editable::SaveOutcome, GitError> = local_save_editable;
     fn index_editor_sides(path: &str) -> Result<IndexEditorSides, GitError> = local_index_editor_sides;
+    fn save_index_editor(path: &str, index: Option<&str>, worktree: Option<&str>, expected: &IndexEditorSides) -> Result<(), GitError> = local_save_index_editor;
     fn write_index_editor(path: &str, index: Option<&str>, worktree: Option<&str>) -> Result<(), GitError> = local_write_index_editor;
     fn save_blob(rev: &str, path: &str, target: &DesktopPath) -> Result<(), GitError> = local_save_blob;
-    fn export_read_only(rev: &str, path: &str, dir: &DesktopPath) -> Result<PathBuf, GitError> = local_export_read_only;
+    fn export_read_only(rev: &str, path: &str, dir: &DesktopPath) -> Result<PathBuf, GitError> = local_export_read_only, export;
     fn apply_commit_file(rev: &str, path: &str, old_path: Option<&str>, reverse: bool) -> Result<(), GitError> = local_apply_commit_file;
     fn present_on_disk(paths: &[String]) -> Result<Vec<String>, GitError> = local_present_on_disk;
     fn flow_status() -> Result<git_engine::FlowStatus, git_engine::GitError> = local_flow_status;
@@ -494,7 +564,19 @@ impl RepoCall {
         &self,
         preferences: bool,
         verified_cleanup: bool,
+        checked_editor: bool,
+        verified_export: bool,
     ) -> Result<(), GitError> {
+        if !verified_export && matches!(self, Self::export_read_only(_)) {
+            return Err(GitError::Unavailable(
+                "Update the remote Cogit agent to open verified historical files.".into(),
+            ));
+        }
+        if !checked_editor && matches!(self, Self::save_index_editor(_)) {
+            return Err(GitError::Unavailable(
+                "Update the remote Cogit agent to save safely from the Index Editor.".into(),
+            ));
+        }
         if !verified_cleanup
             && let Self::worktree_leftover(worktree_leftover { path, .. })
             | Self::delete_worktree_leftover(delete_worktree_leftover { path, .. }) = self
@@ -551,10 +633,13 @@ fn both_cleanup_calls_require_explicit_verification_support() {
     ] {
         for preferences in [true, false] {
             assert!(matches!(
-                call.check_capabilities(preferences, false),
+                call.check_capabilities(preferences, false, false, false),
                 Err(GitError::Unavailable(_))
             ));
-            assert!(call.check_capabilities(preferences, true).is_ok());
+            assert!(
+                call.check_capabilities(preferences, true, false, false)
+                    .is_ok()
+            );
         }
     }
 }
@@ -570,19 +655,57 @@ fn review_older_agents_must_not_silently_change_writes() {
         RepoCall::run_maintenance_with(gc),
         RepoCall::checkout_changes_modules(checkout_changes_modules::sample()),
     ] {
-        assert!(call.check_capabilities(false, true).is_err());
-        assert!(call.check_capabilities(true, false).is_ok());
+        assert!(call.check_capabilities(false, true, false, false).is_err());
+        assert!(call.check_capabilities(true, false, false, false).is_ok());
     }
     let mut pick = cherry_pick::sample();
     pick.autostash = false;
     assert!(
         RepoCall::cherry_pick(pick)
-            .check_capabilities(false, false)
+            .check_capabilities(false, false, false, false)
             .is_ok()
     );
     assert!(
         RepoCall::run_maintenance_with(run_maintenance_with::sample())
-            .check_capabilities(false, false)
+            .check_capabilities(false, false, false, false)
             .is_ok()
     );
+}
+
+#[test]
+fn editor_requires_explicit_agent_support_for_checked_saves() {
+    let checked = RepoCall::save_index_editor(save_index_editor::sample());
+    assert!(matches!(
+        checked.check_capabilities(true, true, false, false),
+        Err(GitError::Unavailable(_))
+    ));
+    assert!(
+        checked
+            .check_capabilities(false, false, true, false)
+            .is_ok()
+    );
+    let legacy = RepoCall::write_index_editor(write_index_editor::sample());
+    assert!(
+        legacy
+            .check_capabilities(false, false, false, false)
+            .is_ok()
+    );
+    let old: IndexEditorSides =
+        serde_json::from_str(r#"{"head":null,"index":null,"worktree":null,"binary":false}"#)
+            .unwrap();
+    assert!(old.index_identity.is_none());
+}
+
+#[test]
+fn cr2_legacy_export_refused_before_reading_cache() {
+    let request = RepoCall::export_read_only(export_read_only::sample());
+    assert!(
+        request
+            .check_capabilities(false, false, false, true)
+            .is_ok()
+    );
+    assert!(matches!(
+        request.check_capabilities(true, true, true, false),
+        Err(GitError::Unavailable(_))
+    ));
 }

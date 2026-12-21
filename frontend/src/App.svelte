@@ -2987,6 +2987,7 @@ ${event.error}`,
     repo: import("$lib/ipc").RepoId;
     sides: import("$lib/ipc/file-menus").IndexEditorSides;
     saving: boolean;
+    failed?: boolean;
   } | null>(null);
 
   async function openIndexEditor(path: string) {
@@ -3004,15 +3005,36 @@ ${event.error}`,
 
   async function saveIndexEditor(edited: { index: string | null; worktree: string | null }) {
     const open = indexEditing;
-    if (!open) return;
-    indexEditing = { ...open, saving: true };
+    if (!open || open.saving) return;
+    const saving = { ...open, saving: true };
+    indexEditing = saving;
     const saved = await mutate(
-      (id) => fileMenus.writeIndexEditor(id, open.path, edited.index, edited.worktree),
+      (id) => fileMenus.saveIndexEditor(id, open.path, edited.index, edited.worktree, open.sides),
       [open.path],
       false,
       open.repo,
     );
-    indexEditing = saved ? null : { ...open, saving: false };
+    if (indexEditing === saving) indexEditing = saved ? null : { ...open, saving: false, failed: true };
+  }
+
+  async function reloadIndexEditor() {
+    const open = indexEditing;
+    if (!open || open.saving) return;
+    if (!(await confirmation.ask({
+      title: "Reload Index Editor",
+      message: "Discard both drafts and reload this file from the index and working tree?",
+      confirm: "Reload",
+      warning: true,
+    })) || indexEditing !== open) return;
+    const loading = { ...open, saving: true };
+    indexEditing = loading;
+    try {
+      const sides = await fileMenus.indexEditorSides(open.repo, open.path);
+      if (indexEditing === loading) indexEditing = { ...open, sides, saving: false, failed: false };
+    } catch (err) {
+      if (indexEditing === loading) indexEditing = open;
+      errors.report(err, "Could not reload the Index Editor");
+    }
   }
 
   async function askMove(path: string) {
@@ -5273,13 +5295,16 @@ ${event.error}`,
   {/if}
 
   {#if indexEditing}
-    <IndexEditorDialog
-      path={indexEditing.path}
-      sides={indexEditing.sides}
-      saving={indexEditing.saving}
-      onsave={(edited) => void saveIndexEditor(edited)}
-      onclose={() => (indexEditing = null)}
-    />
+    {#key indexEditing.sides}
+      <IndexEditorDialog
+        path={indexEditing.path}
+        sides={indexEditing.sides}
+        saving={indexEditing.saving}
+        onreload={indexEditing.failed ? reloadIndexEditor : undefined}
+        onsave={(edited) => void saveIndexEditor(edited)}
+        onclose={() => { if (!indexEditing?.saving) indexEditing = null; }}
+      />
+    {/key}
   {/if}
 
   <WorktreeActions

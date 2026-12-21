@@ -76,3 +76,42 @@ fn the_root_of_an_open_repository_is_known_and_a_closed_one_is_not() {
     state.close_repository(repo);
     assert!(state.root_of(repo).is_err());
 }
+
+#[test]
+fn editor_refuses_a_stale_pair_and_avoids_partial_staging() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = app_state::AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let before = state.index_editor_sides(repo, "file0.txt").unwrap();
+    f.write_file("file0.txt", "external").unwrap();
+    let result = state.save_index_editor(
+        repo,
+        "file0.txt",
+        Some("new index"),
+        Some("new work"),
+        &before,
+    );
+    let after = state.index_editor_sides(repo, "file0.txt").unwrap();
+    assert!(result.is_err());
+    assert_eq!(after.index, before.index);
+    assert_eq!(after.worktree.as_deref(), Some("external"));
+}
+
+#[test]
+fn editor_rejects_later_staging_before_writing_either_side() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    let before = state.index_editor_sides(repo, "file0.txt").unwrap();
+    state
+        .write_index_editor(repo, "file0.txt", Some("external"), None)
+        .unwrap();
+    assert!(
+        state
+            .save_index_editor(repo, "file0.txt", Some("new"), Some("work"), &before)
+            .is_err()
+    );
+    let after = state.index_editor_sides(repo, "file0.txt").unwrap();
+    assert_eq!(after.index.as_deref(), Some("external"));
+    assert_eq!(after.worktree, before.worktree);
+}

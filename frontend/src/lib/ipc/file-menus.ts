@@ -67,6 +67,16 @@ export async function writeIndexEditor(
   return unwrap(await commands.writeIndexEditor(repo, path, index, worktree));
 }
 
+export async function saveIndexEditor(
+  repo: RepoId,
+  path: string,
+  index: string | null,
+  worktree: string | null,
+  expected: IndexEditorSides,
+) {
+  return unwrap(await commands.saveIndexEditor(repo, path, index, worktree, expected));
+}
+
 export async function saveBlob(repo: RepoId, rev: string, path: string, target: string) {
   return unwrap(await commands.saveBlob(repo, rev, path, target));
 }

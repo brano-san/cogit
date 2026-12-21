@@ -371,22 +371,41 @@ fn cherry_picking_one_file_ignores_how_the_user_likes_diffs_shown() {
 // The Index Editor saved its working-tree side through the link, into the file it points
 // at, which can be outside the repository.
 #[test]
-fn the_working_tree_side_of_a_symlink_is_not_written_through_it() {
+fn symlink_saves_refuse_the_link_and_preserve_the_final_file() {
+    use git_engine::editable::EditableFile;
+
     let f = test_fixtures::linear(1).unwrap();
-    let at = f.path().join("link");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("outside");
+    std::fs::write(&file, "before").unwrap();
+    let link = f.path().join("link");
+    let hop = f.path().join("hop");
     #[cfg(unix)]
-    let made = std::os::unix::fs::symlink("file0.txt", &at);
+    use std::os::unix::fs::symlink;
     #[cfg(windows)]
-    let made = std::os::windows::fs::symlink_file("file0.txt", &at);
-    if made.is_err() {
+    use std::os::windows::fs::symlink_file as symlink;
+    let made = symlink(&file, &hop);
+    #[cfg(windows)]
+    if let Err(err) = &made
+        && (err.kind() == std::io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(1314))
+    {
         return;
     }
+    made.unwrap();
+    symlink("hop", &link).unwrap();
     let repo = open(&f);
-
-    let written = repo.write_worktree_text("link", "typed in\n");
-
-    assert!(written.is_err(), "{written:?}");
-    assert_eq!(read(&f, "file0.txt"), "content 0\n");
+    assert!(repo.index_editor_sides("link").is_err());
+    assert!(matches!(
+        repo.read_editable(&git_engine::DiffSpec::WorkTreeVsIndex, "link")
+            .unwrap(),
+        EditableFile::Refused { .. }
+    ));
+    assert!(repo.write_worktree_text("link", "legacy").is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"before");
+    std::fs::remove_file(&file).unwrap();
+    assert!(repo.write_worktree_text("link", "dangling").is_err());
+    assert!(!file.exists());
+    assert!(hop.is_symlink() && link.is_symlink());
 }
 
 fn names_on_disk(f: &test_fixtures::Fixture) -> Vec<String> {
@@ -494,4 +513,126 @@ fn a_commit_path_with_backslashes_or_a_device_name_is_refused() {
         assert!(is_refused_as_a_path(&err), "{path}: {err:?}");
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn historical_export_rejects_a_poisoned_copy() {
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = open(&f);
+    let dir = tempfile::tempdir().unwrap();
+    let first = repo
+        .export_read_only("HEAD", "file0.txt", dir.path())
+        .unwrap();
+    let writable = std::fs::metadata(f.path().join("file0.txt"))
+        .unwrap()
+        .permissions();
+    std::fs::set_permissions(&first, writable).unwrap();
+    std::fs::write(&first, "partial").unwrap();
+    assert!(
+        repo.export_read_only("HEAD", "file0.txt", dir.path())
+            .is_err()
+    );
+}
+
+#[test]
+fn concurrent_exports_publish_complete_read_only_bytes() {
+    let f = test_fixtures::linear(1).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::thread::scope(|s| {
+        let run = || {
+            open(&f)
+                .export_read_only("HEAD", "file0.txt", dir.path())
+                .unwrap()
+        };
+        let other = s.spawn(run);
+        let path = run();
+        assert_eq!(path, other.join().unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"content 0\n");
+        assert!(path.metadata().unwrap().permissions().readonly());
+    });
+}
+
+#[test]
+fn editor_rolls_back_index_when_the_file_changes_during_staging() {
+    let f = test_fixtures::linear(1).unwrap();
+    let path = f.path().join("file0.txt");
+    let repo = open(&f).with_journal(std::sync::Arc::new(move |output: git_engine::GitOutput| {
+        if output.command.contains("update-index") {
+            std::fs::write(&path, "external").unwrap();
+        }
+    }));
+    let before = repo.index_editor_sides("file0.txt").unwrap();
+    assert!(
+        repo.save_editor_pair("file0.txt", Some("new"), Some("work"), &before)
+            .is_err()
+    );
+    let after = repo.index_editor_sides("file0.txt").unwrap();
+    assert_eq!(after.index, before.index);
+    assert_eq!(after.worktree.as_deref(), Some("external"));
+}
+
+#[cfg(unix)]
+#[test]
+fn cr2_non_utf8_blocker() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = test_fixtures::linear(1).unwrap();
+    let prefix = f.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    std::fs::create_dir(&prefix).unwrap();
+    std::fs::write(prefix.join("child"), "tracked").unwrap();
+    f.git(&["add", "-A"]).unwrap();
+    let target = f.commit_staged(2, "target").unwrap();
+    f.git(&["rm", "-r", "--", "bad*"]).unwrap();
+    f.commit_staged(3, "remove").unwrap();
+    std::fs::write(&prefix, "mine").unwrap();
+    assert!(
+        open(&f)
+            .backup_reset(git_engine::ResetMode::Hard, &target)
+            .is_err()
+    );
+    assert_eq!(std::fs::read(prefix).unwrap(), b"mine");
+}
+
+#[test]
+fn cr2_external_stage_while_hashing() {
+    let f = test_fixtures::linear(1).unwrap();
+    let root = f.path().to_owned();
+    let repo = open(&f).with_journal(std::sync::Arc::new(move |out: git_engine::GitOutput| {
+        if out.command.contains("hash-object") {
+            std::fs::write(root.join("file0.txt"), "external").unwrap();
+            assert!(
+                test_fixtures::git_command_in(&root)
+                    .args(["add", "file0.txt"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+    }));
+    let before = repo.index_editor_sides("file0.txt").unwrap();
+    assert!(
+        repo.save_editor_pair("file0.txt", Some("mine"), None, &before)
+            .is_err()
+    );
+    assert_eq!(f.git(&["show", ":file0.txt"]).unwrap().trim(), "external");
+}
+
+#[cfg(windows)]
+#[test]
+fn cr2_hidden_file_stays_hidden() {
+    use std::os::windows::fs::MetadataExt;
+    let f = test_fixtures::linear(1).unwrap();
+    let path = f.path().join("file0.txt");
+    assert!(
+        std::process::Command::new("attrib")
+            .arg("+h")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result = open(&f).write_worktree_text("file0.txt", "saved");
+    assert_ne!(path.metadata().unwrap().file_attributes() & 2, 0);
+    if result.is_err() {
+        assert_eq!(read(&f, "file0.txt"), "content 0\n");
+    }
 }

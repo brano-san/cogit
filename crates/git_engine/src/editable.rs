@@ -223,18 +223,12 @@ impl RepoHandle {
                 "a bare repository has no working tree".to_owned(),
             ));
         }
-        let file = self.root().join(path);
-        if crate::blobs::is_symlink(&file) {
-            return Err(GitError::InvalidState(format!(
-                "{path} is a symbolic link: edit the file it points at instead"
-            )));
-        }
-        Ok(file)
+        crate::atomic_file::editor_path(self.root(), path)
     }
 
-    fn stamp_of(&self, bytes: &[u8]) -> String {
+    fn stamp_of(&self, path: &str, bytes: &[u8]) -> String {
         gix::objs::compute_hash(self.repo.object_hash(), gix::objs::Kind::Blob, bytes)
-            .map(|id| id.to_string())
+            .map(|id| format!("{id}:{path}"))
             .unwrap_or_default()
     }
 
@@ -254,7 +248,7 @@ impl RepoHandle {
             Err(GitError::InvalidState(reason)) => return Ok(EditableFile::Refused { reason }),
             Err(err) => return Err(err),
         };
-        let bytes = std::fs::read(&file)?;
+        let bytes = std::fs::read(crate::atomic_file::destination(&file)?)?;
         let fallback = self
             .diff_attributes()
             .value(path, "working-tree-encoding")
@@ -268,7 +262,7 @@ impl RepoHandle {
                     .map_or_else(String::new, |old| plain(&old, fallback)),
                 text,
                 shape,
-                stamp: self.stamp_of(&bytes),
+                stamp: self.stamp_of(path, &bytes),
             },
             Err(reason) => EditableFile::Refused { reason },
         })
@@ -284,16 +278,32 @@ impl RepoHandle {
         force: bool,
     ) -> Result<SaveOutcome> {
         let file = self.editable_path(path)?;
+        if stamp.split_once(':').map(|(_, name)| name) != Some(path) {
+            return Ok(SaveOutcome::ChangedOnDisk);
+        }
         if !force {
-            let now = std::fs::read(&file).map(|bytes| self.stamp_of(&bytes));
+            let now = std::fs::read(crate::atomic_file::destination(&file)?)
+                .map(|bytes| self.stamp_of(path, &bytes));
             if now.ok().as_deref() != Some(stamp) {
                 return Ok(SaveOutcome::ChangedOnDisk);
             }
         }
         let bytes = encode(text, shape)?;
-        std::fs::write(&file, &bytes)?;
+        let prepared = crate::atomic_file::Prepared::new(&file, &bytes)?;
+        if !prepared.publish(&file, || {
+            self.editable_path(path)?;
+            if force {
+                return Ok(true);
+            }
+            Ok(self.stamp_of(
+                path,
+                &std::fs::read(crate::atomic_file::destination(&file)?)?,
+            ) == stamp)
+        })? {
+            return Ok(SaveOutcome::ChangedOnDisk);
+        }
         Ok(SaveOutcome::Saved {
-            stamp: self.stamp_of(&bytes),
+            stamp: self.stamp_of(path, &bytes),
         })
     }
 }

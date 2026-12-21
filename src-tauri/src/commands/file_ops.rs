@@ -137,6 +137,35 @@ pub async fn write_index_editor(
     .await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn save_index_editor(
+    state: tauri::State<'_, crate::AppContext>,
+    repo: RepoId,
+    path: String,
+    index: Option<String>,
+    worktree: Option<String>,
+    expected: IndexEditorSides,
+) -> Result<(), GitError> {
+    let app_state = state.state.clone();
+    mutating(
+        &state.state,
+        repo,
+        OperationKind::Stage,
+        "save_index_editor",
+        move || {
+            app_state.save_index_editor(
+                repo,
+                &path,
+                index.as_deref(),
+                worktree.as_deref(),
+                &expected,
+            )
+        },
+    )
+    .await
+}
+
 /// `target` is an absolute path the user picked in the save dialog.
 #[tauri::command]
 #[specta::specta]
