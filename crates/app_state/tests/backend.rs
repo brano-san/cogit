@@ -1148,12 +1148,13 @@ fn agent_preserves_literal_replacements_and_batches_selection_actions() {
 #[test]
 fn queued_stage_does_not_expand_a_copy_into_a_rename() {
     let fixture = test_fixtures::linear(1).unwrap();
+    // Written before the open, so the first status walk already sees it.
+    fixture.write_file("copy.txt", "content 0\n").unwrap();
     let state = AppState::new();
     let repo = state
         .open_repository_on(&loopback(), fixture.path())
         .unwrap()
         .repo;
-    fixture.write_file("copy.txt", "content 0\n").unwrap();
     let files = state.worktree_files(repo, WorktreeView::default()).unwrap();
     let row = files
         .unstaged
