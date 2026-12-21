@@ -74,7 +74,9 @@ pub async fn scan_for_repositories(
     let depth = max_depth.clamp(1, 12) as usize;
     let run = state.state.start_read();
     let cancel = run.token();
-    let _ = on_found.send(ScanChunk::Started { id: run.id() });
+    on_found
+        .send(ScanChunk::Started { id: run.id() })
+        .map_err(super::stream_error)?;
 
     let found = blocking("scan_for_repositories", move || {
         // Here, not before `Started`: asking a drive letter that went offline can stall.
@@ -82,9 +84,9 @@ pub async fn scan_for_repositories(
             vec![PathBuf::from(path)]
         });
         let mut found = 0_u32;
-        let mut listening = true;
+        let mut delivery = Ok(());
         for root in &roots {
-            if !listening || cancel.is_cancelled() {
+            if delivery.is_err() || cancel.is_cancelled() {
                 break;
             }
             app_state.scan_for_repositories(
@@ -93,11 +95,12 @@ pub async fn scan_for_repositories(
                 || cancel.is_cancelled(),
                 |hit| {
                     found += 1;
-                    listening = on_found.send(ScanChunk::Found { hit }).is_ok();
-                    listening
+                    delivery = on_found.send(ScanChunk::Found { hit });
+                    delivery.is_ok()
                 },
             )?;
         }
+        delivery.map_err(super::stream_error)?;
         Ok(found)
     })
     .await;
@@ -197,7 +200,7 @@ pub async fn list_submodules(
 ) -> Result<Vec<Submodule>, GitError> {
     let app_state = state.state.clone();
     let found = blocking("list_submodules", move || {
-        app_state.submodules_under(repo, &parent)
+        app_state::repo_rows::list_submodules(&app_state, repo, &parent)
     })
     .await?;
     tracing::debug!(repo = repo.0, submodules = found.len(), "submodules listed");

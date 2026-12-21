@@ -10,7 +10,7 @@
 use crate::{AppEvent, RepoId};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::sync::oneshot;
@@ -115,6 +115,7 @@ impl Lane {
 pub struct Queue {
     lanes: Mutex<HashMap<PathBuf, Lane>>,
     next_id: AtomicU32,
+    exit: std::sync::atomic::AtomicU8,
     /// A lane emptied; whoever waits for the whole queue looks again.
     emptied: tokio::sync::Notify,
 }
@@ -134,7 +135,8 @@ impl Queue {
         kind: OperationKind,
         label: String,
         cancellable: bool,
-    ) -> (Operation, Option<oneshot::Receiver<()>>, Option<Operation>) {
+        events: &tokio::sync::broadcast::Sender<AppEvent>,
+    ) -> (Operation, Option<oneshot::Receiver<()>>) {
         let mut lanes = self.lanes.lock();
         let lane = lanes.entry(lane.to_path_buf()).or_default();
         let mut operation = Operation {
@@ -150,31 +152,47 @@ impl Queue {
         if lane.running.is_none() {
             operation.phase = OperationPhase::Running;
             lane.running = Some(Turn::user(operation.clone()));
-            return (operation, None, None);
+            return (operation, None);
         }
 
         let (wake, wait) = oneshot::channel();
         lane.waiting
             .push_back((Turn::user(operation.clone()), wake));
-        let blocker = lane.announce_background();
-        (operation, Some(wait), blocker)
+        if let Some(blocker) = lane.announce_background() {
+            let _ = events.send(AppEvent::Operation(blocker));
+        }
+        (operation, Some(wait))
     }
 
     /// The background fetch's operation id, and the wait while the lane is someone else's.
-    fn admit_background(&self, lane: &Path, repo: RepoId) -> (u32, Option<oneshot::Receiver<()>>) {
+    fn admit_background(
+        &self,
+        lane: &Path,
+        repo: Option<RepoId>,
+        closing: bool,
+    ) -> (u32, Option<oneshot::Receiver<()>>) {
         let mut lanes = self.lanes.lock();
         let lane = lanes.entry(lane.to_path_buf()).or_default();
         let mut turn = Turn {
             operation: Operation {
                 id: self.next_id.fetch_add(1, Ordering::Relaxed),
-                repo: Some(repo),
-                kind: OperationKind::Fetch,
-                label: "Background fetch".to_owned(),
+                repo,
+                kind: if closing {
+                    OperationKind::Other
+                } else {
+                    OperationKind::Fetch
+                },
+                label: if closing {
+                    "Closing repository"
+                } else {
+                    "Background fetch"
+                }
+                .to_owned(),
                 phase: OperationPhase::Queued,
                 success: None,
                 // Stopped like any fetch (`cancel_network`): a hung remote no longer holds
                 // the work queued behind it until `http.lowSpeedTime` (R-946).
-                cancellable: true,
+                cancellable: !closing,
             },
             background: true,
             announced: false,
@@ -192,7 +210,12 @@ impl Queue {
 
     /// Hands the lane to whoever is next in it. Returns what the footer must hear of
     /// background fetches: the one that ended, the one that starts with work behind it.
-    fn release(&self, key: &Path, id: u32) -> Vec<Operation> {
+    fn release(
+        &self,
+        key: &Path,
+        id: u32,
+        events: &tokio::sync::broadcast::Sender<AppEvent>,
+    ) -> Vec<Operation> {
         let mut lanes = self.lanes.lock();
         let Some(lane) = lanes.get_mut(key) else {
             return Vec::new();
@@ -208,7 +231,7 @@ impl Queue {
         let mut heard = Vec::new();
         if let Some(ended) = lane.running.take()
             && ended.background
-            && ended.announced
+            && (ended.announced || self.exit.load(Ordering::Relaxed) != 0)
         {
             let mut ended = ended.operation;
             ended.phase = OperationPhase::Done;
@@ -220,7 +243,9 @@ impl Queue {
             next.operation.phase = OperationPhase::Running;
             lane.running = Some(next);
             if wake.send(()).is_ok() {
-                heard.extend(lane.announce_background());
+                if let Some(op) = lane.announce_background() {
+                    let _ = events.send(AppEvent::Operation(op));
+                }
                 return heard;
             }
             // Its caller is gone — the command was dropped before its turn came.
@@ -247,13 +272,15 @@ impl Queue {
         out
     }
 
-    pub(crate) fn busy_repos(&self) -> HashSet<RepoId> {
-        self.lanes
-            .lock()
-            .values()
-            .flat_map(Lane::turns)
-            .filter_map(|turn| turn.operation.repo)
-            .collect()
+    pub(crate) fn probing(&self, lane: &Path) -> bool {
+        self.lanes.lock().get(lane).is_some_and(|lane| {
+            lane.turns()
+                .any(|turn| turn.background && turn.operation.repo.is_none())
+        })
+    }
+
+    pub(crate) fn busy(&self, lane: &Path) -> bool {
+        self.lanes.lock().contains_key(lane)
     }
 
     fn count(&self) -> usize {
@@ -270,7 +297,7 @@ impl crate::AppState {
     ///
     /// The permit must outlive the work: dropping it is what lets the next one start.
     pub async fn enqueue(&self, repo: RepoId, kind: OperationKind, label: &str) -> OperationPermit {
-        self.enqueue_in(self.lane_of(repo), Some(repo), kind, label, false)
+        self.enqueue_in(PathBuf::new(), Some(repo), kind, label, false)
             .await
     }
 
@@ -281,7 +308,7 @@ impl crate::AppState {
         kind: OperationKind,
         label: &str,
     ) -> OperationPermit {
-        self.enqueue_in(self.lane_of(repo), Some(repo), kind, label, true)
+        self.enqueue_in(PathBuf::new(), Some(repo), kind, label, true)
             .await
     }
 
@@ -296,6 +323,23 @@ impl crate::AppState {
         self.enqueue_in(lane, None, kind, label, true).await
     }
 
+    fn in_lane<T>(
+        &self,
+        repo: Option<RepoId>,
+        detached: PathBuf,
+        admit: impl FnOnce(&Path) -> T,
+    ) -> (PathBuf, T) {
+        let repos = self.repos.read();
+        let lane = repo.map_or(detached, |id| {
+            repos.get(&id).map_or_else(
+                || PathBuf::from(format!("<closed {}>", id.0)),
+                |open| open.lane.clone(),
+            )
+        });
+        let turn = admit(&lane);
+        (lane, turn)
+    }
+
     async fn enqueue_in(
         &self,
         lane: PathBuf,
@@ -304,12 +348,16 @@ impl crate::AppState {
         label: &str,
         cancellable: bool,
     ) -> OperationPermit {
-        let (operation, wait, blocker) =
-            self.queue
-                .admit(&lane, repo, kind, label.to_owned(), cancellable);
-        if let Some(blocker) = blocker {
-            self.emit(AppEvent::Operation(blocker));
-        }
+        let (lane, (operation, wait)) = self.in_lane(repo, lane, |lane| {
+            self.queue.admit(
+                lane,
+                repo,
+                kind,
+                label.to_owned(),
+                cancellable,
+                &self.events,
+            )
+        });
         self.emit(AppEvent::Operation(operation.clone()));
 
         let mut permit = OperationPermit {
@@ -318,18 +366,60 @@ impl crate::AppState {
             operation,
             lane,
             settled: false,
+            row: None,
         };
         if let Some(wait) = wait {
             let _ = wait.await;
             permit.operation.phase = OperationPhase::Running;
             self.emit(AppEvent::Operation(permit.operation.clone()));
         }
+        if let Some(id) = repo.filter(|id| self.is_remote(*id)) {
+            self.forget_row(id);
+            permit.row = Some((id, self.cached_rows.clone()));
+        }
         permit
     }
 
     pub fn background_turn(&self, repo: RepoId) -> BackgroundTurn<'_> {
-        let lane = self.lane_of(repo);
-        let (operation, wait) = self.queue.admit_background(&lane, repo);
+        self.blocking_turn(Some(repo), PathBuf::new(), false)
+    }
+
+    pub(crate) fn probe_turn(&self, root: &Path) -> (Option<RepoId>, BackgroundTurn<'_>) {
+        loop {
+            let since = self.next_repo_id.load(Ordering::Relaxed);
+            if let Some(repo) = self.registered_root(root) {
+                return (Some(repo), self.background_turn(repo));
+            }
+            let lane = crate::registry::probe_key(root);
+            let repos = self.repos.read();
+            if self.next_repo_id.load(Ordering::Relaxed) != since {
+                continue;
+            }
+            let (operation, wait) = self.queue.admit_background(&lane, None, false);
+            drop(repos);
+            if let Some(wait) = wait {
+                let _ = wait.blocking_recv();
+            }
+            return (
+                None,
+                BackgroundTurn {
+                    state: self,
+                    lane,
+                    operation,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn blocking_turn(
+        &self,
+        repo: Option<RepoId>,
+        detached: PathBuf,
+        closing: bool,
+    ) -> BackgroundTurn<'_> {
+        let (lane, (operation, wait)) = self.in_lane(repo, detached, |lane| {
+            self.queue.admit_background(lane, repo, closing)
+        });
         if let Some(wait) = wait {
             let _ = wait.blocking_recv();
         }
@@ -344,6 +434,27 @@ impl crate::AppState {
     #[must_use]
     pub fn operations(&self) -> Vec<Operation> {
         self.queue.snapshot()
+    }
+
+    pub fn exit_operations(&self, active: bool, update: bool) -> Vec<Operation> {
+        let lanes = self.queue.lanes.lock();
+        let mask = if update { 2 } else { 1 };
+        if !active {
+            self.queue.exit.fetch_and(!mask, Ordering::Release);
+            return Vec::new();
+        }
+        self.queue.exit.fetch_or(mask, Ordering::Release);
+        let mut operations: Vec<_> = lanes
+            .values()
+            .flat_map(Lane::turns)
+            .map(|turn| turn.operation.clone())
+            .collect();
+        operations.sort_by_key(|op| op.id);
+        operations
+    }
+
+    pub(crate) fn exiting(&self) -> bool {
+        self.queue.exit.load(Ordering::Acquire) != 0
     }
 
     #[must_use]
@@ -377,6 +488,10 @@ pub struct OperationPermit {
     operation: Operation,
     lane: PathBuf,
     settled: bool,
+    row: Option<(
+        RepoId,
+        std::sync::Arc<parking_lot::RwLock<crate::rows::RowCache>>,
+    )>,
 }
 
 impl OperationPermit {
@@ -394,11 +509,16 @@ impl OperationPermit {
             return;
         }
         self.settled = true;
+        if let Some((id, rows)) = self.row.take() {
+            rows.write().forget(id);
+        }
         self.operation.phase = OperationPhase::Done;
         self.operation.success = Some(success);
         // Released first: whoever hears `Done` asks the queue what is left, and the
         // session-end reason was kept for an operation already over (R-168).
-        let heard = self.queue.release(&self.lane, self.operation.id);
+        let heard = self
+            .queue
+            .release(&self.lane, self.operation.id, &self.events);
         let _ = self
             .events
             .send(AppEvent::Operation(self.operation.clone()));
@@ -425,7 +545,11 @@ pub struct BackgroundTurn<'a> {
 
 impl Drop for BackgroundTurn<'_> {
     fn drop(&mut self) {
-        for operation in self.state.queue.release(&self.lane, self.operation) {
+        for operation in self
+            .state
+            .queue
+            .release(&self.lane, self.operation, &self.state.events)
+        {
             self.state.emit(AppEvent::Operation(operation));
         }
     }
@@ -455,4 +579,69 @@ impl OperationKind {
             Self::Other => "Working",
         }
     }
+}
+
+#[test]
+fn background_announcement_precedes_immediate_completion() {
+    let state = crate::AppState::new();
+    let id = state.register("root".into(), "fixture".into());
+    let mut heard = state.subscribe();
+    let turn = state.background_turn(id);
+    let _admitted = state.queue.admit(
+        &turn.lane,
+        Some(id),
+        OperationKind::Stage,
+        "Stage".into(),
+        false,
+        &state.events,
+    );
+    drop(turn);
+    assert!(
+        matches!(heard.try_recv(), Ok(AppEvent::Operation(op)) if op.phase == OperationPhase::Running)
+    );
+}
+
+#[test]
+fn exit_also_waits_for_a_probe_without_a_registered_id() {
+    let state = crate::AppState::new();
+    let turn = state.blocking_turn(None, "module".into(), false);
+    assert!(state.operations().is_empty());
+    assert_eq!(state.exit_operations(true, false)[0].id, turn.operation);
+    drop(turn);
+    assert!(state.exit_operations(true, false).is_empty());
+}
+
+#[test]
+fn first_publication_cannot_pass_a_detached_probe() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let state = crate::AppState::new();
+    let parent = state.open_repository(f.path()).unwrap().repo;
+    let root = f.path().join("vendor/lib");
+    let (_, probe) = state.probe_turn(&root.join("."));
+    assert!(matches!(
+        state.open_submodule(parent, "vendor/lib"),
+        Err(git_engine::GitError::InvalidState(_))
+    ));
+    assert!(state.registered_root(&root).is_none());
+    drop(probe);
+    let child = state.open_submodule(parent, "vendor/lib").unwrap().repo;
+    assert_eq!(
+        state.get(parent).unwrap().lane,
+        state.get(child).unwrap().lane
+    );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn detached_clone_does_not_count_as_a_module_probe() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = std::sync::Arc::new(crate::AppState::new());
+    let _turn = state
+        .enqueue_detached(
+            crate::registry::probe_key(f.path()),
+            OperationKind::Clone,
+            "Clone",
+        )
+        .await;
+    assert!(state.open_repository(f.path()).is_ok());
 }

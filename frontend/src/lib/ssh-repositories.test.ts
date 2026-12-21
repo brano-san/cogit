@@ -62,3 +62,9 @@ describe("SSH repositories", () => {
     expect(attempt).toHaveBeenCalledTimes(2);
   });
 });
+
+it("shares WSL disconnection across distribution spellings", () => {
+  const failed = new Set(["WSL: Ubuntu"]);
+  expect(rowAvailability("WSL: ubuntu", true, failed, false)).toBe("not connected");
+  expect(trackDisconnected(failed, { host: "WSL: ubuntu", state: { state: "started" } }).size).toBe(0);
+});

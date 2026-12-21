@@ -69,6 +69,7 @@ where
         state.enqueue(repo, kind, title).await
     };
     crate::profile::queued(label, queued.elapsed());
+    state.root_of(repo)?;
     let run = cancellable.then(|| state.network_stop(permit.id()));
     let stop = run.as_ref().map(|run| run.token()).unwrap_or_default();
     super::blocking_write(label, permit, run, move || work(stop)).await

@@ -1,3 +1,4 @@
+import { repositoryKeys } from "$lib/ipc/repo-rows";
 import { pathKey } from "$lib/welcome";
 import { cancelOperation, type CogitError, scanForRepositories, type ScanHit, toCogitError } from "$lib/ipc";
 
@@ -45,7 +46,6 @@ class ScanStore {
 
   /** `folder` null: every drive. */
   async run(folder: string | null, depth: number, listed: readonly string[] = []): Promise<void> {
-    const known = new Set(listed.map(pathKey));
     this.#stopWalk();
     this.#discardHits();
     const generation = ++this.#generation;
@@ -58,6 +58,8 @@ class ScanStore {
     this.busy = true;
 
     try {
+      const known = new Set(listed.length ? await repositoryKeys(listed) : []);
+      if (generation !== this.#generation) return;
       await scanForRepositories(
         folder,
         depth,
@@ -65,7 +67,7 @@ class ScanStore {
           if (generation !== this.#generation) return;
           // Nothing ticked until the user ticks it: a search of a whole drive found dozens
           // and one click opened them all (R-821).
-          this.#pending.push({ ...hit, alreadyOpen: hit.alreadyOpen || known.has(pathKey(hit.root)) });
+          this.#pending.push({ ...hit, alreadyOpen: hit.alreadyOpen || known.has(hit.identity ?? pathKey(hit.root)) });
           // Bound both live-result latency and copies of the accumulated list. Every
           // publication is a new snapshot, so old subscribers cannot see mutations.
           if (this.#pending.length >= 128) this.#flushHits();

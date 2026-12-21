@@ -72,6 +72,16 @@ group("message", () => {
 });
 
 group("checkForUpdates", () => {
+  it("releases the fetch gate after install failure only if preparing to restart", async () => {
+    const resume = vi.fn(async () => {});
+    const found = handle({ install: vi.fn().mockRejectedValue(new Error("disk full")) });
+    const side = io({ check: async () => found, resume });
+    await checkForUpdates({ ...side, confirm: () => false });
+    expect(resume).not.toHaveBeenCalled();
+    await checkForUpdates(side);
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
   it("reports being up to date and installs nothing", async () => {
     const side = io();
 

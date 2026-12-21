@@ -922,6 +922,10 @@ export async function repositoryHealth(repo: RepoId) {
   return unwrap(await commands.repositoryHealth(repo));
 }
 
+export async function exitOperations(active: boolean, update: boolean) {
+  return unwrap(await commands.exitOperations(active, update));
+}
+
 export async function listOperations() {
   return unwrap(await commands.listOperations());
 }

@@ -67,7 +67,7 @@ fn agent_dir(bytes: &[u8]) -> &'static str {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub enum Host {
     Loopback(PathBuf),
     Wsl { distro: String },
@@ -83,7 +83,36 @@ pub enum BackendState {
     Lost { reason: String },
 }
 
+#[derive(PartialEq, Eq, Hash)]
+enum HostKey<'a> {
+    Loopback(&'a Path),
+    Wsl(String),
+    Ssh(&'a SshHost),
+}
+
+impl PartialEq for Host {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Host {}
+
+impl std::hash::Hash for Host {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
+}
+
 impl Host {
+    fn key(&self) -> HostKey<'_> {
+        match self {
+            Self::Loopback(path) => HostKey::Loopback(path),
+            Self::Wsl { distro } => HostKey::Wsl(distro.to_ascii_lowercase()),
+            Self::Ssh { host } => HostKey::Ssh(host),
+        }
+    }
+
     #[must_use]
     pub fn of(path: &Path) -> Option<Self> {
         Self::checked(path).ok().flatten()
@@ -178,51 +207,68 @@ impl Host {
             .stderr
             .take()
             .ok_or_else(|| self.unreachable(&"missing agent diagnostics"))?;
-        let mut diagnostic = Vec::new();
-        let (status, written) = std::thread::scope(|scope| {
-            let writer = scope.spawn(move || input.write_all(bytes));
-            let reader = scope.spawn(|| errors.read_to_end(&mut diagnostic));
-            let deadline = Instant::now() + Duration::from_secs(60);
-            let status = loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break Ok(status),
-                    Ok(None) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(50))
-                    }
-                    result => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break Err(result.err().unwrap_or_else(|| {
-                            std::io::Error::new(
-                                std::io::ErrorKind::TimedOut,
-                                "timed out installing the agent",
-                            )
-                        }));
-                    }
+        let diagnostic = Arc::new(Mutex::new(Vec::new()));
+        let captured = diagnostic.clone();
+        let (upload, writer) = std::sync::mpsc::channel();
+        let (drain, reader) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = upload.send(input.write_all(bytes));
+        });
+        std::thread::spawn(move || {
+            let mut buffer = [0; 8192];
+            let result = loop {
+                match errors.read(&mut buffer) {
+                    Ok(0) => break Ok(()),
+                    Ok(n) => captured.lock().extend_from_slice(&buffer[..n]),
+                    Err(err) => break Err(err),
                 }
             };
-            let written = writer
-                .join()
-                .unwrap_or_else(|_| Err(std::io::Error::other("agent upload stopped")));
-            let read = reader
-                .join()
-                .unwrap_or_else(|_| Err(std::io::Error::other("agent diagnostic reader stopped")));
-            (status.and_then(|status| read.map(|_| status)), written)
+            let _ = drain.send(result);
         });
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(result.err().unwrap_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "timed out installing the agent",
+                        )
+                    }));
+                }
+            }
+        };
+        let written = writer.recv_timeout(PIPE_DRAIN).unwrap_or_else(|err| {
+            Err(std::io::Error::other(format!(
+                "agent upload stopped: {err}"
+            )))
+        });
+        let read = reader.recv_timeout(PIPE_DRAIN).unwrap_or_else(|err| {
+            Err(std::io::Error::other(format!(
+                "agent diagnostics may be incomplete: {err}"
+            )))
+        });
+        let status = status.and_then(|status| read.map(|()| status));
         if !matches!(status, Ok(status) if status.success()) || written.is_err() {
             return Err(GitError::Unavailable(format!(
                 "Cogit could not install its agent in {}: {}\n{}\n{}",
                 self.label(),
                 status.map_or_else(|err| err.to_string(), |status| status.to_string()),
                 written.err().map(|err| err.to_string()).unwrap_or_default(),
-                String::from_utf8_lossy(&diagnostic)
+                String::from_utf8_lossy(&diagnostic.lock())
             )));
         }
         tracing::info!(host = ?self, elapsed_ms = started.elapsed().as_millis(), "agent installed");
         Ok(true)
     }
 
-    fn agent_path(&self, path: &Path) -> String {
+    pub(crate) fn agent_path(&self, path: &Path) -> String {
         match (self, RepoLocation::of(path)) {
             (Self::Wsl { .. }, RepoLocation::Wsl { path, .. })
             | (Self::Ssh { .. }, RepoLocation::Ssh { path, .. }) => path,
@@ -368,7 +414,16 @@ impl Spawned {
 
     fn finish(mut self) -> (Option<i32>, String) {
         let status = self.child.wait();
-        if self.listener.join().is_err() {
+        let deadline = Instant::now() + PIPE_DRAIN;
+        while !self.listener.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if !self.listener.is_finished() {
+            tracing::warn!("Agent stderr is still open. Diagnostics may be incomplete.");
+            self.words.lock().lines.push_back(
+                "Agent diagnostics may be incomplete because stderr is still open.".into(),
+            );
+        } else if self.listener.join().is_err() {
             tracing::error!(context = "agent stderr reader panicked");
         }
         let mut words = self.words.lock();
@@ -384,25 +439,25 @@ impl Spawned {
     }
 }
 
-fn during_handshake<T>(
+const PIPE_DRAIN: Duration = Duration::from_millis(500);
+
+fn during_handshake<T: Send + 'static>(
     child: &mut Child,
     timeout: Duration,
-    connect: impl FnOnce() -> T,
+    connect: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    std::thread::scope(|scope| {
-        let (done, timer) = std::sync::mpsc::channel::<()>();
-        let watchdog = scope.spawn(move || {
-            let timed_out =
-                timer.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
-            if timed_out {
-                let _ = child.kill();
-            }
-            timed_out
-        });
-        let result = connect();
-        drop(done);
-        (!watchdog.join().unwrap_or(true)).then_some(result)
-    })
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(connect());
+    });
+    match result.recv_timeout(timeout) {
+        Ok(value) => Some(value),
+        Err(err) => {
+            tracing::error!(error = ?err, context = "agent handshake");
+            let _ = child.kill();
+            None
+        }
+    }
 }
 
 fn monitor_connection(
@@ -416,6 +471,9 @@ fn monitor_connection(
     let mut next = interval;
     let mut pending: Option<(Duration, std::sync::mpsc::Receiver<()>)> = None;
     while !exited() {
+        if connection.upgrade().is_some_and(|client| client.is_gone()) {
+            return false;
+        }
         if let Some((deadline, reply)) = &pending {
             match reply.try_recv() {
                 Ok(()) => {
@@ -453,12 +511,39 @@ type Failure = (Option<i32>, GitError);
 
 #[derive(Debug)]
 pub(crate) struct Agent {
+    launch: Arc<Launch>,
+    visibility: Mutex<Option<Option<RepoId>>>,
     host: Host,
     key: Option<git_engine::Credential>,
     pid: u32,
     client: Option<Arc<agent::Client>>,
     leaving: Arc<AtomicBool>,
     words: Arc<Mutex<LastWords>>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Launch {
+    lifecycle: Mutex<()>,
+    outputs: Mutex<VecDeque<(u32, u32)>>,
+}
+
+impl Launch {
+    pub(crate) fn record_output(&self, original: u32) -> u32 {
+        let id = git_engine::next_output_id();
+        let mut outputs = self.outputs.lock();
+        outputs.retain_back(crate::journal::JOURNAL_CAPACITY - 1);
+        outputs.push_back((original, id));
+        id
+    }
+
+    fn output_id(&self, original: u32) -> u32 {
+        self.outputs
+            .lock()
+            .iter()
+            .rev()
+            .find_map(|&(raw, id)| (raw == original).then_some(id))
+            .unwrap_or_else(git_engine::next_output_id)
+    }
 }
 
 impl Agent {
@@ -552,10 +637,11 @@ impl Agent {
         let mut output = BufReader::new(output);
         if matches!(host, Host::Ssh { .. }) {
             let bytes = ssh_agent_bytes().map_err(|err| (None, err))?;
-            let result = during_handshake(&mut spawned.child, SSH_BOOTSTRAP_TIMEOUT, || {
+            let address = host.clone();
+            let result = during_handshake(&mut spawned.child, SSH_BOOTSTRAP_TIMEOUT, move || {
                 crate::ssh_transport::bootstrap(&mut output, &mut input, bytes).and_then(|()| {
                     agent::Client::connect_with(output, input, on_event, on_ask)
-                        .map_err(|err| host.unreachable(&err))
+                        .map_err(|err| address.unreachable(&err))
                 })
             })
             .unwrap_or_else(|| {
@@ -603,7 +689,7 @@ impl Agent {
         } else {
             HANDSHAKE_TIMEOUT
         };
-        let connected = during_handshake(&mut spawned.child, timeout, || {
+        let connected = during_handshake(&mut spawned.child, timeout, move || {
             agent::Client::connect_with(output, input, on_event, on_ask)
         })
         .unwrap_or_else(|| {
@@ -655,14 +741,22 @@ impl Agent {
                 Duration::from_secs(30),
                 Duration::from_millis(250),
             ) {
-                spawned
-                    .words
-                    .lock()
-                    .lines
-                    .push_back("The agent stopped answering connection checks.".into());
+                spawned.words.lock().lines.push_back(
+                    connection
+                        .upgrade()
+                        .and_then(|client| client.terminal_reason())
+                        .unwrap_or_else(|| "The agent stopped answering connection checks.".into()),
+                );
                 let _ = spawned.child.kill();
             }
             let (_, told) = spawned.finish();
+            if let Some(client) = connection.upgrade() {
+                let deadline = Instant::now() + PIPE_DRAIN;
+                while !client.is_gone() && client.has_pending_calls() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                client.disconnect(&told);
+            }
             if left.load(Ordering::Acquire) {
                 tracing::info!(reason = told, "agent ended");
             } else {
@@ -671,6 +765,8 @@ impl Agent {
             }
         });
         Self {
+            launch: Arc::default(),
+            visibility: Mutex::new(Some(None)),
             host: host.clone(),
             key,
             pid,
@@ -718,11 +814,18 @@ impl Agent {
         let request = serde_json::value::to_raw_value(request).map_err(|err| garbled(&err))?;
         match client
             .call_streaming_with_wake(request, canceled, on_chunk, register)
-            .map_err(|err| self.lost(&err))?
-        {
+            .map_err(|err| match err {
+                agent::AgentError::Input(reason) => GitError::InvalidState(reason),
+                other => self.lost(&other),
+            })? {
             Ok(answer) => serde_json::from_str(answer.get()).map_err(|err| garbled(&err)),
             Err(error) => Err(
                 match serde_json::from_str(error.get()).unwrap_or_else(|err| garbled(&err)) {
+                    GitError::Command(mut command) => {
+                        command.id = self.launch.output_id(command.id);
+                        command.repo = self.host.local_path(&command.repo).display().to_string();
+                        GitError::Command(command)
+                    }
                     GitError::RepoMissing(path) => {
                         GitError::RepoMissing(self.host.local_path(&path).display().to_string())
                     }
@@ -793,6 +896,7 @@ fn garbled(err: &serde_json::Error) -> GitError {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Remote {
+    undo: Arc<Mutex<std::collections::HashMap<u32, u32>>>,
     preferences: bool,
     verified_cleanup: bool,
     checked_editor: bool,
@@ -804,6 +908,43 @@ pub(crate) struct Remote {
 }
 
 impl Remote {
+    pub(crate) fn lifecycle(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.agent.launch.lifecycle.lock()
+    }
+
+    pub(crate) fn translate_output(
+        &self,
+        mut output: git_engine::GitOutput,
+    ) -> git_engine::GitOutput {
+        output.id = self.agent.launch.output_id(output.id);
+        output.repo = self.host().local_path(&output.repo).display().to_string();
+        output
+    }
+
+    pub(crate) fn belongs_to(&self, launch: &Arc<Launch>) -> bool {
+        Arc::ptr_eq(&self.agent.launch, launch)
+    }
+
+    pub(crate) fn current_in(&self, state: &AppState) -> bool {
+        state
+            .agents
+            .lock()
+            .get(self.host())
+            .is_some_and(|agent| Arc::ptr_eq(agent, &self.agent))
+    }
+
+    pub(crate) fn same_route(&self, other: &Self) -> bool {
+        self.id == other.id && self.belongs_to(&other.agent.launch)
+    }
+
+    fn desktop_entry(&self, state: &AppState, id: u32) -> u32 {
+        *self
+            .undo
+            .lock()
+            .entry(id)
+            .or_insert_with(|| state.next_entry_id.fetch_add(1, Ordering::Relaxed))
+    }
+
     pub(crate) fn id(&self) -> RepoId {
         self.id
     }
@@ -838,12 +979,23 @@ impl Remote {
         on_line: Option<&mut dyn FnMut(&str)>,
     ) -> Result<T, GitError> {
         if let Request::Repo(call) = request {
-            call.check_capabilities(
-                self.preferences,
-                self.verified_cleanup,
-                self.checked_editor,
-                self.verified_export,
-            )?;
+            if !self.preferences && matches!(call, RepoCall::run_maintenance_with(_)) {
+                let version = self
+                    .agent
+                    .client
+                    .as_ref()
+                    .map_or("", |client| client.version());
+                if let Some(legacy) = call.legacy_maintenance(version)? {
+                    return self.agent.ask(&legacy, stop);
+                }
+            } else {
+                call.check_capabilities(
+                    self.preferences,
+                    self.verified_cleanup,
+                    self.checked_editor,
+                    self.verified_export,
+                )?;
+            }
         }
         let canceled = || stop.is_some_and(NetworkStop::is_stopped);
         match on_line {
@@ -970,11 +1122,16 @@ struct Opened<T = RepoSummary> {
     graph_wire: Option<u32>,
     summary: T,
     lane: Option<String>,
+    #[serde(default)]
+    common_dir: Option<String>,
+    #[serde(default)]
+    native_roots: bool,
 }
 
 impl Opened {
     fn remote(&self, agent: Arc<Agent>) -> Remote {
         Remote {
+            undo: Arc::default(),
             preferences: self.preferences,
             verified_cleanup: self.verified_cleanup,
             checked_editor: self.checked_editor,
@@ -993,11 +1150,11 @@ fn opened(
     compact: bool,
 ) -> Result<agent::Json, agent::Json> {
     let summary = result.map_err(|error| to_raw(&error))?;
-    let lane = state
-        .repos
-        .read()
-        .get(&summary.repo)
-        .map(|open| git_engine::slash_path(&open.lane));
+    let open = state.get(summary.repo);
+    let lane = open
+        .as_ref()
+        .map(|open| git_engine::native_path(&open.lane));
+    let common_dir = open.map(|open| git_engine::native_path(&open.common_dir));
     #[derive(Serialize)]
     #[serde(untagged)]
     enum Summary<'a> {
@@ -1012,6 +1169,8 @@ fn opened(
         packed_lines: true,
         graph_wire: Some(crate::graph_wire::WIRE_VERSION),
         lane,
+        common_dir,
+        native_roots: true,
         summary: if compact {
             Summary::Compact(crate::agent_wire::Compact(&summary))
         } else {
@@ -1039,6 +1198,29 @@ fn serve_request(
             "not a request of this agent: {err}"
         )))
     })?;
+    let probe = match &request {
+        Request::PullProbe { root } => Some(state.probe_turn(Path::new(root))),
+        _ => None,
+    };
+    let target = match &request {
+        Request::Repo(action) => Some(action.repo()),
+        Request::Undo { repo, .. } | Request::Trash { repo, .. } => Some(*repo),
+        Request::PullProbe { .. } => probe.as_ref().and_then(|(repo, _)| *repo),
+        _ => None,
+    };
+    let store = target.and_then(|id| state.get(id)).map(|open| open.store);
+    let maintenance = matches!(
+        &request,
+        Request::Repo(RepoCall::run_maintenance(_) | RepoCall::run_maintenance_with(_))
+    );
+    let _exclusive = store
+        .as_ref()
+        .filter(|_| maintenance)
+        .map(|store| store.write());
+    let _shared = store
+        .as_ref()
+        .filter(|_| !maintenance)
+        .map(|store| store.read());
     match request {
         Request::Open { path, compact } => {
             opened(state, state.open_repository(Path::new(&path)), compact)
@@ -1058,7 +1240,7 @@ fn serve_request(
             generation,
             start,
             count,
-        } => answer(Ok(state.graph_window_wire(repo, generation, start, count))),
+        } => answer(state.try_graph_window_wire(repo, generation, start, count)),
         Request::Reread { repo, compact } => {
             crate::agent_wire::reply(state.reread_repository(repo), compact)
         }
@@ -1076,14 +1258,14 @@ fn serve_request(
                 .clone_repository(&request, sign_in.as_ref(), call.stop(), |line| {
                     call.chunk(to_raw(&line));
                 })
-                .map(|done| git_engine::slash_path(&done)),
+                .map(|done| git_engine::native_path(&done)),
         ),
         Request::CheckConnection => answer(Ok(())),
         Request::GitVersion => answer(git_engine::git_version()),
         Request::RemoteBranches { source, sign_in } => {
             answer(state.remote_branches(&source, sign_in.as_ref(), None))
         }
-        Request::Pulse { root } => answer(Ok(crate::repo_rows::pulse(Path::new(&root)))),
+        Request::Pulse { root } => answer(Ok(crate::repo_rows::sample(Path::new(&root)))),
         Request::SubmoduleOutline { root, parent } => answer(crate::repo_rows::submodule_outline(
             Path::new(&root),
             &parent,
@@ -1096,14 +1278,14 @@ fn serve_request(
                 Path::new(&root),
                 &git_engine::discover::ScanOptions { max_depth },
                 || call.stop().is_stopped(),
-                |found| call.chunk(to_raw(&found)),
+                |found| call.required_chunk(to_raw(&found)),
             );
             answer(Ok(()))
         }
         Request::Init { path } => answer(
             state
                 .init_repository(Path::new(&path))
-                .map(|done| git_engine::slash_path(&done)),
+                .map(|done| git_engine::native_path(&done)),
         ),
         Request::Trash { repo, paths } => answer(state.move_to_trash(repo, &paths, linux_trash)),
         Request::Overview { repo } => answer(
@@ -1202,7 +1384,7 @@ impl AppState {
         let root = remote.agent.host.local_path(&summary.root);
         Ok(RepoSummary {
             repo,
-            root: git_engine::slash_path(&root),
+            root: git_engine::native_path(&root),
             ..summary
         })
     }
@@ -1223,6 +1405,7 @@ impl AppState {
                 StartReason::Open
             },
         )?;
+        let _lifecycle = agent.launch.lifecycle.lock();
         let opened: Opened = agent.ask(
             &Request::Open {
                 path: agent.host.agent_path(&root),
@@ -1230,23 +1413,31 @@ impl AppState {
             },
             None,
         )?;
-        let fresh = opened.remote(agent);
+        if matches!(agent.host, Host::Ssh { .. } | Host::Wsl { .. })
+            && agent.host.agent_path(&root) != opened.summary.root
+        {
+            self.release_unbound(opened.remote(agent.clone()));
+            return Err(GitError::InvalidState(
+                "The agent reopened a different repository path. Open the repository again.".into(),
+            ));
+        }
+        let fresh = opened.remote(agent.clone());
         let mut remotes = self.remotes.write();
-        let current = remotes
-            .get_mut(&repo)
-            .ok_or_else(|| crate::not_open(repo))?;
-        if !Arc::ptr_eq(&current.agent, &remote.agent) {
-            return Ok(current.clone());
+        let Some(current) = remotes.get_mut(&repo) else {
+            drop(remotes);
+            self.release_unbound(fresh);
+            return Err(crate::not_open(repo));
+        };
+        if !current.same_route(remote) {
+            let current = current.clone();
+            drop(remotes);
+            self.release_unbound(fresh);
+            return Ok(current);
         }
         *current = fresh.clone();
         drop(remotes);
         if self.is_shown(repo) {
-            fresh.ask::<()>(
-                &Request::Show {
-                    repo: Some(fresh.id),
-                },
-                None,
-            )?;
+            self.sync_visibility(&fresh.agent)?;
         }
         tracing::info!(repo = repo.0, root = %root.display(), "reconnected to the agent");
         Ok(fresh)
@@ -1259,25 +1450,57 @@ impl AppState {
         owner: Option<RepoId>,
         began: crate::registry::Opening<'_>,
     ) -> Result<RepoSummary, GitError> {
+        let _lifecycle = agent.launch.lifecycle.lock();
         let opened: Opened = agent.ask(request, None)?;
+        let requested = match request {
+            Request::Open { path, .. } | Request::OpenWorktree { path, .. } => path.as_str(),
+            Request::OpenSubmodule { key, .. } => key.as_str(),
+            _ => "",
+        };
+        if (matches!(agent.host, Host::Ssh { .. })
+            && !opened.native_roots
+            && requested.contains('\\'))
+            || (matches!(agent.host, Host::Wsl { .. }) && opened.summary.root.contains('\\'))
+        {
+            self.release_unbound(opened.remote(agent.clone()));
+            return Err(GitError::InvalidState("The remote repository path cannot be represented unambiguously. Update the agent or rename the folder.".into()));
+        }
         let remote = opened.remote(Arc::clone(agent));
-        let Opened { summary, lane, .. } = opened;
+        let Opened {
+            summary,
+            lane,
+            common_dir,
+            ..
+        } = opened;
         let root = agent.host.local_path(&summary.root);
-        let lane = lane.map_or_else(|| root.clone(), |lane| agent.host.local_path(&lane));
-        let Some(id) = self.register_remote(root.clone(), summary.name.clone(), owner, lane, began)
-        else {
-            if let Err(err) = agent.ask::<bool>(&Request::Close { repo: summary.repo }, None) {
-                tracing::error!(error = ?err, context = "close in the agent");
-            }
+        let lane = common_dir
+            .or(lane)
+            .map_or_else(|| root.clone(), |lane| agent.host.local_path(&lane));
+        let lane = if matches!(agent.host, Host::Wsl { .. }) {
+            PathBuf::from(RepoLocation::lexical_key(&lane))
+        } else {
+            lane
+        };
+        let outcome = self.publish(
+            root.clone(),
+            summary.name.clone(),
+            owner,
+            lane,
+            began,
+            Some(remote.clone()),
+        );
+        if !matches!(outcome, Ok(Some(_))) {
+            self.release_unbound(remote);
+        }
+        let Some(id) = outcome? else {
             return Err(GitError::InvalidState(format!(
                 "{} was closed while it was opening",
                 root.display()
             )));
         };
-        self.remotes.write().insert(id, remote);
         Ok(RepoSummary {
             repo: id,
-            root: git_engine::slash_path(&root),
+            root: git_engine::native_path(&root),
             ..summary
         })
     }
@@ -1311,15 +1534,26 @@ impl AppState {
         }
     }
 
-    pub(crate) fn show_on_agents(&self, shown: Option<RepoId>) {
-        let target = shown.and_then(|repo| self.remote(repo));
-        let agents: Vec<Arc<Agent>> = self.agents.lock().values().cloned().collect();
+    fn sync_visibility(&self, agent: &Arc<Agent>) -> Result<(), GitError> {
+        let mut known = agent.visibility.lock();
+        let shown = *self.shown.lock();
+        let repo = shown
+            .and_then(|id| self.remote(id))
+            .filter(|remote| Arc::ptr_eq(&remote.agent, agent))
+            .map(|remote| remote.id);
+        if *known == Some(repo) {
+            return Ok(());
+        }
+        *known = None;
+        agent.ask::<()>(&Request::Show { repo }, None)?;
+        *known = Some(repo);
+        Ok(())
+    }
+
+    pub(crate) fn show_on_agents(&self) {
+        let agents: Vec<_> = self.agents.lock().values().cloned().collect();
         for agent in agents {
-            let repo = target
-                .as_ref()
-                .filter(|remote| Arc::ptr_eq(&remote.agent, &agent))
-                .map(|remote| remote.id);
-            if let Err(err) = agent.ask::<()>(&Request::Show { repo }, None) {
+            if let Err(err) = self.sync_visibility(&agent) {
                 tracing::error!(error = ?err, context = "show in the agent");
             }
         }
@@ -1329,10 +1563,23 @@ impl AppState {
         self.remotes.read().get(&repo).cloned()
     }
 
-    pub(crate) fn forget_remote(&self, repo: RepoId) {
-        let Some(remote) = self.remotes.write().remove(&repo) else {
-            return;
-        };
+    fn release_unbound(&self, remote: Remote) {
+        if !self
+            .remotes
+            .read()
+            .values()
+            .any(|bound| bound.same_route(&remote))
+        {
+            self.forget_remote(remote);
+        }
+    }
+
+    pub(crate) fn forget_remote(&self, remote: Remote) {
+        let mut known = remote.agent.visibility.lock();
+        if *known == Some(Some(remote.id)) {
+            *known = None;
+        }
+        drop(known);
         if let Err(err) = remote.ask::<bool>(&Request::Close { repo: remote.id }, None) {
             tracing::error!(error = ?err, context = "close in the agent");
         }
@@ -1404,24 +1651,34 @@ impl AppState {
     ) -> Result<(), GitError> {
         let agent = self.agent(host)?;
         let listening = std::cell::Cell::new(true);
+        let mut failure = None;
         let request = Request::Scan {
             root: host.agent_path(root),
             max_depth,
         };
-        agent.stream(
+        agent.stream::<()>(
             &request,
             &|| !listening.get() || cancelled(),
             &mut |chunk| match serde_json::from_str::<git_engine::discover::Found>(chunk.get()) {
                 Ok(found) if listening.get() => {
-                    let path = host.local_path(&found.path.to_string_lossy());
+                    let native = found.path.to_string_lossy();
+                    if matches!(host, Host::Wsl { .. }) && native.contains('\\') {
+                        failure.get_or_insert_with(|| GitError::InvalidState(format!(
+                            "The WSL path {native} contains a literal backslash and cannot be opened through Windows."
+                        )));
+                        return;
+                    }
+                    let path = host.local_path(&native);
                     listening.set(on_found(git_engine::discover::Found { path, ..found }));
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    tracing::error!(error = ?err, context = "repository found by the agent")
+                    failure.get_or_insert_with(|| garbled(&err));
+                    listening.set(false);
                 }
             },
-        )
+        )?;
+        failure.map_or(Ok(()), Err)
     }
 
     pub(crate) fn remote_branches_through(
@@ -1460,7 +1717,7 @@ impl AppState {
             Ok(row) => crate::RepoOverview {
                 repo: open.id,
                 name: open.display_name.clone(),
-                root: git_engine::slash_path(&open.root),
+                root: git_engine::native_path(&open.root),
                 ..row
             },
             Err(err) => {
@@ -1468,7 +1725,7 @@ impl AppState {
                 crate::RepoOverview {
                     repo: open.id,
                     name: open.display_name.clone(),
-                    root: git_engine::slash_path(&open.root),
+                    root: git_engine::native_path(&open.root),
                     branch: None,
                     branch_at: None,
                     ahead: 0,
@@ -1488,6 +1745,20 @@ impl AppState {
         remote: &Remote,
         id: Option<u32>,
     ) -> Result<crate::SafetyEntry, GitError> {
+        let id = id
+            .map(|shown| {
+                remote
+                    .undo
+                    .lock()
+                    .iter()
+                    .find_map(|(&original, &desktop)| (desktop == shown).then_some(original))
+                    .ok_or_else(|| {
+                        GitError::InvalidState(
+                            "This Undo entry has expired. Refresh the journal.".into(),
+                        )
+                    })
+            })
+            .transpose()?;
         let entry: crate::SafetyEntry = remote.ask(
             &Request::Undo {
                 repo: remote.id,
@@ -1495,7 +1766,11 @@ impl AppState {
             },
             None,
         )?;
-        Ok(crate::SafetyEntry { repo, ..entry })
+        Ok(crate::SafetyEntry {
+            repo,
+            id: remote.desktop_entry(self, entry.id),
+            ..entry
+        })
     }
 
     pub(crate) fn remote_safety_log(&self) -> Vec<crate::SafetyEntry> {
@@ -1520,9 +1795,14 @@ impl AppState {
                 }
             };
             entries.extend(log.into_iter().filter_map(|mut entry| {
-                let (id, _) = remotes
+                let (id, route) = remotes
                     .iter()
                     .find(|(_, r)| Arc::ptr_eq(&r.agent, &remote.agent) && r.id == entry.repo)?;
+                let current = self.remotes.read();
+                if !current.get(id)?.same_route(route) {
+                    return None;
+                }
+                entry.id = route.desktop_entry(self, entry.id);
                 entry.repo = *id;
                 Some(entry)
             }));
@@ -1605,6 +1885,30 @@ impl AppState {
         })
     }
 
+    fn on_agent_loss(
+        &self,
+        host: &Host,
+        identity: &Arc<Launch>,
+    ) -> impl FnOnce(String) + Send + use<> {
+        let events = self.events.clone();
+        let pool = Arc::downgrade(&self.agents);
+        let host = host.clone();
+        let launch = identity.clone();
+        move |reason| {
+            let Some(pool) = pool.upgrade() else { return };
+            let current = pool.lock();
+            if current
+                .get(&host)
+                .is_some_and(|agent| Arc::ptr_eq(&agent.launch, &launch))
+            {
+                let _ = events.send(crate::AppEvent::Backend {
+                    host: host.label(),
+                    state: BackendState::Lost { reason },
+                });
+            }
+        }
+    }
+
     fn start_for(
         &self,
         host: &Host,
@@ -1629,7 +1933,9 @@ impl AppState {
         if let Some(agent) = self.live_agent(host) {
             return Ok(agent);
         }
+        let identity = Arc::new(Launch::default());
         let sink = Arc::new(crate::agent_events::Sink {
+            launch: identity.clone(),
             host: host.clone(),
             remotes: Arc::downgrade(&self.remotes),
             journal: Arc::clone(&self.journal),
@@ -1645,7 +1951,7 @@ impl AppState {
             });
         };
         tell(BackendState::Starting);
-        let lost = tell.clone();
+        let lost = self.on_agent_loss(host, &identity);
         let (asked, passwords) = (host.clone(), Arc::clone(&self.passwords));
         let host_keys = Arc::clone(&self.host_keys);
         let launch = |login: AgentLogin<'_>| {
@@ -1658,9 +1964,10 @@ impl AppState {
                         &asked, &passwords, &host_keys, question, withdrawn,
                     )
                 },
-                move |reason| lost(BackendState::Lost { reason }),
+                lost,
             )
-            .and_then(|agent| {
+            .and_then(|mut agent| {
+                agent.launch = identity;
                 if !matches!(host, Host::Loopback(_)) {
                     check_git(host, &agent)?;
                 }
@@ -1701,13 +2008,18 @@ impl AppState {
             tell(BackendState::Failed);
         })?);
         self.agent_failures.lock().remove(host);
-        tell(BackendState::Started);
         if let Some(bytes) = self.graph_cache_budget()
             && let Err(err) = agent.ask::<()>(&Request::GraphBudget { bytes }, None)
         {
             tracing::error!(error = ?err, context = "graph budget in the agent");
         }
-        self.agents.lock().insert(host.clone(), agent.clone());
+        let mut pool = self.agents.lock();
+        if agent.is_gone() {
+            tell(BackendState::Failed);
+            return Err(host.unreachable(&"The agent disconnected during startup."));
+        }
+        pool.insert(host.clone(), agent.clone());
+        tell(BackendState::Started);
         Ok(agent)
     }
 }
@@ -1856,6 +2168,8 @@ mod wsl_tests {
             client: Some(Arc::new(client)),
             leaving: Arc::default(),
             words: Arc::default(),
+            launch: Arc::default(),
+            visibility: Mutex::new(Some(None)),
         }));
         state.remotes.write().insert(repo, remote);
         let result = state.export_read_only(repo, &oid, "file0.txt", cache.path());
@@ -2066,3 +2380,7 @@ mod wsl_tests {
         assert_eq!(WSL_SPAWNS.load(Ordering::Relaxed), before + 2);
     }
 }
+
+#[cfg(test)]
+#[path = "lifecycle_tests.rs"]
+mod lifecycle_tests;

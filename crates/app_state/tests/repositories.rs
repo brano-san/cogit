@@ -386,6 +386,7 @@ fn a_submodule_opened_by_hand_as_well_outlives_its_parent() {
         state.repo_status(child).is_ok(),
         "it is an entry of its own"
     );
+    assert_eq!(state.reread_repository(child).unwrap().repo, child);
 }
 
 // --- one resolution for listing and opening (doc/12-risks.md, R-149) --------------------

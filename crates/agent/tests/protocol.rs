@@ -458,3 +458,35 @@ fn dropping_the_client_closes_the_agents_input() {
         .unwrap()
         .unwrap();
 }
+
+#[test]
+fn panic_finishes_the_call() {
+    let (client, _server) = pair(Box::new(|_, _| panic!("worker")));
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = send.send(client.call(Value::Null, None));
+    });
+    let outcome = receive
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap()
+        .unwrap();
+    assert!(outcome.unwrap_err().get().contains("uncertain"));
+}
+
+#[test]
+fn unsent_request_does_not_disconnect_client() {
+    struct Invalid;
+    impl serde::Serialize for Invalid {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("local encoding error"))
+        }
+    }
+    let (client, _server) = pair(Box::new(|request, _| Ok(request)));
+    assert!(
+        client
+            .call_streaming(Invalid, &|| false, &mut |_| {})
+            .is_err()
+    );
+    assert!(!client.is_gone());
+    assert!(client.call(Value::Null, None).is_ok());
+}

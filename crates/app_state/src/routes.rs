@@ -75,6 +75,12 @@ macro_rules! routed {
                 }
             }
 
+            pub(crate) fn repo(&self) -> RepoId {
+                match self {
+                    $(Self::$name(each) => each.repo,)*
+                }
+            }
+
             pub(crate) fn name(&self) -> &'static str {
                 match self {
                     $(Self::$name(_) => stringify!($name),)*
@@ -101,6 +107,12 @@ macro_rules! route {
     };
     (@reply [line_reply] $call:ident $result:expr) => {
         crate::agent_lines::reply($result, $call.packed_lines)
+    };
+    (@reply [output] $call:ident $result:expr) => {
+        answer($result)
+    };
+    (@send [output] $agent:ident $($args:tt)*) => {
+        $agent.call($($args)*).map(|output| $agent.translate_output(output))
     };
     (@send [line_reply] $agent:ident $($args:tt)*) => {
         $agent.lines($($args)*)
@@ -346,7 +358,7 @@ routed! {
     fn fetch_with(remote: &str, options: git_engine::FetchOptions, stop: &NetworkStop, sign_in: Option<&crate::SignIn>, on_line: impl FnMut(&str)) -> Result<git_engine::NotesFetch, GitError> = local_fetch_with;
     fn pull_with(remote: &str, options: git_engine::PullOptions, stop: &NetworkStop, sign_in: Option<&crate::SignIn>, on_line: impl FnMut(&str)) -> Result<git_engine::Pulled, GitError> = local_pull_with;
     fn push_with(options: &PushOptions, stop: &NetworkStop, sign_in: Option<&crate::SignIn>, on_line: impl FnMut(&str)) -> Result<git_engine::PushOutcome, GitError> = local_push_with;
-    fn push_dry_run(options: &PushOptions, stop: &NetworkStop, sign_in: Option<&crate::SignIn>, on_line: impl FnMut(&str)) -> Result<git_engine::GitOutput, GitError> = local_push_dry_run;
+    fn push_dry_run(options: &PushOptions, stop: &NetworkStop, sign_in: Option<&crate::SignIn>, on_line: impl FnMut(&str)) -> Result<git_engine::GitOutput, GitError> = local_push_dry_run, output;
     fn push_notes(remote: &str, stop: &NetworkStop, sign_in: Option<&crate::SignIn>, on_line: impl FnMut(&str)) -> Result<git_engine::PushOutcome, GitError> = local_push_notes;
     fn delete_remote_branch(remote: &str, branch: &str, stop: &NetworkStop, sign_in: Option<&crate::SignIn>) -> Result<git_engine::RemoteDeletion, GitError> = local_delete_remote_branch;
     fn delete_remote_tag(remote: &str, name: &str, stop: &NetworkStop, sign_in: Option<&crate::SignIn>) -> Result<(), GitError> = local_delete_remote_tag;
@@ -388,7 +400,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn unportable_paths(rev: &str) -> Result<Vec<String>, GitError> = local_unportable_paths;
     fn rerere_status() -> Result<git_engine::RerereStatus, GitError> = local_rerere_status;
     fn rerere_forget(paths: &[String]) -> Result<(), GitError> = local_rerere_forget;
-    fn range_diff(before: &str, after: &str) -> Result<git_engine::GitOutput, GitError> = local_range_diff;
+    fn range_diff(before: &str, after: &str) -> Result<git_engine::GitOutput, GitError> = local_range_diff, output;
     fn remote_url(name: &str) -> Result<Option<String>, git_engine::GitError> = local_remote_url;
     fn health() -> Result<Vec<git_engine::HealthFinding>, git_engine::GitError> = local_health;
     fn trust_directory() -> Result<(), git_engine::GitError> = local_trust_directory;
@@ -560,6 +572,37 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
 }
 
 impl RepoCall {
+    pub(crate) fn legacy_maintenance(&self, version: &str) -> Result<Option<Request>, GitError> {
+        let Self::run_maintenance_with(call) = self else {
+            return Ok(None);
+        };
+        let options = call.options;
+        if !options.automatic {
+            if matches!(
+                version,
+                "0.13.2" | "0.13.3" | "0.13.4" | "0.13.5" | "0.13.6" | "0.14.0"
+            ) {
+                return Ok(None);
+            }
+            if call.task == git_engine::MaintenanceTask::CommitGraph
+                && !options.clear_stashes
+                && !options.clear_lost_commits
+                && !options.clear_recovery_stashes
+            {
+                return Ok(Some(Request::Repo(Self::run_maintenance(
+                    run_maintenance {
+                        repo: call.repo,
+                        task: call.task,
+                        prune: options.prune,
+                    },
+                ))));
+            }
+        }
+        Err(GitError::InvalidState(
+            "Update the remote Cogit agent to run this maintenance task.".into(),
+        ))
+    }
+
     pub(crate) fn check_capabilities(
         &self,
         preferences: bool,
@@ -592,7 +635,7 @@ impl RepoCall {
             Self::merge(call) => call.autostash,
             Self::merge_octopus(call) => call.autostash,
             Self::cherry_pick(call) => call.autostash,
-            Self::run_maintenance_with(call) => call.options.automatic,
+            Self::run_maintenance_with(_) => true,
             Self::checkout_changes_modules(_) => true,
             _ => false,
         };
@@ -668,7 +711,7 @@ fn review_older_agents_must_not_silently_change_writes() {
     assert!(
         RepoCall::run_maintenance_with(run_maintenance_with::sample())
             .check_capabilities(false, false, false, false)
-            .is_ok()
+            .is_err()
     );
 }
 
@@ -708,4 +751,36 @@ fn cr2_legacy_export_refused_before_reading_cache() {
         request.check_capabilities(true, true, true, false),
         Err(GitError::Unavailable(_))
     ));
+}
+
+#[test]
+fn legacy_maintenance_selects_a_known_request_before_dispatch() {
+    let mut call = run_maintenance_with::sample();
+    call.options = git_engine::GcOptions::default();
+    call.task = git_engine::MaintenanceTask::CommitGraph;
+    let call = RepoCall::run_maintenance_with(call);
+    assert!(matches!(
+        call.legacy_maintenance("0.13.1"),
+        Ok(Some(Request::Repo(RepoCall::run_maintenance(_))))
+    ));
+    assert!(call.legacy_maintenance("0.13.2").unwrap().is_none());
+}
+
+impl crate::backend::Remote {
+    pub(crate) fn legacy_window(
+        &self,
+        generation: u32,
+        start: u32,
+        count: u32,
+    ) -> Result<Option<GraphWindow>, GitError> {
+        self.ask(
+            &Request::Repo(RepoCall::graph_window(graph_window {
+                repo: self.id(),
+                generation,
+                start,
+                count,
+            })),
+            None,
+        )
+    }
 }

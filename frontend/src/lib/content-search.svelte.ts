@@ -129,6 +129,7 @@ export class ContentSearch {
       if (chunk.kind === "matches") {
         for (const match of chunk.matches) found.set(match.path, (found.get(match.path) ?? 0) + 1);
       } else {
+        this.#generation += 1;
         this.#operation = null;
         this.busy = false;
       }
@@ -140,13 +141,11 @@ export class ContentSearch {
       await this.#run(repo, query, onChunk);
     } catch (err) {
       if (!current()) return;
+      this.#generation += 1;
+      this.#operation = null;
+      this.busy = false;
       this.error = err instanceof Error ? err.message : String(err);
       this.hits = new Map();
-    } finally {
-      if (current()) {
-        this.#operation = null;
-        this.busy = false;
-      }
     }
   }
 }

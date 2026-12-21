@@ -728,6 +728,7 @@ export const commands = {
 	pullProbe: (root: string) => typedError<boolean | null, GitError>(__TAURI_INVOKE("pull_probe", { root })),
 	/**  Per root, the backend it lives on, as the list labels it (M15). */
 	backendLabels: (roots: string[]) => __TAURI_INVOKE<string[]>("backend_labels", { roots }),
+	repositoryKeys: (roots: string[]) => typedError<string[], GitError>(__TAURI_INVOKE("repository_keys", { roots })),
 	/**
 	 *  Opens a submodule from its node in the tree: the panels follow it, the Repositories
 	 *  panel does not gain an entry for it (doc/12-risks.md, R-109).
@@ -748,6 +749,7 @@ export const commands = {
 	cancelOperation: (id: number) => __TAURI_INVOKE<boolean>("cancel_operation", { id }),
 	/**  Everything queued or running, for a panel that has just been opened again (P1.5). */
 	listOperations: () => typedError<Operation[], GitError>(__TAURI_INVOKE("list_operations")),
+	exitOperations: (active: boolean, update: boolean) => typedError<Operation[], GitError>(__TAURI_INVOKE("exit_operations", { active, update })),
 	/**
 	 *  The settings document as JSON text. Rust owns the file because the menu and the
 	 *  logger read it before there is a window to ask. An error when it exists and cannot be
@@ -3181,6 +3183,7 @@ export type ScanHit = {
 	name: string,
 	bare: boolean,
 	alreadyOpen: boolean,
+	identity?: string | null,
 };
 
 /**
@@ -3449,6 +3452,7 @@ export type StoreState =
 "missing" | "locked" | "unlocked";
 
 export type Submodule = {
+	desktopRoot?: string | null,
 	name: string,
 	path: string,
 	url: string,

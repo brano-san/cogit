@@ -106,28 +106,35 @@ pub async fn scan_worktree_removal(
     let app_state = state.state.clone();
     let run = state.state.start_read();
     let cancel = run.token();
-    let _ = on_chunk.send(WorktreeScanChunk::Started { id: run.id() });
+    on_chunk
+        .send(WorktreeScanChunk::Started { id: run.id() })
+        .map_err(super::stream_error)?;
 
     let token = cancel.clone();
     let channel = on_chunk.clone();
     let done = blocking("scan_worktree_removal", move || {
+        let failed = std::sync::OnceLock::new();
         app_state.scan_worktree_removal(
             repo,
             &path,
             move || token.is_cancelled(),
             |chunk| {
-                let _ = channel.send(chunk);
+                if let Err(err) = channel.send(chunk) {
+                    failed.get_or_init(|| super::stream_error(err));
+                }
             },
-        )
+        )?;
+        failed.into_inner().map_or(Ok(()), Err)
     })
     .await;
 
     drop(run);
     done?;
-    let _ = on_chunk.send(WorktreeScanChunk::Done {
-        cancelled: cancel.is_cancelled(),
-    });
-    Ok(())
+    on_chunk
+        .send(WorktreeScanChunk::Done {
+            cancelled: cancel.is_cancelled(),
+        })
+        .map_err(super::stream_error)
 }
 
 #[tauri::command]

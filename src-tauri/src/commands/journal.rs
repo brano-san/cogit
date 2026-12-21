@@ -13,6 +13,16 @@ pub async fn list_operations(
     Ok(state.state.operations())
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn exit_operations(
+    state: tauri::State<'_, crate::AppContext>,
+    active: bool,
+    update: bool,
+) -> Result<Vec<app_state::Operation>, GitError> {
+    Ok(state.state.exit_operations(active, update))
+}
+
 /// Stops a running read. `false` when it had already finished.
 #[tauri::command]
 #[specta::specta]

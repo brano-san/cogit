@@ -76,7 +76,7 @@ impl StreamCall {
                 };
                 answer(
                     state.search_contents(repo, &request, &stopped, &mut |batch| {
-                        call.chunk(to_raw(&batch));
+                        call.required_chunk(to_raw(&batch));
                     }),
                 )
             }
@@ -90,7 +90,7 @@ impl StreamCall {
                     &path,
                     move || stop.is_stopped(),
                     |chunk| {
-                        call.chunk(to_raw(&chunk));
+                        call.required_chunk(to_raw(&chunk));
                     },
                 ))
             }
@@ -98,10 +98,18 @@ impl StreamCall {
     }
 }
 
-fn each<T: DeserializeOwned>(mut take: impl FnMut(T)) -> impl FnMut(agent::Json) {
+fn each<T: DeserializeOwned>(
+    failure: &mut Option<GitError>,
+    mut take: impl FnMut(T),
+) -> impl FnMut(agent::Json) {
     move |value| match serde_json::from_str(value.get()) {
-        Ok(item) => take(item),
-        Err(err) => tracing::error!(error = ?err, context = "a chunk from the agent"),
+        Ok(item) if failure.is_none() => take(item),
+        Ok(_) => {}
+        Err(err) => {
+            failure.get_or_insert_with(|| {
+                GitError::Unavailable(format!("Invalid agent stream data: {err}"))
+            });
+        }
     }
 }
 
@@ -273,10 +281,11 @@ impl AppState {
             chunk_size,
             paced,
         });
-        remote.stream(
+        let mut failure = None;
+        let result = remote.stream(
             &request,
             &|| ended.get() || !self.is_current_graph(generation),
-            &mut each(|progress| {
+            &mut each(&mut failure, |progress| {
                 if ended.get() || !self.is_current_graph(generation) || !on_progress(progress) {
                     ended.set(true);
                 }
@@ -287,7 +296,8 @@ impl AppState {
                     active.wake = Some(wake);
                 }
             }),
-        )
+        )?;
+        failure.map_or(Ok(result), Err)
     }
 
     pub(crate) fn search_through(
@@ -303,7 +313,9 @@ impl AppState {
             is_regex: request.is_regex,
             scope: request.scope,
         });
-        remote.stream(&request, cancelled, &mut each(on_batch), None)
+        let mut failure = None;
+        remote.stream::<()>(&request, cancelled, &mut each(&mut failure, on_batch), None)?;
+        failure.map_or(Ok(()), Err)
     }
 
     pub(crate) fn origins_through(
@@ -330,15 +342,35 @@ impl AppState {
             repo: remote.id(),
             path: path.to_owned(),
         });
-        remote.stream(
+        let mut failure = None;
+        let mut seen = 0;
+        remote.stream::<()>(
             &request,
             stop,
-            &mut each(|chunk| {
+            &mut each(&mut failure, |chunk| {
+                use crate::WorktreeScanStage;
+                let stage = match &chunk {
+                    WorktreeScanChunk::Changes { .. } => WorktreeScanStage::Changes,
+                    WorktreeScanChunk::Submodules { .. } => WorktreeScanStage::Submodules,
+                    WorktreeScanChunk::Unpushed { .. } => WorktreeScanStage::Unpushed,
+                    WorktreeScanChunk::Failed { stage, .. } => *stage,
+                    _ => return,
+                };
+                seen |= 1 << (stage as u8);
                 if !stop() {
                     send(chunk);
                 }
             }),
             None,
-        )
+        )?;
+        if let Some(err) = failure {
+            return Err(err);
+        }
+        if seen != 7 && !stop() {
+            return Err(GitError::Unavailable(
+                "The worktree scan ended before every stage arrived.".into(),
+            ));
+        }
+        Ok(())
     }
 }

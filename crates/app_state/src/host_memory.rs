@@ -15,11 +15,19 @@ impl HostMemory {
             .unwrap_or_default();
         self.file = Some(file);
         self.save();
-        last
+        let mut seen = BTreeSet::new();
+        last.into_iter()
+            .filter(|name| seen.insert(name.to_ascii_lowercase()))
+            .collect()
     }
 
     pub(crate) fn remember(&mut self, distro: &str) {
-        if self.used.insert(distro.to_owned()) {
+        if !self
+            .used
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(distro))
+            && self.used.insert(distro.to_owned())
+        {
             self.save();
         }
     }

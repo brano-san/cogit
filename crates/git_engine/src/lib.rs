@@ -239,9 +239,28 @@ pub fn slash_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+#[must_use]
+pub fn native_path(path: &std::path::Path) -> String {
+    native_path_with(path, std::path::MAIN_SEPARATOR)
+}
+
+fn native_path_with(path: &std::path::Path, separator: char) -> String {
+    if separator == '/' {
+        path.to_string_lossy().into_owned()
+    } else {
+        slash_path(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::slash_path;
+
+    #[test]
+    fn a_unix_agent_keeps_literal_backslashes_in_roots() {
+        let path = Path::new(r"/srv/a\b");
+        assert_eq!(super::native_path_with(path, '/'), r"/srv/a\b");
+    }
     use std::path::Path;
 
     #[test]

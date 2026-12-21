@@ -7,20 +7,33 @@ export function sshHost(label: string | undefined): string | null {
   return label?.startsWith("SSH: ") ? label.slice(5) : null;
 }
 
+export function backendKey(label: string): string {
+  return label.startsWith("WSL: ") ? label.replace(/[A-Z]/g, c => c.toLowerCase()) : label;
+}
+
+function offlineLabel(labels: ReadonlySet<string>, host: string): string | undefined {
+  if (labels.has(host)) return host;
+  if (!host.startsWith("WSL: ")) return undefined;
+  const key = backendKey(host);
+  for (const label of labels) if (backendKey(label) === key) return label;
+  return undefined;
+}
+
 export function trackDisconnected(current: ReadonlySet<string>, { host, state }: BackendChanged) {
   const offline = state.state === "lost" && sshHost(host) !== null
     || host.startsWith("WSL: ") && (state.state === "failed" || state.state === "lost");
-  if (offline && !current.has(host)) return new Set(current).add(host);
-  if (state.state === "started" && current.has(host)) {
+  const previous = offlineLabel(current, host);
+  if (offline && previous === undefined) return new Set(current).add(host);
+  if (state.state === "started" && previous !== undefined) {
     const next = new Set(current);
-    next.delete(host);
+    next.delete(previous);
     return next;
   }
   return current;
 }
 
 export function rowAvailability(label: string | undefined, open: boolean, disconnected: ReadonlySet<string>, missing: boolean) {
-  if (disconnected.has(label ?? "") || (!open && sshHost(label) !== null)) return "not connected";
+  if (offlineLabel(disconnected, label ?? "") !== undefined || (!open && sshHost(label) !== null)) return "not connected";
   return missing ? "missing" : null;
 }
 
@@ -33,7 +46,7 @@ export function probeRoots(
   const connected = new Set(open);
   return roots.filter((root) => {
     const label = labels.get(root);
-    return label !== undefined && label !== "invalid SSH address" && !disconnected.has(label)
+    return label !== undefined && label !== "invalid SSH address" && offlineLabel(disconnected, label) === undefined
       && (sshHost(label) === null || connected.has(root));
   });
 }

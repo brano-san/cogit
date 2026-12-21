@@ -31,6 +31,18 @@ pub async fn repo_pulse(
     .await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn repository_keys(roots: Vec<String>) -> Result<Vec<String>, GitError> {
+    blocking("repository_keys", move || {
+        Ok(roots
+            .iter()
+            .map(|root| app_state::location::RepoLocation::lexical_key(std::path::Path::new(root)))
+            .collect())
+    })
+    .await
+}
+
 /// Per root, the backend it lives on, as the list labels it (M15).
 #[tauri::command]
 #[specta::specta]

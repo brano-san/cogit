@@ -85,3 +85,12 @@ describe("runLaunch", () => {
     expect(steps).toEqual(["show D:\\work\\repo", "error Could not open Investigate"]);
   });
 });
+
+it("keeps a literal Unix backslash distinct from a sibling basename", async () => {
+  const { fake } = host("/repo");
+  fake.repositoryKeys = async (paths) => paths;
+  for (const name of ["a\\b", "b"]) {
+    await runLaunch(request("blame", ["/repo/" + name, "/repo"]), fake);
+    expect(fake.blame).toHaveBeenLastCalledWith(REPO, name);
+  }
+});

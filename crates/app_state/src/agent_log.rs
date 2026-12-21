@@ -115,14 +115,22 @@ fn timed_over<T, E>(
         }
         beside
     };
+    struct Active(u64);
+    impl Drop for Active {
+        fn drop(&mut self) {
+            RUNNING.lock().retain(|(id, _)| *id != self.0);
+        }
+    }
+    let active = Active(id);
     let started = std::time::Instant::now();
     let outcome = serve();
     let elapsed = started.elapsed();
-    let peak = {
-        let mut running = RUNNING.lock();
-        let at = running.iter().position(|(each, _)| *each == id);
-        at.map_or(1, |at| running.swap_remove(at).1.peak)
-    };
+    let peak = RUNNING
+        .lock()
+        .iter()
+        .find(|(each, _)| *each == id)
+        .map_or(1, |(_, call)| call.peak);
+    drop(active);
     if elapsed >= slow {
         // `beside`: what was running when this one came in; `peak`: most at once, this included.
         tracing::warn!(

@@ -381,11 +381,12 @@ impl AppState {
         oid: &str,
         except: Option<u32>,
     ) {
-        let lane = self.lane_of(repo);
+        let store = |id| self.get(id).map(|open| open.common_dir);
+        let mine = store(repo);
         let shared = self.safety.read().iter().any(|held| {
             Some(held.entry.id) != except
                 && held.recovery.backups().contains(&oid)
-                && (held.entry.repo == repo || self.lane_of(held.entry.repo) == lane)
+                && (held.entry.repo == repo || mine.is_some() && store(held.entry.repo) == mine)
         });
         if !shared {
             handle.forget_backup(oid);

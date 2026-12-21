@@ -25,19 +25,19 @@ export function repoName(path: string): string {
   return last === "" || last.endsWith(":") ? path : last;
 }
 
-/** Windows paths ignore case and slash direction; a POSIX path keeps its case. */
 export function pathKey(path: string): string {
   const normal = path.replace(/\\/g, "/").replace(/\/+$/, "");
-  return /^([a-z]:|\/\/)/i.test(normal) ? normal.toLowerCase() : normal;
+  if (normal.startsWith("//")) return normal.replace(/^\/\/[^/]+\/[^/]+/, (share) => share.toLowerCase());
+  return /^[a-z]:/i.test(normal) ? normal.toLowerCase() : normal;
 }
 
 /** The recent list as it was kept (newest first), each repository once. The full path is
     always shown beside the name, so two `app` folders are told apart by it. */
-export function mruRows(recent: readonly string[]): MruRow[] {
+export function mruRows(recent: readonly string[], keys: ReadonlyMap<string, string> = new Map()): MruRow[] {
   const seen = new Set<string>();
   const rows: MruRow[] = [];
   for (const path of recent) {
-    const key = pathKey(path);
+    const key = keys.get(path) ?? pathKey(path);
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push({ path, name: repoName(path) });

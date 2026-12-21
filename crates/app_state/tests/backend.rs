@@ -369,7 +369,11 @@ const BY_HAND: [&str; 18] = [
     "save_config_file",
 ];
 
-const ON_WINDOWS: [(&str, &str); 23] = [
+const ON_WINDOWS: [(&str, &str); 24] = [
+    (
+        "try_graph_window_wire",
+        "selects compact or named window RPC on the desktop",
+    ),
     (
         "stream_commits",
         "paces IPC progress locally or requests paced progress from the agent",
@@ -957,4 +961,104 @@ fn review_agent_preserves_autostash_and_automatic_maintenance() {
         state.run_maintenance_with(repo, git_engine::MaintenanceTask::Gc, options, |_| {}),
         Err(git_engine::GitError::InvalidState(_))
     ));
+}
+
+#[test]
+fn remote_command_failure_points_at_its_own_output() {
+    let f = changed();
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), f.path())
+        .unwrap()
+        .repo;
+    for _ in 0..5 {
+        let _ = git_engine::next_output_id();
+    }
+    let git_engine::GitError::Command(error) =
+        state.stage_paths(repo, &["absent".into()]).unwrap_err()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        state.command_outcome(error.id).unwrap().command,
+        error.command
+    );
+}
+
+#[tokio::test]
+async fn remote_write_forgets_the_cached_row() {
+    let f = changed();
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), f.path())
+        .unwrap()
+        .repo;
+    assert_ne!(state.overviews()[0].branch.as_deref(), Some("fresh"));
+    let permit = state
+        .enqueue(repo, app_state::OperationKind::Branch, "Branch")
+        .await;
+    state.create_branch(repo, "fresh", None, true).unwrap();
+    permit.finish(true);
+    assert_eq!(state.overviews()[0].branch.as_deref(), Some("fresh"));
+}
+
+#[test]
+fn remote_pulse_does_not_open_a_desktop_handle() {
+    let f = changed();
+    let state = AppState::new();
+    state.open_repository_on(&loopback(), f.path()).unwrap();
+    let _ = state.overviews();
+    let _ = state.pulse(f.path());
+    assert_eq!(state.repositories_held(), 0);
+}
+
+#[test]
+fn wsl_aliases_have_one_pool_key() {
+    let hosts =
+        ["//wsl$/Ubuntu/x", "//wsl.localhost/ubuntu/X"].map(|p| Host::of(p.as_ref()).unwrap());
+    assert_eq!(
+        hosts
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_lists_and_opens_both_backslash_worktrees() {
+    let fixture = test_fixtures::linear(3).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), fixture.path())
+        .unwrap()
+        .repo;
+    let base = folder.path().canonicalize().unwrap();
+    let paths = [base.join(r"a\b"), base.join("a/b")];
+    for (path, start) in paths.iter().zip(["HEAD", "HEAD~1"]) {
+        state
+            .add_worktree(
+                repo,
+                path.to_str().unwrap(),
+                &git_engine::WorktreeBranch::Detached {
+                    start: Some(start.into()),
+                },
+            )
+            .unwrap();
+    }
+    let entries = state.worktrees(repo).unwrap();
+    let heads = paths.map(|path| {
+        let path = path.to_str().unwrap();
+        let entry = entries.iter().find(|row| row.path == path).unwrap();
+        let opened = state.open_worktree(repo, path).unwrap();
+        assert_eq!(opened.root, path);
+        let git_engine::Head::Detached { oid } = opened.head else {
+            panic!()
+        };
+        assert_eq!(entry.head, oid);
+        oid
+    });
+    assert_ne!(heads[0], heads[1]);
 }

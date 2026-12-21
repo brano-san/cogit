@@ -41,7 +41,7 @@
   import SuccessToast from "$components/layout/SuccessToast.svelte";
   import { successToast } from "$stores/success-toast.svelte";
   import TooltipLayer from "$components/common/TooltipLayer.svelte";
-  import { exitRows, type ExitAction } from "$lib/exit";
+  import { exitRows, type ExitAction, type ExitSource } from "$lib/exit";
   import { exitFlow } from "$stores/exit.svelte";
   import { describeSkipped } from "$lib/skipped";
   import { health } from "$stores/health.svelte";
@@ -90,8 +90,8 @@
   import { branchPrefix, effectiveRule, headBranch, repoRule } from "$lib/commit-prefix";
   import PromptDialog from "$components/layout/PromptDialog.svelte";
   import OpenRepositoryDialog from "$components/repo-tree/OpenRepositoryDialog.svelte";
-  import { backendLabels, desktopBlock, submoduleOutline } from "$lib/ipc/repo-rows";
-  import { retryHost, sshHost, trackDisconnected, WSL_RETRY_MS } from "$lib/ssh-repositories";
+  import { backendLabels, desktopBlock, submoduleOutline, repositoryKeys } from "$lib/ipc/repo-rows";
+  import { backendKey, retryHost, sshHost, trackDisconnected, WSL_RETRY_MS } from "$lib/ssh-repositories";
   import SignInDialog from "$components/layout/SignInDialog.svelte";
   import HostingAccountDialog from "$components/layout/HostingAccountDialog.svelte";
   import MasterPasswordDialog from "$components/layout/MasterPasswordDialog.svelte";
@@ -248,7 +248,7 @@
     updateSubmodule,
     listSubmodules,
     openWorktree,
-    listOperations,
+    exitOperations,
     cancelNetwork,
     readGitConfig,
     writeGitConfig,
@@ -467,6 +467,7 @@
             ? notices.message(message(outcome), "Check for Updates")
             : notices.inform("Check for Updates", message(outcome)),
         mayInstall: () => mayInstallUpdate(),
+        resume: () => resumeProbes(true),
         progress: (label) => (updateProgress = label),
       },
       { quiet, automatic: () => settings.current.autoUpdate && settings.current.autoInstall },
@@ -1315,38 +1316,39 @@
   let disconnected = $state.raw<ReadonlySet<string>>(new Set());
 
   async function reconnectHost(host: string) {
-    if (reconnecting.has(host)) return;
+    const key = backendKey(host);
+    if (reconnecting.has(key)) return;
     const attempt = Symbol();
-    reconnecting.set(host, attempt);
+    reconnecting.set(key, attempt);
     const wsl = host.startsWith("WSL: ");
     try {
       await retryHost(async () => {
-        if (reconnecting.get(host) !== attempt) return;
+        if (reconnecting.get(key) !== attempt) return;
         const entries = repository.openRepos;
         const active = repository.current;
         const affected = active && !entries.some((entry) => entry.repo === active.repo) ? [...entries, active] : entries;
-        const labels = await backendLabels(affected.map((entry) => entry.root));
-        if (wsl && !labels.includes(host)) {
+        const labels = (await backendLabels(affected.map((entry) => entry.root))).map(backendKey);
+        if (wsl && !labels.includes(key)) {
           const roots = repoList.list.closed;
           const hosts = await backendLabels(roots);
-          const root = roots[hosts.indexOf(host)];
-          if (root && disconnected.has(host)) await submoduleOutline(root);
+          const root = roots[hosts.map(backendKey).indexOf(key)];
+          if (root && [...disconnected].some((label) => backendKey(label) === key)) await submoduleOutline(root);
           return;
         }
         for (const [index, entry] of affected.entries()) {
-          if (labels[index] !== host) continue;
+          if (labels[index] !== key) continue;
           if (!repository.openRepos.some((open) => open.repo === entry.repo) && repository.current?.repo !== entry.repo) continue;
           await rereadRepository(entry.repo, true);
         }
         const shown = repository.current?.repo;
-        if (shown && affected.some((entry, index) => entry.repo === shown && labels[index] === host)) {
+        if (shown && affected.some((entry, index) => entry.repo === shown && labels[index] === key)) {
           for (const kind of EVERYTHING) diskPasses.add(kind);
         }
       }, wsl ? WSL_RETRY_MS : undefined);
     } catch (err) {
       notices.report(err, `Could not reconnect to ${host}. Refresh (F5) to retry.`);
     } finally {
-      if (reconnecting.get(host) === attempt) reconnecting.delete(host);
+      if (reconnecting.get(key) === attempt) reconnecting.delete(key);
     }
   }
 
@@ -1354,7 +1356,7 @@
     startingBackends = trackStarting(startingBackends, event);
     disconnected = trackDisconnected(disconnected, event);
     if (event.host.startsWith("WSL: ")) {
-      if (event.state.state === "started") reconnecting.delete(event.host);
+      if (event.state.state === "started") reconnecting.delete(backendKey(event.host));
       if (event.state.state === "failed" || event.state.state === "lost") void reconnectHost(event.host);
     }
     if (event.state.state !== "lost") return;
@@ -2345,8 +2347,7 @@ ${event.error}`,
   /** The root of the repository now on screen, or null when this open lost to a newer
       one or failed. */
   async function activate(root: string): Promise<string | null> {
-    const key = pathKey(root);
-    const existing = repository.openRepos.find((entry) => pathKey(entry.root) === key);
+    const existing = repository.openRepos.find((entry) => entry.root === root);
     if (existing) return selectRepository(existing);
     return openInPanels(root);
   }
@@ -3869,7 +3870,17 @@ ${event.error}`,
 
   /** The Welcome dialog (F-586), shown only at startup: rows come from the same recent list
       the app keeps. */
-  const welcomeRows = $derived(mruRows(session.recent));
+  let welcomeKeys = $state.raw<ReadonlyMap<string, string>>(new Map());
+  $effect(() => {
+    const paths = [...session.recent];
+    if (!paths.length) return;
+    let active = true;
+    void repositoryKeys(paths).then((keys) => {
+      if (active) welcomeKeys = new Map(paths.map((path, i) => [path, keys[i] ?? path]));
+    }).catch((err) => errors.report(err, "Could not identify recent repositories"));
+    return () => { active = false; };
+  });
+  const welcomeRows = $derived(mruRows(session.recent, welcomeKeys));
   const welcomeShown = $derived(showsFilter(welcomeRows.length) ? filterRows(welcomeRows, welcome.query) : welcomeRows);
   let welcomeTarget: string | null = null;
 
@@ -3895,8 +3906,9 @@ ${event.error}`,
   /** Every spelling of each path goes: the list shows one row for all of them. */
   function forgetWelcomePaths(paths: readonly string[]) {
     welcome.removing(paths, welcomeShown);
-    const keys = new Set(paths.map(pathKey));
-    for (const spelling of session.recent.filter((entry) => keys.has(pathKey(entry)))) {
+    const key = (path: string) => welcomeKeys.get(path) ?? pathKey(path);
+    const keys = new Set(paths.map(key));
+    for (const spelling of session.recent.filter((entry) => keys.has(key(entry)))) {
       session.forgetRecent(spelling);
     }
   }
@@ -4122,6 +4134,35 @@ ${event.error}`,
     void cancelNetwork(id).catch((err) => errors.report(err, "Could not cancel the operation"));
   }
 
+  async function resumeProbes(update: boolean) {
+    await exitOperations(false, update).catch((err) => errors.report(err, "Could not resume background fetches"));
+  }
+
+  async function askExit(source: ExitSource, confirm: boolean, update = false): Promise<boolean> {
+    let checked = false;
+    let approved = false;
+    try {
+      const ready = await exitFlow.ask(source, confirm, async () => {
+        try {
+          const pending = await exitOperations(true, update);
+          checked = true;
+          return pending;
+        } catch (err) {
+          errors.report(err, "Could not check running operations");
+          if (checked) throw err;
+          return [];
+        }
+      });
+      approved = ready && checked && (exitFlow.forced || (await exitOperations(true, update)).length === 0);
+      return approved;
+    } catch (err) {
+      errors.report(err, "Could not check running operations");
+      return false;
+    } finally {
+      if (checked && !approved) await resumeProbes(update);
+    }
+  }
+
   async function mayClose(): Promise<boolean> {
     const source = exitFlow.takeSource();
     flushTrace();
@@ -4132,7 +4173,7 @@ ${event.error}`,
     if (what && !(await confirmation.ask(question))) return false;
     // Someone who just said "close anyway" has been asked once already.
     const confirm = what ? false : settings.current.confirmExit;
-    return exitFlow.ask(source, confirm, listOperations);
+    return askExit(source, confirm);
   }
 
   /** Installing an update restarts the app, which loses the same things closing does and
@@ -4145,17 +4186,7 @@ ${event.error}`,
     session.persist();
     await Promise.all([layout.saved(), settings.saved()]);
     // Asks only while operations run: "Exit When Done" installs once they are over.
-    let failed = false;
-    const ready = await exitFlow.ask("command", false, async () => {
-      try {
-        return await listOperations();
-      } catch (err) {
-        failed = true;
-        errors.report(err, "Could not check running operations");
-        return [];
-      }
-    });
-    if (!ready || failed) return false;
+    if (!(await askExit("command", false, true))) return false;
     const { getAllWindows } = await import("@tauri-apps/api/window");
     if (await hasOpenChild(await getAllWindows()) || unsavedWork() !== what) {
       notices.inform("Update postponed", "Finish your work and close other Cogit windows, then check for updates again.");
@@ -4170,7 +4201,7 @@ ${event.error}`,
     flushTrace();
     session.persist();
     await Promise.all([layout.saved(), settings.saved()]);
-    if (!(await exitFlow.ask("system", settings.current.confirmExit, listOperations))) return;
+    if (!(await askExit("system", settings.current.confirmExit))) return;
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().destroy();
   }
@@ -4215,6 +4246,7 @@ ${event.error}`,
       if (welcome.open) welcome.close();
       for (const request of requests) {
         await runLaunch(request, {
+          repositoryKeys,
           openInList: openRepository,
           activate,
           refreshList: () => repository.refreshList(),

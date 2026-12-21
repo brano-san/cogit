@@ -56,6 +56,16 @@ export function applyChunk(scan: ScanState, chunk: WorktreeScanChunk): ScanState
       return { ...scan, unpushed: { status: "done", value: chunk.found } };
     case "failed":
       return { ...scan, [chunk.stage]: { status: "failed", error: chunk.error } };
+    case "done": {
+      if (chunk.cancelled) return scan;
+      const next = { ...scan };
+      for (const id of STAGES) {
+        if (next[id].status === "running") {
+          next[id] = { status: "failed", error: { kind: "internal", data: "The scan ended without a result." } };
+        }
+      }
+      return next;
+    }
     default:
       return scan;
   }

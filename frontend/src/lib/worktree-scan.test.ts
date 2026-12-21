@@ -68,10 +68,10 @@ describe("worktree removal scan", () => {
     expect(scanSettled(scan)).toBe(true);
   });
 
-  it("ignores the started and done chunks", () => {
+  it("ignores the started and canceled chunks", () => {
     const scan = startScan();
     expect(applyChunk(scan, { kind: "started", id: 3 })).toBe(scan);
-    expect(applyChunk(scan, { kind: "done", cancelled: false })).toBe(scan);
+    expect(applyChunk(scan, { kind: "done", cancelled: true })).toBe(scan);
   });
 
   it("keeps a failed stage failed, with its reason", () => {
@@ -178,4 +178,9 @@ describe("remove button", () => {
     expect(button.label).toBe("Remove with --force");
     expect(button.disabled).toBe(true);
   });
+});
+
+it("fails missing stages on an incomplete scan", () => {
+  const scan = applyChunk(startScan(), { kind: "done", cancelled: false });
+  expect(scan.changes.status).toBe("failed");
 });

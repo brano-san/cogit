@@ -35,7 +35,7 @@ export function scanSections(hits: readonly ScanHit[], layout: ScanLayout): Scan
     const folders = new Map<string, ScanGroup & { hits: ScanHit[] }>();
     for (const hit of buckets[kind]) {
       const title = parentFolder(hit.root) || hit.root;
-      const id = kind + ":" + pathKey(title);
+      const id = kind + ":" + (hit.identity ? parentFolder(hit.identity) : pathKey(title));
       let group = folders.get(id);
       if (!group) {
         group = { id, title, kind: kind === "normal" ? null : kind, hits: [] };

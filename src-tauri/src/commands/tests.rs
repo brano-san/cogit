@@ -600,3 +600,71 @@ fn chunks_hand_every_item_out_once_in_order() {
     assert_eq!(super::in_chunks(Vec::<u32>::new(), 3).count(), 0);
     assert_eq!(super::in_chunks(vec![1, 2], 0).count(), 2);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn chunk_delivery_stops_on_first_send_error() {
+    let runtime = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let result = super::blocking_chunks(
+        "stream",
+        || Ok((0..1000).collect()),
+        move |chunk| {
+            assert_ne!(runtime, std::thread::current().id());
+            tx.send(chunk[0]).unwrap();
+            if chunk[0] == 200 {
+                return Err(git_engine::GitError::Internal("send failed".into()));
+            }
+            Ok(())
+        },
+    )
+    .await;
+    assert!(
+        matches!(result, Err(git_engine::GitError::Internal(message)) if message == "send failed")
+    );
+    assert_eq!(rx.into_iter().collect::<Vec<_>>(), [0, 200]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore]
+async fn count_runtime_stream_chunk_buffers() {
+    let runtime = std::thread::current().id();
+    let mut counts = Vec::new();
+    for label in ["investigate_log", "investigate_blame", "lost_commits"] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let total = super::blocking_chunks(
+            label,
+            || Ok((0..100_000u32).collect()),
+            move |chunk| {
+                tx.send((std::thread::current().id(), chunk)).unwrap();
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(total, 100_000);
+        let mut next = 0;
+        let mut sends = [0; 2];
+        for (thread, chunk) in rx {
+            sends[usize::from(thread != runtime)] += 1;
+            for row in chunk {
+                assert_eq!(row, next);
+                next += 1;
+            }
+        }
+        assert_eq!(next, total);
+        counts.push(sends);
+    }
+    assert_eq!(counts, [[0, 500]; 3]);
+}
+
+#[tokio::test]
+async fn a_command_behind_close_does_not_enter_the_writer() {
+    let state = std::sync::Arc::new(app_state::AppState::new());
+    let id = state.register("gone".into(), "fixture".into());
+    state.close_repository(id);
+    let result = super::mutating(&state, id, app_state::OperationKind::Stage, "stage", || {
+        Ok(())
+    })
+    .await;
+    assert!(matches!(result, Err(git_engine::GitError::InvalidState(_))));
+}

@@ -86,31 +86,30 @@ impl AppState {
     /// Reading a row costs a `head`, a `branches` and a `status`; the panel asks for the
     /// whole tree on every refresh, and most rows have not moved since it last asked.
     fn row_for(&self, open: &OpenRepo) -> Option<RepoOverview> {
-        let pending = {
+        let (pending, remote) = {
             let repos = self.repos.read();
             repos.get(&open.id)?;
-            self.cached_rows.write().begin(open.id)
+            (
+                self.cached_rows.write().begin(open.id),
+                self.remote(open.id),
+            )
         };
         let row = pending.get_or_init(|| {
-            let row = self.overview_of(open);
+            let row = match remote {
+                Some(remote) => self.overview_through(open, &remote),
+                None => self.local_overview_of(open),
+            };
             self.rows_read.fetch_add(1, Ordering::Relaxed);
             row
         });
         Some(row.clone())
     }
 
-    fn overview_of(&self, open: &OpenRepo) -> RepoOverview {
-        if let Some(remote) = self.remote(open.id) {
-            return self.overview_through(open, &remote);
-        }
-        self.local_overview_of(open)
-    }
-
     pub(crate) fn local_overview_of(&self, open: &OpenRepo) -> RepoOverview {
         let mut row = RepoOverview {
             repo: open.id,
             name: open.display_name.clone(),
-            root: git_engine::slash_path(&open.root),
+            root: git_engine::native_path(&open.root),
             branch: None,
             branch_at: None,
             ahead: 0,
@@ -181,7 +180,7 @@ mod tests {
         std::thread::scope(|scope| {
             let first = scope.spawn(|| {
                 slot.get_or_init(|| {
-                    let row = state.overview_of(&state.get(repo).unwrap());
+                    let row = state.local_overview_of(&state.get(repo).unwrap());
                     barrier.wait();
                     barrier.wait();
                     row

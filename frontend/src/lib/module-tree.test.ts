@@ -416,3 +416,21 @@ describe("moduleTitle", () => {
     expect(moduleTitle("lib", { url: "https://h/lib", resolvedUrl: null, update: null })).toBe("lib — https://h/lib");
   });
 });
+
+it("keeps literal SSH module keys distinct from encoded names", () => {
+  expect(moduleRoot("ssh://box/p", "lib%20x")).toBe("ssh://box/p/lib%2520x");
+  expect(moduleRoot("ssh://box/p", "lib x#")).toBe("ssh://box/p/lib%20x%23");
+});
+
+it("only probes SSH children resolved by the backend", () => {
+  const modules = [mod("lib%20x", { desktopRoot: "ssh://box/p/lib%2520x" }), mod("lib x")];
+  const rows = moduleRows(new Map([["", modules]]), new Set());
+  expect(pulsedRoots("ssh://box/p", rows, new Set(), true)).toEqual(["ssh://box/p/lib%2520x"]);
+});
+
+it("excludes unresolved WSL backslash siblings from probes", () => {
+  const top = "//wsl.localhost/Ubuntu/p";
+  const modules = [mod("a\\b"), mod("a/b", { desktopRoot: top + "/a/b" })];
+  const rows = moduleRows(new Map([["", modules]]), new Set());
+  expect(pulsedRoots(top, rows, new Set(), true)).toEqual([top + "/a/b"]);
+});

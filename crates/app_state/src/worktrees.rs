@@ -21,7 +21,7 @@ impl AppState {
     ) -> Result<Vec<git_engine::WorktreeEntry>, git_engine::GitError> {
         let here = self.walked(repo)?.change_counts();
         let handle = self.handle(repo)?;
-        let root = git_engine::slash_path(&portable::real_path(handle.root()));
+        let root = git_engine::native_path(&portable::real_path(handle.root()));
         let kept = self.worktree_counts.lock().clone();
         let entries = handle.worktrees_known(&|path| {
             if path == root {
@@ -130,7 +130,7 @@ impl AppState {
             |name| name.to_string_lossy().into_owned(),
         );
         // As `worktree_heads()` writes paths.
-        let wanted = git_engine::slash_path(std::path::Path::new(path));
+        let wanted = git_engine::native_path(std::path::Path::new(path));
         let entry = handle
             .worktree_heads()?
             .into_iter()

@@ -344,7 +344,7 @@ pub struct AppState {
     reads: reads::Cancellations,
     /// External merge tools running, one per conflicted file.
     merge_tools: merge_tool::MergeTools,
-    agents: parking_lot::Mutex<HashMap<backend::Host, Arc<backend::Agent>>>,
+    agents: Arc<parking_lot::Mutex<HashMap<backend::Host, Arc<backend::Agent>>>>,
     agent_starts: parking_lot::Mutex<HashMap<backend::Host, Arc<parking_lot::Mutex<()>>>>,
     agent_failures: parking_lot::Mutex<HashMap<backend::Host, (std::time::Instant, String)>>,
     worktree_counts: parking_lot::Mutex<HashMap<String, worktrees::KeptCounts>>,
@@ -413,7 +413,7 @@ impl AppState {
             network_runs: Arc::default(),
             reads: reads::Cancellations::default(),
             merge_tools: merge_tool::MergeTools::default(),
-            agents: parking_lot::Mutex::new(HashMap::new()),
+            agents: Arc::default(),
             agent_starts: parking_lot::Mutex::new(HashMap::new()),
             agent_failures: parking_lot::Mutex::default(),
             worktree_counts: parking_lot::Mutex::new(HashMap::new()),

@@ -225,3 +225,11 @@ describe("folderPlan", () => {
     expect(folderPlan("file")).toBe("gone");
   });
 });
+
+it("keeps case-distinct Linux repositories separate", async () => {
+  const { pathKey } = await import("./welcome");
+  expect(pathKey("//wsl$/Ubuntu/x")).not.toBe(pathKey("//wsl$/Ubuntu/X"));
+  const aliases = ["//wsl$/Ubuntu/x", "//wsl.localhost/ubuntu/x"];
+  const keys = new Map(aliases.map((path) => [path, "//wsl.localhost/ubuntu/x"]));
+  expect(mruRows([...aliases, "//wsl$/Ubuntu/X"], keys)).toHaveLength(2);
+});

@@ -654,7 +654,7 @@ impl Found {
     /// A record whose folder git cannot name any more.
     fn gone(&self) -> WorktreeEntry {
         WorktreeEntry {
-            path: crate::slash_path(&self.record),
+            path: crate::native_path(&self.record),
             name: self.id.clone(),
             branch: None,
             head: String::new(),
@@ -707,7 +707,7 @@ fn unread(
 /// The folder as git spells it: git lists worktrees by real path, so a symlink or a
 /// Windows 8.3 name (`RUNNER~1`) would never equal its own entry.
 fn normalise(path: &std::path::Path) -> String {
-    crate::slash_path(&portable::real_path(path))
+    crate::native_path(&portable::real_path(path))
 }
 
 /// Git takes a folder that is missing or empty; the dialog asks before it runs `worktree add`.

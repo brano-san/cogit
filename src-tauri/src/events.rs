@@ -145,8 +145,6 @@ pub struct HostKeyWithdrawn {
 /// The watcher runs on its own thread, so events cross into the webview here.
 pub(crate) fn forward_repo_changes(app: tauri::AppHandle, state: &Arc<AppState>) {
     let mut events = state.subscribe();
-    #[cfg(windows)]
-    let state = Arc::clone(state);
     tauri::async_runtime::spawn(async move {
         while let Some(event) = app_state::next_event(&mut events).await {
             match event {
@@ -172,12 +170,6 @@ pub(crate) fn forward_repo_changes(app: tauri::AppHandle, state: &Arc<AppState>)
                     let _ = HostKeyWithdrawn { id }.emit(&app);
                 }
                 app_state::AppEvent::Operation(operation) => {
-                    #[cfg(windows)]
-                    if operation.phase == app_state::OperationPhase::Done
-                        && state.session_end_blocker().is_none()
-                    {
-                        crate::session_end::release(&app);
-                    }
                     let _ = OperationChanged(operation).emit(&app);
                 }
                 _ => {}

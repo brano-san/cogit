@@ -108,5 +108,9 @@ fn hold(hwnd: HWND, reason: &str, app: &tauri::AppHandle) {
     let reason = reason.to_owned();
     tauri::async_runtime::spawn(async move {
         let _ = crate::SessionEnding { reason }.emit(&app);
+        if let Some(context) = app.try_state::<crate::AppContext>() {
+            context.state.until_idle().await;
+            release(&app);
+        }
     });
 }

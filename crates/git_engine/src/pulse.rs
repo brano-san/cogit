@@ -26,38 +26,46 @@ pub struct RepoPulse {
 /// Never fails: a read that fails leaves its field at the answer that claims nothing.
 #[must_use]
 pub fn pulse(root: &Path) -> RepoPulse {
-    let started = std::time::Instant::now();
     let Ok(handle) = RepoHandle::open_root(root) else {
         return RepoPulse {
             missing: true,
             ..RepoPulse::default()
         };
     };
-    let mut found = RepoPulse::default();
-    match handle.head() {
-        Ok(crate::Head::Branch { name, oid }) => {
-            handle.track(&name, &oid, &mut found);
-            found.branch = Some(name);
+    handle.row_pulse()
+}
+
+impl RepoHandle {
+    #[must_use]
+    pub fn row_pulse(&self) -> RepoPulse {
+        let started = std::time::Instant::now();
+        let handle = self;
+        let mut found = RepoPulse::default();
+        match handle.head() {
+            Ok(crate::Head::Branch { name, oid }) => {
+                handle.track(&name, &oid, &mut found);
+                found.branch = Some(name);
+            }
+            Ok(crate::Head::Detached { oid }) => found.branch_at = Some(handle.detached_name(&oid)),
+            _ => {}
         }
-        Ok(crate::Head::Detached { oid }) => found.branch_at = Some(handle.detached_name(&oid)),
-        _ => {}
+        found.dirty = handle.has_changes().unwrap_or_else(|err| {
+            tracing::error!(error = ?err, context = "pulse: status");
+            false
+        });
+        found.conflicted = handle.has_conflicts().unwrap_or_else(|err| {
+            tracing::error!(error = ?err, context = "pulse: conflicts");
+            false
+        });
+        found.sparse = handle.sparse_size();
+        tracing::debug!(
+            root = %self.root().display(),
+            elapsed_ms = crate::runner::elapsed_ms(started),
+            dirty = found.dirty,
+            "pulse read"
+        );
+        found
     }
-    found.dirty = handle.has_changes().unwrap_or_else(|err| {
-        tracing::error!(error = ?err, context = "pulse: status");
-        false
-    });
-    found.conflicted = handle.has_conflicts().unwrap_or_else(|err| {
-        tracing::error!(error = ?err, context = "pulse: conflicts");
-        false
-    });
-    found.sparse = handle.sparse_size();
-    tracing::debug!(
-        root = %root.display(),
-        elapsed_ms = crate::runner::elapsed_ms(started),
-        dirty = found.dirty,
-        "pulse read"
-    );
-    found
 }
 
 /// No terminal, no askpass (set and empty, git skips `core.askPass` too), no Credential

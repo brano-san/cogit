@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -88,6 +88,7 @@ pub struct Call {
     id: u64,
     stop: NetworkStop,
     outbox: Events,
+    delivery: std::sync::OnceLock<String>,
 }
 
 impl Call {
@@ -96,12 +97,22 @@ impl Call {
         &self.stop
     }
 
+    pub fn required_chunk(&self, data: Json) -> bool {
+        if let Err(err) = send(&self.outbox.0, &FromAgent::Chunk { id: self.id, data }) {
+            self.delivery.get_or_init(|| err.to_string());
+            return false;
+        }
+        true
+    }
+
     pub fn chunk(&self, data: Json) -> bool {
         send(&self.outbox.0, &FromAgent::Chunk { id: self.id, data })
             .inspect_err(|err| tracing::error!(error = ?err, id = self.id, context = "agent chunk"))
             .is_ok()
     }
 }
+
+pub(crate) const PANIC_REPLY: &str = r#"{"kind":"unavailable","data":"An agent task panicked. The outcome is uncertain. Refresh and check repository state before retrying."}"#;
 
 pub fn serve<R, W, S, H>(mut input: R, output: W, on_start: S, handler: H) -> io::Result<()>
 where
@@ -138,6 +149,7 @@ where
         waiting: Mutex::new(Some(HashMap::new())),
     });
     on_start(Events(outbox.clone(), asks.clone()));
+    let retired = AtomicBool::new(false);
     let running: Mutex<HashMap<u64, NetworkStop>> = Mutex::default();
     let (dispatch, ready) = mpsc::sync_channel::<(Value, Call)>(0);
     let ready = Mutex::new(ready);
@@ -153,6 +165,7 @@ where
                     id,
                     stop,
                     outbox: Events(outbox.clone(), asks.clone()),
+                    delivery: std::sync::OnceLock::new(),
                 };
                 running.lock().insert(id, call.stop.clone());
                 let job = match dispatch.try_send((request, call)) {
@@ -161,12 +174,37 @@ where
                         job
                     }
                 };
-                let (running, handler, ready) = (&running, &handler, &ready);
+                let (running, handler, ready, retired) = (&running, &handler, &ready, &retired);
                 scope.spawn(move || {
                     let mut next = Some(job);
                     while let Some((request, call)) = next {
                         let id = call.id;
-                        let outcome = handler(request, &call);
+                        let handled = if retired.load(Ordering::Acquire) {
+                            None
+                        } else {
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                handler(request, &call)
+                            }))
+                            .ok()
+                        };
+                        let outcome = handled.unwrap_or_else(|| {
+                            retired.store(true, Ordering::Release);
+                            tracing::error!(id, "agent worker failed, retiring session");
+                            for stop in running.lock().values() {
+                                stop.stop();
+                            }
+                            Err(serde_json::from_str(PANIC_REPLY)
+                                .unwrap_or_else(|_| serde_json::value::RawValue::NULL.to_owned()))
+                        });
+                        let outcome = match (outcome, call.delivery.get()) {
+                            (Ok(_), Some(reason)) => Err(serde_json::value::to_raw_value(
+                                &git_engine::GitError::Unavailable(format!(
+                                    "Agent stream interrupted: {reason}"
+                                )),
+                            )
+                            .unwrap_or_else(|_| serde_json::value::RawValue::NULL.to_owned())),
+                            (outcome, _) => outcome,
+                        };
                         running.lock().remove(&id);
                         if let Err(err) = send(&call.outbox.0, &FromAgent::Reply { id, outcome }) {
                             tracing::error!(error = ?err, id, context = "agent reply");

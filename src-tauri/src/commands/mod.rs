@@ -1,6 +1,26 @@
 use app_state::{OperationKind, RepoId};
 use git_engine::GitError;
 
+async fn blocking_chunks<T: Send + 'static>(
+    label: &'static str,
+    load: impl FnOnce() -> Result<Vec<T>, GitError> + Send + 'static,
+    mut send: impl FnMut(Vec<T>) -> Result<(), GitError> + Send + 'static,
+) -> Result<u32, GitError> {
+    blocking(label, move || {
+        let items = load()?;
+        let total = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        for chunk in in_chunks(items, app_state::DEFAULT_CHUNK_SIZE) {
+            send(chunk)?;
+        }
+        Ok(total)
+    })
+    .await
+}
+
+fn stream_error(err: tauri::Error) -> GitError {
+    GitError::Internal(format!("Cannot deliver the operation results: {err}"))
+}
+
 pub mod ai;
 pub mod avatars;
 pub mod bisect;
@@ -129,6 +149,7 @@ where
     let queued = std::time::Instant::now();
     let permit = state.enqueue(repo, kind, title).await;
     crate::profile::queued(label, queued.elapsed());
+    state.root_of(repo)?;
     blocking_write(label, permit, None, work).await
 }
 

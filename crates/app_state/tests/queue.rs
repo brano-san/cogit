@@ -503,3 +503,186 @@ async fn idle_and_the_session_end_wait_for_a_background_fetch() {
         .unwrap();
     assert_eq!(state.session_end_blocker(), None);
 }
+
+#[tokio::test]
+async fn hidden_probe_waits_for_parent() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let state = Arc::new(AppState::new());
+    let owner = state.open_repository(f.path()).unwrap().repo;
+    let child = state.open_submodule(owner, "vendor/lib").unwrap().repo;
+    let root = state.root_of(child).unwrap();
+    assert_eq!(state.find_by_root(&root), None);
+    let held = state.enqueue(owner, OperationKind::Push, "Push").await;
+    let other = state.clone();
+    let probe = tokio::task::spawn_blocking(move || other.pull_probe(&root));
+    while !probe.is_finished() && !state.session_end_blocker().unwrap().starts_with('2') {
+        tokio::task::yield_now().await;
+    }
+    assert!(!probe.is_finished());
+    held.finish(true);
+    probe.await.unwrap().unwrap();
+}
+
+fn agent_host() -> app_state::Host {
+    app_state::Host::Loopback(env!("CARGO_BIN_EXE_cogit-agent").into())
+}
+
+#[test]
+fn unregister_detaches_the_route() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = AppState::new();
+    let id = state
+        .open_repository_on(&agent_host(), f.path())
+        .unwrap()
+        .repo;
+    assert!(state.unregister(id));
+    assert!(!state.is_remote(id));
+}
+
+#[tokio::test]
+async fn owner_close_drains_child_writes() {
+    for remote in [true, false] {
+        let f = test_fixtures::with_worktree().unwrap();
+        let state = Arc::new(AppState::new());
+        let parent = if remote {
+            state.open_repository_on(&agent_host(), f.path())
+        } else {
+            state.open_repository(f.path())
+        }
+        .unwrap()
+        .repo;
+        let path = state
+            .worktrees(parent)
+            .unwrap()
+            .into_iter()
+            .find(|w| !w.is_main)
+            .unwrap()
+            .path;
+        let child = state.open_worktree(parent, &path).unwrap().repo;
+        std::fs::write(state.root_of(child).unwrap().join("fresh"), "content").unwrap();
+        let held = state.enqueue(parent, OperationKind::Push, "Push").await;
+        let writer = state.clone();
+        let stage = tokio::spawn(async move {
+            let permit = writer.enqueue(child, OperationKind::Stage, "Stage").await;
+            let result =
+                tokio::task::spawn_blocking(move || writer.stage_paths(child, &["fresh".into()]))
+                    .await
+                    .unwrap();
+            permit.finish(result.is_ok());
+            result
+        });
+        until(&state, 2).await;
+        let closer = state.clone();
+        let close = tokio::task::spawn_blocking(move || closer.close_repository(parent));
+        while !close.is_finished() && !state.session_end_blocker().unwrap().starts_with('3') {
+            tokio::task::yield_now().await;
+        }
+        held.finish(true);
+        stage.await.unwrap().unwrap();
+        assert!(close.await.unwrap());
+        assert!(state.get(child).is_none());
+    }
+}
+
+#[test]
+fn linked_gc_keeps_hidden_child_undo() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let state = AppState::new();
+    let parent = state.open_repository(f.path()).unwrap().repo;
+    let child = state.open_submodule(parent, "vendor/lib").unwrap().repo;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("linked");
+    state
+        .add_worktree(
+            child,
+            path.to_str().unwrap(),
+            &git_engine::WorktreeBranch::Detached { start: None },
+        )
+        .unwrap();
+    let linked = state.open_repository(&path).unwrap().repo;
+    let file = state.root_of(child).unwrap().join("fresh");
+    let bytes = b"unique child bytes\x00";
+    std::fs::write(&file, bytes).unwrap();
+    state
+        .move_to_trash(child, &["fresh".into()], |paths| {
+            std::fs::remove_file(&paths[0])
+        })
+        .unwrap();
+    state
+        .run_maintenance(
+            linked,
+            git_engine::MaintenanceTask::Gc,
+            git_engine::GcPrune::Now,
+        )
+        .unwrap();
+    state.undo_last(child).unwrap();
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
+    assert_eq!(
+        state.get(child).unwrap().lane,
+        state.get(linked).unwrap().lane
+    );
+}
+
+#[tokio::test]
+async fn listed_child_joins_parent_on_tree_open() {
+    let f = test_fixtures::with_submodule().unwrap();
+    let state = Arc::new(AppState::new());
+    let child = state
+        .open_repository(&f.path().join("vendor/lib"))
+        .unwrap()
+        .repo;
+    let parent = state.open_repository(f.path()).unwrap().repo;
+    assert_eq!(
+        state.open_submodule(parent, "vendor/lib").unwrap().repo,
+        child
+    );
+    waits_behind(&state, child, parent).await;
+    waits_behind(&state, parent, child).await;
+    state.close_repository(parent);
+    assert!(state.get(child).is_some());
+}
+
+#[test]
+fn exit_counts_quiet_turns_without_a_footer_row() {
+    let (state, repo) = opened();
+    let fetch = state.background_turn(repo);
+    let mut heard = state.subscribe();
+    let exit = state.exit_operations(true, false);
+    assert_eq!(exit.len(), 1);
+    assert!(state.operations().is_empty());
+    drop(fetch);
+    assert!(
+        matches!(heard.try_recv(), Ok(AppEvent::Operation(op)) if op.phase == OperationPhase::Done)
+    );
+    assert!(state.exit_operations(true, false).is_empty());
+    state.exit_operations(false, false);
+}
+
+#[tokio::test]
+async fn a_busy_child_keeps_its_live_permit_until_retry() {
+    for remote in [false, true] {
+        let f = test_fixtures::with_submodule().unwrap();
+        let state = Arc::new(AppState::new());
+        let open = |path: &std::path::Path| {
+            if remote {
+                state.open_repository_on(&agent_host(), path)
+            } else {
+                state.open_repository(path)
+            }
+            .unwrap()
+            .repo
+        };
+        let child = open(&f.path().join("vendor/lib"));
+        let parent = open(f.path());
+        let held = state.enqueue(child, OperationKind::Commit, "Commit").await;
+        assert!(state.open_submodule(parent, "vendor/lib").is_err());
+        held.finish(true);
+        assert_eq!(
+            state.open_submodule(parent, "vendor/lib").unwrap().repo,
+            child
+        );
+        waits_behind(&state, child, parent).await;
+        state.close_repository(parent);
+        assert!(state.repo_status(child).is_ok());
+    }
+}

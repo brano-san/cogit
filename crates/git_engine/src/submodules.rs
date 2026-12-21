@@ -23,6 +23,8 @@ pub enum SubmoduleState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Submodule {
+    #[specta(optional)]
+    pub desktop_root: Option<String>,
     pub name: String,
     pub path: String,
     pub url: String,
@@ -155,6 +157,24 @@ fn recorded(module: &gix::Submodule<'_>) -> String {
         .unwrap_or_default()
 }
 
+fn resolved(module: &gix::Submodule<'_>, url: &str) -> Option<String> {
+    let relative = [".", ".."].iter().any(|prefix| {
+        url.strip_prefix(prefix)
+            .and_then(|suffix| suffix.chars().next())
+            .is_some_and(std::path::is_separator)
+    });
+    if !relative {
+        return None;
+    }
+    match module.resolved_url() {
+        Ok(url) => Some(url.to_bstring().to_string()),
+        Err(err) => {
+            tracing::warn!(error = ?err, context = "resolving a submodule URL");
+            None
+        }
+    }
+}
+
 fn url(module: &gix::Submodule<'_>) -> String {
     module
         .url()
@@ -174,7 +194,6 @@ impl RepoHandle {
     /// `.gitmodules` and the gitlinks of HEAD, plus two file tests per row; no submodule is
     /// opened, so no status and no history. For the trees of repositories not on screen.
     pub fn submodule_outline(&self) -> Result<Vec<Submodule>> {
-        let base = std::cell::LazyCell::new(|| self.relative_url_base());
         let modules = self.modules()?;
         let mut out = Vec::with_capacity(modules.len());
         for module in modules {
@@ -185,8 +204,9 @@ impl RepoHandle {
             let dir = self.root().join(&path);
             let initialised = dir.join(".git").exists();
             let url = url(&module);
-            let resolved_url = resolve_with(&url, || &base);
+            let resolved_url = resolved(&module, &url);
             out.push(Submodule {
+                desktop_root: None,
                 name: module.name().to_string(),
                 update: update_mode(&module),
                 resolved_url,
@@ -226,7 +246,6 @@ impl RepoHandle {
     }
 
     pub fn submodules(&self) -> Result<Vec<Submodule>> {
-        let base = std::cell::LazyCell::new(|| self.relative_url_base());
         let modules = self.modules()?;
         let mut out = Vec::with_capacity(modules.len());
         for module in modules {
@@ -249,8 +268,9 @@ impl RepoHandle {
             };
 
             let url = url(&module);
-            let resolved_url = resolve_with(&url, || &base);
+            let resolved_url = resolved(&module, &url);
             out.push(Submodule {
+                desktop_root: None,
                 name: module.name().to_string(),
                 path,
                 update: update_mode(&module),
@@ -270,25 +290,6 @@ impl RepoHandle {
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(out)
-    }
-
-    /// The URL of the branch's remote, else `origin`, else the repository's folder.
-    fn relative_url_base(&self) -> String {
-        let remote = self
-            .repo
-            .head_name()
-            .ok()
-            .flatten()
-            .and_then(|head| {
-                self.repo
-                    .branch_remote_name(head.shorten(), gix::remote::Direction::Fetch)
-                    .map(|name| name.as_bstr().to_string())
-            })
-            .unwrap_or_else(|| "origin".to_owned());
-        self.repo
-            .config_snapshot()
-            .string(format!("remote.{remote}.url").as_str())
-            .map_or_else(|| crate::slash_path(self.root()), |url| url.to_string())
     }
 
     /// `init` also registers the submodule in `.git/config`, which a plain update skips.

@@ -4,6 +4,7 @@ class SafetyStore {
   entries = $state.raw<SafetyEntry[]>([]);
 
   #undoing = false;
+  #generation = 0;
 
   /** What Undo would undo in `repo`: the journal holds every repository's entries, and
       Undo acts on the one on screen. */
@@ -13,7 +14,9 @@ class SafetyStore {
   }
 
   async refresh(): Promise<void> {
-    this.entries = await safetyLog();
+    const generation = ++this.#generation;
+    const entries = await safetyLog();
+    if (generation === this.#generation) this.entries = entries;
   }
 
   /** Undo in the toolbar and the palette: the entry its tooltip names, by id. The newest

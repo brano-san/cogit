@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const commands = { scanForRepositories: vi.fn(), cancelOperation: vi.fn() };
+const commands = {
+  repositoryKeys: async (roots: string[]) => {
+    const { pathKey } = await import("$lib/welcome");
+    return { status: "ok", data: roots.map(pathKey) };
+  },
+  scanForRepositories: vi.fn(), cancelOperation: vi.fn() };
 
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("$lib/ipc/bindings", () => ({ commands }));

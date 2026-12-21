@@ -127,6 +127,44 @@ pub enum RepoLocation {
 }
 
 impl RepoLocation {
+    #[must_use]
+    pub fn lexical_key(root: &Path) -> String {
+        match Self::of(root) {
+            Self::Wsl { distro, path } => format!(
+                "//wsl.localhost/{}{}",
+                distro.to_ascii_lowercase(),
+                path.trim_end_matches('/')
+            ),
+            Self::Ssh { host, path } => host.repository_url(&path),
+            Self::Local => {
+                let text = git_engine::native_path(root);
+                let text = text.trim_end_matches('/');
+                if text.starts_with("//") || text.as_bytes().get(1) == Some(&b':') {
+                    text.to_lowercase()
+                } else {
+                    text.to_owned()
+                }
+            }
+        }
+    }
+
+    pub fn module_url(&self, parent: &str, name: &str) -> Option<String> {
+        let Self::Ssh { host, path } = self else {
+            return None;
+        };
+        let key = if parent.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{parent}/{name}")
+        };
+        if key.split('/').any(|part| matches!(part, "" | "." | ".."))
+            || key.chars().any(char::is_control)
+        {
+            return None;
+        }
+        Some(host.repository_url(&format!("{}/{key}", path.trim_end_matches('/'))))
+    }
+
     pub fn of(root: &Path) -> Self {
         Self::checked(root).unwrap_or(Self::Local)
     }
@@ -392,5 +430,26 @@ mod tests {
             RepoLocation::of(Path::new("ssh://build/x")).label(),
             "SSH: build"
         );
+    }
+}
+
+#[test]
+fn remote_keys_round_trip_without_changing_components() {
+    let identity = |text: &str| RepoLocation::lexical_key(Path::new(text));
+    assert_eq!(
+        identity("//wsl$/Ubuntu/x"),
+        identity("//wsl.localhost/ubuntu/x")
+    );
+    assert_ne!(
+        identity("//wsl$/Ubuntu/X"),
+        identity("//wsl.localhost/ubuntu/x")
+    );
+    let owner = RepoLocation::of(Path::new("ssh://host/a%5Cb"));
+    for key in ["lib%20x", "lib x", "a#b", "é?", r"a\b"] {
+        let url = owner.module_url("nested", key).unwrap();
+        let host = crate::Host::of(Path::new(&url)).unwrap();
+        let path = host.agent_path(Path::new(&url));
+        assert_eq!(path, format!(r"/a\b/nested/{key}"));
+        assert_eq!(host.local_path(&path), Path::new(&url));
     }
 }

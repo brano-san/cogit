@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Operation, OperationChanged, RepoId } from "$lib/ipc";
 import { ExitFlow } from "./exit.svelte";
 
@@ -184,4 +184,21 @@ describe("Exit When Done", () => {
     await expect(answer).resolves.toBe(false);
     expect(flow.waiting).toBe(false);
   });
+});
+
+it.each(["window", "system"] as const)("reconciles a lost completion during %s exit", async (source) => {
+  vi.useFakeTimers();
+  try {
+    const flow = new ExitFlow();
+    const read = vi.fn().mockResolvedValueOnce([op(1)]).mockResolvedValue([]);
+    const answer = flow.ask(source, true, read);
+    await vi.advanceTimersByTimeAsync(0);
+    if (source === "window") flow.answer("exitWhenDone", false, true);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(flow.prompt).toBeNull();
+    await expect(answer).resolves.toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

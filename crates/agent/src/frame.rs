@@ -76,10 +76,22 @@ pub fn write_frame<W: Write + ?Sized>(output: &mut W, frame: &impl Serialize) ->
 
 pub(crate) fn write_parts(output: &mut (impl Write + ?Sized), parts: &[&[u8]]) -> io::Result<()> {
     let size: usize = parts.iter().map(|part| part.len()).sum();
-    let length = u32::try_from(size)
+    let length = frame_length(size)?;
+    write_checked(output, parts, length)
+}
+
+pub(crate) fn frame_length(size: usize) -> io::Result<u32> {
+    u32::try_from(size)
         .ok()
         .filter(|length| *length <= LARGEST_FRAME)
-        .ok_or_else(|| invalid(format!("a frame of {size} bytes is too large")))?;
+        .ok_or_else(|| invalid(format!("a frame of {size} bytes is too large")))
+}
+
+pub(crate) fn write_checked(
+    output: &mut (impl Write + ?Sized),
+    parts: &[&[u8]],
+    length: u32,
+) -> io::Result<()> {
     output.write_all(&length.to_le_bytes())?;
     for part in parts {
         output.write_all(part)?;
@@ -248,6 +260,12 @@ pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preflight_accepts_only_frames_within_the_limit() {
+        assert_eq!(frame_length(LARGEST_FRAME as usize).unwrap(), LARGEST_FRAME);
+        assert!(frame_length(LARGEST_FRAME as usize + 1).is_err());
+    }
 
     #[test]
     fn review_oversized_failure_keeps_the_command_and_journal() {

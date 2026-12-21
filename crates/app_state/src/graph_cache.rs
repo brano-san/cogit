@@ -1158,6 +1158,20 @@ impl AppState {
         start: u32,
         count: u32,
     ) -> String {
+        self.try_graph_window_wire(repo, generation, start, count)
+            .unwrap_or_else(|err| {
+                tracing::error!(error = ?err, context = "graph window");
+                String::new()
+            })
+    }
+
+    pub fn try_graph_window_wire(
+        &self,
+        repo: RepoId,
+        generation: u32,
+        start: u32,
+        count: u32,
+    ) -> Result<String, git_engine::GitError> {
         match self.remote(repo) {
             Some(remote) if remote.graph_wire == Some(crate::graph_wire::WIRE_VERSION) => remote
                 .ask(
@@ -1168,19 +1182,15 @@ impl AppState {
                         count,
                     },
                     None,
-                )
-                .unwrap_or_else(|err| {
-                    tracing::error!(error = ?err, context = "graph window");
-                    String::new()
-                }),
-            Some(_) => self
-                .graph_window(repo, generation, start, count)
+                ),
+            Some(remote) => Ok(remote
+                .legacy_window(generation, start, count)?
                 .map(|window| diff_engine::base64(&crate::graph_wire::encode(&window)))
-                .unwrap_or_default(),
-            None => self
+                .unwrap_or_default()),
+            None => Ok(self
                 .local_graph_window_wire(repo, generation, start, count)
                 .map(|bytes| diff_engine::base64(&bytes))
-                .unwrap_or_default(),
+                .unwrap_or_default()),
         }
     }
 
@@ -1396,14 +1406,18 @@ impl AppState {
     }
 
     pub(crate) fn adopt_graph(&self, root: &std::path::Path, repo: RepoId) {
+        let candidates = self.graph.read().closed.clone();
+        let matches = crate::registry::root_matcher(root);
+        let Some((key, old)) = candidates
+            .get_key_value(root)
+            .or_else(|| candidates.iter().find(|(path, _)| matches(path)))
+        else {
+            return;
+        };
         let mut cache = self.graph.write();
-        let parked = cache
-            .closed
-            .keys()
-            .find(|parked| crate::registry::same_root(parked, root))
-            .cloned();
-        if let Some(old) = parked.and_then(|parked| cache.closed.remove(&parked))
-            && let Some(graph) = cache.graphs.remove(&old)
+        if cache.closed.get(key) == Some(old)
+            && cache.closed.remove(key).is_some()
+            && let Some(graph) = cache.graphs.remove(old)
         {
             cache.graphs.insert(repo, graph);
         }

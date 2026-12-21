@@ -68,3 +68,14 @@ describe("Undo in the toolbar", () => {
     expect(ipc.undoEntry).not.toHaveBeenCalled();
   });
 });
+
+it("ignores an older agent log arriving after a refresh", async () => {
+  const ipc = await import("$lib/ipc");
+  const old = Promise.withResolvers<Awaited<ReturnType<typeof ipc.safetyLog>>>();
+  vi.mocked(ipc.safetyLog).mockReturnValueOnce(old.promise).mockResolvedValueOnce([]);
+  const first = safety.refresh();
+  await safety.refresh();
+  old.resolve([{ repo: A, id: 1 }] as never);
+  await first;
+  expect(safety.entries).toEqual([]);
+});

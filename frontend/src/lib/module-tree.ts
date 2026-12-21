@@ -32,6 +32,12 @@ export function moduleKey(parent: string, path: string): string {
 
 /** A node's folder: its key is the path from the top repository down (R-149). */
 export function moduleRoot(top: string, key: string): string {
+  if (top.startsWith("ssh://")) {
+    const encoded = key.split("/").map((part) =>
+      encodeURIComponent(part).replace(/[!'()*~]/g, (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase()),
+    );
+    return top.replace(/\/+$/, "") + "/" + encoded.join("/");
+  }
   return `${top.replace(/[/\\]+$/, "")}/${key}`;
 }
 
@@ -46,7 +52,7 @@ export function pulsedRoots(
 ): string[] {
   return rows
     .filter((row) => row.module.state !== "notInitialised")
-    .map((row) => moduleRoot(top, row.key))
+    .flatMap((row) => row.module.desktopRoot ?? (top.startsWith("ssh://") || row.key.includes("\\") ? [] : [moduleRoot(top, row.key)]))
     .filter((root) => topOpen || [...opened].some((one) => root === one || root.startsWith(`${one}/`)));
 }
 

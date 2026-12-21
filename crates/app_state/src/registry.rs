@@ -5,6 +5,17 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
+enum Scope {
+    Listed,
+    Registered,
+}
+
+impl Scope {
+    fn includes(&self, open: &OpenRepo) -> bool {
+        open.listed || matches!(self, Self::Registered)
+    }
+}
+
 const PARKED_REACHABLE: usize = 4;
 
 #[derive(Debug, Default)]
@@ -44,6 +55,8 @@ pub struct OpenRepo {
     /// The queue lane its writes wait in: the common git directory at the top of its owners,
     /// so a linked worktree and a submodule wait beside the repository they belong to.
     pub lane: PathBuf,
+    pub(crate) common_dir: PathBuf,
+    pub(crate) store: std::sync::Arc<parking_lot::RwLock<()>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -82,6 +95,8 @@ pub struct ScanHit {
     pub name: String,
     pub bare: bool,
     pub already_open: bool,
+    #[specta(optional)]
+    pub identity: Option<String>,
 }
 
 impl AppState {
@@ -96,9 +111,10 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let mut hit = |found: git_engine::discover::Found| {
             on_found(ScanHit {
-                root: git_engine::slash_path(&found.path),
+                root: git_engine::native_path(&found.path),
                 name: found.name,
                 bare: found.bare,
+                identity: Some(crate::location::RepoLocation::lexical_key(&found.path)),
                 already_open: self.find_by_root(&found.path).is_some(),
             })
         };
@@ -262,8 +278,7 @@ impl AppState {
 
         let common = handle.common_dir();
         let common = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
-        let Some(id) = self.find_or_register(root.clone(), name.clone(), owner, common, began)
-        else {
+        let Some(id) = self.publish(root.clone(), name.clone(), owner, common, began, None)? else {
             tracing::info!(root = %root.display(), "closed while it was opening; not registered");
             return Err(git_engine::GitError::InvalidState(format!(
                 "{} was closed while it was opening",
@@ -278,7 +293,7 @@ impl AppState {
 
         Ok(RepoSummary {
             repo: id,
-            root: git_engine::slash_path(&root),
+            root: git_engine::native_path(&root),
             name,
             is_bare: handle.is_bare(),
             head,
@@ -326,14 +341,22 @@ impl AppState {
     /// The watcher is now lifted out of the map, the guard is dropped, and only then is
     /// the watcher itself dropped. Every step says how long it took.
     pub fn close_repository(&self, repo: RepoId) -> bool {
+        let _turn = self.blocking_turn(Some(repo), PathBuf::new(), true);
+        self.close_family(repo, None)
+    }
+
+    fn close_family(&self, repo: RepoId, owner: Option<RepoId>) -> bool {
         let mut watch = Steps::new();
         tracing::info!(repo = repo.0, "closing repository");
 
         // First, so that nothing begun from here on reaches the id, nor fills a cache
         // for it after it is cleared below.
         let root = self.get(repo).map(|open| open.root);
-        let removed = self.unregister(repo);
-        self.forget_remote(repo);
+        let removed = self.unregister_if(repo, owner);
+        if !removed {
+            return false;
+        }
+
         self.safety.write().retain(|held| held.entry.repo != repo);
         watch.done("unregister");
 
@@ -362,41 +385,39 @@ impl AppState {
         watch.done("forget-state");
         watch.report_close(repo.0, removed);
 
-        // Not one with work in its lane: its push or commit must not lose its registration.
         // The one on screen goes too: the panels let go of it first (R-543).
-        let busy = self.queue.busy_repos();
         let opened_from: Vec<RepoId> = self
             .repos
             .read()
             .values()
             .filter(|open| !open.listed && open.owner == Some(repo))
             .map(|open| open.id)
-            .filter(|id| !busy.contains(id))
             .collect();
         for inner in opened_from {
-            self.close_repository(inner);
+            self.close_family(inner, Some(repo));
         }
         removed
-    }
-
-    /// A repository closed meanwhile keeps a lane of its own, by its id.
-    pub(crate) fn lane_of(&self, repo: RepoId) -> PathBuf {
-        self.repos.read().get(&repo).map_or_else(
-            || PathBuf::from(format!("<closed {}>", repo.0)),
-            |open| open.lane.clone(),
-        )
     }
 
     #[must_use]
     /// Listed in Repositories: a worktree or submodule open only in the panels is not.
     pub fn find_by_root(&self, root: &Path) -> Option<RepoId> {
-        self.lookup_root(root, root_matcher(root))
+        self.lookup_root(root, Scope::Listed, root_matcher(root))
     }
 
-    fn lookup_root(&self, root: &Path, matches: impl Fn(&Path) -> bool) -> Option<RepoId> {
+    pub(crate) fn registered_root(&self, root: &Path) -> Option<RepoId> {
+        self.lookup_root(root, Scope::Registered, root_matcher(root))
+    }
+
+    fn lookup_root(
+        &self,
+        root: &Path,
+        scope: Scope,
+        matches: impl Fn(&Path) -> bool,
+    ) -> Option<RepoId> {
         loop {
             let repos = self.repos.read();
-            let listed = repos.values().filter(|r| r.listed);
+            let listed = repos.values().filter(|r| scope.includes(r));
             if let Some(id) = exact_id(listed.clone(), root) {
                 return Some(id);
             }
@@ -408,7 +429,7 @@ impl AppState {
                 .repos
                 .read()
                 .get(&id)
-                .is_some_and(|open| open.listed && open.root == path)
+                .is_some_and(|open| scope.includes(open) && open.root == path)
             {
                 return Some(id);
             }
@@ -426,6 +447,8 @@ impl AppState {
             OpenRepo {
                 id,
                 lane: root.clone(),
+                common_dir: root.clone(),
+                store: Default::default(),
                 root,
                 display_name,
                 listed,
@@ -449,17 +472,7 @@ impl AppState {
     /// Looked up and registered under one lock, so two opens of one path at once end up
     /// with one id. Asking for a listed repository lists it; the reverse never unlists.
     /// `None` when `root` was closed after `began`: the open is older than the close.
-    pub(crate) fn register_remote(
-        &self,
-        root: PathBuf,
-        display_name: String,
-        owner: Option<RepoId>,
-        lane: PathBuf,
-        began: Opening<'_>,
-    ) -> Option<RepoId> {
-        self.find_or_register(root, display_name, owner, lane, began)
-    }
-
+    #[cfg(test)]
     fn find_or_register(
         &self,
         root: PathBuf,
@@ -468,30 +481,110 @@ impl AppState {
         common_dir: PathBuf,
         began: Opening<'_>,
     ) -> Option<RepoId> {
+        self.publish(root, display_name, owner, common_dir, began, None)
+            .unwrap()
+    }
+
+    pub(crate) fn publish(
+        &self,
+        root: PathBuf,
+        display_name: String,
+        owner: Option<RepoId>,
+        common_dir: PathBuf,
+        began: Opening<'_>,
+        remote: Option<crate::backend::Remote>,
+    ) -> Result<Option<RepoId>, git_engine::GitError> {
         let listed = owner.is_none();
-        let mut repos = self.repos.write();
-        let lane = owner
-            .and_then(|owner| repos.get(&owner))
-            .map_or(common_dir, |owner| owner.lane.clone());
-        if let Some(id) = exact_id(repos.values(), &root).or_else(|| {
+        let probe = probe_key(&root);
+        let (mut repos, existing) = loop {
+            let repos = self.repos.read();
+            let history = began.history.lock();
+            let count = history.count;
+            let closed: Vec<_> = history
+                .last
+                .iter()
+                .filter(|(_, at)| **at > began.since)
+                .map(|(root, _)| root.clone())
+                .collect();
+            drop(history);
+            let size = repos.len();
+            let exact = exact_id(repos.values(), &root);
+            let candidates: Vec<_> = if exact.is_some() {
+                Vec::new()
+            } else {
+                repos.values().map(|r| (r.id, r.root.clone())).collect()
+            };
+            drop(repos);
             let matches = root_matcher(&root);
-            repos
-                .values()
-                .find(|open| matches(&open.root))
-                .map(|open| open.id)
-        }) && let Some(open) = repos.get_mut(&id)
-        {
-            open.listed |= listed;
-            return Some(open.id);
+            let existing = exact.or_else(|| {
+                candidates
+                    .iter()
+                    .find(|(_, path)| matches(path))
+                    .map(|(id, _)| *id)
+            });
+            let stale = closed.iter().any(|path| matches(path));
+            let repos = self.repos.write();
+            if repos.len() != size || began.history.lock().count != count {
+                continue;
+            }
+            if stale {
+                return Ok(None);
+            }
+            break (repos, existing);
+        };
+        if remote.as_ref().is_some_and(|route| !route.current_in(self)) {
+            return Err(git_engine::GitError::Unavailable(
+                "The connection changed while opening the repository. Open it again.".into(),
+            ));
         }
-        if began
-            .history
-            .lock()
-            .last
-            .iter()
-            .any(|(closed, &at)| at > began.since && same_root(closed, &root))
+        if existing.is_none() && self.queue.probing(&probe) {
+            return Err(git_engine::GitError::InvalidState(
+                "A background fetch is running. Try opening the repository again when it finishes."
+                    .into(),
+            ));
+        }
+        let sibling = repos.values().find(|r| r.common_dir == common_dir);
+        let store = sibling.map(|r| r.store.clone()).unwrap_or_default();
+        let store_lane = sibling.map(|r| r.lane.clone());
+        let lane = if let Some(owner) = owner {
+            let Some(parent) = repos.get(&owner) else {
+                return Ok(None);
+            };
+            let lane = parent.lane.clone();
+            if let Some(old) = &store_lane
+                && *old != lane
+            {
+                if self.queue.busy(old) {
+                    return Err(git_engine::GitError::InvalidState(
+                        "The repository is busy. Try opening it again when the operation finishes."
+                            .into(),
+                    ));
+                }
+                for open in repos.values_mut().filter(|open| open.lane == *old) {
+                    open.lane.clone_from(&lane);
+                }
+            }
+            lane
+        } else {
+            store_lane.unwrap_or_else(|| common_dir.clone())
+        };
+        if let Some(id) = existing
+            && let Some(open) = repos.get_mut(&id)
         {
-            return None;
+            if let Some(remote) = remote {
+                let mut routes = self.remotes.write();
+                if !routes.get(&id).is_some_and(|old| old.same_route(&remote)) {
+                    routes.insert(id, remote);
+                }
+            }
+            if listed {
+                open.listed = true;
+                open.owner = None;
+            }
+            open.common_dir = common_dir;
+            open.store = store;
+            open.lane = lane;
+            return Ok(Some(open.id));
         }
         let id = RepoId(self.next_repo_id.fetch_add(1, Ordering::Relaxed));
         repos.insert(
@@ -503,27 +596,47 @@ impl AppState {
                 listed,
                 owner,
                 lane,
+                common_dir,
+                store,
             },
         );
+        if let Some(remote) = remote {
+            self.remotes.write().insert(id, remote);
+        }
         drop(repos);
         self.adopt_graph(&root, id);
         self.adopt_reachable(&root, id);
         self.emit(AppEvent::RepoOpened { repo: id });
-        Some(id)
+        Ok(Some(id))
     }
 
     fn park_reachable(&self, root: PathBuf, reachable: git_engine::Reachable) {
+        let previous = self.parked_key(&root);
         let mut parked = self.parked_reachable.lock();
-        parked.retain(|(other, _)| !same_root(other, &root));
+        parked.retain(|(other, _)| other != &root && Some(other) != previous.as_ref());
         if parked.len() >= PARKED_REACHABLE {
             parked.remove(0);
         }
         parked.push((root, reachable));
     }
 
+    fn parked_key(&self, root: &Path) -> Option<PathBuf> {
+        let paths: Vec<_> = self
+            .parked_reachable
+            .lock()
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect();
+        let matches = root_matcher(root);
+        paths.into_iter().rev().find(|path| matches(path))
+    }
+
     fn adopt_reachable(&self, root: &Path, id: RepoId) {
+        let Some(key) = self.parked_key(root) else {
+            return;
+        };
         let mut parked = self.parked_reachable.lock();
-        let Some(at) = parked.iter().position(|(other, _)| same_root(other, root)) else {
+        let Some(at) = parked.iter().position(|(other, _)| *other == key) else {
             return;
         };
         let (_, reachable) = parked.remove(at);
@@ -532,29 +645,47 @@ impl AppState {
     }
 
     pub fn unregister(&self, id: RepoId) -> bool {
-        let removed = {
-            let mut repos = self.repos.write();
-            let gone = repos.remove(&id);
-            if let Some(gone) = gone {
-                self.walks.forget(&gone.root);
+        self.unregister_if(id, None)
+    }
+
+    fn unregister_if(&self, id: RepoId, owner: Option<RepoId>) -> bool {
+        loop {
+            let route = self.remote(id);
+            let _lifecycle = route.as_ref().map(crate::backend::Remote::lifecycle);
+            let remote = {
+                let mut repos = self.repos.write();
+                let mut routes = self.remotes.write();
+                match (route.as_ref(), routes.get(&id)) {
+                    (None, None) => {}
+                    (Some(before), Some(now)) if before.same_route(now) => {}
+                    _ => continue,
+                }
+                let Some(open) = repos.get(&id) else {
+                    return false;
+                };
+                if owner.is_some() && (open.listed || open.owner != owner) {
+                    return false;
+                }
+                self.walks.forget(&open.root);
                 let mut history = self.closes.lock();
                 history.count += 1;
                 let at = history.count;
                 if history.opening != 0 {
-                    history.last.insert(gone.root, at);
+                    history.last.insert(open.root.clone(), at);
                 }
-                true
-            } else {
-                false
+                repos.remove(&id);
+                routes.remove(&id)
+            };
+            if let Some(remote) = remote {
+                self.forget_remote(remote);
             }
-        };
+            break;
+        }
         self.handles.forget(id);
         self.forget_row(id);
         self.worktree_leftovers.lock().remove(&id);
-        if removed {
-            self.emit(AppEvent::RepoClosed { repo: id });
-        }
-        removed
+        self.emit(AppEvent::RepoClosed { repo: id });
+        true
     }
 
     #[must_use]
@@ -633,11 +764,12 @@ fn exact_id<'a>(mut repos: impl Iterator<Item = &'a OpenRepo>, root: &Path) -> O
         .map(|open| open.id)
 }
 
-pub(crate) fn same_root(a: &Path, b: &Path) -> bool {
+#[cfg(test)]
+fn same_root(a: &Path, b: &Path) -> bool {
     root_matcher(b)(a)
 }
 
-fn root_matcher(root: &Path) -> impl Fn(&Path) -> bool + '_ {
+pub(crate) fn root_matcher(root: &Path) -> impl Fn(&Path) -> bool + '_ {
     use crate::location::RepoLocation;
     use std::cell::LazyCell;
     let location = LazyCell::new(|| RepoLocation::of(root));
@@ -660,7 +792,26 @@ fn root_matcher(root: &Path) -> impl Fn(&Path) -> bool + '_ {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static RESOLUTION: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn probe_key(root: &Path) -> PathBuf {
+    use crate::location::RepoLocation;
+    match RepoLocation::of(root) {
+        RepoLocation::Local => root_key(root),
+        _ => RepoLocation::lexical_key(root).into(),
+    }
+}
+
 fn root_key(path: &Path) -> PathBuf {
+    #[cfg(test)]
+    RESOLUTION.with_borrow(|hook| {
+        if let Some(hook) = hook {
+            hook();
+        }
+    });
     let mut path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if cfg!(windows) {
         if !path.as_os_str().is_ascii() {
@@ -677,13 +828,55 @@ mod tests {
     use crate::safety;
 
     #[test]
+    fn recursive_close_rechecks_promoted_child() {
+        let state = AppState::new();
+        let f = test_fixtures::with_submodule().unwrap();
+        let owner = state.open_repository(f.path()).unwrap().repo;
+        let child = state.open_submodule(owner, "vendor/lib").unwrap().repo;
+        let candidate = state.get(child).unwrap();
+        assert_eq!(candidate.owner, Some(owner));
+        assert_eq!(state.open_repository(&candidate.root).unwrap().repo, child);
+        state.close_family(child, Some(owner));
+        assert!(state.get(child).unwrap().listed);
+    }
+
+    #[test]
+    fn registration_resolves_paths_outside_shared_locks() {
+        let state = std::sync::Arc::new(AppState::new());
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..64 {
+            state.register(dir.path().join(n.to_string()), "other".into());
+        }
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let blocked = count.clone();
+        let other = state.clone();
+        RESOLUTION.set(Some(Box::new(move || {
+            if other.repos.try_read().is_none() || other.graph.try_read().is_none() {
+                blocked.set(blocked.get() + 1);
+            }
+        })));
+        let root = dir.path().join("new");
+        state
+            .find_or_register(
+                root.clone(),
+                "new".into(),
+                None,
+                root,
+                state.closes_so_far(),
+            )
+            .unwrap();
+        RESOLUTION.set(None);
+        assert_eq!(count.get(), 0);
+    }
+
+    #[test]
     fn review_alias_lookup_allows_a_close_and_rechecks_registration() {
         let state = AppState::new();
         let fixture = test_fixtures::linear(1).unwrap();
         let root = fixture.path();
         let alias = root.join(".git").join("..");
         let id = state.register(root.to_owned(), "repo".into());
-        let result = state.lookup_root(&alias, |path| {
+        let result = state.lookup_root(&alias, Scope::Listed, |path| {
             assert!(
                 state
                     .repos
@@ -743,8 +936,6 @@ mod tests {
         assert!(state.reachable.lock().contains_key(&again));
     }
 
-    // Close does not wait for the lane, so a reset still running when the repository was
-    // closed recorded its Undo afterwards — for an id nothing would ever clear again.
     #[test]
     fn a_mutation_finishing_after_its_repository_closed_leaves_no_undo_entry() {
         let state = AppState::new();

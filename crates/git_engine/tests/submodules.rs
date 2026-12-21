@@ -434,3 +434,29 @@ fn submodule_commands_ask_for_the_sign_in_of_each_submodule_url() {
         vec!["https://added.example/x.git".to_owned(), wanted]
     );
 }
+
+#[test]
+fn relative_local_override_keeps_its_local_origin() {
+    let f = test_fixtures::with_submodule().unwrap();
+    f.git(&[
+        "config",
+        "remote.origin.url",
+        "https://example.test/owner/project.git",
+    ])
+    .unwrap();
+    f.git(&["config", "submodule.vendor/lib.url", "../mirror"])
+        .unwrap();
+    let repo = open(&f);
+    for modules in [
+        repo.submodules().unwrap(),
+        repo.submodule_outline().unwrap(),
+    ] {
+        assert_eq!(modules[0].url, "../mirror");
+        assert!(
+            !modules[0]
+                .resolved_url
+                .as_deref()
+                .is_some_and(|url| url.contains("example.test"))
+        );
+    }
+}

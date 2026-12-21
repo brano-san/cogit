@@ -25,6 +25,7 @@ export interface Updates {
   report: (outcome: UpdateOutcome) => void | Promise<void>;
   /** Unsaved work and running operations: false keeps the app as it is (the Exit question). */
   mayInstall: () => Promise<boolean>;
+  resume?: () => Promise<void>;
   progress?: (label: string | null) => void;
 }
 
@@ -92,6 +93,7 @@ export async function checkForUpdates(
   }
 
   const unattended = atStartup && silent();
+  let preparing = false;
   let installing = false;
   let step = "confirm the update";
   try {
@@ -113,6 +115,7 @@ export async function checkForUpdates(
     step = "prepare for restart";
     const joined = unattended && !silent();
     if (joined && !(await io.confirm(outcome))) return outcome;
+    preparing = true;
     if (!(await io.mayInstall())) return outcome;
     if (unattended && !joined && !silent()) {
       if (!(await io.confirm(outcome)) || !(await io.mayInstall())) return outcome;
@@ -131,7 +134,10 @@ export async function checkForUpdates(
     io.report(failed);
     return failed;
   } finally {
-    if (!installing) io.progress?.(null);
+    if (!installing) {
+      if (preparing) await io.resume?.();
+      io.progress?.(null);
+    }
     await found.close().catch(err => io.report({ kind: "failed", reason: String(err) }));
   }
 }

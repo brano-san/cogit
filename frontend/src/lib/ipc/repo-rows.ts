@@ -28,3 +28,7 @@ export function backendLabels(roots: string[]) {
 export async function desktopBlock(root: string) {
   return sshHost((await backendLabels([root]))[0]) ? SSH_DESKTOP_REASON : null;
 }
+
+export async function repositoryKeys(roots: readonly string[]) {
+  return unwrap(await commands.repositoryKeys([...roots]));
+}

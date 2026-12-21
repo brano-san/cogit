@@ -132,6 +132,7 @@ pub fn forward_agent_events(state: Arc<AppState>, events: agent::Events) {
 }
 
 pub(crate) struct Sink {
+    pub(crate) launch: Arc<crate::backend::Launch>,
     pub(crate) host: Host,
     pub(crate) remotes: std::sync::Weak<RwLock<HashMap<RepoId, Remote>>>,
     pub(crate) journal: Arc<RwLock<VecDeque<git_engine::GitOutput>>>,
@@ -159,7 +160,7 @@ impl Sink {
                 AppEvent::WatchLimited { repo, error }
             }
             AgentEvent::Command(mut output) => {
-                output.id = git_engine::next_output_id();
+                output.id = self.launch.record_output(output.id);
                 output.repo = self.host.local_path(&output.repo).display().to_string();
                 let notice = CommandNotice::from(&output);
                 crate::record(&mut self.journal.write(), JOURNAL_CAPACITY, output);
@@ -174,7 +175,7 @@ impl Sink {
             .upgrade()?
             .read()
             .iter()
-            .find(|(_, remote)| remote.host() == &self.host && remote.id() == theirs)
+            .find(|(_, remote)| remote.belongs_to(&self.launch) && remote.id() == theirs)
             .map(|(id, _)| *id)
     }
 }

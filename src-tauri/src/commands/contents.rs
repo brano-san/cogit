@@ -217,7 +217,9 @@ pub async fn search_file_contents(
 
     let run = state.state.start_read();
     let cancel = run.token();
-    let _ = on_chunk.send(SearchChunk::Started { id: run.id() });
+    on_chunk
+        .send(SearchChunk::Started { id: run.id() })
+        .map_err(super::stream_error)?;
 
     let token = cancel.clone();
     let channel = on_chunk.clone();
@@ -229,10 +231,14 @@ pub async fn search_file_contents(
         };
 
         let mut total = 0_u32;
+        let mut delivery = Ok(());
         app_state.search_contents(repo, &request, &|| token.is_cancelled(), &mut |batch| {
             total = total.saturating_add(u32::try_from(batch.len()).unwrap_or(u32::MAX));
-            let _ = channel.send(SearchChunk::Matches { matches: batch });
+            if delivery.is_ok() {
+                delivery = channel.send(SearchChunk::Matches { matches: batch });
+            }
         })?;
+        delivery.map_err(super::stream_error)?;
         Ok(total)
     })
     .await;
@@ -240,9 +246,10 @@ pub async fn search_file_contents(
     drop(run);
     let total = counted?;
 
-    let _ = on_chunk.send(SearchChunk::Done {
-        total,
-        cancelled: cancel.is_cancelled(),
-    });
-    Ok(())
+    on_chunk
+        .send(SearchChunk::Done {
+            total,
+            cancelled: cancel.is_cancelled(),
+        })
+        .map_err(super::stream_error)
 }

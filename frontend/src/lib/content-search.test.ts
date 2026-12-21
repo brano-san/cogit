@@ -75,6 +75,34 @@ describe("keepFile", () => {
 describe("ContentSearch", () => {
   const QUERY = { text: "needle", regex: false, scope: "changed" as const };
 
+  it("keeps a rejected stream closed to delayed matches", async () => {
+    const { runs, run, cancel } = backend();
+    const search = new ContentSearch(() => REPO, run, cancel);
+    search.set(QUERY);
+    vi.advanceTimersByTime(SETTLE_MS);
+    const first = runs[0]!;
+    const batch: SearchChunk = { kind: "matches", matches: [{ path: "a", line: 1, preview: "needle" }] };
+    first.emit(batch);
+    first.fail(new Error("delivery failed"));
+    await vi.runAllTimersAsync();
+    first.emit(batch);
+    expect(search.error).toBe("delivery failed");
+    expect(search.hits).toEqual(new Map());
+    expect(search.busy).toBe(false);
+  });
+
+  it("waits for Done when invoke resolves before the channel", async () => {
+    const { runs, run, cancel } = backend();
+    const search = new ContentSearch(() => REPO, run, cancel);
+    search.set(QUERY);
+    vi.advanceTimersByTime(SETTLE_MS);
+    runs[0]!.finish();
+    await vi.runAllTimersAsync();
+    expect(search.busy).toBe(true);
+    runs[0]!.emit({ kind: "done", total: 0, cancelled: false });
+    expect(search.busy).toBe(false);
+  });
+
   it("waits for the typing pause before asking the backend", () => {
     const { run, cancel } = backend();
     const search = new ContentSearch(() => REPO, run, cancel);

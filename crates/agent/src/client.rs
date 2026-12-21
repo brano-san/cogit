@@ -23,6 +23,8 @@ pub enum AgentError {
     Handshake(String),
     #[error("the connection to the agent is lost: {0}")]
     Gone(String),
+    #[error("Cannot send agent request: {0}")]
+    Input(String),
 }
 
 type Outcome = Result<Json, Json>;
@@ -167,6 +169,15 @@ impl Client {
         })
     }
 
+    pub fn disconnect(&self, reason: &str) {
+        fail_all(&self.waiting, reason);
+    }
+
+    #[must_use]
+    pub fn terminal_reason(&self) -> Option<String> {
+        self.waiting.lock().gone.clone()
+    }
+
     #[must_use]
     pub fn is_gone(&self) -> bool {
         self.waiting.lock().gone.is_some()
@@ -226,6 +237,9 @@ impl Client {
             id,
             request,
             stopped: asked_to_stop,
+        })
+        .inspect_err(|_| {
+            self.waiting.lock().calls.remove(&id);
         })?;
         loop {
             match answer.recv_timeout(STOP_POLL) {
@@ -242,13 +256,14 @@ impl Client {
     }
 
     fn send(&self, frame: &impl serde::Serialize) -> Result<(), AgentError> {
-        let body = serde_json::to_vec(frame).map_err(std::io::Error::from);
-        body.and_then(|body| crate::frame::write_parts(&mut *self.output.lock(), &[&body]))
-            .map_err(|err| {
-                let reason = err.to_string();
-                fail_all(&self.waiting, &reason);
-                AgentError::Gone(reason)
-            })
+        let body = serde_json::to_vec(frame).map_err(|err| AgentError::Input(err.to_string()))?;
+        let length = crate::frame::frame_length(body.len())
+            .map_err(|err| AgentError::Input(err.to_string()))?;
+        crate::frame::write_checked(&mut *self.output.lock(), &[&body], length).map_err(|err| {
+            let reason = err.to_string();
+            fail_all(&self.waiting, &reason);
+            AgentError::Gone(reason)
+        })
     }
 
     fn gone(&self) -> AgentError {
@@ -267,8 +282,15 @@ fn deliver_replies<R: Read>(
     let reason = loop {
         match read_into(input, &mut scratch, true) {
             Ok(Some(FromAgent::Reply { id, outcome })) => {
+                let retired = outcome
+                    .as_ref()
+                    .is_err_and(|error| error.get() == crate::server::PANIC_REPLY);
                 if let Some(reply) = waiting.lock().calls.remove(&id) {
                     reply.send(Message::Done(outcome)).ok();
+                }
+                if retired {
+                    break "Agent task panicked. Check repository state before retrying."
+                        .to_owned();
                 }
             }
             Ok(Some(FromAgent::Chunk { id, data })) => {

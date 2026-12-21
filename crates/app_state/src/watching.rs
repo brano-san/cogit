@@ -25,6 +25,8 @@ impl AppState {
                     recent.retain(|id| *id != repo);
                     recent.insert(0, repo);
                     recent.truncate(KEPT_WATCHERS);
+                } else if KEPT_WATCHERS == 1 {
+                    recent.clear();
                 }
                 recent.clone()
             };
@@ -50,7 +52,7 @@ impl AppState {
         }
         let watch = step.elapsed();
         let step = std::time::Instant::now();
-        self.show_on_agents(repo);
+        self.show_on_agents();
         tracing::info!(
             repo = repo.map(|repo| repo.0),
             stopped,
@@ -107,8 +109,9 @@ impl AppState {
     /// pulse, read from the disk, does. One that agrees keeps the row: a row costs a status.
     #[must_use]
     pub fn pulse(&self, root: &Path) -> git_engine::RepoPulse {
-        let pulse = self.pulse_of(root);
-        let Some(repo) = self.find_by_root(root) else {
+        let registered = self.registered_root(root);
+        let crate::repo_rows::RowSample { pulse, state } = self.pulse_of(root, registered);
+        let Some(repo) = registered else {
             return pulse;
         };
         // `is_watched`, not the map: a watcher of a removed folder is in it and hears nothing.
@@ -118,11 +121,7 @@ impl AppState {
         let Some(row) = self.cached_rows.write().for_pulse(repo) else {
             return pulse;
         };
-        let stale = contradicts(&row, &pulse)
-            || self
-                .handle(repo)
-                .and_then(|handle| handle.state())
-                .is_ok_and(|state| state != row.state);
+        let stale = contradicts(&row, &pulse) || state.is_none_or(|state| state != row.state);
         if stale {
             self.forget_row(repo);
         }
@@ -267,4 +266,16 @@ impl AppState {
             .get(&repo)
             .is_some_and(fs_watcher::RepoWatcher::is_quiet)
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn clearing_selection_releases_the_watcher() {
+    let f = test_fixtures::linear(1).unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    state.show_repository(Some(repo));
+    assert!(state.is_watched(repo));
+    state.show_repository(None);
+    assert!(!state.is_watched(repo));
 }

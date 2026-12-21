@@ -354,7 +354,10 @@ class GraphStore {
       this.home += 1;
     }
     this.#shown = next;
-    if (this.#next === next) this.#next = null;
+    if (this.#next === next) {
+      this.#next = null;
+      this.error = null;
+    }
     this.#publish();
   }
 
@@ -461,7 +464,8 @@ class GraphStore {
       this.#adopt(of, block);
       this.#evict(of);
     } catch (err) {
-      if (of === this.#shown) this.error = asError(err);
+      if (of === (this.#next ?? this.#shown) && of.repo === repository.current?.repo) this.error = asError(err);
+      if (of === this.#next) this.#next = null;
       return;
     } finally {
       of.asking.delete(index);
@@ -484,7 +488,7 @@ class GraphStore {
   /** The walk ended without its last count. Rust's own figure, or false once it is gone. */
   async #settle(of: Walk, load: number): Promise<boolean> {
     if (of.generation === null) return false;
-    const block = await graphWindow(of.repo, of.generation, 0, 0).catch(() => null);
+    const block = await graphWindow(of.repo, of.generation, 0, 0);
     if (load !== this.#loads) return true;
     if (!block) return false;
     this.#adopt(of, block);

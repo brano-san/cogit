@@ -1,7 +1,7 @@
 //! The commit graph: the walk, windows of its rows and their paint, lookups over it (M4).
 
 use super::blocking;
-use app_state::{DEFAULT_CHUNK_SIZE, GraphReport, RepoId};
+use app_state::{GraphReport, RepoId};
 use git_engine::{CommitQuery, CommitRow, Found, GitError};
 
 /// The walk and its layout stay in Rust; the channel only says how far it got and the
@@ -53,7 +53,7 @@ pub async fn graph_window(
     let app_state = state.state.clone();
     // Blocking: a window with texts nobody read yet reads up to `count` commits from disk.
     blocking("graph_window", move || {
-        Ok(app_state.graph_window_wire(repo, generation, start, count))
+        app_state.try_graph_window_wire(repo, generation, start, count)
     })
     .await
 }
@@ -116,15 +116,12 @@ pub async fn lost_commits(
     on_chunk: tauri::ipc::Channel<Vec<CommitRow>>,
 ) -> Result<u32, GitError> {
     let app_state = state.state.clone();
-    let lost = blocking("lost_commits", move || {
-        app_state.lost_commits(repo, u32::MAX)
-    })
-    .await?;
-    let total = u32::try_from(lost.len()).unwrap_or(u32::MAX);
-    for chunk in super::in_chunks(lost, DEFAULT_CHUNK_SIZE) {
-        let _ = on_chunk.send(chunk);
-    }
-    Ok(total)
+    super::blocking_chunks(
+        "lost_commits",
+        move || app_state.lost_commits(repo, u32::MAX),
+        move |chunk| on_chunk.send(chunk).map_err(super::stream_error),
+    )
+    .await
 }
 
 #[tauri::command]

@@ -32,27 +32,16 @@ impl AppState {
         if task != git_engine::MaintenanceTask::Gc {
             return handle.run_maintenance_with(task, options, &[], on_line);
         }
-        let lane = self.lane_of(repo);
-        let repositories: Vec<_> = self
+        let store = self
+            .get(repo)
+            .ok_or_else(|| crate::not_open(repo))?
+            .common_dir;
+        let related = self
             .repos
             .read()
             .values()
-            .filter(|open| open.lane == lane)
+            .filter(|open| open.common_dir == store)
             .map(|open| open.id)
-            .collect();
-        let common = handle.common_dir().canonicalize()?;
-        let related = repositories
-            .into_iter()
-            .filter(|&id| {
-                id == repo
-                    || self.unjournaled_handle(id).is_ok_and(|other| {
-                        other.common_dir() == handle.common_dir()
-                            || other
-                                .common_dir()
-                                .canonicalize()
-                                .is_ok_and(|path| path == common)
-                    })
-            })
             .collect();
         let blobs = self.maintenance_undo_blobs(&related);
         let result = handle.run_maintenance_with(task, options, &blobs, on_line);

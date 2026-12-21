@@ -8,8 +8,6 @@ use serde::Serialize;
 
 use super::blocking;
 
-const CHUNK: usize = 200;
-
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum BlameChunk {
@@ -44,15 +42,12 @@ pub async fn investigate_log(
     on_chunk: tauri::ipc::Channel<Vec<FileRevision>>,
 ) -> Result<u32, GitError> {
     let app_state = state.state.clone();
-    let log = blocking("investigate_log", move || {
-        app_state.file_log(repo, &path, rev.as_deref(), follow)
-    })
-    .await?;
-    let total = u32::try_from(log.len()).unwrap_or(u32::MAX);
-    for chunk in super::in_chunks(log, CHUNK) {
-        let _ = on_chunk.send(chunk);
-    }
-    Ok(total)
+    super::blocking_chunks(
+        "investigate_log",
+        move || app_state.file_log(repo, &path, rev.as_deref(), follow),
+        move |chunk| on_chunk.send(chunk).map_err(super::stream_error),
+    )
+    .await
 }
 
 /// The file at `rev` (the working tree when absent), each line with its origin.
@@ -68,27 +63,34 @@ pub async fn investigate_blame(
 ) -> Result<u32, GitError> {
     let app_state = state.state.clone();
     let started = std::time::Instant::now();
-    let report = blocking("investigate_blame", move || {
-        app_state.blame_origins(repo, &path, rev.as_deref(), ignore_whitespace)
-    })
-    .await?;
-    tracing::debug!(
-        repo = repo.0,
-        lines = report.lines.len(),
-        commits = report.commits.len(),
-        elapsed_ms = started.elapsed().as_millis(),
-        "blame with origins computed"
-    );
+    let header = on_chunk.clone();
+    super::blocking_chunks(
+        "investigate_blame",
+        move || {
+            let report = app_state.blame_origins(repo, &path, rev.as_deref(), ignore_whitespace)?;
+            tracing::debug!(
+                repo = repo.0,
+                lines = report.lines.len(),
+                commits = report.commits.len(),
+                elapsed_ms = started.elapsed().as_millis(),
+                "blame with origins computed"
+            );
 
-    let total = u32::try_from(report.lines.len()).unwrap_or(u32::MAX);
-    let _ = on_chunk.send(BlameChunk::Header {
-        commits: report.commits,
-        sources: report.sources,
-    });
-    for lines in super::in_chunks(report.lines, CHUNK) {
-        let _ = on_chunk.send(BlameChunk::Lines { lines });
-    }
-    Ok(total)
+            header
+                .send(BlameChunk::Header {
+                    commits: report.commits,
+                    sources: report.sources,
+                })
+                .map_err(super::stream_error)?;
+            Ok(report.lines)
+        },
+        move |lines| {
+            on_chunk
+                .send(BlameChunk::Lines { lines })
+                .map_err(super::stream_error)
+        },
+    )
+    .await
 }
 
 /// Searches in the background where a block came from; `cancel_operation` stops it.

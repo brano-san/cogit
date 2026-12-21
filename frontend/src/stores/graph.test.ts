@@ -815,3 +815,38 @@ describe("clearing the filter with a commit selected", () => {
     expect(graph.rowAt(0)?.commit.oid).toBe("a0");
   });
 });
+
+it("surfaces a transport error for a pending graph", async () => {
+  await loaded(A, ["before"]);
+  const done = graph.load(A);
+  commands.graphWindow.mockRejectedValueOnce(new Error("transport failed"));
+  await last().send(["after"], true);
+  last().finish();
+  await done;
+  expect(graph.error).toBeTruthy();
+});
+
+it.each([true, false])("ignores an outgoing graph failure before promotion: %s", async (before) => {
+  const first = graph.load(A);
+  await last().send(ids(10000, "a"), true);
+  last().finish();
+  await first;
+  let reject!: (error: Error) => void;
+  commands.graphWindow.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const late = graph.entry(9000);
+  open(B);
+  const next = graph.load(B);
+  if (before) {
+    reject(new Error("A lost"));
+    await late;
+  }
+  await last().send(["b"], true);
+  last().finish();
+  await next;
+  if (!before) {
+    reject(new Error("A lost"));
+    await late;
+  }
+  expect(oids()).toEqual(["b"]);
+  expect(graph.error).toBeNull();
+});

@@ -18,11 +18,14 @@ export class ExitFlow {
   /** Queued and running operations, kept live while the dialog is open. */
   pending = $state.raw<Map<number, Operation>>(new Map());
   waiting = $state(false);
+  forced = false;
 
   #asking = false;
   #resolve: ((go: boolean) => void) | null = null;
   #meanwhile: OperationChanged[] | null = null;
   #failed = false;
+  #snapshot: (() => Promise<Operation[]>) | null = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
   #next: ExitSource | null = null;
 
   get variant(): ExitVariant {
@@ -56,6 +59,7 @@ export class ExitFlow {
   ): Promise<boolean> {
     if (this.#asking) return false;
     this.#asking = true;
+    this.forced = false;
     this.#meanwhile = [];
     const operations = await Promise.resolve()
       .then(snapshot)
@@ -71,7 +75,11 @@ export class ExitFlow {
     this.waiting = false;
     this.#failed = false;
     this.prompt = { source };
-    return new Promise((resolve) => (this.#resolve = resolve));
+    this.#snapshot = snapshot;
+    return new Promise((resolve) => {
+      this.#resolve = resolve;
+      if (source === "system") this.#reconcile();
+    });
   }
 
   /** Returns the `confirmExit` to store, or null to leave the setting alone. */
@@ -81,10 +89,33 @@ export class ExitFlow {
       this.waiting = true;
       this.#failed = false;
       this.#settle();
+      this.#reconcile();
       return null;
     }
+    this.forced = action === "exitAnyway";
     this.#finish(action !== "cancel");
     return stored;
+  }
+
+  #reconcile(): void {
+    const active = this.#resolve;
+    const snapshot = this.#snapshot;
+    if (!active || !snapshot || this.#timer !== null) return;
+    this.#timer = setTimeout(async () => {
+      const events: OperationChanged[] = [];
+      this.#meanwhile = events;
+      try {
+        const operations = await snapshot();
+        if (this.#resolve !== active) return;
+        this.#meanwhile = null;
+        this.#timer = null;
+        this.pending = seedPending(operations, events);
+        this.#settle();
+        this.#reconcile();
+      } catch {
+        if (this.#resolve === active) this.#finish(false);
+      }
+    }, 1000);
   }
 
   #settle(): void {
@@ -95,6 +126,10 @@ export class ExitFlow {
 
   #finish(go: boolean): void {
     const resolve = this.#resolve;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#snapshot = null;
+    this.#meanwhile = null;
     this.#resolve = null;
     this.#asking = false;
     this.prompt = null;
