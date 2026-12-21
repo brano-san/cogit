@@ -78,7 +78,6 @@ fn parse_rgb(hex: &str) -> Option<u32> {
 /// `GTK_THEME` makes GTK ignore prefer-dark (GWSL exports `Adwaita:dark`): before GTK
 /// starts the variable goes, and what it said is returned for the log.
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
 #[allow(unsafe_code, clippy::missing_safety_doc)]
 pub unsafe fn take_gtk_theme() -> Option<String> {
     let theme = std::env::var("GTK_THEME").ok()?;
