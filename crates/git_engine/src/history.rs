@@ -247,9 +247,7 @@ pub(crate) fn inspect_commit<T>(
         .find_commit(id)
         .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
     let (author, committer) = header_signatures(&commit)?;
-    let time = committer
-        .time()
-        .map_err(|err| GitError::Internal(format!("cannot read commit time: {err}")))?;
+    let time = committer.time().unwrap_or_default();
     let raw = history_message(encoding, &commit);
     let text = String::from_utf8_lossy(&raw);
     let (summary, _) = crate::commit::split_subject(&text);

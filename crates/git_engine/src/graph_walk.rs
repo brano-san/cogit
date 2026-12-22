@@ -456,13 +456,14 @@ fn walk_header(iter: gix::objs::CommitRefIter<'_>) -> Option<(i64, Parents)> {
         {
             Token::Parent { id } => parents.push(id),
             Token::Committer { signature } => {
+                // As git does: dropping the commit would drop everything behind it too.
                 let time = signature
                     .trim()
                     .time()
                     .inspect_err(
-                        |err| tracing::warn!(error = %err, "skipping a commit without a time"),
+                        |err| tracing::warn!(error = %err, "a commit without a time counts as 1970"),
                     )
-                    .ok()?;
+                    .unwrap_or_default();
                 return Some((time.seconds, parents));
             }
             _ => {}
