@@ -23,7 +23,7 @@ const A = 1 as RepoId;
 const B = 2 as RepoId;
 
 const branch = { id: "local:main", kind: "local", label: "main", depth: 1, rev: "main", oid: "a1", branch: summary(A, "A").branches[0] } as RefNode;
-const stash = { id: "stash:0", kind: "stash", label: "WIP", depth: 1, rev: "stash@{0}", oid: "s1" } as RefNode;
+const stash = { id: "stash:s1", kind: "stash", label: "WIP", depth: 1, rev: "stash@{0}", oid: "s1" } as RefNode;
 
 const afterRefChange = vi.fn(async (_worked: RepoId) => {});
 

@@ -314,7 +314,7 @@ describe("refLabels for stashes", () => {
   it("labels a stash commit with its name and keeps the message for the tooltip", () => {
     const [label] = refLabels([], [], null, { stashes: [stash(0, S, "On main: halfway")] }).get(S) ?? [];
 
-    expect(label).toEqual({ text: "stash@{0}", kind: "stash", title: "stash@{0}\nOn main: halfway" });
+    expect(label).toEqual({ text: "stash@{0}", kind: "stash", stash: S, title: "stash@{0}\nOn main: halfway" });
   });
 
   it("puts a stash label after the branch and tag labels", () => {

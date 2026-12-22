@@ -371,7 +371,7 @@ export function buildRefTree(input: RefTreeInput): RefNode[] {
   const stashes = input.stashes
     .filter((entry) => matches(entry.message, entry.oid, needle))
     .map<RefNode>((entry) => ({
-      id: `stash:${entry.index}`,
+      id: stashNodeId(entry, input.stashes),
       kind: "stash",
       // Date, then message, both beside the box: `stash@{n}` said nothing a user needs.
       label: entry.message,
@@ -528,7 +528,14 @@ export function toggleNode(
 export function visibleTips(nodes: readonly RefNode[], visible: ReadonlySet<string>): string[] {
   return nodes
     .filter((node) => node.rev !== undefined && !node.disabled && visible.has(node.id))
-    .map((node) => node.rev as string);
+    .map((node) => (node.kind === "stash" && node.oid ? node.oid : (node.rev as string)));
+}
+
+/** By commit, not by number: `stash@{0}` is another stash after the next push or drop, and
+    its box would be ticked. The same commit stored twice keeps two rows apart. */
+export function stashNodeId(entry: { index: number; oid: string }, all: readonly { index: number; oid: string }[]): string {
+  const first = all.find((each) => each.oid === entry.oid);
+  return first && first.index !== entry.index ? `stash:${entry.oid}:${entry.index}` : `stash:${entry.oid}`;
 }
 
 /** HEAD alone: a box says whether a ref's history is drawn, not whether its label is —

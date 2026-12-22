@@ -49,6 +49,8 @@ export interface RefLabel {
   name?: string;
   /** The tooltip, when it says more than `text`. */
   title?: string;
+  /** A stash's commit: its box in Branches goes by it, the number moves. */
+  stash?: string;
   /** Another worktree has this branch checked out (#25). */
   worktree?: WorktreeMark;
   /** A local branch apart from its upstream: `+2 -1`, a block right before the label. */
@@ -174,7 +176,7 @@ export function refLabels(
   }
   for (const stash of extras.stashes ?? []) {
     const text = `stash@{${stash.index}}`;
-    add(stash.oid, { text, kind: "stash", title: `${text}\n${stash.message}` });
+    add(stash.oid, { text, kind: "stash", stash: stash.oid, title: `${text}\n${stash.message}` });
   }
 
   for (const labels of byOid.values()) {

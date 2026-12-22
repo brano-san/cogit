@@ -49,7 +49,7 @@ describe("refTip", () => {
   });
 
   it("names a stash and its comment", () => {
-    const stash = { id: "stash:0", kind: "stash", label: "WIP on feature", depth: 1, rev: "stash@{0}", oid: details.oid } as RefNode;
+    const stash = { id: `stash:${details.oid}`, kind: "stash", label: "WIP on feature", depth: 1, rev: "stash@{0}", oid: details.oid } as RefNode;
     expect(refTip(stash, details)?.split("\n").slice(0, 2)).toEqual(["Stash: stash@{0}", "Comment: WIP on feature"]);
   });
 

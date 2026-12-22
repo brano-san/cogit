@@ -340,7 +340,8 @@
   import { refs } from "$stores/refs.svelte";
   import { stashView } from "$stores/stash-view.svelte";
   import { buildRefTree, defaultTagOrder, visibleTips, type RefNode, type RefTreeInput } from "$lib/ref-nodes";
-  import { keptIfSameFields, sameGraphRefs } from "$lib/same-data";
+  import { keptIfSameFields, sameData, sameGraphRefs } from "$lib/same-data";
+  import { stashIndex } from "$lib/stash-target";
   import { withTracked } from "$lib/selected-refs";
 
   const measure = measurer((label, ms, detail) => void reportTiming(label, ms, detail));
@@ -1622,17 +1623,30 @@ ${event.error}`,
     untrack(() => refs.know(nodes));
   });
 
+  function tickedTips(): string[] {
+    const nodes = buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() });
+    const ticked = settings.current.graphIncludeTracked
+      ? withTracked(refs.visible, repo?.branches ?? [])
+      : refs.visible;
+    return visibleTips(nodes, ticked);
+  }
+
+  // A stash is drawn by its commit, which outlives a drop: the walk has to be told.
+  $effect(() => {
+    void stashes.entries;
+    untrack(() => {
+      if (!graph.visibleRefs || ![...refs.visible].some((id) => id.startsWith("stash:"))) return;
+      if (!sameData(tickedTips(), graph.visibleRefs)) void reloadGraph();
+    });
+  });
+
   /** Ticking a box changes which tips the walk starts from, so the graph is rebuilt.
       The ticks live on the graph store, so a later search keeps them. */
   async function reloadGraph() {
     const id = repo?.repo;
     if (!id) return;
     const watch = measure("reload-graph");
-    const nodes = buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() });
-    const ticked = settings.current.graphIncludeTracked
-      ? withTracked(refs.visible, repo?.branches ?? [])
-      : refs.visible;
-    graph.visibleRefs = visibleTips(nodes, ticked);
+    graph.visibleRefs = tickedTips();
     await graph.load(id, graph.query);
     watch.stop(`${graph.walkedTotal} commits`);
   }
@@ -1655,7 +1669,7 @@ ${event.error}`,
     if (node.kind === "stash") {
       commit.clear();
       diff.clear();
-      void stashView.select(id, Number(node.id.slice("stash:".length)));
+      void stashView.select(id, stashIndex(node.rev));
       return;
     }
 

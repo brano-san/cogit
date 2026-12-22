@@ -114,7 +114,7 @@
   import { askMerge, squashQuestion } from "$lib/merge-choice";
   import { settings } from "$stores/settings.svelte";
   import { stashView } from "$stores/stash-view.svelte";
-  import { stashTarget } from "$lib/stash-target";
+  import { stashIndex, stashTarget } from "$lib/stash-target";
   import { openReview } from "$lib/review-open";
   import { stashes } from "$stores/stashes.svelte";
   import { worktree } from "$stores/worktree.svelte";
@@ -326,15 +326,10 @@
     }
   }
 
-  function stashIndexOf(text: string): number {
-    return Number(/\{(\d+)\}/.exec(text)?.[1] ?? Number.NaN);
-  }
-
   /** A stash label in the graph gets the stash menu of Branches (#35). */
   async function stashLabelContext(text: string, oid: string, x: number, y: number) {
-    const index = stashIndexOf(text);
-    if (Number.isNaN(index)) return;
-    const node: RefNode = { id: `stash:${index}`, kind: "stash", label: text, depth: 1, rev: text, oid };
+    if (Number.isNaN(stashIndex(text))) return;
+    const node: RefNode = { id: `stash:${oid}`, kind: "stash", label: text, depth: 1, rev: text, oid };
     await branchesContext(node, x, y);
   }
 
@@ -373,7 +368,7 @@
       const base = { ...blank(), oid, details: loaded?.details ?? null, facts, node };
 
       if (node.kind === "stash") {
-        const stash = stashTarget(stashes.entries, Number(node.id.slice("stash:".length)), node.oid);
+        const stash = stashTarget(stashes.entries, stashIndex(node.rev), node.oid);
         if (!stash) return;
         await show(keep, { ...base, stash }, branchesStashMenu(facts, at), x, y);
       } else if (node.kind === "tag") {
@@ -713,7 +708,7 @@
     const summary = repository.current;
     if (!summary) return;
     if (label.kind === "stash") {
-      openApplyStash(stashIndexOf(label.text), oid);
+      openApplyStash(stashIndex(label.text), oid);
       return;
     }
     const found = labelTarget(label, summary.branches, summary.tags, worktreeMarks(worktrees.entries, summary.branches));
@@ -728,7 +723,7 @@
   }
 
   export function applyStashNode(node: RefNode) {
-    openApplyStash(Number(node.id.slice("stash:".length)), node.oid);
+    openApplyStash(stashIndex(node.rev), node.oid);
   }
 
   /** `paths` is `null` with every file ticked: a plain apply or pop. Otherwise only those
