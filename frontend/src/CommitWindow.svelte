@@ -474,6 +474,7 @@
       <textarea
         bind:this={field}
         bind:value={message}
+        readonly={committing}
         aria-label="Commit message"
         spellcheck="false"
         class={{ "commit-message-guides": guides !== null }}
