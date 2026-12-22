@@ -1,6 +1,8 @@
 import { render } from "svelte/server";
+import type { ComponentProps } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import CommitList from "../components/graph/CommitList.svelte";
+import RebaseEditor from "../components/graph/RebaseEditor.svelte";
 import CommandPalette from "../components/layout/CommandPalette.svelte";
 import FindObject from "../components/layout/FindObject.svelte";
 import StateBanner from "../components/layout/StateBanner.svelte";
@@ -72,5 +74,15 @@ describe("what the window says of its state", () => {
     const label = (problems: number) =>
       /aria-label="(Show Output[^"]*)"/.exec(render(StatusBar, { props: { activity: { label: "", tone: "idle", busy: false } as never, problems } }).body)?.[1];
     expect([0, 1, 3].map(label)).toEqual(["Show Output", "Show Output, 1 problem", "Show Output, 3 problems"]);
+  });
+
+  it("counts one commit as one", () => {
+    const props = {
+      base: "abc", plan: [{ oid: "a1", action: "pick", message: "fix" }], published: false, busy: false, paused: false,
+      onplan: noop, onpaused: noop, onrun: noop, onclose: noop,
+    } as unknown as ComponentProps<typeof RebaseEditor>;
+    const { body } = render(RebaseEditor, { props });
+    expect(body).toContain("Rebase 1 commit onto");
+    expect(body).toContain("1 commit will remain");
   });
 });

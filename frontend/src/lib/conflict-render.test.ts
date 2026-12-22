@@ -18,7 +18,7 @@ it.each([false, true])("renders the modify/delete fallback while saving is %s", 
     },
   });
   expect(page.body).toContain("Edit by hand");
-  expect(page.body).toContain("Take theirs (delete)");
+  expect(page.body).toContain("Take Theirs (delete)");
   expect(page.body).toContain("edited");
   const buttons = page.body.match(/<button[^>]*>/g) ?? [];
   expect(buttons).toHaveLength(4);

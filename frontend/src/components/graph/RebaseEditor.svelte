@@ -31,6 +31,7 @@
   /** The plan as git wrote it, to tell a changed one from it. */
   const initial = untrack(() => plan);
 
+  const commits = (count: number) => `${count} commit${count === 1 ? "" : "s"}`;
   const problem = $derived(planProblem(plan));
   const remaining = $derived(previewCount(plan));
   const runnable = $derived(problem === null && !busy);
@@ -60,7 +61,7 @@
 </script>
 
 <Dialog
-  title="Rebase {plan.length} commits onto {shortRev(base)}"
+  title="Rebase {commits(plan.length)} onto {shortRev(base)}"
   {onclose}
   onconfirm={run}
   dirty={planChanged(initial, plan)}
@@ -126,7 +127,7 @@
   </div>
 
   {#snippet footer()}
-    <span class="preview">{remaining} commits will remain</span>
+    <span class="preview">{commits(remaining)} will remain</span>
     <span class="pause">
       <Checkbox checked={paused} onchange={(checked) => onpaused(checked)} label="Pause after each commit" />
     </span>
