@@ -4,20 +4,17 @@
   import Dialog from "$components/common/Dialog.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
   import FileStateIcon from "$components/common/FileStateIcon.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
   import VirtualList from "$components/common/VirtualList.svelte";
   import DiffView from "$components/diff/DiffView.svelte";
   import ImageDiff from "$components/diff/ImageDiff.svelte";
-  import Notifications from "$components/layout/Notifications.svelte";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
   import Splitter from "$components/layout/Splitter.svelte";
   import { untrack } from "svelte";
-  import { installChildWindow } from "$lib/child-window";
   import { fileState } from "$lib/file-state";
   import { shortOid } from "$lib/format";
   import { onRepoChanged, repoRefs, type FileEntry } from "$lib/ipc";
   import { baseOptions, baseCaption, reloadsOn } from "$lib/review-view";
   import { branchName, parseReview, reviewTitle } from "$lib/review-params";
-  import { followSettings } from "$lib/settings-sync";
   import { diff } from "$stores/diff.svelte";
   import { ReviewStore } from "$stores/review.svelte";
   import { settings } from "$stores/settings.svelte";
@@ -25,9 +22,6 @@
 
   const request = parseReview(window.location.search);
   const review = new ReviewStore((repo, spec, path) => void diff.load(repo, spec, path));
-
-  $effect(() => installChildWindow(window));
-  $effect(() => followSettings(() => void settings.reload()));
 
   let branches = $state.raw<string[]>([]);
   let branchLoad = 0;
@@ -65,12 +59,6 @@
       clearTimeout(timer);
       void pending.then((stop) => stop()).catch(() => {});
     };
-  });
-
-  $effect(() => {
-    const title = request ? reviewTitle(request.branch, request.repoName) : "Cogit — Review Branch";
-    document.title = title;
-    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().setTitle(title)).catch(() => {});
   });
 
   const options = $derived(baseOptions(branches, baseQuery));
@@ -121,8 +109,7 @@
 
 <svelte:window {onkeydown} onfocus={() => { if (review.repo !== null) refresh(); }} />
 
-<TooltipLayer />
-<Notifications />
+<ChildWindow title={request ? reviewTitle(request.branch, request.repoName) : "Cogit — Review Branch"} />
 
 <div class="window">
   {#if !request}

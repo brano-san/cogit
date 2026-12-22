@@ -5,7 +5,7 @@
   import { untrack } from "svelte";
   import { chooseTool, matches as matchingTools } from "$lib/file-tools";
   import ConfirmDialog from "$components/common/ConfirmDialog.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
   import SolverBand from "$components/solver/SolverBand.svelte";
   import ScrollMarks from "$components/common/ScrollMarks.svelte";
   import SolverMenuBar from "$components/solver/SolverMenuBar.svelte";
@@ -29,12 +29,11 @@
     type MergeToolFinished,
     type SolverData,
   } from "$lib/ipc";
-  import { closeGuard, installChildWindow, onDiskChange, onMenuAction } from "$lib/child-window";
+  import { closeGuard, onDiskChange, onMenuAction } from "$lib/child-window";
   import { failureText } from "$lib/merge-params";
   import { modals } from "$lib/modal-stack";
   import { editContext } from "$lib/mac-edit-context";
   import { foreign, ON_MAC, primary } from "$lib/platform";
-  import { followSettings } from "$lib/settings-sync";
   import { followGrammar } from "$lib/highlight";
   import { createSolverSession } from "$lib/solver-session.svelte";
   import { SolverEditors, languageExtension, type PaneName, type Snapshot } from "$lib/solver-editor";
@@ -70,11 +69,6 @@
   const request = parseSolver(window.location.search);
   const toolBlock = request?.ssh ? SSH_DESKTOP_REASON : null;
   const win = getCurrentWindow();
-
-  // No browser menu, and Esc / Ctrl+W close the window.
-  $effect(() => installChildWindow(window, "solver"));
-  // What Preferences changes in the main window reaches this one too (F-335).
-  $effect(() => followSettings(() => void settings.reload()));
 
   let data = $state.raw<SolverData | null>(null);
   let loadFailed = $state<string | null>(null);
@@ -148,9 +142,8 @@
   }
 
   $effect(() => {
-    const ready = settings.load();
     if (!request) return;
-    void Promise.all([load(), ready]).then(async () => {
+    void Promise.all([load(), settings.ready()]).then(async () => {
       if ((await mergeToolsRunning(request.repo)).includes(request.path)) toolRunning = true;
       else if (data && (request.tool || matchingTools(settings.current.mergeRules, request.path).length)) void runExternal();
     });
@@ -172,10 +165,6 @@
         })
       : undefined,
   );
-
-  $effect(() => {
-    document.title = request ? `Cogit — Conflict Solver — ${request.path}` : "Cogit — Conflict Solver";
-  });
 
   // The editors are made once the page has somewhere to put them, and again for another read.
   $effect(() => {
@@ -661,7 +650,7 @@
 
 <svelte:window {onkeydown} />
 
-<TooltipLayer />
+<ChildWindow surface="solver" title={request ? `Cogit — Conflict Solver — ${request.path}` : "Cogit — Conflict Solver"} />
 
 <div class="window">
   {#if !request}

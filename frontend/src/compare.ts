@@ -1,10 +1,4 @@
-import { mount } from "svelte";
 import CompareWindow from "./CompareWindow.svelte";
-import "./boot";
+import { mountPage } from "./boot";
 
-const target = document.getElementById("app");
-if (!target) {
-  throw new Error("mount target #app is missing from compare.html");
-}
-
-export default mount(CompareWindow, { target });
+mountPage(CompareWindow);

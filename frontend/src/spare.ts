@@ -1,4 +1,4 @@
-import { mount, type Component } from "svelte";
+import type { Component } from "svelte";
 import BlameWindow from "./BlameWindow.svelte";
 import CommitWindow from "./CommitWindow.svelte";
 import CompareWindow from "./CompareWindow.svelte";
@@ -7,7 +7,7 @@ import ErrorsWindow from "./ErrorsWindow.svelte";
 import InvestigateWindow from "./InvestigateWindow.svelte";
 import ReviewWindow from "./ReviewWindow.svelte";
 import SolverWindow from "./SolverWindow.svelte";
-import "./boot";
+import { mountPage } from "./boot";
 import { commands } from "$lib/ipc/bindings";
 import { windowOf, type ChildWindow } from "$lib/spare-window";
 import { bootTheme } from "$stores/theme.svelte";
@@ -25,11 +25,6 @@ const WINDOWS: Record<ChildWindow, Component> = {
   solver: SolverWindow,
 };
 
-const target = document.getElementById("app");
-if (!target) {
-  throw new Error("mount target #app is missing from spare.html");
-}
-
 // Read while waiting, and kept current: the window this becomes starts on them at once
 // instead of three round trips after it was asked for (a diff window said "Loading…").
 void settings.ready();
@@ -41,5 +36,5 @@ void (async () => {
   if (address === null || kind === null) return;
   history.replaceState(null, "", address);
   bootTheme();
-  mount(WINDOWS[kind], { target });
+  mountPage(WINDOWS[kind]);
 })();

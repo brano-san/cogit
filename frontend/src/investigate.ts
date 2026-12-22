@@ -1,10 +1,4 @@
-import { mount } from "svelte";
 import InvestigateWindow from "./InvestigateWindow.svelte";
-import "./boot";
+import { mountPage } from "./boot";
 
-const target = document.getElementById("app");
-if (!target) {
-  throw new Error("mount target #app is missing from investigate.html");
-}
-
-export default mount(InvestigateWindow, { target });
+mountPage(InvestigateWindow);

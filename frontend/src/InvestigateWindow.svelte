@@ -4,7 +4,7 @@
   import { onMount, untrack } from "svelte";
   import DiffView from "$components/diff/DiffView.svelte";
   import Dialog from "$components/common/Dialog.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
   import Splitter from "$components/layout/Splitter.svelte";
   import BlamePanel from "$components/investigate/BlamePanel.svelte";
   import DeeperBar from "$components/investigate/DeeperBar.svelte";
@@ -13,7 +13,7 @@
   import NavigationPanel from "$components/investigate/NavigationPanel.svelte";
   import OriginCandidates from "$components/investigate/OriginCandidates.svelte";
   import OriginView from "$components/investigate/OriginView.svelte";
-  import { installChildWindow, onMenuAction } from "$lib/child-window";
+  import { onMenuAction } from "$lib/child-window";
   import type { DiffSpec, RepoId } from "$lib/ipc";
   import {
     cancelOriginSearch,
@@ -29,7 +29,6 @@
   import { InvestigateSession, type InvestigateBackend } from "$lib/investigate/session.svelte";
   import { avatars } from "$stores/avatars.svelte";
   import { diff } from "$stores/diff.svelte";
-  import { followSettings } from "$lib/settings-sync";
   import { settings } from "$stores/settings.svelte";
 
   const request = parseInvestigate(window.location.search);
@@ -53,22 +52,14 @@
 
   // `onMount` does not track: the session reads its own state while starting.
   onMount(() => {
-    document.title = request ? investigateTitle(request.start.path, request.repoName) : "Investigate";
-    const undoWindow = installChildWindow(window);
     const undoMenu = onMenuAction(window, (action) => {
       const command = commandOf(action);
       if (command) run(command);
     });
-    const showAvatars = () => avatars.apply(settings.current.avatars === "gravatar");
-    void settings.load().then(showAvatars);
-    // What Preferences changes in the main window reaches this one too (F-335).
-    const undoSettings = followSettings(() => void settings.reload().then(showAvatars));
     void session?.start();
     const tick = setInterval(() => (now = Math.floor(Date.now() / 1000)), 60_000);
     return () => {
-      undoWindow();
       undoMenu();
-      undoSettings();
       clearInterval(tick);
       session?.dispose();
     };
@@ -187,7 +178,10 @@
   }
 </script>
 
-<TooltipLayer />
+<ChildWindow
+  title={request ? investigateTitle(request.start.path, request.repoName) : "Investigate"}
+  onsettings={() => avatars.apply(settings.current.avatars === "gravatar")}
+/>
 
 <div class="window">
   {#if !session || !request || !panels}
