@@ -110,6 +110,8 @@ export type AppCommandId =
   | "copy-pr"
   | "blame"
   | "diff-wrap"
+  | "continue"
+  | "skip"
   | "abort";
 
 /** One action per id; a toolbar button busies itself while the promise it returns runs. */
@@ -150,6 +152,11 @@ export interface AppCommandFacts {
 
 const SELECT_COMMIT = "Select a commit first";
 const NO_FILE_IN_DIFF = "No file is open in the Diff panel";
+
+function notOffered(banner: Banner | null, action: "continue" | "skip"): string | undefined {
+  if (banner?.actions.includes(action)) return undefined;
+  return abortAction(banner) ? `The operation in progress has no ${action}` : "Nothing is in progress";
+}
 
 export function appCommands(facts: AppCommandFacts, run: AppCommandActions): PaletteCommand[] {
   const noRepo = reasonFor({ repository: true }, facts.context);
@@ -483,6 +490,20 @@ export function appCommands(facts: AppCommandFacts, run: AppCommandActions): Pal
       shortcut: prettyKeys("Alt+Z"),
       synonyms: ["wrap", "word wrap", "soft wrap", "long lines"],
       run: run["diff-wrap"],
+    },
+    {
+      id: "continue",
+      title: "Continue Operation In Progress",
+      synonyms: ["rebase --continue", "resume"],
+      unavailable: notOffered(facts.banner, "continue"),
+      run: run.continue,
+    },
+    {
+      id: "skip",
+      title: "Skip Commit of Operation In Progress",
+      synonyms: ["rebase --skip"],
+      unavailable: notOffered(facts.banner, "skip"),
+      run: run.skip,
     },
     {
       id: "abort",

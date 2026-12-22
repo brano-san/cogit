@@ -202,6 +202,8 @@ describe("app commands", () => {
       ["copy-pr", "Copy Pull Request Link"],
       ["blame", "Blame This File"],
       ["diff-wrap", "Toggle Wrapped Lines in Diff"],
+      ["continue", "Continue Operation In Progress"],
+      ["skip", "Skip Commit of Operation In Progress"],
       ["abort", "Abort Operation In Progress"],
     ]);
   });
@@ -250,8 +252,8 @@ describe("app commands", () => {
 
   it("offers everything with a repository, a commit and a remote", () => {
     const blocked = appCommands({ ...OPEN, repositoryTabCount: 9 }, spies()).filter((command) => command.unavailable);
-    // Set Up wants Git-Flow not set up yet; Abort wants an operation in progress.
-    expect(blocked.map((command) => command.id)).toEqual(["flow-init", "abort"]);
+    // Set Up wants Git-Flow not set up yet; the last three want an operation in progress.
+    expect(blocked.map((command) => command.id)).toEqual(["flow-init", "continue", "skip", "abort"]);
   });
 
   it("splits off only a commit no branch holds yet", () => {
@@ -280,8 +282,19 @@ describe("app commands", () => {
     expect(reason(OPEN, "flow-hotfix")).toBeUndefined();
   });
 
+  const banner = (actions: Banner["actions"]): Banner => ({ title: "", detail: "", severity: "info", actions });
+
+  it("continues and skips only where the banner does", () => {
+    const rebasing = { ...OPEN, banner: banner(["continue", "skip", "abort"]) };
+    const merging = { ...OPEN, banner: banner(["abort"]) };
+    for (const id of ["continue", "skip"]) {
+      expect(reason(OPEN, id)).toBe("Nothing is in progress");
+      expect(reason(rebasing, id)).toBeUndefined();
+      expect(reason(merging, id)).toBe(`The operation in progress has no ${id}`);
+    }
+  });
+
   it("aborts only what the banner can abort", () => {
-    const banner = (actions: Banner["actions"]): Banner => ({ title: "", detail: "", severity: "info", actions });
     expect(reason(OPEN, "abort")).toBe("Nothing is in progress");
     expect(reason({ ...OPEN, banner: banner(["continue"]) }, "abort")).toBe("Nothing is in progress");
     expect(reason({ ...OPEN, banner: banner(["abort"]) }, "abort")).toBeUndefined();

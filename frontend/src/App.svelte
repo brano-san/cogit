@@ -1026,6 +1026,8 @@
     "copy-pr": () => void copyText(prUrl ?? ""),
     blame: () => void showBlame(),
     "diff-wrap": () => void settings.set("diffWrap", !settings.current.diffWrap),
+    continue: () => void runBannerAction("continue"),
+    skip: () => void runBannerAction("skip"),
     abort: () => {
       const action = abortAction(banner);
       if (action) void runBannerAction(action);
