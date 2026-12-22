@@ -1,7 +1,8 @@
+import type { CommitDetails } from "$lib/ipc";
 import type { PushSource } from "$lib/push-to";
 import type { CheckoutOffer } from "$lib/ref-checkout";
 
-/** The dialogs of the graph and Branches menus (`RefActions`). Each names a commit or a
+/** The dialogs of the graph and Branches menus (`RefActions`, `BisectActions`). Each names a commit or a
     branch of the repository on screen, so leaving it closes them all (`lib/leaving.ts`). */
 class RefDialogs {
   tag = $state.raw<{ oid: string; subject: string } | null>(null);
@@ -14,6 +15,8 @@ class RefDialogs {
   checkout = $state.raw<CheckoutOffer | null>(null);
   applyStash = $state.raw<{ index: number; oid: string; message: string } | null>(null);
   reflog = $state.raw<{ branch: string } | null>(null);
+  bisectStart = $state.raw<{ bad: string; good: string } | null>(null);
+  bisectFinished = $state.raw<{ commit: CommitDetails; term: string } | null>(null);
 
   close(): void {
     this.tag = null;
@@ -26,6 +29,8 @@ class RefDialogs {
     this.checkout = null;
     this.applyStash = null;
     this.reflog = null;
+    this.bisectStart = null;
+    this.bisectFinished = null;
   }
 }
 

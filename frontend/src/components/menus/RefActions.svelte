@@ -402,8 +402,10 @@
       errors.message("There is no commit to tag yet.", "Could not add a tag");
       return;
     }
+    const epoch = repository.epoch;
     try {
       const details = await commitDetails(id, at);
+      if (repository.epoch !== epoch) return;
       refDialogs.tag = { oid: details.oid, subject: details.summary };
     } catch (err) {
       errors.report(err, "Could not add a tag");
@@ -565,7 +567,10 @@
           await attempt(
             id,
             "Could not read the note",
-            async () => editNote(at.details ?? (await commitDetails(id, oid))),
+            async () => {
+              const details = at.details ?? (await commitDetails(id, oid));
+              if (menu.value) editNote(details);
+            },
             async () => {},
           );
         }

@@ -9,6 +9,8 @@ const { hooks } = await import("$stores/hooks.svelte");
 const { remoteOps } = await import("$stores/remote-ops.svelte");
 const { refDialogs } = await import("$stores/ref-dialogs.svelte");
 const { remoteDialogs } = await import("$stores/remote-dialogs.svelte");
+const { networkDialog } = await import("$stores/network-dialog.svelte");
+const { rebaseDialog } = await import("$stores/rebase-dialog.svelte");
 const { patches } = await import("$stores/patches.svelte");
 const { leaveRepositoryDialogs } = await import("./leaving");
 
@@ -77,6 +79,22 @@ describe("leaving a repository", () => {
     leaveRepositoryDialogs();
 
     expect(remoteDialogs.adding).toBe(false);
+  });
+
+  // Pull and Push run in the repository they name, over the panels of the next one; a plan
+  // read in one worktree rebased the branch of another; Start Bisect began in B.
+  it("closes Pull, Push, the rebase plan and Bisect", () => {
+    networkDialog.open = { kind: "pull" } as never;
+    rebaseDialog.open = { repo: 1 } as never;
+    refDialogs.bisectStart = { bad: "HEAD", good: "" };
+    refDialogs.bisectFinished = { term: "bad" } as never;
+
+    leaveRepositoryDialogs();
+
+    expect(networkDialog.open).toBeNull();
+    expect(rebaseDialog.open).toBeNull();
+    expect(refDialogs.bisectStart).toBeNull();
+    expect(refDialogs.bisectFinished).toBeNull();
   });
 
   // F-948: a patch chosen for A must not be applied to B.

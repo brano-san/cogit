@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "ma
 const { default: RefActions } = await import("../components/menus/RefActions.svelte");
 const { repository } = await import("$stores/repository.svelte");
 const { confirmation } = await import("$stores/confirm.svelte");
+const { refDialogs } = await import("$stores/ref-dialogs.svelte");
 const { stashes } = await import("$stores/stashes.svelte");
 
 const A = 1 as RepoId;
@@ -105,4 +106,16 @@ describe("a menu left open while another repository takes the panels", () => {
 
     expect(called("popupContextMenu")).toEqual([]);
   });
+});
+
+// The dialog named a commit of A and its Add tagged in B.
+it("opens Create Tag only over the repository it was asked in", async () => {
+  let answer = (_: unknown) => {};
+  answers.set("commitDetails", () => new Promise((resolve) => (answer = resolve)));
+  const opening = mounted().addTag("a1");
+  repository.adopt(summary(B, "B"));
+  answer({ oid: "a1", summary: "s" });
+  await opening;
+
+  expect(refDialogs.tag).toBeNull();
 });

@@ -11,13 +11,14 @@
     startFields,
     type BisectAction,
   } from "$lib/bisect";
-  import { commitDetails, type CommitDetails, type RepoId } from "$lib/ipc";
+  import { commitDetails, type RepoId } from "$lib/ipc";
   import { bisectMark, bisectReset, bisectStart, type BisectMark } from "$lib/ipc/bisect";
   import type { BannerAction } from "$lib/repo-state";
   import { commit } from "$stores/commit.svelte";
   import { confirmation } from "$stores/confirm.svelte";
   import { errors } from "$stores/errors.svelte";
   import { graph } from "$stores/graph.svelte";
+  import { refDialogs } from "$stores/ref-dialogs.svelte";
   import { repository } from "$stores/repository.svelte";
   import { stashView } from "$stores/stash-view.svelte";
 
@@ -29,8 +30,6 @@
 
   let { afterRefChange }: Props = $props();
 
-  let starting = $state.raw<{ bad: string; good: string } | null>(null);
-  let finished = $state.raw<{ commit: CommitDetails; term: string } | null>(null);
   let busy = $state(false);
 
   const BANNER: Partial<Record<BannerAction, BisectAction | "show">> = {
@@ -76,7 +75,7 @@
     const summary = repository.current;
     if (!summary || startBlocked(summary.state) !== null) return;
     const head = summary.head.kind === "unborn" ? null : summary.head.oid;
-    starting = startFields(oid ?? commit.oid, head);
+    refDialogs.bisectStart = startFields(oid ?? commit.oid, head);
   }
 
   async function resolve(rev: string): Promise<{ oid: string; summary: string } | null> {
@@ -92,6 +91,7 @@
 
   async function begin(bad: string, good: string) {
     const id = repository.current?.repo;
+    const dialog = refDialogs.bisectStart;
     if (!id || busy) return;
     busy = true;
     try {
@@ -100,7 +100,7 @@
       errors.report(err, "Could not start the bisect");
     } finally {
       busy = false;
-      starting = null;
+      if (refDialogs.bisectStart === dialog) refDialogs.bisectStart = null;
     }
     await afterRefChange(id);
   }
@@ -122,7 +122,8 @@
 
   async function showFinished(id: RepoId, oid: string, term: string) {
     try {
-      finished = { commit: await commitDetails(id, oid), term };
+      const found = await commitDetails(id, oid);
+      if (repository.current?.repo === id) refDialogs.bisectFinished = { commit: found, term };
     } catch (err) {
       errors.report(err, "Could not read the first bad commit");
     }
@@ -141,7 +142,7 @@
       errors.report(err, "Could not reset the bisect");
     } finally {
       busy = false;
-      finished = null;
+      if (repository.current?.repo === id) refDialogs.bisectFinished = null;
     }
     await afterRefChange(id);
   }
@@ -170,27 +171,26 @@
   });
 </script>
 
-{#if starting}
+{#if refDialogs.bisectStart}
   <StartBisectDialog
-    bad={starting.bad}
-    good={starting.good}
+    bad={refDialogs.bisectStart.bad}
+    good={refDialogs.bisectStart.good}
     {busy}
     {resolve}
     onstart={(bad, good) => void begin(bad, good)}
-    onclose={() => (starting = null)}
+    onclose={() => (refDialogs.bisectStart = null)}
   />
 {/if}
 
-{#if finished}
-  {const found = $derived(finished.commit)}
+{#if refDialogs.bisectFinished}
   <BisectFinishedDialog
-    {found}
-    term={finished.term}
+    found={refDialogs.bisectFinished.commit}
+    term={refDialogs.bisectFinished.term}
     {busy}
     onleave={() => {
       const id = repository.current?.repo;
       if (id) void reset(id);
     }}
-    onclose={() => (finished = null)}
+    onclose={() => (refDialogs.bisectFinished = null)}
   />
 {/if}

@@ -215,13 +215,16 @@
       errors.message(...noRemote("pull"));
       return;
     }
+    const epoch = repository.epoch;
+    const defaults = await defaultsOf(id);
+    if (repository.epoch !== epoch) return;
     networkDialog.open = {
       kind: "pull",
       repo: id,
       remote: pullRemote,
       remotes: network.remotes,
       fastForward: tracked?.ahead === 0,
-      defaults: await defaultsOf(id),
+      defaults,
       detached,
     };
   }
@@ -236,7 +239,9 @@
       errors.message("HEAD is not on a branch. Check out the branch you want to push.", "Could not push");
       return;
     }
+    const epoch = repository.epoch;
     const defaults = await defaultsOf(id);
+    if (repository.epoch !== epoch) return;
     const target = pushTargetOf(head, network.remotes, network.primary, defaults.pushRemote);
     if (!target.remote) {
       errors.message(...noRemote("push"));

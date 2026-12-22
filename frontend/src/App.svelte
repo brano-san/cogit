@@ -177,7 +177,7 @@
   import { dropActions, nameOf, parseDrag, type DropAction, type DropActionId, type DragPayload } from "$lib/drop-target";
   import { diffSelectedCommand, showDropDiff } from "$lib/drop-diff";
   import { dragOver } from "$stores/drag-over.svelte";
-  import { moveEntry, planPublished } from "$lib/rebase-plan";
+  import { moveEntry } from "$lib/rebase-plan";
   import { splitRequest } from "$lib/split-off";
   import { splitCommitRequest, type SplitCommitRequest } from "$lib/split-commit";
   import { readsAgain } from "$lib/file-view";
@@ -220,7 +220,6 @@
     addToGitignore,
     ignoreFiles,
     closeThisWindow,
-    interactiveRebase,
     isPublished,
     protectingRefs,
     rebaseProgress,
@@ -303,6 +302,7 @@
   import { taskbar } from "$stores/taskbar.svelte";
   import { operationNotices } from "$stores/op-notify.svelte";
   import { network } from "$stores/network.svelte";
+  import { rebaseDialog } from "$stores/rebase-dialog.svelte";
   import { recovery } from "$stores/recovery.svelte";
   import { safety } from "$stores/safety.svelte";
   import { stashes } from "$stores/stashes.svelte";
@@ -421,13 +421,6 @@
     y: number;
   } | null>(null);
   let progress = $state.raw<import("$lib/ipc").RebaseProgress | null>(null);
-  let rebaseOpen = $state(false);
-  let rebaseBase = $state("");
-  let rebasePlan = $state.raw<import("$lib/ipc").TodoEntry[]>([]);
-  let rebaseBusy = $state(false);
-  let rebasePaused = $state(false);
-  /** A commit the plan rewrites is on a remote: the editor warns about the force-push. */
-  let rebasePublished = $state(false);
   let template = $state<string | null>(null);
   /** Repository ▸ Settings' own commit prefix rule, over Preferences' (F-943). */
   let prefixOverride = $state.raw<ReturnType<typeof repoRule>>({ pattern: null, template: null });
@@ -2619,10 +2612,7 @@ ${event.error}`,
       );
     }
 
-    rebaseBase = base;
-    rebasePlan = moved;
-    rebasePublished = await planPublished(plan, (oid) => publishedOrAssume(isPublished(id, oid)));
-    rebaseOpen = true;
+    await rebaseDialog.show(id, base, moved);
   }
 
   /** The parent of the older of the two, so the plan covers both. */
@@ -2642,35 +2632,23 @@ ${event.error}`,
     const id = repository.current?.repo;
     const rev = commit.oid;
     if (!id || !rev) return;
+    let plan;
     try {
-      rebasePlan = await rebaseTodo(id, rev);
+      plan = await rebaseTodo(id, rev);
     } catch (err) {
       errors.report(err, "Could not start the interactive rebase");
       return;
     }
-    if (rebasePlan.length === 0) {
+    if (plan.length === 0) {
       errors.message("This commit is the tip; there is nothing after it to rebase.", "Could not start the interactive rebase");
       return;
     }
-    rebaseBase = rev;
-    const plan = rebasePlan;
-    rebasePublished = await planPublished(plan, (oid) => publishedOrAssume(isPublished(id, oid)));
-    rebaseOpen = true;
+    await rebaseDialog.show(id, rev, plan);
   }
 
   async function runRebase() {
-    const id = repository.current?.repo;
-    if (!id) return;
-    rebaseBusy = true;
-    try {
-      await interactiveRebase(id, rebaseBase, rebasePlan, rebasePaused);
-      rebaseOpen = false;
-    } catch (err) {
-      errors.report(err, "Could not rebase");
-    } finally {
-      rebaseBusy = false;
-    }
-    await afterRefChange(id);
+    const worked = await rebaseDialog.run();
+    if (worked) await afterRefChange(worked);
   }
 
   /** A real OS menu, not an HTML popup: the chosen id comes back as a menu command. */
@@ -3091,7 +3069,6 @@ ${event.error}`,
       dropMenu = null;
       repoSettingsOpen = false;
       sparseOpen = false;
-      rebaseOpen = false;
       split = null;
       finderOpen = false;
     }),
@@ -5066,17 +5043,17 @@ ${event.error}`,
     />
   {/if}
 
-  {#if rebaseOpen}
+  {#if rebaseDialog.open}
     <RebaseEditor
-      base={rebaseBase}
-      plan={rebasePlan}
-      published={rebasePublished}
-      busy={rebaseBusy}
-      onplan={(next) => (rebasePlan = next)}
-      paused={rebasePaused}
-      onpaused={(next) => (rebasePaused = next)}
+      base={rebaseDialog.open.base}
+      plan={rebaseDialog.open.plan}
+      published={rebaseDialog.open.published}
+      busy={rebaseDialog.open.busy}
+      onplan={(plan) => rebaseDialog.change({ plan })}
+      paused={rebaseDialog.open.paused}
+      onpaused={(paused) => rebaseDialog.change({ paused })}
       onrun={() => void runRebase()}
-      onclose={() => (rebaseOpen = false)}
+      onclose={() => rebaseDialog.close()}
     />
   {/if}
 
