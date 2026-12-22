@@ -437,6 +437,24 @@ fn a_rollback_that_fails_halfway_can_be_undone() {
 }
 
 #[test]
+fn a_delete_that_fails_halfway_can_be_undone() {
+    let f = test_fixtures::linear(2).unwrap();
+    f.write_file("file0.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+    let paths = ["file0.txt".to_owned(), "file1.txt".to_owned()];
+
+    let halfway = |paths: &[std::path::PathBuf]| {
+        std::fs::remove_file(&paths[0])?;
+        Err(std::io::Error::other("the bin is full"))
+    };
+    assert!(state.move_to_trash(repo, &paths, halfway).is_err());
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "file0.txt"), "work\n");
+    assert_eq!(text(&f, "file1.txt"), "content 1\n");
+}
+
+#[test]
 fn undoing_a_rollback_works_in_a_sparse_checkout() {
     let f = test_fixtures::linear(1).unwrap();
     f.commit_file(10, "in/a.txt", "v1\n").unwrap();

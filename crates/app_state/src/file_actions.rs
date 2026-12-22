@@ -34,18 +34,23 @@ impl AppState {
         let _quiet = self.quiet(repo);
         let root = self.root_of(repo)?;
         let absolute: Vec<PathBuf> = paths.iter().map(|path| root.join(path)).collect();
-        let recovery = {
-            let kept = self
-                .handle(repo)?
-                .keep_files(paths)
-                .map_err(|err| backup_failed("deleting", &err))?;
-            Recovery::Files {
-                kept: paths.iter().cloned().zip(kept).collect(),
+        let kept = self
+            .handle(repo)?
+            .keep_files(paths)
+            .map_err(|err| backup_failed("deleting", &err))?;
+        let mut kept: Vec<(String, String)> = paths.iter().cloned().zip(kept).collect();
+        let trashed = trash(&absolute).map_err(|err| GitError::Io(err.to_string()));
+        if trashed.is_err() {
+            // Some may have gone before the one that failed.
+            kept.retain(|(path, _)| root.join(path).symlink_metadata().is_err());
+            if kept.is_empty() {
+                return trashed;
             }
-        };
-        trash(&absolute).map_err(|err| GitError::Io(err.to_string()))?;
-        self.record(repo, format!("Delete {}", named(paths)), recovery);
-        Ok(())
+        }
+        let gone: Vec<String> = kept.iter().map(|(path, _)| path.clone()).collect();
+        let recovery = Recovery::Files { kept };
+        self.record(repo, format!("Delete {}", named(&gone)), recovery);
+        trashed
     }
 
     pub(crate) fn local_remove_from_repository(
