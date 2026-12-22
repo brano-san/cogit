@@ -223,14 +223,8 @@ impl AppState {
         let finishing = handle
             .state()
             .is_ok_and(|state| state.is_interrupted_operation());
-        // What an amend replaces: undo puts HEAD back on it softly, the amended changes
-        // staged again, so nothing the amend took in is lost and no dialog has to ask first.
         let replaced = if request.amend && !finishing {
-            match handle.head()? {
-                git_engine::Head::Branch { name, oid } => Some((Some(name), oid)),
-                git_engine::Head::Detached { oid } => Some((None, oid)),
-                git_engine::Head::Unborn { .. } => None,
-            }
+            Some(handle.head()?)
         } else {
             None
         };
@@ -239,23 +233,40 @@ impl AppState {
         if finishing {
             self.settle_moves(repo, pending, false);
         }
-        if let Some((branch, was)) = replaced {
-            self.record(
-                repo,
-                format!("Amend {}", &was[..was.len().min(8)]),
-                crate::Recovery::Reset {
-                    branch,
-                    oid: was,
-                    mode: git_engine::ResetMode::Soft,
-                    stash: None,
-                    kept: Vec::new(),
-                    after: Some(oid.clone()),
-                    index: None,
-                    index_at: None,
-                },
-            );
+        if let Some(replaced) = replaced {
+            self.record_amend(repo, "Amend", replaced, &oid);
         }
         Ok(oid)
+    }
+
+    /// Undo puts HEAD back on the commit an amend replaced, softly: the amended changes are
+    /// staged again, so nothing it took in is lost and no dialog has to ask first.
+    pub(crate) fn record_amend(
+        &self,
+        repo: RepoId,
+        verb: &str,
+        replaced: git_engine::Head,
+        after: &str,
+    ) {
+        let (branch, oid) = match replaced {
+            git_engine::Head::Branch { name, oid } => (Some(name), oid),
+            git_engine::Head::Detached { oid } => (None, oid),
+            git_engine::Head::Unborn { .. } => return,
+        };
+        self.record(
+            repo,
+            format!("{verb} {}", &oid[..oid.len().min(8)]),
+            Recovery::Reset {
+                branch,
+                oid,
+                mode: git_engine::ResetMode::Soft,
+                stash: None,
+                kept: Vec::new(),
+                after: Some(after.to_owned()),
+                index: None,
+                index_at: None,
+            },
+        );
     }
 
     pub(crate) fn local_wants_maintenance(

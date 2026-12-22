@@ -172,7 +172,11 @@ impl AppState {
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
         let handle = self.handle(repo)?;
+        let head = handle.head()?;
         let Some((target, base)) = handle.commit_fixup(rev)? else {
+            if let Some(after) = crate::safety::tip_of(&handle, None) {
+                self.record_amend(repo, "Fix up", head, &after);
+            }
             return Ok(());
         };
         let before = crate::safety::Before::head(&handle)?;
