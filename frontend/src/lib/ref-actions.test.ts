@@ -7,6 +7,11 @@ import type { RepoId } from "./ipc";
 vi.mock("$lib/ipc/bindings", async () => (await import("./test-ipc")).bindings);
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
+/** The props of the message dialog when it is on the page. */
+const shown = vi.hoisted(() => ({ message: null as null | { onsave: (text: string) => void } }));
+vi.mock("../components/menus/EditMessageDialog.svelte", () => ({
+  default: (_: unknown, props: { onsave: (text: string) => void }) => void (shown.message = props),
+}));
 
 const { default: RefActions } = await import("../components/menus/RefActions.svelte");
 const { repository } = await import("$stores/repository.svelte");
@@ -43,6 +48,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 80));
 beforeEach(() => {
   calls.length = 0;
   answers.clear();
+  refDialogs.close();
   afterRefChange.mockClear();
   answers.set("commitDetails", (_repo: unknown, oid: string) => ({
     oid, summary: "s", body: "", parents: ["p1"], notes: [], author: { name: "Ann", email: "a@x" },
@@ -118,4 +124,51 @@ it("opens Create Tag only over the repository it was asked in", async () => {
   await opening;
 
   expect(refDialogs.tag).toBeNull();
+});
+
+describe("Edit Message", () => {
+  const dialog = { oid: "a1", message: "old", parents: ["p1"] };
+  beforeEach(() => {
+    answers.set("rebaseTodo", () => [{ oid: "a1", action: "pick", message: "old" }]);
+    refDialogs.message = dialog;
+    mounted();
+  });
+
+  // One modified file is enough for git to refuse: the dialog and the message were gone.
+  it("keeps the typed message when git refuses it", async () => {
+    answers.set("interactiveRebase", () => {
+      throw { kind: "invalidState", data: "commit or stash your changes first" };
+    });
+    shown.message!.onsave("a long new message");
+    await settled();
+
+    expect(called("interactiveRebase")).toHaveLength(1);
+    expect(refDialogs.message).toBe(dialog);
+  });
+
+  it("closes once git has taken it, and only that dialog", async () => {
+    shown.message!.onsave("new");
+    await settled();
+    expect(refDialogs.message).toBeNull();
+
+    refDialogs.message = dialog;
+    const later = { ...dialog, oid: "b2" };
+    shown.message!.onsave("newer");
+    refDialogs.message = later;
+    await settled();
+    expect(refDialogs.message).toBe(later);
+  });
+
+  it("closes when the rewrite stopped half way: the message is in the rebase already", async () => {
+    answers.set("interactiveRebase", () => {
+      throw { kind: "gitCommand", data: { command: "git rebase", code: 1, stdout: "", stderr: "CONFLICT" } };
+    });
+    afterRefChange.mockImplementationOnce(async () => {
+      repository.adopt({ ...summary(A, "A"), state: { kind: "rebasing" } as never });
+    });
+    shown.message!.onsave("new");
+    await settled();
+
+    expect(refDialogs.message).toBeNull();
+  });
 });

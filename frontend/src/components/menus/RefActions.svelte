@@ -109,6 +109,7 @@
   import { refs } from "$stores/refs.svelte";
   import { repository } from "$stores/repository.svelte";
   import { MenuTarget } from "$lib/menu-target";
+  import { stoppedHalfWay } from "$lib/repo-state";
   import { askMerge, squashQuestion } from "$lib/merge-choice";
   import { settings } from "$stores/settings.svelte";
   import { stashView } from "$stores/stash-view.svelte";
@@ -803,13 +804,34 @@
     await attempt(id, "Could not rebase", () => rebaseOnto(id, { onto: onto.trim(), upstream: oid, autostash: settings.current.rebaseAutoStash }));
   }
 
-  async function saveMessage(message: string) {
+  /** The dialog whose text is on its way to git. */
+  let saving = $state.raw<object | null>(null);
+
+  /** What was typed stays in its dialog when git refuses it: with any uncommitted change a
+      message cannot be rewritten, and that is an ordinary day. */
+  async function saveTyped(
+    kind: "message" | "author" | "note",
+    dialog: object,
+    title: string,
+    step: (id: RepoId) => Promise<unknown>,
+  ) {
     const id = repoId();
+    if (!id || saving === dialog) return;
+    const before = repository.current;
+    saving = dialog;
+    const done = await attempt(id, title, async () => {
+      await step(id);
+      refDialogs.settle(kind, dialog);
+    });
+    if (saving === dialog) saving = null;
+    if (!done && stoppedHalfWay(before, repository.current)) refDialogs.settle(kind, dialog);
+  }
+
+  async function saveMessage(message: string) {
     const dialog = refDialogs.message;
-    refDialogs.message = null;
-    if (!id || !dialog) return;
+    if (!dialog) return;
     const base = baseBefore(dialog.oid, dialog.parents);
-    await attempt(id, "Could not edit the message", async () => {
+    await saveTyped("message", dialog, "Could not edit the message", async (id) => {
       const plan = rewordPlan(await rebaseTodo(id, base), dialog.oid, message);
       if (!plan) throw notOnBranch();
       await interactiveRebase(id, base, plan, false);
@@ -824,19 +846,16 @@
   async function saveNote(text: string) {
     const id = repoId();
     const dialog = refDialogs.note;
-    refDialogs.note = null;
     if (!id || !dialog) return;
-    await attempt(id, "Could not save the note", () => setNote(id, dialog.oid, text));
+    await saveTyped("note", dialog, "Could not save the note", () => setNote(id, dialog.oid, text));
     await notedCommitsStore.refresh(id);
     if (commit.oid === dialog.oid) await commit.select(id, dialog.oid);
   }
 
   async function saveAuthor(name: string, email: string) {
-    const id = repoId();
     const dialog = refDialogs.author;
-    refDialogs.author = null;
-    if (!id || !dialog) return;
-    await attempt(id, "Could not edit the author", () => editAuthor(id, dialog.oid, name, email));
+    if (!dialog) return;
+    await saveTyped("author", dialog, "Could not edit the author", (id) => editAuthor(id, dialog.oid, name, email));
   }
 
   async function addBranch(id: RepoId, at: Target) {
@@ -1266,6 +1285,7 @@
   <EditMessageDialog
     oid={refDialogs.message.oid}
     message={refDialogs.message.message}
+    busy={saving === refDialogs.message}
     onsave={(message) => void saveMessage(message)}
     onclose={() => (refDialogs.message = null)}
   />
@@ -1276,6 +1296,7 @@
     oid={refDialogs.author.oid}
     name={refDialogs.author.name}
     email={refDialogs.author.email}
+    busy={saving === refDialogs.author}
     onsave={(name, email) => void saveAuthor(name, email)}
     onclose={() => (refDialogs.author = null)}
   />
@@ -1287,6 +1308,7 @@
     message={refDialogs.note.text}
     title="Note on {shortOid(refDialogs.note.oid)}"
     allowEmpty
+    busy={saving === refDialogs.note}
     onsave={(text) => void saveNote(text)}
     onclose={() => (refDialogs.note = null)}
   />

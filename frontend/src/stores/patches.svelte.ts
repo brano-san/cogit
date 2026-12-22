@@ -30,9 +30,25 @@ async function saveTarget(title: string, defaultPath: string): Promise<string | 
 class PatchStore {
   /** Apply Patch… is open. */
   applying = $state(false);
+  busy = $state(false);
+  #closed = 0;
 
   close(): void {
     this.applying = false;
+    this.busy = false;
+    this.#closed++;
+  }
+
+  /** `step` says whether git took the patch: one pasted from the clipboard is nowhere else,
+      so a refusal leaves the dialog open. */
+  async apply(step: () => Promise<boolean>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    const closed = this.#closed;
+    const taken = await step();
+    if (closed !== this.#closed) return;
+    if (taken) this.close();
+    else this.busy = false;
   }
 
   /** One commit to one file; several to a folder, one file each, or to one file. `oids`

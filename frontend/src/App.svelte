@@ -181,7 +181,7 @@
   import { splitRequest } from "$lib/split-off";
   import { splitCommitRequest, type SplitCommitRequest } from "$lib/split-commit";
   import { readsAgain } from "$lib/file-view";
-  import { abortAction, bannerQuestion, stateBanner, type BannerAction } from "$lib/repo-state";
+  import { abortAction, bannerQuestion, stateBanner, stoppedHalfWay, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
   import { toolBlocked, commandProblem } from "$lib/user-commands";
   import { chooseTool, comparisonRequest } from "$lib/file-tools";
@@ -5279,10 +5279,12 @@ ${event.error}`,
   {#if patches.applying && repo}
     <ApplyPatchDialog
       repo={repo.repo}
-      onapply={(text, mode) => {
-        patches.close();
-        void mutate((id) => applyPatch(id, text, mode));
-      }}
+      busy={patches.busy}
+      onapply={(text, mode) => void patches.apply(async () => {
+        const before = repository.current;
+        const done = await mutate((id) => applyPatch(id, text, mode));
+        return done || stoppedHalfWay(before, repository.current);
+      })}
       onclose={() => patches.close()}
     />
   {/if}

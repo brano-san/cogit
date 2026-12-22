@@ -1,6 +1,6 @@
 import { bisectBanner } from "$lib/bisect";
 import { shortOid } from "$lib/format";
-import type { RepoState, RepoStatus } from "$lib/ipc";
+import type { RepoState, RepoStatus, RepoSummary } from "$lib/ipc";
 
 /** The bisect ones act on HEAD, the commit git checked out to test (F-567). */
 export type BannerAction =
@@ -50,6 +50,15 @@ function interruptedDetail(kind: RepoState["kind"]): string {
   if (kind === "merging") return "Resolve the conflicts and commit the merge, or abort to go back.";
   return "Resolve the conflicts and continue, or abort to go back.";
 }
+
+/** After a command that failed: it stopped half way (conflicts, a paused `am`) rather than
+    being refused, so what it was given is in the repository already. */
+export function stoppedHalfWay(before: Stoppable | null, after: Stoppable | null): boolean {
+  if (!before || !after || before.repo !== after.repo) return false;
+  return before.state.kind !== after.state.kind || after.status.conflicted > before.status.conflicted;
+}
+
+type Stoppable = Pick<RepoSummary, "repo" | "state" | "status">;
 
 /** Entries in the index and the working tree, untracked included; a partly staged file counts
     in both, as the Files panel lists it twice. */

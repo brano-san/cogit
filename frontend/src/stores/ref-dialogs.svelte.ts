@@ -18,6 +18,11 @@ class RefDialogs {
   bisectStart = $state.raw<{ bad: string; good: string } | null>(null);
   bisectFinished = $state.raw<{ commit: CommitDetails; term: string } | null>(null);
 
+  /** Closes the dialog the answer is for, not one opened since. */
+  settle(kind: "message" | "author" | "note", dialog: object): void {
+    if (this[kind] === dialog) this[kind] = null;
+  }
+
   close(): void {
     this.tag = null;
     this.push = null;

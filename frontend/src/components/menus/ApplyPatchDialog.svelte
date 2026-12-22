@@ -18,11 +18,12 @@
       anything is written. */
   interface Props {
     repo: RepoId;
+    busy: boolean;
     onapply: (text: string, mode: PatchMode) => void;
     onclose: () => void;
   }
 
-  let { repo, onapply, onclose }: Props = $props();
+  let { repo, busy, onapply, onclose }: Props = $props();
 
   let text = $state("");
   let source = $state("");
@@ -35,7 +36,7 @@
   const subjects = $derived(kind === "mailbox" ? mailSubjects(text) : []);
   const rows = $derived(statRows(preview?.files ?? []));
   const problem = $derived(text === "" ? null : (modeProblem(kind, mode) ?? preview?.problem ?? null));
-  const ready = $derived(text !== "" && problem === null && preview !== null && !checking);
+  const ready = $derived(text !== "" && problem === null && preview !== null && !checking && !busy);
 
   function take(next: string, from: string) {
     text = next;
@@ -158,7 +159,7 @@
     {#if checking}<span class="caption">Checking…</span>{/if}
     <span class="grow"></span>
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn primary" disabled={!ready} onclick={submit}>Apply</button>
+    <button type="button" class="btn primary" disabled={!ready} onclick={submit}>{busy ? "Applying…" : "Apply"}</button>
   {/snippet}
 </Dialog>
 

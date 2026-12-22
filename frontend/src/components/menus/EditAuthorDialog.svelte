@@ -7,11 +7,12 @@
     oid: string;
     name: string;
     email: string;
+    busy: boolean;
     onsave: (name: string, email: string) => void;
     onclose: () => void;
   }
 
-  let { oid, name: initialName, email: initialEmail, onsave, onclose }: Props = $props();
+  let { oid, name: initialName, email: initialEmail, busy, onsave, onclose }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   let name = $state(initialName);
@@ -25,7 +26,7 @@
   );
 
   function submit() {
-    if (problem === null) onsave(name.trim(), email.trim());
+    if (problem === null && !busy) onsave(name.trim(), email.trim());
   }
 
   $effect(() => {
@@ -51,7 +52,9 @@
     {#if problem && problem !== "Nothing changed yet."}<span class="problem">{problem}</span>{/if}
     <span class="grow"></span>
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn primary" disabled={problem !== null} onclick={submit}>Save</button>
+    <button type="button" class="btn primary" disabled={problem !== null || busy} onclick={submit}>
+      {busy ? "Saving…" : "Save"}
+    </button>
   {/snippet}
 </Dialog>
 
