@@ -4530,9 +4530,7 @@ ${event.error}`,
     <RepositoryTabs active={activeTabRoot} onselect={selectTab} onclose={(root) => void closeTabs(root, "this")} oncontext={tabContext} />
   {/if}
 
-  {#if banner && !shown.graph}
-    <StateBanner {banner} busy={repository.busy || bannerAction.busy} onaction={runBannerAction} />
-  {/if}
+  <StateBanner banner={shown.graph ? null : banner} busy={repository.busy || bannerAction.busy} onaction={runBannerAction} />
 
   <div class="workspace" bind:clientWidth={workspaceWidth}>
     {#if emptyStateVisible(repository.phase, repository.ready)}

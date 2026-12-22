@@ -5,7 +5,7 @@
   import { repository } from "$stores/repository.svelte";
 
   interface Props {
-    /** True only while the folder dialog's own flow runs, so the label does not flicker. */
+    /** A repository is being opened or read. */
     opening: boolean;
     filter: string;
     onopen: () => void;

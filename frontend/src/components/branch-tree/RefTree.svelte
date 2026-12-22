@@ -287,7 +287,7 @@
   class="tree tree-rows key-list"
   role="tree"
   aria-multiselectable="true"
-  aria-label="References"
+  aria-label="Branches"
   bind:this={treeEl}
   {@attach fromAction(pointerDrag, () => branchDrag)}
   onfocusin={(event) => focused = (event.target as Element).closest<HTMLElement>("[data-node]")?.dataset.node ?? null}

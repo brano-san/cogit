@@ -14,6 +14,7 @@
   import OriginCandidates from "$components/investigate/OriginCandidates.svelte";
   import OriginView from "$components/investigate/OriginView.svelte";
   import { onMenuAction } from "$lib/child-window";
+  import { copyText } from "$lib/clipboard";
   import type { DiffSpec, RepoId } from "$lib/ipc";
   import {
     cancelOriginSearch,
@@ -96,11 +97,6 @@
     }
   }
 
-  async function copy(text: string) {
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text);
-  }
-
   function selectedCommitId(): string | null {
     if (!session) return null;
     const line = session.selectedLine === null ? null : session.blame?.lines[session.selectedLine];
@@ -124,16 +120,16 @@
     switch (command) {
       case "copy-line": {
         const line = session.selectedLine === null ? null : session.blame?.lines[session.selectedLine];
-        if (line) void copy(line.text);
+        if (line) void copyText(line.text);
         break;
       }
       case "copy-commit-id": {
         const oid = selectedCommitId();
-        if (oid) void copy(oid);
+        if (oid) void copyText(oid);
         break;
       }
       case "copy-path":
-        void copy(session.location.path);
+        void copyText(session.location.path);
         break;
       case "follow-renames":
         void session.setFollow(!session.follow);

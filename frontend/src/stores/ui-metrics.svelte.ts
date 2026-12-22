@@ -9,7 +9,7 @@ import { untrack } from "svelte";
 const SAMPLES = {
   "graph row": '[aria-label="Commits"] .row',
   "file row": ".file-list .row",
-  "branch row": '[aria-label="References"] .row',
+  "branch row": '[aria-label="Branches"] .row',
   "diff line": ".diff .line",
 };
 
