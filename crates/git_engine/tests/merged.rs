@@ -355,3 +355,16 @@ fn a_squash_merged_branch_whose_upstream_was_deleted_is_offered_with_its_kind() 
         ]
     );
 }
+
+// Pull deletes what this lists: a local upstream was never on the remote, so it cannot have
+// been deleted there.
+#[test]
+fn a_branch_that_tracks_a_local_one_is_kept() {
+    let f = after_cleanup_on_the_remote();
+    f.git(&["branch", "--track", "stacked", "main"]).unwrap();
+    f.git(&["branch", "base", "main"]).unwrap();
+    f.git(&["branch", "--track", "orphaned", "base"]).unwrap();
+    f.git(&["branch", "-D", "base"]).unwrap();
+
+    assert_eq!(gone(&f), ["gone-merged"]);
+}

@@ -11,7 +11,7 @@ pub struct RepoPulse {
     pub branch: Option<String>,
     /// On a detached HEAD, a branch whose tip it is, else `abc1234: subject` (`detached_name`).
     pub branch_at: Option<String>,
-    /// HEAD's branch has an upstream and its remote-tracking ref exists locally.
+    /// HEAD's branch has an upstream, and the ref it is read from exists here.
     pub tracked: bool,
     pub ahead: u32,
     pub behind: u32,
@@ -309,10 +309,7 @@ impl RepoHandle {
         let Ok(full) = gix::refs::FullName::try_from(format!("refs/heads/{name}")) else {
             return;
         };
-        let Some(Ok(tracking)) = self
-            .repo
-            .branch_remote_tracking_ref_name(full.as_ref(), gix::remote::Direction::Fetch)
-        else {
+        let Some(Ok(tracking)) = self.upstream_ref(full.as_ref()) else {
             return;
         };
         let Ok(mut reference) = self.repo.find_reference(tracking.as_ref()) else {

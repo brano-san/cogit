@@ -42,6 +42,11 @@ impl RepoHandle {
                     .as_deref()
                     .is_some_and(|upstream| !remote.contains(upstream))
             })
+            // A local upstream was never on the remote to be deleted there.
+            .filter(|branch| {
+                !<&gix::refs::FullNameRef>::try_from(branch.full_name.as_str())
+                    .is_ok_and(|full| self.tracks_local(full))
+            })
             .filter_map(|branch| {
                 let tip = gix::ObjectId::from_hex(branch.oid.as_bytes()).ok()?;
                 Some((branch.name.as_str(), tip))

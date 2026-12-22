@@ -373,7 +373,16 @@ impl RepoHandle {
         }
         // Judged before the fetch: commits of its own stay its own whatever arrives.
         let fast_forward = self.head_divergence().map(|(ahead, _)| ahead) == Some(0);
-        let args = pull_args(remote, &options, fast_forward);
+        // git refuses to pull a named remote into a branch that tracks a local one.
+        let tracks_local =
+            matches!(self.repo.head_name(), Ok(Some(head)) if self.tracks_local(head.as_ref()));
+        let source = if tracks_local {
+            self.stream(&auth, &fetch_args(remote, options.fetch.tags), &mut on_line)?;
+            "."
+        } else {
+            remote
+        };
+        let args = pull_args(source, &options, fast_forward);
         match self.stream(&auth, &args, &mut on_line) {
             Ok(()) => {
                 pulled.integrated = (!fast_forward).then_some(options.method);
@@ -395,10 +404,7 @@ impl RepoHandle {
     /// cannot be told.
     pub fn head_divergence(&self) -> Option<(u32, u32)> {
         let name = self.repo.head_name().ok()??;
-        let tracking = self
-            .repo
-            .branch_remote_tracking_ref_name(name.as_ref(), gix::remote::Direction::Fetch)?
-            .ok()?;
+        let tracking = self.upstream_ref(name.as_ref())?.ok()?;
         let upstream = self
             .repo
             .find_reference(tracking.as_ref())
