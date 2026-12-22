@@ -94,6 +94,9 @@
   let outdated = $state(false);
   let toolRunning = $state(false);
   let saving = $state(false);
+  /** Mark Resolved closes the window once written: nothing may be typed meanwhile. */
+  let resolving = $state(false);
+  const locked = $derived(toolRunning || resolving);
   /** The close question on screen, and how it is answered. */
   let closing = $state.raw<ResolveClose | null>(null);
   let closeAnswer: ((choice: ResolveChoice) => void) | null = null;
@@ -355,11 +358,13 @@
   async function save(offerResolve = true): Promise<boolean> {
     if (!editors || !request || !docs || saving || toolRunning) return false;
     const { repo, path } = request;
+    const made = editors;
+    const doc = made.resultDoc;
     saving = true;
     saveFailed = null;
     try {
-      await saveConflictText(repo, path, textToWrite(), data?.stages ?? null);
-      editors.markSaved();
+      await saveConflictText(repo, path, doc.toString(), data?.stages ?? null);
+      made.markSaved(doc);
       note = "Saved. The file stays conflicted until you Mark Resolved.";
       if (offerResolve && (snapshot?.unresolved.length ?? 0) === 0) void offerMarkResolved(path);
       return true;
@@ -398,12 +403,16 @@
           confirm: "Save",
           warning: true,
         }),
-      write: () => resolveConflictText(repo, path, text, stages),
+      write: () => {
+        resolving = true;
+        return resolveConflictText(repo, path, text, stages);
+      },
       announce: () => mergeResolved(repo, path),
       saved: () => (saved = true),
       close: () => closeThisWindow(),
     });
     saving = false;
+    resolving = false;
     if (result.kind === "failed") saveFailed = result.message;
   }
 
@@ -529,7 +538,7 @@
         return true;
       case "keep":
         if (!(snapshot?.dirty ?? false)) return true;
-        void save(false).then((written) => written && closeThisWindow());
+        void save(false).then((written) => written && !snapshot?.dirty && closeThisWindow());
         return false;
       case "resolve":
         // The markers were warned about in the same question: no second one before staging.
@@ -623,7 +632,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (modals.any || toolRunning || !docs || foreign(event, ON_MAC)) return;
+    if (modals.any || locked || !docs || foreign(event, ON_MAC)) return;
     const action = solverKey({
       key: event.key,
       code: event.code,
@@ -692,7 +701,7 @@
         onsave={() => void save()}
         onresolve={() => void markResolved()}
         dirty={snapshot?.dirty ?? false}
-        locked={toolRunning}
+        {locked}
         {saving}
       />
     {/if}
@@ -722,7 +731,7 @@
     {/if}
 
     {#if docs}
-      <div class="panes layout-{prefs.layout}" inert={toolRunning}>
+      <div class="panes layout-{prefs.layout}" inert={locked}>
         <section class="pane ours" aria-label="Ours">
           <header title={titleOf("ours", true)}><span class="truncate">{titleOf("ours")}</span></header>
           <!-- svelte-ignore a11y_no_static_element_interactions -->

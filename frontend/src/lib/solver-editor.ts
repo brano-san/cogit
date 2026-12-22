@@ -1112,7 +1112,7 @@ export class SolverEditors {
 
   /** The Result as it will be written, markers or not being the caller's business. */
   get resultText(): string {
-    return this.views.result.state.doc.toString();
+    return this.resultDoc.toString();
   }
 
   /** The conflicts the user decided, among them those left as the base has them. */
@@ -1130,9 +1130,13 @@ export class SolverEditors {
     }));
   }
 
-  /** Save wrote the Result: what is on screen is what the file holds. */
-  markSaved(): void {
-    this.#saved = this.views.result.state.doc;
+  get resultDoc(): Text {
+    return this.views.result.state.doc;
+  }
+
+  /** What is on disk now is `doc`, the text the save wrote. */
+  markSaved(doc: Text): void {
+    this.#saved = doc;
     this.#snapshot = this.#compute();
     this.#onchange();
   }
