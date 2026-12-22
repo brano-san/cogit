@@ -353,3 +353,16 @@ fn trailers_of_a_crlf_message_are_found() {
     assert_eq!(details.trailers.len(), 1);
     assert_eq!(details.trailers[0].value, "A <a@b>");
 }
+
+#[test]
+fn a_configured_commit_encoding_leaves_utf8_messages_alone() {
+    let f = test_fixtures::linear(1).unwrap();
+    amend_raw(&f, "Привет café".as_bytes());
+    f.git(&["config", "i18n.commitEncoding", "windows-1251"])
+        .unwrap();
+
+    let details = open(&f).commit_details("HEAD").unwrap();
+
+    assert_eq!(details.summary, "Привет café");
+    assert_eq!(details.encoding, None);
+}

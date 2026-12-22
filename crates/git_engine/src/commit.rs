@@ -95,13 +95,19 @@ pub(crate) fn parse_trailers(body: &str) -> Vec<Trailer> {
     trailers
 }
 
-/// The `encoding` header first, then `i18n.commitEncoding`; UTF-8 bytes stay as they are.
+/// The `encoding` header first. Without one git reads UTF-8, and so does this;
+/// `i18n.commitEncoding` is for older commits whose bytes are not UTF-8.
 pub(crate) fn decode_message(
     raw: &[u8],
     header: Option<&str>,
     configured: Option<&str>,
 ) -> (String, Option<String>) {
     use gix::filter::plumbing::encoding::{Encoding, convert};
+    if header.is_none()
+        && let Ok(text) = std::str::from_utf8(raw)
+    {
+        return (text.to_owned(), None);
+    }
     let label = header.or(configured).map(|name| name.trim().as_bytes());
     if let Some(encoding) = label.and_then(Encoding::for_label)
         && encoding != Encoding::Utf8

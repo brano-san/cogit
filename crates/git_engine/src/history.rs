@@ -284,7 +284,7 @@ pub(crate) fn history_message<'a>(
     } else {
         None
     };
-    if encoding.is_none() && configured.is_none() && std::str::from_utf8(raw).is_ok() {
+    if encoding.is_none() && std::str::from_utf8(raw).is_ok() {
         return Cow::Borrowed(raw);
     }
     let header = encoding.map(crate::search::lossy);
