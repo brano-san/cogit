@@ -497,7 +497,7 @@ describe("discarding lines ends like any other change to the working tree", () =
 
     expect(commands.discardSelection).toHaveBeenCalledOnce();
     expect(loadWorktree).toHaveBeenCalledWith(REPO);
-    expect(after).toHaveBeenCalledWith(["a.txt"], null);
+    expect(after).toHaveBeenCalledWith(["a.txt"], null, true);
   });
 
   it("reports a refusal where every other failed change goes", async () => {
