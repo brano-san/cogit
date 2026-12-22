@@ -187,6 +187,12 @@
     });
   });
 
+  const root = $derived(repository.current?.root);
+  $effect(() => {
+    void root;
+    marked = EMPTY_SELECTION;
+  });
+
   const active = $derived(view ?? DEFAULT_VIEW);
   /** What the rows are gated by; the toolbar keeps showing the switches as they are. */
   const gates = $derived(unchanged ? { ...active, unchanged: true } : active);
