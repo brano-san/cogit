@@ -49,3 +49,25 @@ it("keeps the plan when git refuses it", async () => {
 
   expect(rebaseDialog.open).toMatchObject({ plan, busy: false });
 });
+
+// Left and come back to while the rebase ran, then another one planned.
+it.each([true, false])("leaves a newer plan alone when the older rebase ends (succeeded: %s)", async (succeeds) => {
+  const ends: (() => void)[] = [];
+  answers.set("interactiveRebase", () =>
+    new Promise<null>((resolve, reject) =>
+      ends.push(() => (succeeds ? resolve(null) : reject({ kind: "invalidState", data: "" }))),
+    ),
+  );
+  await rebaseDialog.show(A, "base", plan);
+  const older = rebaseDialog.run();
+  rebaseDialog.close();
+  await rebaseDialog.show(A, "newer", plan);
+  const newer = rebaseDialog.run();
+  await vi.waitFor(() => expect(ends).toHaveLength(2));
+  ends[0]!();
+  await older;
+
+  expect(rebaseDialog.open).toMatchObject({ base: "newer", busy: true });
+  ends[1]!();
+  await newer;
+});

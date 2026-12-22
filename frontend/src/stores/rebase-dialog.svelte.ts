@@ -18,11 +18,14 @@ interface PlannedRebase {
     Leaving that repository closes it (`lib/leaving.ts`). */
 class RebaseDialog {
   open = $state.raw<PlannedRebase | null>(null);
+  /** Which opening is on screen: `change` replaces `open`, so its identity does not tell. */
+  #opening = 0;
 
   /** Opens nothing once the panels show another repository than the plan was read from. */
   async show(repo: RepoId, base: string, plan: TodoEntry[]): Promise<void> {
     const published = await planPublished(plan, (oid) => publishedOrAssume(isPublished(repo, oid)));
     if (repository.current?.repo === repo) {
+      this.#opening += 1;
       this.open = { repo, base, plan, published, paused: false, busy: false };
     }
   }
@@ -35,6 +38,7 @@ class RebaseDialog {
   async run(): Promise<RepoId | null> {
     const request = this.open;
     if (!request || request.busy) return null;
+    const opening = this.#opening;
     this.change({ busy: true });
     let done = true;
     try {
@@ -43,7 +47,7 @@ class RebaseDialog {
       errors.report(err, "Could not rebase");
       done = false;
     }
-    if (this.open?.repo === request.repo) {
+    if (this.#opening === opening) {
       if (done) this.close();
       else this.change({ busy: false });
     }
