@@ -64,6 +64,13 @@ already handles hooks, credentials and merge strategies correctly.
 Requires Rust 1.99+, Node 24+, Git 2.45+, and a C++ toolchain
 (MSVC on Windows, Xcode Command Line Tools on macOS; `scripts/wsl/setup-linux.sh` installs everything on Ubuntu 22.04+).
 
+[`.cargo/config.toml`](.cargo/config.toml) asks for two more:
+
+- [`sccache`](https://github.com/mozilla/sccache) on every platform (`cargo install sccache --locked`).
+  To build without it, set the environment variable `RUSTC_WRAPPER` to an empty string.
+- on Windows, [LLVM](https://releases.llvm.org) with its `bin` folder in `PATH`: programs are linked
+  with its `lld-link`.
+
 ```bash
 npm install
 npm run tauri dev        # development, with frontend hot reload
@@ -136,18 +143,20 @@ link.
 
 ## Portable build
 
-The Windows `Cogit_<version>_x64_portable.zip` and the Linux `.AppImage` are a separate
-build of the same code (cargo feature `portable`; `npm run tauri build -- --no-bundle
---features portable`). There is no marker file and no switch at run time: the binary knows
-it is portable.
+The Windows `Cogit_<version>_x64_portable.zip` and the Linux `.AppImage` hold the same program
+as the installers with one flag set inside the binary (`scripts/ci/mark-portable.mjs`). There is
+no marker file and no switch at run time: the binary knows it is portable. To build one locally,
+run `npm run tauri build -- --no-bundle --features portable`.
 
 - Everything Cogit writes lives in a `Cogit-data` folder beside the binary (beside the
   `.AppImage` file for an AppImage): `config/` (settings, window state), `local/` (webview
   profile), `logs/`, `tmp/`, `cache/`. Keep it on a writable disk: if the folder cannot be
   written, Cogit exits with an error on stderr instead of writing anywhere else.
 - It never updates itself; replace the file to update. Settings stay in `Cogit-data`.
-- git, ssh and credential helpers see your normal environment. HTTP tokens still go to the
-  system keyring (Credential Manager / Secret Service). A few writes outside the folder
+- Sign-ins you let Cogit remember are kept in `Cogit-data/config/passwords.json` and travel with
+  the folder. The file is encrypted with your master password; without one, anyone who can read
+  the file can open it.
+- git, ssh and credential helpers see your normal environment. A few writes outside the folder
   are not Cogit's to control (the WebView2 runtime, the Windows jump list and
   `Zone.Identifier`).
 
