@@ -182,3 +182,34 @@ fn nobody_listening_is_a_network_error() {
     let error = check(&account(HostingProvider::Github, &base), "t", None).unwrap_err();
     assert!(matches!(error, ApiError::Network(..)), "{error:?}");
 }
+
+/// Answers one request with a permanent redirect, as GitHub does for a renamed repository.
+fn moved_to(location: String) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 2 {
+            line.clear();
+        }
+        write!(
+            stream,
+            "HTTP/1.1 301 Moved\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+    });
+    base
+}
+
+#[test]
+fn the_token_follows_a_redirect_only_within_its_host() {
+    for (host, sent) in [("127.0.0.1", "Bearer ghp_abc"), ("localhost", "")] {
+        let (target, seen) = serve(200, r#"{"login":"ann"}"#);
+        let old = moved_to(format!("{}/user", target.replace("127.0.0.1", host)));
+        let login = check_at(&old, HostingProvider::Github, None, "ghp_abc", None).unwrap();
+        assert_eq!(login, "ann");
+        assert_eq!(seen.recv().unwrap().authorization, sent, "{host}");
+    }
+}
