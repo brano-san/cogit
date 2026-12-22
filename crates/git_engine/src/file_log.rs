@@ -52,6 +52,9 @@ impl RepoHandle {
         let mut args = vec![
             "-c",
             "core.quotepath=off",
+            // Off, git leaves the first commit without its file.
+            "-c",
+            "log.showRoot=true",
             "log",
             "--no-show-signature",
             "--encoding=UTF-8",
