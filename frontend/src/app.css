@@ -242,7 +242,7 @@ body {
 /* Keyboard focus must always be visible; `outline: none` makes the app unusable
    without a mouse. */
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 2px solid var(--state-focus-ring);
   outline-offset: -1px;
 }
 

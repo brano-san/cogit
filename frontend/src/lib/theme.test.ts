@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   SCHEMA,
@@ -110,6 +111,30 @@ describe("theme files", () => {
     expect(contrast(tokens["search.ink"]!, tokens["search.current"]!)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(tokens["fg.onAccent"]!, tokens["accent"]!)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(tokens["badge.branch.fg"]!, tokens["badge.branch.bg"]!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // WCAG 1.4.11. The ring as drawn: the property app.css names, through its alias, its alpha
+  // blended with the surface under it.
+  it.each(IDS)("%s: the keyboard focus ring reads at 3:1 on every surface", (id) => {
+    const { tokens } = THEME_FILES[id];
+    const css = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    const named = /^:focus-visible \{\s*outline: 2px solid var\((--[\w-]+)\)/m.exec(css("app.css"))![1]!;
+    const source = new RegExp(`${named}: var\\((--[\\w-]+)\\)`).exec(css("aliases.css"))?.[1] ?? named;
+    const ring = cssVariables(tokens)[source]!;
+    const alpha = ring.length === 9 ? parseInt(ring.slice(7), 16) / 255 : 1;
+    const over = (surface: string) =>
+      [1, 3, 5].reduce((hex, at) => {
+        const [front, back] = [ring, surface].map((color) => parseInt(color.slice(at, at + 2), 16)) as [number, number];
+        return hex + Math.round(front * alpha + back * (1 - alpha)).toString(16).padStart(2, "0");
+      }, "#");
+    const bad: string[] = [];
+    // Graphite's selection is SmartGit's (R-768); a selected row shows no ring of its own.
+    const selection = id === "graphite" ? [] : ["bg.selected", "bg.selectedInactive"];
+    for (const name of ["bg.app", "bg.panel", "bg.editor", "bg.elevated", "bg.input", "bg.hover", ...selection]) {
+      const ratio = contrast(over(tokens[name]!), tokens[name]!);
+      if (ratio < 3) bad.push(`${source} on ${name}: ${ratio.toFixed(2)}`);
+    }
+    expect(bad).toEqual([]);
   });
 
   it("is the surfaces that differ: app, panel, editor and elevated are four tones", () => {
