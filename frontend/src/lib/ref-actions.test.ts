@@ -80,3 +80,29 @@ describe("what a change made from the menus refreshes", () => {
     expect(afterRefChange).toHaveBeenCalledWith(A);
   });
 });
+
+describe("a menu left open while another repository takes the panels", () => {
+  // Stop Tracking on A's `main` changed B's branch of the same name, without a question.
+  it("does not run its choice there", async () => {
+    const menus = mounted();
+    await menus.branchesContext(branch, 0, 0);
+    expect(called("popupContextMenu")).toHaveLength(1);
+    repository.adopt(summary(B, "B"));
+    menus.run("ref:stop-tracking");
+    await settled();
+
+    expect(called("setUpstream")).toEqual([]);
+  });
+
+  it("does not open once its facts arrive late", async () => {
+    let answer = (_: unknown) => {};
+    answers.set("commitDetails", () => new Promise((resolve) => (answer = resolve)));
+    const menus = mounted();
+    const opening = menus.branchesContext({ ...branch, oid: "slow" }, 0, 0);
+    repository.adopt(summary(B, "B"));
+    answer({ oid: "slow", summary: "s", body: "", parents: [], notes: [], author: { name: "", email: "" } });
+    await opening;
+
+    expect(called("popupContextMenu")).toEqual([]);
+  });
+});

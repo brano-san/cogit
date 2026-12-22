@@ -31,6 +31,7 @@
     toggleSelected,
   } from "$lib/ref-selection";
   import { selectedMessages } from "$lib/rewrite-plans";
+  import { MenuTarget } from "$lib/menu-target";
   import { askMerge } from "$lib/merge-choice";
   import {
     branchMergeSources,
@@ -63,25 +64,25 @@
 
   type Target = { kind: "commits"; oids: readonly string[]; version: number; walk: typeof graph.walk } | { kind: "refs"; nodes: readonly RefNode[] };
 
-  /** The chosen id comes back as a `menu-command` event, after the popup has closed. */
-  let target: Target | null = null;
+  const menu = new MenuTarget<Target>(() => repository.epoch);
   let pushing = $state.raw<readonly PushBranch[] | null>(null);
   const tree = $derived(buildRefTree(input));
 
   $effect(() =>
     repository.onLeave(() => {
-      target = null;
       pushing = null;
     }),
   );
 
   /** `oids` in any order: what the menu needs is only that there are several. */
   export async function commitsContext(oids: readonly string[], x: number, y: number) {
-    target = { kind: "commits", oids, version: graph.selectionVersion, walk: graph.walk };
+    const keep = menu.ask();
+    const picked: Target = { kind: "commits", oids, version: graph.selectionVersion, walk: graph.walk };
     const primary = commit.oid && oids.includes(commit.oid) ? commit.oid : oids[0] ?? null;
     const tools = oids.length === 2 ? await userTools.menus("commit", repository.current?.repo ?? null, {
       file: null, commit: primary, commit2: otherCommit(primary, new Set(oids)), branch: headBranch(),
     }) : [];
+    if (!keep(picked)) return;
     await popupContextMenu(withTools(commitSelectionMenu(octopusBlocked(commitSources(oids))), ...tools), x, y).catch(() => {});
   }
 
@@ -130,7 +131,7 @@
   }
 
   export async function refsContext(nodes: readonly RefNode[], x: number, y: number) {
-    target = { kind: "refs", nodes };
+    menu.ask()({ kind: "refs", nodes });
     const picks = refPicks(nodes);
     const ticks = tickStates(tree, refs.visible);
     const items = branchSelectionMenu({
@@ -197,7 +198,7 @@
 
   async function act(name: string) {
     const id = repository.current?.repo;
-    const at = target;
+    const at = menu.value;
     if (!id || !at) return;
     if (at.kind === "commits") {
       if (at.version !== graph.selectionVersion || at.walk !== graph.walk) {

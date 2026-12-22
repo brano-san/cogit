@@ -108,6 +108,7 @@
   import { runWorkingTreeAction } from "$lib/working-tree-actions";
   import { refs } from "$stores/refs.svelte";
   import { repository } from "$stores/repository.svelte";
+  import { MenuTarget } from "$lib/menu-target";
   import { askMerge, squashQuestion } from "$lib/merge-choice";
   import { settings } from "$stores/settings.svelte";
   import { stashView } from "$stores/stash-view.svelte";
@@ -175,13 +176,7 @@
     hasRemote: false,
   };
 
-  /** The chosen id comes back as a `menu-command` event, after the popup has closed. */
-  let target: Target | null = null;
-  /** A second right-click before the first menu's facts arrive wins. */
-  let asked = 0;
-  let worktreeEpoch = -1;
-
-
+  const menu = new MenuTarget<Target>(() => repository.epoch);
 
   function repoId(): RepoId | null {
     return repository.current?.repo ?? null;
@@ -256,9 +251,8 @@
     return { details, facts: { ...facts, staged: worktree.staged.length, midOperation, splitCommitBlocked: splitBlocked } };
   }
 
-  async function show(next: Target, items: ContextItem[], x: number, y: number) {
-    target = next;
-    await popupContextMenu(items, x, y).catch(() => {});
+  async function show(keep: ReturnType<typeof menu.ask>, next: Target, items: ContextItem[], x: number, y: number) {
+    if (keep(next)) await popupContextMenu(items, x, y).catch(() => {});
   }
 
   function blank(): Omit<Target, "facts"> {
@@ -284,9 +278,7 @@
   export async function worktreeContext(x: number, y: number) {
     const status = repository.current?.status;
     if (!status) return;
-    asked += 1;
-    worktreeEpoch = repository.epoch;
-    await show({ ...blank(), facts: NO_COMMIT }, workingTreeMenu({
+    await show(menu.ask(), { ...blank(), facts: NO_COMMIT }, workingTreeMenu({
       staged: status.staged,
       modified: status.unstaged,
       untracked: status.untracked,
@@ -296,10 +288,9 @@
   export async function commitContext(oid: string, x: number, y: number) {
     const id = repoId();
     if (!id) return;
-    const token = ++asked;
+    const keep = menu.ask();
     try {
       const { details, facts } = factsReady(id, oid, true) ?? (await factsOf(id, oid, true));
-      if (token !== asked) return;
       const bisect = bisectCommitMenu(repository.current?.state, oid);
       const head = repository.current?.head;
       const tools = await userTools.menus("commit", id, {
@@ -307,8 +298,7 @@
         commit: details?.oid ?? oid,
         branch: head?.kind === "branch" ? head.name : null,
       }, desktopBlock);
-      if (token !== asked) return;
-      await show({ ...blank(), oid, details, facts }, withTools(graphCommitMenu(facts, bisect), ...tools), x, y);
+      await show(keep, { ...blank(), oid, details, facts }, withTools(graphCommitMenu(facts, bisect), ...tools), x, y);
     } catch (err) {
       errors.report(err, "Could not open the commit menu");
     }
@@ -325,11 +315,10 @@
     const held = worktreeMarks(worktrees.entries, summary.branches);
     const found = labelTarget(label, summary.branches, summary.tags, held);
     if (!found) return;
-    const token = ++asked;
+    const keep = menu.ask();
     try {
       const { details, facts } = factsReady(id, oid, true) ?? (await factsOf(id, oid, true));
-      if (token !== asked) return;
-      await show({ ...blank(), ...found, oid, details, facts }, graphRefMenu(found.ref, facts), x, y);
+      await show(keep, { ...blank(), ...found, oid, details, facts }, graphRefMenu(found.ref, facts), x, y);
     } catch (err) {
       errors.report(err, "Could not open the ref menu");
     }
@@ -356,7 +345,7 @@
     const id = repoId();
     const summary = repository.current;
     if (!id || !summary || !claims(node)) return;
-    const token = ++asked;
+    const keep = menu.ask();
     if (node.kind === "other") {
       const oid = node.oid ?? null;
       const head = summary.head;
@@ -367,7 +356,7 @@
         detachedHere: head?.kind === "detached" && head.oid === oid,
       };
       const at = { selected: commit.oid, oid, untickable: node.disabled ?? null };
-      await show({ ...blank(), node, oid, facts }, branchesOtherRefMenu(facts, at, hasHead), x, y);
+      await show(keep, { ...blank(), node, oid, facts }, branchesOtherRefMenu(facts, at, hasHead), x, y);
       return;
     }
     const found = nodeTarget(node, summary.tags);
@@ -377,7 +366,6 @@
       const loaded = oid
         ? (factsReady(id, oid, false) ?? factsReady(id, oid, true) ?? (await factsOf(id, oid, false)))
         : null;
-      if (token !== asked) return;
       const facts = loaded?.facts ?? { ...NO_COMMIT, hasRemote: network.remotes.length > 0 };
       const at = { selected: commit.oid, oid, untickable: node.disabled ?? null };
       const base = { ...blank(), oid, details: loaded?.details ?? null, facts, node };
@@ -385,13 +373,13 @@
       if (node.kind === "stash") {
         const stash = stashTarget(stashes.entries, Number(node.id.slice("stash:".length)), node.oid);
         if (!stash) return;
-        await show({ ...base, stash }, branchesStashMenu(facts, at), x, y);
+        await show(keep, { ...base, stash }, branchesStashMenu(facts, at), x, y);
       } else if (node.kind === "tag") {
         if (!tag || !found?.ref) return;
-        await show({ ...base, ref: found.ref, tag }, branchesTagMenu(facts, { ...at, annotated: tag.isAnnotated }), x, y);
+        await show(keep, { ...base, ref: found.ref, tag }, branchesTagMenu(facts, { ...at, annotated: tag.isAnnotated }), x, y);
       } else if (found?.ref && found.branch) {
         const { ref, branch } = found;
-        await show({ ...base, ref, branch }, branchesBranchMenu(ref, facts, at), x, y);
+        await show(keep, { ...base, ref, branch }, branchesBranchMenu(ref, facts, at), x, y);
       }
     } catch (err) {
       errors.report(err, "Could not open the menu");
@@ -483,13 +471,9 @@
 
   async function act(name: string) {
     const id = repoId();
-    if (!id) return;
-    if (name.startsWith("wt-")) {
-      if (worktreeEpoch === repository.epoch) await worktreeAction(id, name);
-      return;
-    }
-    const at = target;
-    if (!at) return;
+    const at = menu.value;
+    if (!id || !at) return;
+    if (name.startsWith("wt-")) return worktreeAction(id, name);
     const oid = at.oid;
 
     switch (name) {

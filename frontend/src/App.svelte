@@ -8,6 +8,7 @@
   import { isEmptyQuery, parseQuery } from "$lib/query";
   import { publishedOrAssume, publishedRewriteWarning } from "$lib/published";
   import { menuStatePusher } from "$lib/menu-state";
+  import { MenuTarget } from "$lib/menu-target";
   import { branchNameProblem, optional, presetNameProblem, textProblem } from "$lib/names";
   import { finder } from "$stores/finder.svelte";
   import { THIRD_PARTY_FILE } from "$lib/third-party";
@@ -397,9 +398,10 @@
         /** The repository it belongs to, when that is not the one the panels own. */
         top?: string;
       };
-  let repoTarget = $state.raw<RepoMenuSubject | null>(null);
+  /** Not bound to the repository on screen: the menu names a row of the list. */
+  const repoMenuTarget = new MenuTarget<RepoMenuSubject>();
   let terminals = $state.raw<{ id: string; label: string }[]>([]);
-  let groupTarget = $state<string | null>(null);
+  const groupMenuTarget = new MenuTarget<string>();
   let markedRepos = $state.raw<string[]>([]);
   let journalOpen = $state(false);
   let journalBusy = $state(false);
@@ -511,7 +513,7 @@
   let refFilter = $state("");
   let repoFilter = $state("");
   let repositoriesPanel: RepositoriesPanel | undefined = $state();
-  let tabMenuRoot: string | null = null;
+  const tabMenuTarget = new MenuTarget<string>();
   const activeTabRoot = $derived(
     worktrees.ownerRoot ?? (submodules.open !== null ? submodules.ownerRoot : null) ?? repository.current?.root ?? null,
   );
@@ -2673,17 +2675,18 @@ ${event.error}`,
 
   /** A real OS menu, not an HTML popup: the chosen id comes back as a menu command. */
   /** A step a running rebase has left (F-745): its verb or its place, chosen from a menu. */
-  let todoTarget: number | null = null;
+  const todoMenuTarget = new MenuTarget<number>(() => repository.epoch);
   async function todoContext(step: number, x: number, y: number) {
     if (!progress) return;
-    todoTarget = step;
+    todoMenuTarget.ask()(step);
     await popupContextMenu(todoMenu(progress.todo, step), x, y).catch(() => {});
   }
 
   function runTodoCommand(id: string): boolean {
     const repo = repository.current?.repo;
     if (!id.startsWith(TODO_PREFIX)) return false;
-    const steps = progress && todoTarget !== null ? editedSteps(progress.todo, todoTarget, id) : null;
+    const step = todoMenuTarget.value;
+    const steps = progress && step !== null ? editedSteps(progress.todo, step, id) : null;
     if (!repo || !steps) return true;
     void editRebaseTodo(repo, steps)
       .catch((err) => errors.report(err, "Could not change the rebase plan"))
@@ -2698,16 +2701,13 @@ ${event.error}`,
     await refActions?.commitContext(oid, x, y);
   }
 
-  /** The chosen item comes back through the same `menu-command` event as the menu bar,
-      so the node it was opened on has to be remembered until then. */
-  let refTarget = $state.raw<RefNode | null>(null);
+  const refMenuTarget = new MenuTarget<RefNode>(() => repository.epoch);
   let refActions = $state<ReturnType<typeof RefActions>>();
   let refGroupActions = $state<ReturnType<typeof RefGroupActions>>();
   let selectionActions = $state<ReturnType<typeof SelectionActions>>();
   let bisectActions = $state<ReturnType<typeof BisectActions>>();
   let worktreeActions = $state<ReturnType<typeof WorktreeActions>>();
-  let fileTarget = $state.raw<FileScope | null>(null);
-  let fileSection = $state<"worktree" | "index" | "commit">("worktree");
+  const fileMenuTarget = new MenuTarget<{ scope: FileScope; section: "worktree" | "index" | "commit" }>(() => repository.epoch);
   let aboutOpen = $state(false);
   let configEdit = $state.raw<{
     scope: import("$lib/ipc").ConfigScope;
@@ -2844,6 +2844,7 @@ ${event.error}`,
     const { clientX: x, clientY: y } = event;
     const paths = fileScope(path, section);
     const epoch = repository.epoch;
+    const keep = fileMenuTarget.ask();
     const block = await desktopBlock(repository.current!.root);
     if (repository.current?.repo !== id || epoch !== repository.epoch) return;
     const info = desktop.info;
@@ -2853,8 +2854,7 @@ ${event.error}`,
       const rowOf = (each: string) => hits.get(each);
       const statuses = paths.map((each) => rowOf(each)?.status ?? "modified");
       const clicked = rowOf(path);
-      fileTarget = { path, paths, statuses, rev: commit.oid, oldPath: clicked?.oldPath ?? null };
-      fileSection = "commit";
+      const scope: FileScope = { path, paths, statuses, rev: commit.oid, oldPath: clicked?.oldPath ?? null };
       const items = commitFileMenu({
         status: clicked?.status ?? "modified",
         count: paths.length,
@@ -2863,7 +2863,7 @@ ${event.error}`,
         fileManager: info.fileManager,
       });
       const tools = await userTools.menus("file", id, { file: path, files: paths, commit: commit.oid, branch: toolBranch }, block);
-      if (repository.current?.repo === id) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
+      if (keep({ scope, section: "commit" })) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
       return;
     }
 
@@ -2872,10 +2872,10 @@ ${event.error}`,
     const selected = menuRows(paths, own, index ? worktree.unstaged : worktree.staged, worktree.found);
     const statuses = paths.map((each) => selected.hits.get(each)?.status ?? "modified");
     const oldPath = selected.hits.get(path)?.oldPath ?? null;
-    fileTarget = { path, paths, statuses, rev: null, oldPath };
-    fileSection = index ? "index" : "worktree";
+    const target: FileScope = { path, paths, statuses, rev: null, oldPath };
+    const side = index ? "index" : "worktree";
     const items = worktreeFileMenu({
-      section: index ? "index" : "worktree",
+      section: side,
       statuses,
       staged: index ? selected.inFirst : selected.inSecond,
       unstaged: index ? selected.inSecond : selected.inFirst,
@@ -2885,14 +2885,14 @@ ${event.error}`,
       modeChanged: selected.hasModeChange(worktree.unstaged),
     });
     const tools = await userTools.menus("file", id, { file: path, files: paths, commit: null, branch: toolBranch }, block);
-    if (repository.current?.repo === id) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
+    if (keep({ scope: target, section: side })) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
   }
 
   function runFileCommand(id: string): boolean {
-    const scope = fileTarget;
+    const target = fileMenuTarget.value;
     const root = repository.current?.root;
-    if (scope === null || !root || !id.startsWith("file-")) return false;
-    return runFileMenuCommand(id, scope, fileActions, { root, separator: activeDesktopBlock ? "/" : desktop.info.separator });
+    if (target === null || !root || !id.startsWith("file-")) return false;
+    return runFileMenuCommand(id, target.scope, fileActions, { root, separator: activeDesktopBlock ? "/" : desktop.info.separator });
   }
 
   /** Where each file menu command lands; most are the panel's own actions. */
@@ -2946,17 +2946,18 @@ ${event.error}`,
     trash: (paths) => void deleteFromDisk(paths),
     saveAs: (path, rev) => void saveVersionAs(path, rev),
     applyChange: (path, oldPath, rev, reverse) => void applyFileChange(path, oldPath, rev, reverse),
-    savePatch: (paths) => void withRepo((id) => patches.saveChanges(id, paths, fileSection === "index"), "Could not save the patch"),
-    copyPatch: (paths) => void withRepo((id) => patches.copyChanges(id, paths, fileSection === "index"), "Could not copy the patch"),
+    savePatch: (paths) => void withRepo((id) => patches.saveChanges(id, paths, fileMenuTarget.value?.section === "index"), "Could not save the patch"),
+    copyPatch: (paths) => void withRepo((id) => patches.copyChanges(id, paths, fileMenuTarget.value?.section === "index"), "Could not copy the patch"),
     copy: (text) => void copyText(text),
     setFlag: (paths, flag, on) => void mutate((id) => fileMenus.setIndexFlag(id, paths, flag, on), paths),
   };
 
   /** What a double-click on that row shows: the side of the diff its list stands for. */
   function fileSpec(path: string): import("$lib/ipc").DiffSpec | null {
-    if (fileSection === "commit") return commit.oid ? { kind: "commitVsParent", oid: commit.oid } : null;
+    const section = fileMenuTarget.value?.section;
+    if (section === "commit") return commit.oid ? { kind: "commitVsParent", oid: commit.oid } : null;
     const staged = worktree.staged.some((file) => file.path === path);
-    return fileSection === "index" && staged ? { kind: "indexVsHead" } : { kind: "workTreeVsIndex" };
+    return section === "index" && staged ? { kind: "indexVsHead" } : { kind: "workTreeVsIndex" };
   }
 
   /** `git difftool` on the side of the file the Files pane shows (F-944). */
@@ -3077,7 +3078,6 @@ ${event.error}`,
   // one: Discard in B, A's config saved over B's.
   $effect(() =>
     repository.onLeave(() => {
-      fileTarget = null;
       leaveRepositoryDialogs();
       stale = new Set();
       // The Commit box seeds an empty draft from it, under the next repository's key.
@@ -3137,7 +3137,7 @@ ${event.error}`,
     }
     const items = refMenu({ kind: node.kind });
     if (items.length === 0) return;
-    refTarget = node;
+    refMenuTarget.ask()(node);
     await popupContextMenu(items, x, y).catch(() => {});
   }
 
@@ -3206,7 +3206,7 @@ ${event.error}`,
   }
 
   async function groupContext(id: string, x: number, y: number) {
-    groupTarget = id;
+    groupMenuTarget.ask()(id);
     await popupContextMenu(
       [
         { id: "group-open", label: "Open Repository here…", enabled: true, separator: false },
@@ -3221,7 +3221,7 @@ ${event.error}`,
 
   /** Returns true when the id belonged to a group heading and was handled here. */
   function runGroupCommand(id: string): boolean {
-    const target = groupTarget;
+    const target = groupMenuTarget.value;
     if (target === null) return false;
 
     if (id === "group-open") {
@@ -3299,7 +3299,7 @@ ${event.error}`,
 
   async function showRepoMenu(row: ListedRepo, x: number, y: number) {
     const info = desktop.info;
-    repoTarget = { kind: "repository", root: row.root, overview: row.overview };
+    const keep = repoMenuTarget.ask();
     const block = await desktopBlock(row.root);
     const active = row.overview !== null && repo?.repo.valueOf() === row.overview.repo.valueOf();
     // What the row itself shows: a closed row knows it is missing only from its pulse.
@@ -3328,6 +3328,7 @@ ${event.error}`,
       commit: null,
       branch: active ? toolBranch : (row.overview?.branch ?? null),
     }, block);
+    if (!keep({ kind: "repository", root: row.root, overview: row.overview })) return;
     await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
   }
 
@@ -3352,7 +3353,7 @@ ${event.error}`,
   ) {
     const info = desktop.info;
     const open = foreign === undefined && submodules.open === row.key;
-    repoTarget = { kind: "submodule", root: `${top}/${row.key}`, row, top: foreign };
+    const keep = repoMenuTarget.ask();
     const items = repoMenu(
       {
         kind: "submodule",
@@ -3368,12 +3369,13 @@ ${event.error}`,
       info,
       menuKeys,
     );
+    if (!keep({ kind: "submodule", root: `${top}/${row.key}`, row, top: foreign })) return;
     await popupContextMenu(items, x, y).catch(() => {});
   }
 
   /** Returns true when the id belonged to the Repositories panel and was handled here. */
   function runRepoCommand(id: string): boolean {
-    const target = repoTarget;
+    const target = repoMenuTarget.value;
     const command = parseRepoCommand(id);
     if (!target || !command) return false;
     const { root } = target;
@@ -3565,7 +3567,7 @@ ${event.error}`,
   }
 
   function tabContext(root: string, x: number, y: number) {
-    tabMenuRoot = root;
+    tabMenuTarget.ask()(root);
     const order = session.repositories;
     const closing = repository.phase.kind === "opening" && repository.phase.root === root;
     void popupContextMenu([
@@ -3587,9 +3589,8 @@ ${event.error}`,
   }
 
   function runTabCommand(id: string): boolean {
-    const root = tabMenuRoot;
+    const root = tabMenuTarget.value;
     if (!root || !id.startsWith("tab-")) return false;
-    tabMenuRoot = null;
     switch (id) {
       case "tab-close": void closeTabs(root, "this"); break;
       case "tab-close-others": void closeTabs(root, "others"); break;
@@ -3666,7 +3667,7 @@ ${event.error}`,
 
   /** Returns true when the id belonged to the References tree and was handled here. */
   function runRefCommand(id: string): boolean {
-    const node = refTarget;
+    const node = refMenuTarget.value;
     if (!node) return false;
 
     switch (id) {

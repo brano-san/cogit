@@ -16,6 +16,7 @@
   import { deletionQuestion, folderDeletion } from "$lib/folder-delete";
   import { appDeleteHost } from "$lib/ref-delete-host";
   import { runDeletion } from "$lib/ref-delete-run";
+  import { MenuTarget } from "$lib/menu-target";
   import { prefetcher } from "$lib/prefetch";
   import { branchNameProblem } from "$lib/names";
   import { splitUpstream } from "$lib/push-to";
@@ -64,9 +65,7 @@
     info: RemoteInfo | null;
   }
 
-  /** The chosen id comes back as a `menu-command` event, after the popup has closed. */
-  let target: Target | null = null;
-  let asked = 0;
+  const menu = new MenuTarget<Target>(() => repository.epoch);
 
   const tree = $derived(buildRefTree(input));
 
@@ -95,7 +94,7 @@
   export async function context(node: RefNode, x: number, y: number) {
     const id = repository.current?.repo;
     if (!id || !claims(node)) return;
-    const token = ++asked;
+    const keep = menu.ask();
     let items: ContextItem[];
     let remote: RemoteFacts | null = null;
     let info: RemoteInfo | null = null;
@@ -114,12 +113,10 @@
             errors.report(err, "Could not read the remote");
             return null;
           })));
-      if (token !== asked) return;
       remote = remoteFacts(node.remote, configured, info, toggleBlocked(node));
       items = remoteMenu(remote);
     }
-    target = { node, remote, info };
-    await popupContextMenu(items, x, y).catch(() => {});
+    if (keep({ node, remote, info })) await popupContextMenu(items, x, y).catch(() => {});
   }
 
   function remoteFacts(name: string, configured: boolean, info: RemoteInfo | null, toggle: string | null): RemoteFacts {
@@ -163,7 +160,7 @@
 
   async function act(name: string) {
     const id = repository.current?.repo;
-    const at = target;
+    const at = menu.value;
     if (!id || !at) return;
     const facts = at.remote;
     switch (name) {
