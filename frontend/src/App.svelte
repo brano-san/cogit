@@ -383,7 +383,8 @@
   /** The last update check this session, for the line in About. */
   let lastUpdate = $state.raw<UpdateOutcome | null>(null);
   let updateProgress = $state<string | null>(null);
-  let opening = $state(false);
+  /** Open on the search dialog: several repositories are opened, one after another. */
+  let openingScanned = $state(false);
   let scanOpen = $state(false);
   let markedFiles = $state.raw<string[]>([]);
   /** The same ticks by the title of the list they are in: Unstaged, Staged. */
@@ -3740,7 +3741,7 @@ ${event.error}`,
 
   /** Opens every chosen hit, then activates the first so the window is not left empty. */
   async function openScanned(roots: string[]) {
-    opening = true;
+    openingScanned = true;
     try {
       for (const root of roots) {
         await openRepository(root)
@@ -3751,7 +3752,7 @@ ${event.error}`,
       const first = roots[0];
       if (first) await activate(first);
     } finally {
-      opening = false;
+      openingScanned = false;
       scanOpen = false;
       scan.clear();
     }
@@ -3816,12 +3817,7 @@ ${event.error}`,
   async function pickRepository(remote = false): Promise<string | null> {
     const picked = await requestLocation(remote, remote ? "Add Remote Repository" : "Open Repository");
     if (typeof picked !== "string") return null;
-    opening = true;
-    try {
-      return await activate(picked);
-    } finally {
-      opening = false;
-    }
+    return activate(picked);
   }
 
   async function openCloneWizard() {
@@ -3909,12 +3905,7 @@ ${event.error}`,
 
   async function openFromWelcome(root: string) {
     welcome.close();
-    opening = true;
-    try {
-      await activate(root);
-    } finally {
-      opening = false;
-    }
+    await activate(root);
   }
 
   async function runWelcome(action: WelcomeAction) {
@@ -3970,11 +3961,9 @@ ${event.error}`,
         }),
       clone: (wanted, onLine, credential) => cloneRepository(wanted, onLine, credential ?? checked),
       open: async (root) => {
-        opening = true;
         try {
           return (await activate(root)) === null ? null : repository.current;
         } finally {
-          opening = false;
           arrived();
         }
       },
@@ -4595,7 +4584,7 @@ ${event.error}`,
         >
           {#snippet actions()}
             <RepoListActions
-              {opening}
+              opening={repository.busy}
               bind:filter={repoFilter}
               onopen={() => void pickRepository()}
               onremote={() => void pickRepository(true)}
@@ -5343,7 +5332,7 @@ ${event.error}`,
 
   {#if scanOpen}
     <ScanDialog
-      busy={opening}
+      busy={openingScanned}
       onbrowse={() => void browseForScan()}
       onopen={(roots) => void openScanned(roots)}
       onclose={() => {
