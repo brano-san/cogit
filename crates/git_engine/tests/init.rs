@@ -60,3 +60,14 @@ fn init_on_a_file_fails_with_gits_own_words() {
     assert_ne!(failure.exit_code, Some(0));
     assert!(!failure.stderr.is_empty());
 }
+
+#[test]
+fn a_damaged_repository_is_not_offered_as_a_plain_folder() {
+    let parent = tempfile::tempdir().unwrap();
+    let folder = parent.path().join("damaged");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join(".git"), "gitdir: gone\n").unwrap();
+
+    assert_eq!(folder_kind(&folder), FolderKind::Repository);
+    assert!(RepoHandle::open(&folder).is_err());
+}

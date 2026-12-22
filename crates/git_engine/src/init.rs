@@ -21,6 +21,8 @@ pub fn folder_kind(path: &Path) -> FolderKind {
         Ok(meta) if meta.is_file() => FolderKind::File,
         Ok(_) => match RepoHandle::open(path) {
             Ok(_) | Err(crate::GitError::Unavailable(_)) => FolderKind::Repository,
+            // One git cannot read is still not a folder to initialize over.
+            Err(_) if path.join(".git").symlink_metadata().is_ok() => FolderKind::Repository,
             Err(_) => FolderKind::Plain,
         },
         Err(err) => {
