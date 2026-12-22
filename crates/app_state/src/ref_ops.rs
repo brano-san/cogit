@@ -56,7 +56,10 @@ impl AppState {
             }
             let mut kept = kept;
             if unchanged {
-                kept.retain(|(path,id)|!matches!(handle.worktree_identity(path),Ok(Some(current)) if current==*id));
+                kept.retain(|file| {
+                    let now = handle.file_hashes(std::slice::from_ref(&file.path));
+                    !now.is_ok_and(|now| now == [Some(file.oid.clone())])
+                });
             }
             let at_target = mode == ResetMode::Soft || handle.verify_reset_index(&target).is_ok();
             if unchanged && !at_target && kept.is_empty() && stashed.is_none() {

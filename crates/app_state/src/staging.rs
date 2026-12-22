@@ -128,18 +128,16 @@ impl AppState {
             let left = handle.file_hashes(paths).map_err(|err| {
                 crate::safety::retain_blobs(
                     handle,
-                    files
-                        .iter()
-                        .zip(&kept)
-                        .map(|(path, id)| (path.as_str(), id.as_str())),
+                    kept.iter()
+                        .map(|file| (file.path.as_str(), file.oid.as_str())),
                     err,
                 )
             })?;
-            let untouched = |(file, oid): (&String, &String)| {
+            let untouched = |file: &git_engine::KeptFile| {
                 let mut now = paths.iter().zip(&left);
-                now.any(|(path, now)| path == file && now.as_ref() == Some(oid))
+                now.any(|(path, now)| *path == file.path && now.as_ref() == Some(&file.oid))
             };
-            if discarded.is_err() && files.iter().zip(&kept).all(untouched) {
+            if discarded.is_err() && kept.iter().all(untouched) {
                 return discarded;
             }
             self.record(
@@ -147,7 +145,7 @@ impl AppState {
                 format!("Discard {}", named(paths)),
                 Recovery::Discarded {
                     left: paths.iter().cloned().zip(left).collect(),
-                    kept: files.into_iter().zip(kept).collect(),
+                    kept,
                 },
             );
             return discarded;

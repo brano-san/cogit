@@ -580,3 +580,32 @@ fn undoing_a_rollback_works_in_a_sparse_checkout() {
     assert_eq!(text(&f, "in/a.txt"), "work\n");
     assert_eq!(status(&f), " M in/a.txt\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn undoing_a_delete_keeps_the_executable_bit_and_the_links() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "real.txt", "real\n").unwrap();
+    f.write_file("run.sh", "#!/bin/sh\n").unwrap();
+    let run = f.path().join("run.sh");
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("real.txt", f.path().join("link")).unwrap();
+    symlink("nowhere", f.path().join("dangling")).unwrap();
+    let (state, repo) = open(&f);
+    let paths = ["run.sh", "link", "dangling"].map(str::to_owned);
+
+    state
+        .move_to_trash(repo, &paths, |files| {
+            files.iter().try_for_each(std::fs::remove_file)
+        })
+        .unwrap();
+    state.undo_last(repo).unwrap();
+
+    let mode = std::fs::metadata(&run).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111);
+    let target = |name: &str| std::fs::read_link(f.path().join(name)).unwrap();
+    assert_eq!(target("link"), std::path::Path::new("real.txt"));
+    assert_eq!(target("dangling"), std::path::Path::new("nowhere"));
+    assert_eq!(text(&f, "real.txt"), "real\n");
+}

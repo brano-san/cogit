@@ -139,7 +139,7 @@ pub use detached::{PullOutcome, Pushed};
 pub use difftool::{NO_TOOL as NO_DIFF_TOOL, diff_tool_from_listing, difftool_args};
 pub use error::{AuthRequired, GitCommandError, GitError};
 pub use file_log::{FileChange, FileRevision};
-pub use file_ops::{IgnoreRule, IndexEditorSides, IndexFlag};
+pub use file_ops::{IgnoreRule, IndexEditorSides, IndexFlag, KeptFile, KeptKind};
 pub use find::{Found, FoundKind};
 pub use flow::{FlowBranch, FlowConfig, FlowKind, FlowStatus};
 pub use git_candidates::{

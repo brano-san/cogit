@@ -78,12 +78,7 @@ impl RepoHandle {
         }
         // Through the clean filters, as git compares them.
         let names: Vec<String> = edits.iter().map(|edit| edit.path.clone()).collect();
-        let mut hashes = Vec::with_capacity(names.len());
-        for batch in crate::runner::command_line_batches(&names) {
-            let mut args = vec!["hash-object", "--"];
-            args.extend(batch.iter().map(String::as_str));
-            hashes.extend(self.read_git_literal(&args)?.lines().map(str::to_owned));
-        }
+        let hashes = self.hash_files(&["hash-object", "--"], &names)?;
         for (edit, hash) in edits.iter_mut().zip(hashes) {
             edit.now = gix::ObjectId::from_hex(hash.as_bytes())
                 .map_err(|err| GitError::Internal(format!("git gave an id {hash}: {err}")))?;

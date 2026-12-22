@@ -3,7 +3,7 @@ use crate::{GitError, RepoHandle, ResetMode, Result};
 #[derive(Debug, Default)]
 pub struct ResetBackup {
     pub index: Option<String>,
-    pub kept: Vec<(String, String)>,
+    pub kept: Vec<crate::KeptFile>,
     pub stash: Option<String>,
 }
 
@@ -73,8 +73,7 @@ impl RepoHandle {
                 if mode == ResetMode::Hard {
                     self.refuse_hidden_edits(&[], false)?;
                     let collisions = self.untracked_in(target, &[])?;
-                    let blobs = self.keep_files(&collisions)?;
-                    backup.kept = collisions.into_iter().zip(blobs).collect();
+                    backup.kept = self.keep_files(&collisions)?;
                 }
                 if staged || (mode == ResetMode::Hard && status.unstaged > 0) {
                     backup.stash =

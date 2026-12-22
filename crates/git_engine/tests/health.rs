@@ -472,18 +472,17 @@ fn gc_protects_the_loose_objects_used_to_undo_an_uncommitted_file_deletion() {
             clear_lost_commits: true,
             ..GcOptions::default()
         },
-        &backup,
+        &[backup[0].oid.clone()],
         |_| {},
     )
     .unwrap();
-    f.git(&["cat-file", "-e", &backup[0]]).unwrap();
+    f.git(&["cat-file", "-e", &backup[0].oid]).unwrap();
     assert!(
         f.git(&["for-each-ref", "refs/cogit/maintenance"])
             .unwrap()
             .is_empty()
     );
-    repo.write_back(&[("loose.txt".to_owned(), backup[0].clone())])
-        .unwrap();
+    repo.write_back(&backup).unwrap();
     assert_eq!(
         std::fs::read_to_string(f.path().join("loose.txt")).unwrap(),
         "undo data\n"

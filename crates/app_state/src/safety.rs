@@ -44,17 +44,17 @@ pub enum Recovery {
     },
     /// Files deleted to the bin, each kept in the object store: undo writes them back.
     Files {
-        kept: Vec<(String, String)>,
+        kept: Vec<git_engine::KeptFile>,
     },
     Discarded {
-        kept: Vec<(String, String)>,
+        kept: Vec<git_engine::KeptFile>,
         left: Vec<(String, Option<String>)>,
     },
     /// Files of a stash applied over clean paths: undo writes each one back as it was, or
     /// removes it where there was none, and puts the index of the paths back at `head`.
     StashPaths {
         head: String,
-        kept: Vec<(String, Option<String>)>,
+        kept: Vec<(String, Option<git_engine::KeptFile>)>,
         left: Vec<(String, Option<String>)>,
     },
     /// The branch was deleted: undo creates it again, tracking what it tracked.
@@ -84,7 +84,7 @@ pub enum Recovery {
         index: Option<String>,
         stash: Option<String>,
         /// Untracked files the reset overwrote, kept in the object store.
-        kept: Vec<(String, String)>,
+        kept: Vec<git_engine::KeptFile>,
         after: Option<String>,
     },
     Tag {
@@ -259,10 +259,11 @@ impl Recovery {
     fn kept_blobs(&self) -> Vec<&str> {
         match self {
             Self::Files { kept } | Self::Discarded { kept, .. } | Self::Reset { kept, .. } => {
-                kept.iter().map(|(_, oid)| oid.as_str()).collect()
+                kept.iter().map(|file| file.oid.as_str()).collect()
             }
             Self::StashPaths { kept, .. } => {
-                kept.iter().filter_map(|(_, oid)| oid.as_deref()).collect()
+                let files = kept.iter().filter_map(|(_, file)| file.as_ref());
+                files.map(|file| file.oid.as_str()).collect()
             }
             Self::Resolution { kept, .. } => kept.as_deref().into_iter().collect(),
             _ => Vec::new(),
@@ -640,8 +641,8 @@ impl AppState {
                     checkpoint(remaining, &backups);
                     return Err(with_recovery(err, &backups));
                 }
-                for (i, pair) in kept.iter().enumerate() {
-                    if let Err(err) = handle.write_back(std::slice::from_ref(pair)) {
+                for (i, file) in kept.iter().enumerate() {
+                    if let Err(err) = handle.write_back(std::slice::from_ref(file)) {
                         let backups = reset_backups(None, None, &kept[i..]);
                         checkpoint(
                             Recovery::Files {
@@ -1133,7 +1134,7 @@ fn also_moved(stacked: &[StackedMove]) -> String {
 pub(crate) fn reset_backups(
     index: Option<&str>,
     stash: Option<&str>,
-    kept: &[(String, String)],
+    kept: &[git_engine::KeptFile],
 ) -> String {
     let mut notes = Vec::new();
     if let Some(tree) = index {
@@ -1144,8 +1145,8 @@ pub(crate) fn reset_backups(
             "Saved changes: {id} (git stash apply --index {id})."
         ));
     }
-    for (path, id) in kept {
-        notes.push(format!("{path}: git cat-file blob {id}"));
+    for file in kept {
+        notes.push(format!("{}: git cat-file blob {}", file.path, file.oid));
     }
     notes.join(" ")
 }
