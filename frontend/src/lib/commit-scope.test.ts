@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "$lib/ipc";
-import { commitScope } from "./commit-scope";
+import { commitScope, confirmScope } from "./commit-scope";
 
 function entry(path: string): FileEntry {
   return { path, oldPath: null, status: "modified", mode: "plain", modeChange: null, similarity: null };
@@ -75,5 +75,26 @@ describe("commitScope with the list's own rows", () => {
     const scope = commitScope(staged, "zzz", []);
     expect(scope.empty).toBe(true);
     expect(scope.paths).toEqual([]);
+  });
+});
+
+describe("Commit What You See", () => {
+  // A stage in a terminal behind the open question changed the list, or emptied the filter,
+  // and an empty list of paths commits everything.
+  it("commits the files the question named, whatever the list became meanwhile", async () => {
+    let scope = commitScope(staged, "*.rs");
+    const paths = await confirmScope(scope, async (request) => {
+      expect(request.message).toContain("a.rs");
+      scope = commitScope(staged, "");
+      return true;
+    });
+    expect(scope.paths).toBeNull();
+    expect(paths).toEqual(["a.rs", "b.rs"]);
+  });
+
+  it("asks nothing when no staged file is hidden, and commits nothing on a no", async () => {
+    expect(await confirmScope(commitScope(staged, ""), () => Promise.reject(new Error("asked")))).toEqual([]);
+    expect(await confirmScope(commitScope(staged, "*.rs"), async () => false)).toBeNull();
+    expect(await confirmScope(commitScope(staged, "zzz", []), async () => true)).toBeNull();
   });
 });

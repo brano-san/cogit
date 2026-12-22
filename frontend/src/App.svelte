@@ -129,7 +129,7 @@
   import { editContext, installMacEditContext } from "$lib/mac-edit-context";
   import { installSelectAll, selectAllFromMenu } from "$lib/select-all";
   import { forgeSetting, needsPush, pullRequestFor, type Forge } from "$lib/pull-request";
-  import { commitScope } from "$lib/commit-scope";
+  import { commitScope, confirmScope } from "$lib/commit-scope";
   import { activity, applyOperation, cancellable, trackCancellable, trackStarting, restartsLost } from "$lib/operations";
   import { measurer } from "$lib/timing";
   import { watchFrameStalls } from "$lib/frame-stalls";
@@ -1531,25 +1531,13 @@ ${event.error}`,
       if (!go) return false;
     }
 
-    if (scope.empty) return false;
-    if (scope.paths) {
-      const confirmed = await confirmation.ask({
-        title: "Commit What You See",
-        message: `${
-          scope.paths.length === 1
-            ? `Commit only ${scope.paths[0]}?`
-            : listedMessage(`Commit only these ${scope.paths.length} files?`, scope.paths)
-        }\n\n${scope.warning}.`,
-        confirm: "Commit",
-        warning: true,
-      });
-      if (!confirmed) return false;
-    }
+    const paths = await confirmScope(scope, (request) => confirmation.ask(request));
+    if (paths === null) return false;
     const epoch = repository.epoch;
     const startedIn = repository.current?.root ?? "";
     if (!noVerify) await announceHooks(id, "commit");
     try {
-      await worktree.commit(id, message, amend, noVerify, scope.paths ?? []);
+      await worktree.commit(id, message, amend, noVerify, paths);
     } catch (err) {
       // A hook's refusal: the message stays in the box for another try.
       errors.report(err, commitFailureTitle(startedIn, repository.current?.root));
