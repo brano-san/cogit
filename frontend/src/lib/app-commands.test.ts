@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { appCommands, type AppCommandActions, type AppCommandFacts } from "./app-commands";
+import { appCommands, PANEL_TITLES, type AppCommandActions, type AppCommandFacts } from "./app-commands";
 import { NOTHING } from "./availability";
+import { PANELS } from "./perspectives";
 import type { Banner } from "./repo-state";
 import { NO_FACTS } from "./toolbar";
 
@@ -61,6 +63,17 @@ const CLOSED: AppCommandFacts = {
   canCycleTabs: false,
 };
 
+/** The menu's own titles, built in Rust. */
+function menuTitles(): Map<string, string> {
+  const source = readFileSync(new URL("../../../src-tauri/src/menu/mod.rs", import.meta.url), "utf8");
+  return new Map(
+    [...source.matchAll(/Entry::(?:Item|Check)\(\s*"([^"]+)",\s*"([^"]+)"/g)].map((match) => [match[1]!, match[2]!]),
+  );
+}
+
+/** Under a submenu, or a state with a tick there; the palette has to spell the title out. */
+const SAID_OTHERWISE = /^(output|panel-|window-layout-|tab-select-|edit-config-|clone$|reveal-log$|commit-message$)/;
+
 const reason = (facts: AppCommandFacts, id: string) =>
   appCommands(facts, spies()).find((command) => command.id === id)?.unavailable;
 
@@ -107,12 +120,12 @@ describe("app commands", () => {
       ["push-defaults", "Push with Defaults"],
       ["stash", "Stash All"],
       ["stash-selection", "Stash Selection"],
-      ["tag", "Create Tag"],
+      ["tag", "Create Tag…"],
       ["stage", "Stage"],
       ["unstage", "Unstage"],
       ["commit", "Commit Staged"],
       ["commit-amend", "Commit with Amend"],
-      ["commit-window", "Commit…"],
+      ["commit-window", "Commit Window…"],
       ["commit-message", "Go to the Commit Message"],
       ["generate-commit-message", "Generate Commit Message"],
       ["undo", "Undo Last Operation"],
@@ -153,7 +166,7 @@ describe("app commands", () => {
       ["range-diff", "Compare Before and After Rewrite"],
       ["maintenance-gc", "Run Maintenance (gc)…"],
       ["panel-repositories", "Toggle Repositories Panel"],
-      ["panel-refs", "Toggle References Panel"],
+      ["panel-refs", "Toggle Branches Panel"],
       ["panel-graph", "Toggle Graph Panel"],
       ["panel-files", "Toggle Files Panel"],
       ["panel-commit", "Toggle Commit Message Panel"],
@@ -173,25 +186,38 @@ describe("app commands", () => {
       ["window-size-1600x1000", "Window Size: 1600 × 1000"],
       ["window-size-1920x1080", "Window Size: 1920 × 1080"],
       ["window-size-fit", "Window Size: Fit to Screen"],
-      ["palette", "Find Command"],
-      ["check-updates", "Check for Updates"],
+      ["palette", "Find Command…"],
+      ["check-updates", "Check for Updates…"],
       ["edit-config-repository", "Edit Git Config: Repository"],
       ["edit-config-user", "Edit Git Config: User"],
-      ["edit-ignore", "Edit .gitignore"],
+      ["edit-ignore", "Edit .gitignore…"],
       ["exit", "Exit"],
       ["about", "About Cogit"],
-      ["settings", "Preferences"],
-      ["find", "Find Object"],
+      ["settings", "Preferences…"],
+      ["find", "Find Object…"],
       ["pr", "Create Pull Request"],
-      ["scan", "Search for Repositories"],
-      ["journal", "Safety Journal"],
+      ["scan", "Search for Repositories…"],
+      ["journal", "Safety Journal…"],
       ["fetch-all", "Fetch All"],
       ["reveal-log", "Reveal Log File"],
       ["copy-pr", "Copy Pull Request Link"],
       ["blame", "Blame This File"],
       ["diff-wrap", "Toggle Wrapped Lines in Diff"],
+      ["continue", "Continue Operation In Progress"],
+      ["skip", "Skip Commit of Operation In Progress"],
       ["abort", "Abort Operation In Progress"],
     ]);
+  });
+
+  // "Commit…" was the Commit window here and an immediate commit in the menu.
+  it("calls a command what the native menu calls it", () => {
+    const menu = menuTitles();
+    expect(menu.size).toBeGreaterThan(50);
+    const differ = appCommands(OPEN, spies())
+      .filter(({ id, title }) => menu.has(id) && menu.get(id) !== title && !SAID_OTHERWISE.test(id))
+      .map(({ id, title }) => [id, title, menu.get(id)]);
+    expect(differ).toEqual([]);
+    for (const panel of PANELS) expect(menu.get(`panel-${panel}`)).toBe(`${PANEL_TITLES[panel]} Panel`);
   });
 
   it("runs the action of its own id", () => {
@@ -228,8 +254,8 @@ describe("app commands", () => {
 
   it("offers everything with a repository, a commit and a remote", () => {
     const blocked = appCommands({ ...OPEN, repositoryTabCount: 9 }, spies()).filter((command) => command.unavailable);
-    // Set Up wants Git-Flow not set up yet; Abort wants an operation in progress.
-    expect(blocked.map((command) => command.id)).toEqual(["flow-init", "abort"]);
+    // Set Up wants Git-Flow not set up yet; the last three want an operation in progress.
+    expect(blocked.map((command) => command.id)).toEqual(["flow-init", "continue", "skip", "abort"]);
   });
 
   it("splits off only a commit no branch holds yet", () => {
@@ -258,8 +284,19 @@ describe("app commands", () => {
     expect(reason(OPEN, "flow-hotfix")).toBeUndefined();
   });
 
+  const banner = (actions: Banner["actions"]): Banner => ({ title: "", detail: "", severity: "info", actions });
+
+  it("continues and skips only where the banner does", () => {
+    const rebasing = { ...OPEN, banner: banner(["continue", "skip", "abort"]) };
+    const merging = { ...OPEN, banner: banner(["abort"]) };
+    for (const id of ["continue", "skip"]) {
+      expect(reason(OPEN, id)).toBe("Nothing is in progress");
+      expect(reason(rebasing, id)).toBeUndefined();
+      expect(reason(merging, id)).toBe(`The operation in progress has no ${id}`);
+    }
+  });
+
   it("aborts only what the banner can abort", () => {
-    const banner = (actions: Banner["actions"]): Banner => ({ title: "", detail: "", severity: "info", actions });
     expect(reason(OPEN, "abort")).toBe("Nothing is in progress");
     expect(reason({ ...OPEN, banner: banner(["continue"]) }, "abort")).toBe("Nothing is in progress");
     expect(reason({ ...OPEN, banner: banner(["abort"]) }, "abort")).toBeUndefined();

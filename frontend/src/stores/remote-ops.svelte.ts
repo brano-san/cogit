@@ -43,7 +43,7 @@ export interface RemoteHost {
   /** Ticked in the Files panel, or else the one open in the Diff panel. */
   files: () => readonly string[];
   /** The refresh every change to the repository ends with. */
-  changed: () => Promise<void>;
+  changed: (worked: RepoId) => Promise<void>;
   synchronize: () => void;
   addRemote: () => void;
   repoSettings: () => void;
@@ -126,12 +126,13 @@ class RemoteOpsStore {
     work: () => Promise<unknown>,
     refresh = true,
   ): Promise<void> {
+    const shown = repository.current?.repo;
     try {
       await work();
     } catch (err) {
       errors.report(err, title);
     }
-    if (refresh) await host.changed();
+    if (refresh && shown) await host.changed(shown);
   }
 
   /** The repository that holds the submodules in `parent`: the top one, or an opened one. */

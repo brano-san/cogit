@@ -1,3 +1,4 @@
+import { copyText } from "$lib/clipboard";
 import type { RepoId } from "$lib/ipc";
 import {
   commitPatchText,
@@ -15,11 +16,6 @@ const FILTERS = [
   { name: "All Files", extensions: ["*"] },
 ];
 
-async function copy(text: string, failure: string) {
-  const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-  await writeText(text).catch((err: unknown) => errors.report(err, failure));
-}
-
 async function saveTarget(title: string, defaultPath: string): Promise<string | null> {
   const { save } = await import("@tauri-apps/plugin-dialog");
   return save({ title, defaultPath, filters: FILTERS });
@@ -30,9 +26,25 @@ async function saveTarget(title: string, defaultPath: string): Promise<string | 
 class PatchStore {
   /** Apply Patch… is open. */
   applying = $state(false);
+  busy = $state(false);
+  #closed = 0;
 
   close(): void {
     this.applying = false;
+    this.busy = false;
+    this.#closed++;
+  }
+
+  /** `step` says whether git took the patch: one pasted from the clipboard is nowhere else,
+      so a refusal leaves the dialog open. */
+  async apply(step: () => Promise<boolean>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    const closed = this.#closed;
+    const taken = await step();
+    if (closed !== this.#closed) return;
+    if (taken) this.close();
+    else this.busy = false;
   }
 
   /** One commit to one file; several to a folder, one file each, or to one file. `oids`
@@ -70,7 +82,7 @@ class PatchStore {
 
   async copyCommits(repo: RepoId, oids: readonly string[]): Promise<void> {
     try {
-      await copy(await commitPatchText(repo, [...oids]), "Could not copy the patch");
+      await copyText(await commitPatchText(repo, [...oids]), "Could not copy the patch");
     } catch (err) {
       errors.report(err, "Could not make the patch");
     }
@@ -88,7 +100,7 @@ class PatchStore {
 
   async copyChanges(repo: RepoId, paths: readonly string[], staged: boolean): Promise<void> {
     try {
-      await copy(await worktreePatchText(repo, [...paths], staged), "Could not copy the patch");
+      await copyText(await worktreePatchText(repo, [...paths], staged), "Could not copy the patch");
     } catch (err) {
       errors.report(err, "Could not make the patch");
     }

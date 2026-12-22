@@ -13,7 +13,7 @@ function idsOf(label: RefLabel): string[] {
     case "tag":
       return [`tag:${label.text}`];
     case "stash":
-      return [`stash:${label.text.slice("stash@{".length, -1)}`];
+      return [`stash:${label.stash}`];
   }
 }
 

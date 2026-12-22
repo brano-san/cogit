@@ -153,15 +153,15 @@ describe("buildRefTree", () => {
       input({
         stashes: [
           { index: 0, oid: OID, message: "On main: wip", timestamp: made },
-          { index: 1, oid: OID, message: "early", timestamp: morning },
+          { index: 1, oid: "b".repeat(40), message: "early", timestamp: morning },
         ],
       }),
     );
-    const stash = nodes.find((node) => node.id === "stash:0");
+    const stash = nodes.find((node) => node.id === `stash:${OID}`);
     expect(stash?.label).toBe("On main: wip");
     expect(stash?.lead).toBe("20/09/26 05:05 PM:");
     expect(stash?.detail).toBeUndefined();
-    expect(nodes.find((node) => node.id === "stash:1")?.lead).toBe("21/09/26 12:30 AM:");
+    expect(nodes.find((node) => node.id === `stash:${"b".repeat(40)}`)?.lead).toBe("21/09/26 12:30 AM:");
   });
 
   it("lays a lost commit out as a stash: its date and time, then its subject", () => {
@@ -217,7 +217,7 @@ describe("buildRefTree", () => {
       input({ tags: [tag("v1")], stashes: [stash(0)], lost: [lost("c".repeat(40))], collapsed }),
     );
     expect(ids(nodes)).toEqual(
-      expect.arrayContaining(["tag:v1", "stash:0", `lost:${"c".repeat(40)}`]),
+      expect.arrayContaining(["tag:v1", `stash:${OID}`, `lost:${"c".repeat(40)}`]),
     );
   });
 
@@ -372,13 +372,31 @@ describe("visibleTips", () => {
     const nodes = buildRefTree(
       input({ branches: [branch("master")], tags: [tag("v1")], stashes: [stash(2)] }),
     );
-    const ticked = new Set(["HEAD", "local:master", "tag:v1", "stash:2"]);
+    const ticked = new Set(["HEAD", "local:master", "tag:v1", `stash:${OID}`]);
     expect(visibleTips(nodes, ticked).sort()).toEqual([
       "HEAD",
       "refs/heads/master",
       "refs/tags/v1",
-      "stash@{2}",
-    ]);
+      OID,
+    ].sort());
+  });
+
+  // `stash@{0}` ticked, then a new stash: the box and the commits drawn went to the new one.
+  it("keeps a tick on the stash it was made on when the numbers move", () => {
+    const wip = { index: 0, oid: "1".repeat(40), message: "wip", timestamp: 0 };
+    const ticked = new Set(
+      buildRefTree(input({ stashes: [wip] })).filter((node) => node.kind === "stash").map((node) => node.id),
+    );
+    const next = { index: 0, oid: "2".repeat(40), message: "next", timestamp: 1 };
+    const pushed = buildRefTree(input({ stashes: [next, { ...wip, index: 1 }] }));
+    expect(visibleTips(pushed, ticked)).toEqual([wip.oid]);
+    expect(visibleTips(buildRefTree(input({ stashes: [next] })), ticked)).toEqual([]);
+  });
+
+  it("tells apart one stash commit stored twice", () => {
+    const nodes = buildRefTree(input({ stashes: [stash(0), stash(1), stash(2)] }));
+    const rows = ids(nodes).filter((id) => id.startsWith("stash:"));
+    expect(new Set(rows).size).toBe(3);
   });
 
   it("sends a lost commit as its raw oid", () => {

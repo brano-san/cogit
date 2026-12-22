@@ -8,11 +8,12 @@
     message: string;
     title?: string;
     allowEmpty?: boolean;
+    busy: boolean;
     onsave: (message: string) => void;
     onclose: () => void;
   }
 
-  let { oid, message, title, allowEmpty = false, onsave, onclose }: Props = $props();
+  let { oid, message, title, allowEmpty = false, busy, onsave, onclose }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   let text = $state(message);
@@ -23,7 +24,7 @@
   );
 
   function submit() {
-    if (problem === null) onsave(text.replace(/\s+$/, ""));
+    if (problem === null && !busy) onsave(text.replace(/\s+$/, ""));
   }
 
   $effect(() => {
@@ -45,7 +46,9 @@
     {#if problem && text.trim() !== message.trim()}<span class="problem">{problem}</span>{/if}
     <span class="grow"></span>
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn primary" disabled={problem !== null} onclick={submit}>Save</button>
+    <button type="button" class="btn primary" disabled={problem !== null || busy} onclick={submit}>
+      {busy ? "Saving…" : "Save"}
+    </button>
   {/snippet}
 </Dialog>
 

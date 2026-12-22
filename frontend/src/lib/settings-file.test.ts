@@ -14,7 +14,7 @@ vi.mock("$lib/ipc", () => ({
   },
 }));
 
-const { forgetSettings, readKey, writeKey } = await import("./settings-file");
+const { forgetSettings, readKey, wasUnread, writeKey } = await import("./settings-file");
 
 beforeEach(() => {
   forgetSettings();
@@ -47,6 +47,7 @@ describe("settings-file", () => {
   it("does not write a key whose read failed", async () => {
     disk.locked = true;
     expect(await readKey("settings")).toBeUndefined();
+    expect(wasUnread("settings")).toBe(true);
     disk.locked = false;
     disk.text = JSON.stringify({ settings: { theme: "dark" } });
     await expect(writeKey("settings", { theme: "light" })).rejects.toThrow();
@@ -59,6 +60,7 @@ describe("settings-file", () => {
     disk.locked = false;
     forgetSettings();
     await readKey("settings");
+    expect(wasUnread("settings")).toBe(false);
     await writeKey("settings", { theme: "light" });
     expect(disk.written).toEqual(["settings"]);
   });

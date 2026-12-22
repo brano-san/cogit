@@ -1,6 +1,29 @@
+import { listedMessage } from "$lib/file-dialogs";
 import type { FilterCase } from "$lib/filter-case";
 import { compileMask } from "$lib/files";
 import type { FileEntry } from "$lib/ipc";
+
+/** The paths to commit once the user has agreed: `[]` commits every staged file, `null`
+    nothing. `scope` is taken by value — a disk refresh behind the question changes what the
+    list shows, and only the files it named may go in. */
+export async function confirmScope(
+  scope: CommitScope,
+  ask: (request: { title: string; message: string; confirm: string; warning: boolean }) => Promise<boolean>,
+): Promise<string[] | null> {
+  if (scope.empty) return null;
+  if (!scope.paths) return [];
+  const only =
+    scope.paths.length === 1
+      ? `Commit only ${scope.paths[0]}?`
+      : listedMessage(`Commit only these ${scope.paths.length} files?`, scope.paths);
+  const go = await ask({
+    title: "Commit What You See",
+    message: `${only}\n\n${scope.warning}.`,
+    confirm: "Commit",
+    warning: true,
+  });
+  return go ? scope.paths : null;
+}
 
 export interface CommitScope {
   label: string;

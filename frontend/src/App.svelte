@@ -8,6 +8,8 @@
   import { isEmptyQuery, parseQuery } from "$lib/query";
   import { publishedOrAssume, publishedRewriteWarning } from "$lib/published";
   import { menuStatePusher } from "$lib/menu-state";
+  import { MenuTarget } from "$lib/menu-target";
+  import { copyText } from "$lib/clipboard";
   import { branchNameProblem, optional, presetNameProblem, textProblem } from "$lib/names";
   import { finder } from "$stores/finder.svelte";
   import { THIRD_PARTY_FILE } from "$lib/third-party";
@@ -71,7 +73,6 @@
   import { welcome } from "$stores/welcome.svelte";
   import {
     filterRows,
-    folderPlan,
     forgetMissing,
     missingPaths,
     mruRows,
@@ -82,7 +83,7 @@
     WELCOME_FORGET_MISSING,
     type WelcomeAction,
   } from "$lib/welcome";
-  import { folderKind, initRepository } from "$lib/ipc/clone";
+  import { repositoryAt } from "$lib/open-folder";
   import { cloneWizard } from "$stores/clone.svelte";
   import { parentFolder, runClone } from "$lib/clone";
   import { cloneRepository, type CloneRequest } from "$lib/ipc/clone";
@@ -128,7 +129,7 @@
   import { editContext, installMacEditContext } from "$lib/mac-edit-context";
   import { installSelectAll, selectAllFromMenu } from "$lib/select-all";
   import { forgeSetting, needsPush, pullRequestFor, type Forge } from "$lib/pull-request";
-  import { commitScope } from "$lib/commit-scope";
+  import { commitScope, confirmScope } from "$lib/commit-scope";
   import { activity, applyOperation, cancellable, trackCancellable, trackStarting, restartsLost } from "$lib/operations";
   import { measurer } from "$lib/timing";
   import { watchFrameStalls } from "$lib/frame-stalls";
@@ -144,7 +145,7 @@
   import { compareView } from "$stores/compare-view.svelte";
   import { confirmation } from "$stores/confirm.svelte";
   import { undoRewriteQuestion } from "$lib/undo-rewrite";
-  import { isAncestor, tagMessage, undoRewrite, undoRewriteInfo } from "$lib/ipc/ref-ops";
+  import { tagMessage, undoRewrite, undoRewriteInfo } from "$lib/ipc/ref-ops";
   import { effective, withShortcuts } from "$lib/keymap";
   import { binName, foreign, ON_MAC, ON_WINDOWS, OS, primary } from "$lib/platform";
   import { pageCommand } from "$lib/page-accelerators";
@@ -159,7 +160,7 @@
   import { isChange } from "$lib/stage-all";
   import { commitFileMenu, menuRows, modeSelection, worktreeFileMenu } from "$lib/file-menu";
   import { fileName, runFileMenuCommand, type FileActions, type FileScope } from "$lib/file-actions";
-  import { listedMessage } from "$lib/file-dialogs";
+  import { discardQuestion, listedMessage } from "$lib/file-dialogs";
   import * as fileMenus from "$lib/ipc/file-menus";
   import { desktop } from "$stores/desktop.svelte";
   import { groupChoices, parseRepoCommand, repoMenu } from "$lib/repo-menu";
@@ -176,11 +177,11 @@
   import { dropActions, nameOf, parseDrag, type DropAction, type DropActionId, type DragPayload } from "$lib/drop-target";
   import { diffSelectedCommand, showDropDiff } from "$lib/drop-diff";
   import { dragOver } from "$stores/drag-over.svelte";
-  import { moveEntry, planPublished } from "$lib/rebase-plan";
+  import { moveEntry } from "$lib/rebase-plan";
   import { splitRequest } from "$lib/split-off";
   import { splitCommitRequest, type SplitCommitRequest } from "$lib/split-commit";
   import { readsAgain } from "$lib/file-view";
-  import { abortAction, bannerQuestion, stateBanner, type BannerAction } from "$lib/repo-state";
+  import { abortAction, bannerFailure, bannerQuestion, stateBanner, stoppedHalfWay, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
   import { toolBlocked, commandProblem } from "$lib/user-commands";
   import { chooseTool, comparisonRequest } from "$lib/file-tools";
@@ -219,9 +220,7 @@
     addToGitignore,
     ignoreFiles,
     closeThisWindow,
-    interactiveRebase,
     isPublished,
-    protectingRefs,
     rebaseProgress,
     editRebaseTodo,
     cherryPick,
@@ -284,6 +283,7 @@
   import { openBlame } from "$lib/blame-window";
   import { ShownRepository } from "$lib/shown-repository";
   import { commit } from "$stores/commit.svelte";
+  import { commitReach } from "$stores/commit-reach.svelte";
   import { commitTree } from "$stores/commit-tree.svelte";
   import { conflicts } from "$stores/conflicts.svelte";
   import { worktree } from "$stores/worktree.svelte";
@@ -302,6 +302,7 @@
   import { taskbar } from "$stores/taskbar.svelte";
   import { operationNotices } from "$stores/op-notify.svelte";
   import { network } from "$stores/network.svelte";
+  import { rebaseDialog } from "$stores/rebase-dialog.svelte";
   import { recovery } from "$stores/recovery.svelte";
   import { safety } from "$stores/safety.svelte";
   import { stashes } from "$stores/stashes.svelte";
@@ -338,7 +339,8 @@
   import { refs } from "$stores/refs.svelte";
   import { stashView } from "$stores/stash-view.svelte";
   import { buildRefTree, defaultTagOrder, visibleTips, type RefNode, type RefTreeInput } from "$lib/ref-nodes";
-  import { keptIfSameFields, sameGraphRefs } from "$lib/same-data";
+  import { keptIfSameFields, sameData, sameGraphRefs } from "$lib/same-data";
+  import { stashIndex } from "$lib/stash-target";
   import { withTracked } from "$lib/selected-refs";
 
   const measure = measurer((label, ms, detail) => void reportTiming(label, ms, detail));
@@ -355,7 +357,7 @@
   $effect(() => installMacEditContext(window, focused === "files" ? "files" : null));
   $effect(() => onMenuAction(window, (action) => {
     if (action === "edit-undo" && focused === "files" && !editContext("files", document.activeElement, modals.any).nativeUndo) {
-      void discardFromToolbar(targetsOf("discard", toolbarFacts));
+      void discard(targetsOf("discard", toolbarFacts));
     }
   }));
   $effect(() => installSelectAll(window, () => (modals.any ? "modal" : focused)));
@@ -381,7 +383,8 @@
   /** The last update check this session, for the line in About. */
   let lastUpdate = $state.raw<UpdateOutcome | null>(null);
   let updateProgress = $state<string | null>(null);
-  let opening = $state(false);
+  /** Open on the search dialog: several repositories are opened, one after another. */
+  let openingScanned = $state(false);
   let scanOpen = $state(false);
   let markedFiles = $state.raw<string[]>([]);
   /** The same ticks by the title of the list they are in: Unstaged, Staged. */
@@ -397,9 +400,10 @@
         /** The repository it belongs to, when that is not the one the panels own. */
         top?: string;
       };
-  let repoTarget = $state.raw<RepoMenuSubject | null>(null);
+  /** Not bound to the repository on screen: the menu names a row of the list. */
+  const repoMenuTarget = new MenuTarget<RepoMenuSubject>();
   let terminals = $state.raw<{ id: string; label: string }[]>([]);
-  let groupTarget = $state<string | null>(null);
+  const groupMenuTarget = new MenuTarget<string>();
   let markedRepos = $state.raw<string[]>([]);
   let journalOpen = $state(false);
   let journalBusy = $state(false);
@@ -419,13 +423,6 @@
     y: number;
   } | null>(null);
   let progress = $state.raw<import("$lib/ipc").RebaseProgress | null>(null);
-  let rebaseOpen = $state(false);
-  let rebaseBase = $state("");
-  let rebasePlan = $state.raw<import("$lib/ipc").TodoEntry[]>([]);
-  let rebaseBusy = $state(false);
-  let rebasePaused = $state(false);
-  /** A commit the plan rewrites is on a remote: the editor warns about the force-push. */
-  let rebasePublished = $state(false);
   let template = $state<string | null>(null);
   /** Repository ▸ Settings' own commit prefix rule, over Preferences' (F-943). */
   let prefixOverride = $state.raw<ReturnType<typeof repoRule>>({ pattern: null, template: null });
@@ -441,14 +438,6 @@
   );
   /** The commit Split Off is open on, as it was when it opened. */
   let split = $state.raw<import("$lib/split-off").SplitRequest | null>(null);
-  /** Which shared branches hold a commit, once asked. Answering costs a graph walk per
-      remote ref, so it is asked when the user opens a menu, not on every selection. */
-  let protection = $state.raw<ReadonlyMap<string, readonly string[]>>(new Map());
-  const protectedBy = $derived(protection.get(commit.oid ?? "") ?? []);
-  /** Whether a commit is on the checked-out branch, once asked; same lifetime as `protection`. */
-  let headness = $state.raw<ReadonlyMap<string, boolean>>(new Map());
-  const onHead = $derived(headness.get(commit.oid ?? "") ?? true);
-
   /** Help ▸ Check for Updates, and the start-up check when the setting is on. The
       plugin is loaded on demand: nobody pays for the updater until it is wanted. */
   const runUpdateCheck = oneCheckAtATime(async (quiet) => {
@@ -476,20 +465,6 @@
     );
   });
 
-  async function learnProtection(oid: string): Promise<readonly string[]> {
-    const id = repository.current?.repo;
-    if (!id) return [];
-    if (!headness.has(oid)) {
-      void isAncestor(id, oid, "HEAD")
-        .catch(() => true)
-        .then((on) => (headness = new Map(headness).set(oid, on)));
-    }
-    const known = protection.get(oid);
-    if (known) return known;
-    const refs = await protectingRefs(id, oid).catch(() => [] as string[]);
-    protection = new Map(protection).set(oid, refs);
-    return refs;
-  }
   /** Panels a disk event has outdated; cleared as each reload lands. */
   let stale = $state.raw<ReadonlySet<PanelId>>(new Set());
   let splitBusy = $state(false);
@@ -511,7 +486,7 @@
   let refFilter = $state("");
   let repoFilter = $state("");
   let repositoriesPanel: RepositoriesPanel | undefined = $state();
-  let tabMenuRoot: string | null = null;
+  const tabMenuTarget = new MenuTarget<string>();
   const activeTabRoot = $derived(
     worktrees.ownerRoot ?? (submodules.open !== null ? submodules.ownerRoot : null) ?? repository.current?.root ?? null,
   );
@@ -771,7 +746,7 @@
     epoch: () => repository.epoch,
     report: (err) => errors.report(err, "Could not change the working tree"),
     loadWorktree: (id) => worktree.load(id, true),
-    after: (paths, state) => afterMutation(paths, state),
+    after: (paths, state, refsMoved) => afterMutation(paths, state, true, undefined, refsMoved),
   };
   diff.useMutation(mutation);
 
@@ -783,6 +758,12 @@
     repo?: import("$lib/ipc").RepoId,
   ): Promise<boolean> {
     return runMutation(mutation, step, paths, readsBack, repo);
+  }
+
+  /** `mutate` for a change of the index or of an ignore file alone. Not Discard: its backup
+      commit is one of the Lost Commits. */
+  async function mutateIndex(step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack = false) {
+    return runMutation(mutation, step, paths, readsBack, undefined, false);
   }
 
   /** For a change `mutate` did not make: resolving a conflict, an Undo from the journal,
@@ -858,22 +839,29 @@
     void toolbar.checkMerged(currentRepo, commit.oid, headOid);
   });
 
-  /** What the toolbar's rules read; recomputed on every selection change (task #31). */
   const stageable = $derived(worktree.unstaged.filter(isChange));
   const quietFiles = $derived(worktree.found.concat(worktree.unstaged.filter((file) => !isChange(file))));
-  const toolbarFacts = $derived<ToolbarFacts>({
-    repository: repo !== null,
-    remote: Boolean(network.primary),
-    onWorkingTree: onWorkingTree && (layout.arrangement.files === "worktree" || stashView.contents === null),
-    ...splitMarked({
+  // Apart from `toolbarFacts`: that one is made anew on every click in the graph, and a large
+  // working tree took tens of milliseconds to list each time.
+  const unstagedPaths = $derived(stageable.map((file) => file.path));
+  const stagedPaths = $derived(worktree.staged.map((file) => file.path));
+  const marked = $derived(
+    splitMarked({
       marked: markedFiles,
       unstaged: stageable,
       staged: worktree.staged,
       unchanged: quietFiles,
       bySection: markedBySection,
     }),
-    unstaged: stageable.map((file) => file.path),
-    staged: worktree.staged.map((file) => file.path),
+  );
+  /** What the toolbar's rules read; recomputed on every selection change (task #31). */
+  const toolbarFacts = $derived<ToolbarFacts>({
+    repository: repo !== null,
+    remote: Boolean(network.primary),
+    onWorkingTree: onWorkingTree && (layout.arrangement.files === "worktree" || stashView.contents === null),
+    ...marked,
+    unstaged: unstagedPaths,
+    staged: stagedPaths,
     commit: commit.oid,
     head: headOid,
     branch: repo?.head.kind === "branch",
@@ -1010,7 +998,7 @@
     togglePanel: (panel) => layout.togglePanel(panel),
     windowSize: (id) => void runMenuCommand(id).catch((err) => errors.report(err, "Could not resize the window")),
     palette: () => {
-      if (commit.oid) void learnProtection(commit.oid);
+      if (repo && commit.oid) void commitReach.learn(repo.repo, commit.oid);
       paletteOpen = true;
     },
     "check-updates": () => void runUpdateCheck(),
@@ -1035,11 +1023,11 @@
     },
     "fetch-all": () => void networkActions?.fetchAll(markedRepos),
     "reveal-log": () => void revealLog(),
-    "copy-pr": () => {
-      if (prUrl) void import("@tauri-apps/plugin-clipboard-manager").then((m) => m.writeText(prUrl));
-    },
+    "copy-pr": () => void copyText(prUrl ?? ""),
     blame: () => void showBlame(),
     "diff-wrap": () => void settings.set("diffWrap", !settings.current.diffWrap),
+    continue: () => void runBannerAction("continue"),
+    skip: () => void runBannerAction("skip"),
     abort: () => {
       const action = abortAction(banner);
       if (action) void runBannerAction(action);
@@ -1064,8 +1052,8 @@
         branch: tracked !== undefined,
         commitOid: commit.oid,
         flow: { initialised: flow.status.initialised, current: Boolean(flow.current) },
-        protectedBy,
-        onHead,
+        protectedBy: commitReach.protectedBy(commit.oid),
+        onHead: commitReach.onHead(commit.oid),
         splitCommitBlocked: splitReason,
         worktrees: { removable: removable(worktrees.current), stale: hasStale(worktrees.entries) },
         conflicts: conflicts.paths.length,
@@ -1115,7 +1103,7 @@
         confirm: "Push and Open",
       });
       if (!push) return;
-      await networkActions?.run("push");
+      if (!(await networkActions?.run("push"))) return;
     }
     await fileMenus.openExternal(url);
   }
@@ -1216,7 +1204,7 @@
     if (primary(event, ON_MAC) && !event.shiftKey && !event.altKey && event.code === "KeyZ") {
       if (focused === "files" && !typing(event)) {
         event.preventDefault();
-        void discardFromToolbar(targetsOf("discard", toolbarFacts));
+        void discard(targetsOf("discard", toolbarFacts));
       }
       return;
     }
@@ -1403,10 +1391,7 @@ ${event.error}`,
         epoch: () => repository.epoch,
         workingFiles: () => onWorkingTree,
         refreshRefs: () => repository.refreshRefs(),
-        resetProtection: () => {
-          protection = new Map();
-          headness = new Map();
-        },
+        resetProtection: () => commitReach.forget(),
         hooksOpen: () => hooks.open,
         refreshHooks: (id) => void hooks.refresh(id),
         loadWorktree: (id) => worktree.load(id, true),
@@ -1439,19 +1424,19 @@ ${event.error}`,
   }
 
   async function stage(paths: string[]) {
-    await mutate((id) => worktree.stage(id, paths), paths, true);
+    await mutateIndex((id) => worktree.stage(id, paths), paths, true);
   }
 
   async function unstage(paths: string[]) {
-    await mutate((id) => worktree.unstage(id, paths), paths, true);
+    await mutateIndex((id) => worktree.unstage(id, paths), paths, true);
   }
 
   async function ignore(paths: string[]) {
-    await mutate((id) => addToGitignore(id, paths), paths);
+    await mutateIndex((id) => addToGitignore(id, paths), paths);
   }
 
   async function ignoreLocally(paths: string[]) {
-    await mutate((id) => addToExclude(id, paths), paths);
+    await mutateIndex((id) => addToExclude(id, paths), paths);
   }
 
   async function whyIgnored(paths: string[]) {
@@ -1468,38 +1453,18 @@ ${event.error}`,
     }
   }
 
-  function discardQuestion(paths: string[]) {
-    const what = paths.length === 1 ? paths[0] : `${paths.length} files`;
-    const modules = paths.filter((path) => rowFile(path).mode === "submodule");
-    if (modules.length === 0) return `Discard the changes in ${what}? Undo can bring them back.`;
-    const named = modules.length === 1 ? `Submodule ${modules[0]}` : `${modules.length} submodules`;
-    return `Discard the changes in ${what}? ${named} will be reset to the commit this repository records; Undo cannot move it back.`;
-  }
-
+  /** The file menu, the toolbar and Ctrl+Z; focus on Cancel (R-255). */
   async function discard(paths: string[]) {
-    const id = repository.current?.repo;
-    if (!id) return;
-    const confirmed = await confirmation.ask({
-      title: "Discard",
-      message: listedMessage(discardQuestion(paths), paths),
-      confirm: "Discard",
-      warning: true,
-    });
-    if (!confirmed || repository.current?.repo !== id) return;
-    await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
-  }
-
-  /** Toolbar Discard asks in the app's own modal, focus on Cancel (R-255). */
-  async function discardFromToolbar(paths: string[]) {
     const id = repository.current?.repo;
     if (!id || paths.length === 0) return;
     const go = await confirmation.ask({
       title: "Discard Changes",
-      message: discardQuestion(paths),
+      message: discardQuestion(paths, paths.filter((path) => rowFile(path).mode === "submodule")),
       confirm: "Discard",
       warning: true,
     });
-    if (go && repository.current?.repo === id) await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
+    if (!go || repository.current?.repo !== id) return;
+    await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
   }
 
   /** To the Recycle Bin, from the menu and the list's own Delete button alike (#40). */
@@ -1536,25 +1501,14 @@ ${event.error}`,
       if (!go) return false;
     }
 
-    if (scope.empty) return false;
-    if (scope.paths) {
-      const confirmed = await confirmation.ask({
-        title: "Commit What You See",
-        message: `${
-          scope.paths.length === 1
-            ? `Commit only ${scope.paths[0]}?`
-            : listedMessage(`Commit only these ${scope.paths.length} files?`, scope.paths)
-        }\n\n${scope.warning}.`,
-        confirm: "Commit",
-        warning: true,
-      });
-      if (!confirmed) return false;
-    }
+    const paths = await confirmScope(scope, (request) => confirmation.ask(request));
+    if (paths === null) return false;
     const epoch = repository.epoch;
     const startedIn = repository.current?.root ?? "";
     if (!noVerify) await announceHooks(id, "commit");
+    let state: WorkingState | null;
     try {
-      await worktree.commit(id, message, amend, noVerify, scope.paths ?? []);
+      state = await worktree.commit(id, message, amend, noVerify, paths);
     } catch (err) {
       // A hook's refusal: the message stays in the box for another try.
       errors.report(err, commitFailureTitle(startedIn, repository.current?.root));
@@ -1563,9 +1517,10 @@ ${event.error}`,
       runningHooks = undefined;
     }
     if (repository.epoch !== epoch) return true;
+    commitReach.forget();
     diff.clear();
     await repository.refreshRefs();
-    await afterMutation();
+    await afterMutation([], state);
     void graph.load(id, graph.query);
     return true;
   }
@@ -1573,6 +1528,7 @@ ${event.error}`,
   /** The Commit window committed: what this window's own commit reloads, but the message.
       The file list too: here no `worktree.commit` read it back, so it kept the staged files. */
   async function afterCommitElsewhere(id: RepoId) {
+    commitReach.forget();
     diff.clear();
     await repository.refreshRefs();
     await afterWorkingTreeChange();
@@ -1585,8 +1541,7 @@ ${event.error}`,
     const id = repository.current?.repo;
     if (!id || worked !== id) return;
     const epoch = repository.epoch;
-    protection = new Map();
-    headness = new Map();
+    commitReach.forget();
     await repository.refreshRefs();
     if (repository.epoch !== epoch) return;
     await afterMutation();
@@ -1594,8 +1549,6 @@ ${event.error}`,
     void graph.load(id, graph.query);
   }
 
-  /** `worked` is the repository the change was made in; once the panels show another,
-      reloading them would clear that one's selection and diff for nothing. */
   /** Repository ▸ Sparse Checkout (F-955): the working tree changes as on a checkout. */
   async function applySparse(id: RepoId, change: SparseChange) {
     sparseOpen = false;
@@ -1609,10 +1562,13 @@ ${event.error}`,
     void repository.refreshList().catch((err) => errors.report(err, "Could not read the repository list"));
   }
 
-  async function afterRefChange(worked?: RepoId) {
+  /** `worked` is the repository the change was made in; once the panels show another,
+      reloading them would clear that one's selection and diff for nothing. */
+  async function afterRefChange(worked: RepoId) {
     const id = repository.current?.repo;
-    if (!id || (worked !== undefined && worked !== id)) return;
+    if (!id || worked !== id) return;
     const epoch = repository.epoch;
+    commitReach.forget();
     commit.clear();
     diff.clear();
     await repository.refreshRefs();
@@ -1648,17 +1604,30 @@ ${event.error}`,
     untrack(() => refs.know(nodes));
   });
 
+  function tickedTips(): string[] {
+    const nodes = buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() });
+    const ticked = settings.current.graphIncludeTracked
+      ? withTracked(refs.visible, repo?.branches ?? [])
+      : refs.visible;
+    return visibleTips(nodes, ticked);
+  }
+
+  // A stash is drawn by its commit, which outlives a drop: the walk has to be told.
+  $effect(() => {
+    void stashes.entries;
+    untrack(() => {
+      if (!graph.visibleRefs || ![...refs.visible].some((id) => id.startsWith("stash:"))) return;
+      if (!sameData(tickedTips(), graph.visibleRefs)) void reloadGraph();
+    });
+  });
+
   /** Ticking a box changes which tips the walk starts from, so the graph is rebuilt.
       The ticks live on the graph store, so a later search keeps them. */
   async function reloadGraph() {
     const id = repo?.repo;
     if (!id) return;
     const watch = measure("reload-graph");
-    const nodes = buildRefTree({ ...refTreeInput, filter: "", collapsed: new Set() });
-    const ticked = settings.current.graphIncludeTracked
-      ? withTracked(refs.visible, repo?.branches ?? [])
-      : refs.visible;
-    graph.visibleRefs = visibleTips(nodes, ticked);
+    graph.visibleRefs = tickedTips();
     await graph.load(id, graph.query);
     watch.stop(`${graph.walkedTotal} commits`);
   }
@@ -1681,7 +1650,7 @@ ${event.error}`,
     if (node.kind === "stash") {
       commit.clear();
       diff.clear();
-      void stashView.select(id, Number(node.id.slice("stash:".length)));
+      void stashView.select(id, stashIndex(node.rev));
       return;
     }
 
@@ -1797,7 +1766,7 @@ ${event.error}`,
   async function stageLines(keys: ReadonlySet<string>, reverse: boolean) {
     const path = diff.shownPath;
     if (!path) return;
-    await mutate(() => diff.stageLines(keys, reverse), [path]);
+    await mutateIndex(() => diff.stageLines(keys, reverse), [path]);
   }
 
   async function refreshSubmodule(row: import("$lib/module-tree").ModuleRow) {
@@ -2032,7 +2001,7 @@ ${event.error}`,
     try {
       const question = undoRewriteQuestion(await undoRewriteInfo(id));
       if ("refused" in question) {
-        await confirmation.ask({ title: "Undo Last Merge / Rebase / Reset", message: question.refused, confirm: "OK" });
+        notices.inform("Undo Last Merge / Rebase / Reset", question.refused);
         return;
       }
       const go = await confirmation.ask({
@@ -2150,7 +2119,7 @@ ${event.error}`,
         await createBranch(id, name, null, true);
       }
     } catch (err) {
-      errors.report(err, action === "createBranch" ? "Could not create the branch" : `Could not ${action}`);
+      errors.report(err, bannerFailure(action));
       // A Continue or Skip that stopped on the next step's conflicts moved the operation on.
       if (action !== "continue" && action !== "skip") return;
     }
@@ -2342,8 +2311,7 @@ ${event.error}`,
     if (!keepWorktrees) worktrees.clear();
     refs.clear();
     compareView.clear();
-    protection = new Map();
-    headness = new Map();
+    commitReach.forget();
     // A path or author filter names the last repository's history, not the next one's.
     graph.query = parseQuery("");
   }
@@ -2617,10 +2585,7 @@ ${event.error}`,
       );
     }
 
-    rebaseBase = base;
-    rebasePlan = moved;
-    rebasePublished = await planPublished(plan, (oid) => publishedOrAssume(isPublished(id, oid)));
-    rebaseOpen = true;
+    await rebaseDialog.show(id, base, moved);
   }
 
   /** The parent of the older of the two, so the plan covers both. */
@@ -2640,51 +2605,39 @@ ${event.error}`,
     const id = repository.current?.repo;
     const rev = commit.oid;
     if (!id || !rev) return;
+    let plan;
     try {
-      rebasePlan = await rebaseTodo(id, rev);
+      plan = await rebaseTodo(id, rev);
     } catch (err) {
       errors.report(err, "Could not start the interactive rebase");
       return;
     }
-    if (rebasePlan.length === 0) {
+    if (plan.length === 0) {
       errors.message("This commit is the tip; there is nothing after it to rebase.", "Could not start the interactive rebase");
       return;
     }
-    rebaseBase = rev;
-    const plan = rebasePlan;
-    rebasePublished = await planPublished(plan, (oid) => publishedOrAssume(isPublished(id, oid)));
-    rebaseOpen = true;
+    await rebaseDialog.show(id, rev, plan);
   }
 
   async function runRebase() {
-    const id = repository.current?.repo;
-    if (!id) return;
-    rebaseBusy = true;
-    try {
-      await interactiveRebase(id, rebaseBase, rebasePlan, rebasePaused);
-      rebaseOpen = false;
-      commit.clear();
-    } catch (err) {
-      errors.report(err, "Could not rebase");
-    } finally {
-      rebaseBusy = false;
-    }
-    await afterRefChange(id);
+    const worked = await rebaseDialog.run();
+    if (worked) await afterRefChange(worked);
   }
 
   /** A real OS menu, not an HTML popup: the chosen id comes back as a menu command. */
   /** A step a running rebase has left (F-745): its verb or its place, chosen from a menu. */
-  let todoTarget: number | null = null;
+  const todoMenuTarget = new MenuTarget<number>(() => repository.epoch);
   async function todoContext(step: number, x: number, y: number) {
     if (!progress) return;
-    todoTarget = step;
+    todoMenuTarget.ask()(step);
     await popupContextMenu(todoMenu(progress.todo, step), x, y).catch(() => {});
   }
 
   function runTodoCommand(id: string): boolean {
     const repo = repository.current?.repo;
     if (!id.startsWith(TODO_PREFIX)) return false;
-    const steps = progress && todoTarget !== null ? editedSteps(progress.todo, todoTarget, id) : null;
+    const step = todoMenuTarget.value;
+    const steps = progress && step !== null ? editedSteps(progress.todo, step, id) : null;
     if (!repo || !steps) return true;
     void editRebaseTodo(repo, steps)
       .catch((err) => errors.report(err, "Could not change the rebase plan"))
@@ -2695,20 +2648,17 @@ ${event.error}`,
   async function commitContext(oid: string, x: number, y: number) {
     const id = repository.current?.repo;
     if (!id) return;
-    void learnProtection(oid);
+    void commitReach.learn(id, oid);
     await refActions?.commitContext(oid, x, y);
   }
 
-  /** The chosen item comes back through the same `menu-command` event as the menu bar,
-      so the node it was opened on has to be remembered until then. */
-  let refTarget = $state.raw<RefNode | null>(null);
+  const refMenuTarget = new MenuTarget<RefNode>(() => repository.epoch);
   let refActions = $state<ReturnType<typeof RefActions>>();
   let refGroupActions = $state<ReturnType<typeof RefGroupActions>>();
   let selectionActions = $state<ReturnType<typeof SelectionActions>>();
   let bisectActions = $state<ReturnType<typeof BisectActions>>();
   let worktreeActions = $state<ReturnType<typeof WorktreeActions>>();
-  let fileTarget = $state.raw<FileScope | null>(null);
-  let fileSection = $state<"worktree" | "index" | "commit">("worktree");
+  const fileMenuTarget = new MenuTarget<{ scope: FileScope; section: "worktree" | "index" | "commit" }>(() => repository.epoch);
   let aboutOpen = $state(false);
   let configEdit = $state.raw<{
     scope: import("$lib/ipc").ConfigScope;
@@ -2845,6 +2795,7 @@ ${event.error}`,
     const { clientX: x, clientY: y } = event;
     const paths = fileScope(path, section);
     const epoch = repository.epoch;
+    const keep = fileMenuTarget.ask();
     const block = await desktopBlock(repository.current!.root);
     if (repository.current?.repo !== id || epoch !== repository.epoch) return;
     const info = desktop.info;
@@ -2854,8 +2805,7 @@ ${event.error}`,
       const rowOf = (each: string) => hits.get(each);
       const statuses = paths.map((each) => rowOf(each)?.status ?? "modified");
       const clicked = rowOf(path);
-      fileTarget = { path, paths, statuses, rev: commit.oid, oldPath: clicked?.oldPath ?? null };
-      fileSection = "commit";
+      const scope: FileScope = { path, paths, statuses, rev: commit.oid, oldPath: clicked?.oldPath ?? null };
       const items = commitFileMenu({
         status: clicked?.status ?? "modified",
         count: paths.length,
@@ -2864,7 +2814,7 @@ ${event.error}`,
         fileManager: info.fileManager,
       });
       const tools = await userTools.menus("file", id, { file: path, files: paths, commit: commit.oid, branch: toolBranch }, block);
-      if (repository.current?.repo === id) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
+      if (keep({ scope, section: "commit" })) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
       return;
     }
 
@@ -2873,10 +2823,10 @@ ${event.error}`,
     const selected = menuRows(paths, own, index ? worktree.unstaged : worktree.staged, worktree.found);
     const statuses = paths.map((each) => selected.hits.get(each)?.status ?? "modified");
     const oldPath = selected.hits.get(path)?.oldPath ?? null;
-    fileTarget = { path, paths, statuses, rev: null, oldPath };
-    fileSection = index ? "index" : "worktree";
+    const target: FileScope = { path, paths, statuses, rev: null, oldPath };
+    const side = index ? "index" : "worktree";
     const items = worktreeFileMenu({
-      section: index ? "index" : "worktree",
+      section: side,
       statuses,
       staged: index ? selected.inFirst : selected.inSecond,
       unstaged: index ? selected.inSecond : selected.inFirst,
@@ -2886,14 +2836,14 @@ ${event.error}`,
       modeChanged: selected.hasModeChange(worktree.unstaged),
     });
     const tools = await userTools.menus("file", id, { file: path, files: paths, commit: null, branch: toolBranch }, block);
-    if (repository.current?.repo === id) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
+    if (keep({ scope: target, section: side })) await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
   }
 
   function runFileCommand(id: string): boolean {
-    const scope = fileTarget;
+    const target = fileMenuTarget.value;
     const root = repository.current?.root;
-    if (scope === null || !root || !id.startsWith("file-")) return false;
-    return runFileMenuCommand(id, scope, fileActions, { root, separator: activeDesktopBlock ? "/" : desktop.info.separator });
+    if (target === null || !root || !id.startsWith("file-")) return false;
+    return runFileMenuCommand(id, target.scope, fileActions, { root, separator: activeDesktopBlock ? "/" : desktop.info.separator });
   }
 
   /** Where each file menu command lands; most are the panel's own actions. */
@@ -2947,17 +2897,18 @@ ${event.error}`,
     trash: (paths) => void deleteFromDisk(paths),
     saveAs: (path, rev) => void saveVersionAs(path, rev),
     applyChange: (path, oldPath, rev, reverse) => void applyFileChange(path, oldPath, rev, reverse),
-    savePatch: (paths) => void withRepo((id) => patches.saveChanges(id, paths, fileSection === "index"), "Could not save the patch"),
-    copyPatch: (paths) => void withRepo((id) => patches.copyChanges(id, paths, fileSection === "index"), "Could not copy the patch"),
+    savePatch: (paths) => void withRepo((id) => patches.saveChanges(id, paths, fileMenuTarget.value?.section === "index"), "Could not save the patch"),
+    copyPatch: (paths) => void withRepo((id) => patches.copyChanges(id, paths, fileMenuTarget.value?.section === "index"), "Could not copy the patch"),
     copy: (text) => void copyText(text),
-    setFlag: (paths, flag, on) => void mutate((id) => fileMenus.setIndexFlag(id, paths, flag, on), paths),
+    setFlag: (paths, flag, on) => void mutateIndex((id) => fileMenus.setIndexFlag(id, paths, flag, on), paths),
   };
 
   /** What a double-click on that row shows: the side of the diff its list stands for. */
   function fileSpec(path: string): import("$lib/ipc").DiffSpec | null {
-    if (fileSection === "commit") return commit.oid ? { kind: "commitVsParent", oid: commit.oid } : null;
+    const section = fileMenuTarget.value?.section;
+    if (section === "commit") return commit.oid ? { kind: "commitVsParent", oid: commit.oid } : null;
     const staged = worktree.staged.some((file) => file.path === path);
-    return fileSection === "index" && staged ? { kind: "indexVsHead" } : { kind: "workTreeVsIndex" };
+    return section === "index" && staged ? { kind: "indexVsHead" } : { kind: "workTreeVsIndex" };
   }
 
   /** `git difftool` on the side of the file the Files pane shows (F-944). */
@@ -3078,7 +3029,6 @@ ${event.error}`,
   // one: Discard in B, A's config saved over B's.
   $effect(() =>
     repository.onLeave(() => {
-      fileTarget = null;
       leaveRepositoryDialogs();
       stale = new Set();
       // The Commit box seeds an empty draft from it, under the next repository's key.
@@ -3092,7 +3042,6 @@ ${event.error}`,
       dropMenu = null;
       repoSettingsOpen = false;
       sparseOpen = false;
-      rebaseOpen = false;
       split = null;
       finderOpen = false;
     }),
@@ -3138,7 +3087,7 @@ ${event.error}`,
     }
     const items = refMenu({ kind: node.kind });
     if (items.length === 0) return;
-    refTarget = node;
+    refMenuTarget.ask()(node);
     await popupContextMenu(items, x, y).catch(() => {});
   }
 
@@ -3207,7 +3156,7 @@ ${event.error}`,
   }
 
   async function groupContext(id: string, x: number, y: number) {
-    groupTarget = id;
+    groupMenuTarget.ask()(id);
     await popupContextMenu(
       [
         { id: "group-open", label: "Open Repository here…", enabled: true, separator: false },
@@ -3222,7 +3171,7 @@ ${event.error}`,
 
   /** Returns true when the id belonged to a group heading and was handled here. */
   function runGroupCommand(id: string): boolean {
-    const target = groupTarget;
+    const target = groupMenuTarget.value;
     if (target === null) return false;
 
     if (id === "group-open") {
@@ -3300,7 +3249,7 @@ ${event.error}`,
 
   async function showRepoMenu(row: ListedRepo, x: number, y: number) {
     const info = desktop.info;
-    repoTarget = { kind: "repository", root: row.root, overview: row.overview };
+    const keep = repoMenuTarget.ask();
     const block = await desktopBlock(row.root);
     const active = row.overview !== null && repo?.repo.valueOf() === row.overview.repo.valueOf();
     // What the row itself shows: a closed row knows it is missing only from its pulse.
@@ -3329,6 +3278,7 @@ ${event.error}`,
       commit: null,
       branch: active ? toolBranch : (row.overview?.branch ?? null),
     }, block);
+    if (!keep({ kind: "repository", root: row.root, overview: row.overview })) return;
     await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
   }
 
@@ -3353,7 +3303,7 @@ ${event.error}`,
   ) {
     const info = desktop.info;
     const open = foreign === undefined && submodules.open === row.key;
-    repoTarget = { kind: "submodule", root: `${top}/${row.key}`, row, top: foreign };
+    const keep = repoMenuTarget.ask();
     const items = repoMenu(
       {
         kind: "submodule",
@@ -3369,12 +3319,13 @@ ${event.error}`,
       info,
       menuKeys,
     );
+    if (!keep({ kind: "submodule", root: `${top}/${row.key}`, row, top: foreign })) return;
     await popupContextMenu(items, x, y).catch(() => {});
   }
 
   /** Returns true when the id belonged to the Repositories panel and was handled here. */
   function runRepoCommand(id: string): boolean {
-    const target = repoTarget;
+    const target = repoMenuTarget.value;
     const command = parseRepoCommand(id);
     if (!target || !command) return false;
     const { root } = target;
@@ -3413,7 +3364,7 @@ ${event.error}`,
         shell(fileMenus.revealOnDesktop(root), "Could not reveal the folder");
         return true;
       case "repo-copy-path":
-        shell(copyText(root), "Could not copy the path");
+        void copyText(root, "Could not copy the path");
         return true;
       case "repo-terminal":
         shell(openInTerminal(root, settings.current.terminal), "Could not open a terminal");
@@ -3566,7 +3517,7 @@ ${event.error}`,
   }
 
   function tabContext(root: string, x: number, y: number) {
-    tabMenuRoot = root;
+    tabMenuTarget.ask()(root);
     const order = session.repositories;
     const closing = repository.phase.kind === "opening" && repository.phase.root === root;
     void popupContextMenu([
@@ -3588,14 +3539,13 @@ ${event.error}`,
   }
 
   function runTabCommand(id: string): boolean {
-    const root = tabMenuRoot;
+    const root = tabMenuTarget.value;
     if (!root || !id.startsWith("tab-")) return false;
-    tabMenuRoot = null;
     switch (id) {
       case "tab-close": void closeTabs(root, "this"); break;
       case "tab-close-others": void closeTabs(root, "others"); break;
       case "tab-close-right": void closeTabs(root, "right"); break;
-      case "tab-copy-path": void copyText(root).catch((err) => errors.report(err, "Could not copy the path")); break;
+      case "tab-copy-path": void copyText(root, "Could not copy the path"); break;
       case "tab-show-repository": void revealTab(root); break;
       default: return false;
     }
@@ -3667,7 +3617,7 @@ ${event.error}`,
 
   /** Returns true when the id belonged to the References tree and was handled here. */
   function runRefCommand(id: string): boolean {
-    const node = refTarget;
+    const node = refMenuTarget.value;
     if (!node) return false;
 
     switch (id) {
@@ -3715,20 +3665,18 @@ ${event.error}`,
 
   async function runSplit(paths: string[], message: string, splitFirst: boolean) {
     const id = repository.current?.repo;
-    const rev = split?.oid;
-    if (!id || !rev) return;
+    const request = split;
+    if (!id || !request) return;
     splitBusy = true;
     try {
-      await splitOff(id, rev, paths, message, splitFirst);
-      split = null;
-      await repository.refresh();
-      commit.clear();
+      await splitOff(id, request.oid, paths, message, splitFirst);
+      if (split === request) split = null;
     } catch (err) {
       errors.report(err, "Could not split the commit");
     } finally {
       splitBusy = false;
     }
-    await afterMutation();
+    await afterRefChange(id);
   }
 
   async function openSplitCommit(rev = commit.oid) {
@@ -3802,7 +3750,7 @@ ${event.error}`,
 
   /** Opens every chosen hit, then activates the first so the window is not left empty. */
   async function openScanned(roots: string[]) {
-    opening = true;
+    openingScanned = true;
     try {
       for (const root of roots) {
         await openRepository(root)
@@ -3813,7 +3761,7 @@ ${event.error}`,
       const first = roots[0];
       if (first) await activate(first);
     } finally {
-      opening = false;
+      openingScanned = false;
       scanOpen = false;
       scan.clear();
     }
@@ -3851,8 +3799,7 @@ ${event.error}`,
       errors.report(err, "Could not undo");
     }
     try {
-      await repository.refresh();
-      await afterWorkingTreeChange();
+      await afterRefChange(id);
     } finally {
       journalBusy = false;
     }
@@ -3877,14 +3824,11 @@ ${event.error}`,
 
   /** The root opened, or null when the dialog was cancelled or the open did not win. */
   async function pickRepository(remote = false): Promise<string | null> {
-    const picked = await requestLocation(remote, remote ? "Add Remote Repository" : "Open Repository");
-    if (typeof picked !== "string") return null;
-    opening = true;
-    try {
-      return await activate(picked);
-    } finally {
-      opening = false;
-    }
+    const title = remote ? "Add Remote Repository" : "Open Repository";
+    const picked = await requestLocation(remote, title);
+    if (picked === null) return null;
+    const root = remote ? picked : await repositoryAt(picked, title);
+    return root === null ? null : activate(root);
   }
 
   async function openCloneWizard() {
@@ -3972,12 +3916,7 @@ ${event.error}`,
 
   async function openFromWelcome(root: string) {
     welcome.close();
-    opening = true;
-    try {
-      await activate(root);
-    } finally {
-      opening = false;
-    }
+    await activate(root);
   }
 
   async function runWelcome(action: WelcomeAction) {
@@ -3987,33 +3926,8 @@ ${event.error}`,
 
     const picked = await requestLocation(false, "Open or Create Repository");
     if (picked === null) return;
-    if (sshHost((await backendLabels([picked]))[0])) return openFromWelcome(picked);
-    const kind = await folderKind(picked).catch((err) => {
-      errors.report(err, "Could not read the folder");
-      return null;
-    });
-    if (kind === null) return;
-    const plan = folderPlan(kind);
-    if (plan === "gone") {
-      notices.inform("Open or Create Repository", `${picked} is not a folder.`);
-      return;
-    }
-    let root = picked;
-    if (plan === "init") {
-      const go = await confirmation.ask({
-        title: "Initialize Repository",
-        message: `${picked} is not a Git repository. Run git init there and open it?`,
-        confirm: "Initialize",
-      });
-      if (!go) return;
-      try {
-        root = await initRepository(picked);
-      } catch (err) {
-        errors.report(err, "Could not initialize the repository");
-        return;
-      }
-    }
-    await openFromWelcome(root);
+    const root = await repositoryAt(picked, "Open or Create Repository");
+    if (root !== null) await openFromWelcome(root);
   }
 
   /** Repository ▸ Clone…'s Finish: the clone runs in the footer, then opens as Open would. */
@@ -4033,11 +3947,9 @@ ${event.error}`,
         }),
       clone: (wanted, onLine, credential) => cloneRepository(wanted, onLine, credential ?? checked),
       open: async (root) => {
-        opening = true;
         try {
           return (await activate(root)) === null ? null : repository.current;
         } finally {
-          opening = false;
           arrived();
         }
       },
@@ -4108,12 +4020,6 @@ ${event.error}`,
     const epoch = repository.epoch;
     const found = (await commitTemplate(id).catch(() => null)) ?? null;
     if (repository.epoch === epoch) template = found;
-  }
-
-  async function copyText(text: string) {
-    if (text === "") return;
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text);
   }
 
   /** Ctrl+W: Close Repository of the row the panels show, which its menu names with the
@@ -4612,7 +4518,7 @@ ${event.error}`,
             void toolbar.set("deleteMergedAfterPull", !toolbar.prefs.deleteMergedAfterPull),
           stage: actions.stage,
           unstage: actions.unstage,
-          discard: () => void discardFromToolbar(targetsOf("discard", toolbarFacts)),
+          discard: () => void discard(targetsOf("discard", toolbarFacts)),
           merge: () => mergeSelected(),
           rebase: () => rebaseSelected(),
           "rebase-i": actions["rebase-i"],
@@ -4664,7 +4570,7 @@ ${event.error}`,
         >
           {#snippet actions()}
             <RepoListActions
-              {opening}
+              opening={repository.busy}
               bind:filter={repoFilter}
               onopen={() => void pickRepository()}
               onremote={() => void pickRepository(true)}
@@ -5069,17 +4975,17 @@ ${event.error}`,
     />
   {/if}
 
-  {#if rebaseOpen}
+  {#if rebaseDialog.open}
     <RebaseEditor
-      base={rebaseBase}
-      plan={rebasePlan}
-      published={rebasePublished}
-      busy={rebaseBusy}
-      onplan={(next) => (rebasePlan = next)}
-      paused={rebasePaused}
-      onpaused={(next) => (rebasePaused = next)}
+      base={rebaseDialog.open.base}
+      plan={rebaseDialog.open.plan}
+      published={rebaseDialog.open.published}
+      busy={rebaseDialog.open.busy}
+      onplan={(plan) => rebaseDialog.change({ plan })}
+      paused={rebaseDialog.open.paused}
+      onpaused={(paused) => rebaseDialog.change({ paused })}
       onrun={() => void runRebase()}
-      onclose={() => (rebaseOpen = false)}
+      onclose={() => rebaseDialog.close()}
     />
   {/if}
 
@@ -5305,10 +5211,12 @@ ${event.error}`,
   {#if patches.applying && repo}
     <ApplyPatchDialog
       repo={repo.repo}
-      onapply={(text, mode) => {
-        patches.close();
-        void mutate((id) => applyPatch(id, text, mode));
-      }}
+      busy={patches.busy}
+      onapply={(text, mode) => void patches.apply(async () => {
+        const before = repository.current;
+        const done = await mutate((id) => applyPatch(id, text, mode));
+        return done || stoppedHalfWay(before, repository.current);
+      })}
       onclose={() => patches.close()}
     />
   {/if}
@@ -5379,7 +5287,6 @@ ${event.error}`,
   <WorktreeActions
     bind:this={worktreeActions}
     openRow={openWorktreeRow}
-    {copyText}
     graphFocused={focused === "graph"}
   />
 
@@ -5411,7 +5318,7 @@ ${event.error}`,
 
   {#if scanOpen}
     <ScanDialog
-      busy={opening}
+      busy={openingScanned}
       onbrowse={() => void browseForScan()}
       onopen={(roots) => void openScanned(roots)}
       onclose={() => {

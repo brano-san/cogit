@@ -8,14 +8,14 @@ const labels: RefLabel[] = [
   { text: "other", kind: "local" },
   { text: "origin/feature", kind: "remote" },
   { text: "v1.0", kind: "tag" },
-  { text: "stash@{2}", kind: "stash" },
+  { text: "stash@{2}", kind: "stash", stash: "s2" },
 ];
 
 const texts = (shown: RefLabel[]) => shown.map((label) => label.text);
 
 describe("selectedLabels", () => {
   it("keeps the labels of ticked refs only", () => {
-    const ticked = new Set(["local:other", "tag:v1.0", "stash:2"]);
+    const ticked = new Set(["local:other", "tag:v1.0", "stash:s2"]);
     expect(texts(selectedLabels(labels, ticked))).toEqual(["other", "v1.0", "stash@{2}"]);
   });
 

@@ -1,6 +1,8 @@
 import { confirmation } from "$stores/confirm.svelte";
 import { hooks } from "$stores/hooks.svelte";
+import { networkDialog } from "$stores/network-dialog.svelte";
 import { prompt } from "$stores/prompt.svelte";
+import { rebaseDialog } from "$stores/rebase-dialog.svelte";
 import { refDialogs } from "$stores/ref-dialogs.svelte";
 import { remoteDialogs } from "$stores/remote-dialogs.svelte";
 import { remoteOps } from "$stores/remote-ops.svelte";
@@ -18,4 +20,6 @@ export function leaveRepositoryDialogs(): void {
   remoteOps.close();
   remoteDialogs.close();
   patches.close();
+  networkDialog.close();
+  rebaseDialog.close();
 }

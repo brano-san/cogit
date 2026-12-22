@@ -117,6 +117,7 @@ class UserToolsStore {
   }
 
   async menus(place: ToolPlace, repo: RepoId | null, context: ToolContext, blocked: string | null = null): Promise<(ContextItem | null)[]> {
+    const serial = ++this.#serial;
     const file = repo === null ? null : await this.load(repo);
     const personal = settings.current.userCommands;
     const shared = this.commandsIn(file);
@@ -130,7 +131,7 @@ class UserToolsStore {
     if (repo === null || blocked) return menus;
     const byId = new Map([...personal, ...shared].map((command) => [toolMenuId(command), command]));
     const commands = new Map<string, UserCommand>();
-    const prefix = `user-tool:${getCurrentWindow().label}:${++this.#serial}:`;
+    const prefix = `user-tool:${getCurrentWindow().label}:${serial}:`;
     for (const menu of menus) {
       for (const row of menu?.children ?? []) {
         const command = byId.get(row.id);
@@ -139,7 +140,8 @@ class UserToolsStore {
         commands.set(row.id, command);
       }
     }
-    this.#target = { repo, context, commands };
+    // An older menu ready after a newer one is not shown, so it does not answer either.
+    if (serial === this.#serial) this.#target = { repo, context, commands };
     return menus;
   }
 

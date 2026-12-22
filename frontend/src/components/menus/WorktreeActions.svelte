@@ -5,6 +5,8 @@
   import { openInTerminal, popupContextMenu, type WorktreeBranch, type WorktreeEntry } from "$lib/ipc";
   import { desktopBlock } from "$lib/ipc/repo-rows";
   import { openOnDesktop } from "$lib/ipc/file-menus";
+  import { copyText } from "$lib/clipboard";
+  import { MenuTarget } from "$lib/menu-target";
   import { optional } from "$lib/names";
   import type { AddOrigin } from "$lib/worktree-add";
   import {
@@ -30,19 +32,17 @@
       dialogs (R-184). App lends opening a row in the panels and the clipboard. */
   interface Props {
     openRow: (entry: WorktreeEntry) => Promise<void>;
-    copyText: (text: string) => Promise<void>;
     /** Whether the graph has the focus: Add then starts at its selected commit. */
     graphFocused: boolean;
   }
 
-  let { openRow, copyText, graphFocused }: Props = $props();
+  let { openRow, graphFocused }: Props = $props();
 
   let addOpen = $state(false);
   let addRemote = $state(false);
   let addOrigin = $state<AddOrigin>({ kind: "current" });
   let removal = $state.raw<{ entry: WorktreeEntry } | null>(null);
-  /** The row the menu was opened on, until its choice comes back as a menu command. */
-  let target: WorktreeEntry | null = null;
+  const menu = new MenuTarget<WorktreeEntry>(() => repository.epoch);
 
   $effect(() =>
     repository.onLeave(() => {
@@ -143,8 +143,9 @@
   }
 
   export async function context(entry: WorktreeEntry, x: number, y: number) {
-    target = entry;
-    await popupContextMenu(worktreeMenu(entry, desktop.info.fileManager, await desktopBlock(repository.current?.root ?? entry.path)), x, y).catch(() => {});
+    const keep = menu.ask();
+    const blocked = await desktopBlock(repository.current?.root ?? entry.path);
+    if (keep(entry)) await popupContextMenu(worktreeMenu(entry, desktop.info.fileManager, blocked), x, y).catch(() => {});
   }
 
   /** Git keeps the reason; an empty one locks without it. */
@@ -183,7 +184,7 @@
 
   /** Returns true when the id belonged to a Worktrees row's menu and was handled here. */
   export function run(id: string): boolean {
-    const entry = target;
+    const entry = menu.value;
     const command = parseWorktreeCommand(id);
     if (!entry || !command) return false;
     const failed = (what: string) => (err: unknown) => errors.report(err, `Could not ${what} the worktree`);

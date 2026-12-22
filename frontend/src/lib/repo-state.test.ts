@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BisectState } from "./ipc/bisect";
-import { abortAction, bannerQuestion, repoStateTag, stateBanner, workingTreeChanged, workingTreeLabel } from "./repo-state";
+import { abortAction, bannerFailure, bannerQuestion, repoStateTag, stateBanner, workingTreeChanged, workingTreeLabel } from "./repo-state";
 
 const BISECT: BisectState = {
   start: "main",
@@ -203,5 +203,14 @@ describe("bannerQuestion", () => {
   it("lets Continue and Create Branch run at once", () => {
     expect(bannerQuestion("continue", rebasing)).toBeNull();
     expect(bannerQuestion("createBranch", rebasing)).toBeNull();
+  });
+});
+
+describe("bannerFailure", () => {
+  // Deleting a lock another process holds said "Could not deleteLock".
+  it("names every action in words", () => {
+    for (const action of ["continue", "skip", "abort", "createBranch", "deleteLock"] as const) {
+      expect(bannerFailure(action)).not.toMatch(/[a-z][A-Z]/);
+    }
   });
 });

@@ -2,6 +2,7 @@
   import { settings } from "$stores/settings.svelte";
   import { userTools } from "$stores/user-tools.svelte";
   import { commit } from "$stores/commit.svelte";
+  import { copyText } from "$lib/clipboard";
   import { withTools, otherCommit } from "$lib/user-commands";
   import PushBranchesDialog from "./PushBranchesDialog.svelte";
   import {
@@ -31,6 +32,7 @@
     toggleSelected,
   } from "$lib/ref-selection";
   import { selectedMessages } from "$lib/rewrite-plans";
+  import { MenuTarget } from "$lib/menu-target";
   import { askMerge } from "$lib/merge-choice";
   import {
     branchMergeSources,
@@ -55,7 +57,7 @@
   interface Props {
     /** What the tree in Branches is built from: Toggle counts the same rows its boxes do. */
     input: RefTreeInput;
-    afterRefChange: (worked?: RepoId) => Promise<void>;
+    afterRefChange: (worked: RepoId) => Promise<void>;
     reloadGraph: () => Promise<void>;
   }
 
@@ -63,25 +65,25 @@
 
   type Target = { kind: "commits"; oids: readonly string[]; version: number; walk: typeof graph.walk } | { kind: "refs"; nodes: readonly RefNode[] };
 
-  /** The chosen id comes back as a `menu-command` event, after the popup has closed. */
-  let target: Target | null = null;
+  const menu = new MenuTarget<Target>(() => repository.epoch);
   let pushing = $state.raw<readonly PushBranch[] | null>(null);
   const tree = $derived(buildRefTree(input));
 
   $effect(() =>
     repository.onLeave(() => {
-      target = null;
       pushing = null;
     }),
   );
 
   /** `oids` in any order: what the menu needs is only that there are several. */
   export async function commitsContext(oids: readonly string[], x: number, y: number) {
-    target = { kind: "commits", oids, version: graph.selectionVersion, walk: graph.walk };
+    const keep = menu.ask();
+    const picked: Target = { kind: "commits", oids, version: graph.selectionVersion, walk: graph.walk };
     const primary = commit.oid && oids.includes(commit.oid) ? commit.oid : oids[0] ?? null;
     const tools = oids.length === 2 ? await userTools.menus("commit", repository.current?.repo ?? null, {
       file: null, commit: primary, commit2: otherCommit(primary, new Set(oids)), branch: headBranch(),
     }) : [];
+    if (!keep(picked)) return;
     await popupContextMenu(withTools(commitSelectionMenu(octopusBlocked(commitSources(oids))), ...tools), x, y).catch(() => {});
   }
 
@@ -130,7 +132,7 @@
   }
 
   export async function refsContext(nodes: readonly RefNode[], x: number, y: number) {
-    target = { kind: "refs", nodes };
+    menu.ask()({ kind: "refs", nodes });
     const picks = refPicks(nodes);
     const ticks = tickStates(tree, refs.visible);
     const items = branchSelectionMenu({
@@ -165,12 +167,6 @@
     }
   }
 
-  async function copy(text: string) {
-    if (text === "") return;
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text).catch((err: unknown) => errors.report(err, "Could not copy"));
-  }
-
   /** The graph row of each commit: a larger row is an older commit. */
   async function rowsOf(oids: readonly string[]): Promise<Map<string, number>> {
     return graph.selectionRows(oids);
@@ -197,7 +193,7 @@
 
   async function act(name: string) {
     const id = repository.current?.repo;
-    const at = target;
+    const at = menu.value;
     if (!id || !at) return;
     if (at.kind === "commits") {
       if (at.version !== graph.selectionVersion || at.walk !== graph.walk) {
@@ -216,11 +212,11 @@
         case "copy-patch":
           return patches.copyCommits(id, at.oids);
         case "copy-id":
-          return copy(replayOrder(await rowsOf(at.oids), at.oids, "newest-first").join("\n"));
+          return copyText(replayOrder(await rowsOf(at.oids), at.oids, "newest-first").join("\n"));
         case "copy-message": {
           const ordered = replayOrder(await rowsOf(at.oids), at.oids, "newest-first");
           try {
-            return copy(await selectedMessages(ordered, (oids) => commitMessages(id, oids), (oid) => commitDetails(id, oid)));
+            return copyText(await selectedMessages(ordered, (oids) => commitMessages(id, oids), (oid) => commitDetails(id, oid)));
           } catch (err) {
             errors.report(err, "Could not copy the messages");
             return;
@@ -250,7 +246,7 @@
               ? [node.tag?.name ?? ""]
               : [],
         );
-        return copy(names.join("\n"));
+        return copyText(names.join("\n"));
       }
       case "toggle":
         return toggleRows(at.nodes);

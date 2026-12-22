@@ -1,6 +1,7 @@
 <script lang="ts">
   import AddRemoteDialog from "./AddRemoteDialog.svelte";
   import RemotePropertiesDialog from "./RemotePropertiesDialog.svelte";
+  import { copyText } from "$lib/clipboard";
   import { createBranch, popupContextMenu, type ContextItem, type RepoId } from "$lib/ipc";
   import {
     addRemote,
@@ -16,6 +17,7 @@
   import { deletionQuestion, folderDeletion } from "$lib/folder-delete";
   import { appDeleteHost } from "$lib/ref-delete-host";
   import { runDeletion } from "$lib/ref-delete-run";
+  import { MenuTarget } from "$lib/menu-target";
   import { prefetcher } from "$lib/prefetch";
   import { branchNameProblem } from "$lib/names";
   import { splitUpstream } from "$lib/push-to";
@@ -50,7 +52,7 @@
   interface Props {
     /** What the tree in Branches is built from: Toggle counts the same rows its box does. */
     input: RefTreeInput;
-    afterRefChange: (worked?: RepoId) => Promise<void>;
+    afterRefChange: (worked: RepoId) => Promise<void>;
     afterFetch: (worked: RepoId) => Promise<void>;
     reloadGraph: () => Promise<void>;
     addTag: () => void;
@@ -64,9 +66,7 @@
     info: RemoteInfo | null;
   }
 
-  /** The chosen id comes back as a `menu-command` event, after the popup has closed. */
-  let target: Target | null = null;
-  let asked = 0;
+  const menu = new MenuTarget<Target>(() => repository.epoch);
 
   const tree = $derived(buildRefTree(input));
 
@@ -95,7 +95,7 @@
   export async function context(node: RefNode, x: number, y: number) {
     const id = repository.current?.repo;
     if (!id || !claims(node)) return;
-    const token = ++asked;
+    const keep = menu.ask();
     let items: ContextItem[];
     let remote: RemoteFacts | null = null;
     let info: RemoteInfo | null = null;
@@ -114,12 +114,10 @@
             errors.report(err, "Could not read the remote");
             return null;
           })));
-      if (token !== asked) return;
       remote = remoteFacts(node.remote, configured, info, toggleBlocked(node));
       items = remoteMenu(remote);
     }
-    target = { node, remote, info };
-    await popupContextMenu(items, x, y).catch(() => {});
+    if (keep({ node, remote, info })) await popupContextMenu(items, x, y).catch(() => {});
   }
 
   function remoteFacts(name: string, configured: boolean, info: RemoteInfo | null, toggle: string | null): RemoteFacts {
@@ -163,7 +161,7 @@
 
   async function act(name: string) {
     const id = repository.current?.repo;
-    const at = target;
+    const at = menu.value;
     if (!id || !at) return;
     const facts = at.remote;
     switch (name) {
@@ -197,7 +195,7 @@
       case "delete":
         return remove(id, remote, at.info?.url ?? null);
       case "copy-url":
-        return copy(at.info?.url ?? "");
+        return copyText(at.info?.url ?? "");
       case "set-depth":
         return setDepth(id, remote);
       case "unshallow":
@@ -338,12 +336,6 @@
     await attempt("Could not delete the remote", () => removeRemote(id, remote));
     void refs.loadUrls(id);
     await afterRefChange(id);
-  }
-
-  async function copy(text: string) {
-    if (text === "") return;
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text).catch((err: unknown) => errors.report(err, "Could not copy"));
   }
 
   async function saveProperties(url: string, backgroundFetch: boolean) {

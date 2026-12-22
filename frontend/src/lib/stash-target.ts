@@ -2,6 +2,11 @@ import type { StashEntry } from "$lib/ipc";
 
 export type StashTarget = { index: number; oid: string; message: string };
 
+/** The number in `stash@{n}`, as a node or a label wrote it. */
+export function stashIndex(rev: string | undefined): number {
+  return Number(/^stash@\{(\d+)\}$/.exec(rev ?? "")?.[1] ?? Number.NaN);
+}
+
 /**
  * The stash a menu or a double click meant. The graph node's oid is the stash that was
  * clicked; the list's number at that moment may already name another one, so the number

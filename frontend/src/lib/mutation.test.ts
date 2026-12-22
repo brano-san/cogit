@@ -28,7 +28,7 @@ describe("runMutation", () => {
 
     expect(calls).toEqual(["write", "worktree_files", "after"]);
     // The counters ride along with the list: no second walk of the status for them.
-    expect(c.after).toHaveBeenCalledWith(["a"], STATE);
+    expect(c.after).toHaveBeenCalledWith(["a"], STATE, true);
   });
 
   it("hands on the counters a step that read the list back returned", async () => {
@@ -36,7 +36,7 @@ describe("runMutation", () => {
 
     await runMutation(c, async () => STATE, ["a"], true);
 
-    expect(c.after).toHaveBeenCalledWith(["a"], STATE);
+    expect(c.after).toHaveBeenCalledWith(["a"], STATE, true);
   });
 
   // Staging read the list twice: once in the worktree store, once here.
@@ -87,6 +87,18 @@ describe("runMutation", () => {
     expect(step).toHaveBeenCalledWith(REPO);
     expect(c.loadWorktree).not.toHaveBeenCalled();
     expect(c.after).not.toHaveBeenCalled();
+  });
+
+  // Every Stage read the stashes, the remotes and Lost Commits again, and those list every
+  // object id of the repository once a blob was written.
+  it("says when no ref can have moved, on success and on failure", async () => {
+    const { context: c } = context();
+
+    await runMutation(c, async () => STATE, ["a"], true, undefined, false);
+    await runMutation(c, () => Promise.reject(new Error("no")), ["b"], true, undefined, false);
+
+    expect(c.after).toHaveBeenNthCalledWith(1, ["a"], STATE, false);
+    expect(c.after).toHaveBeenNthCalledWith(2, ["b"], null, false);
   });
 
   it("does nothing without a repository", async () => {

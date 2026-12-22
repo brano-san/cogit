@@ -76,10 +76,20 @@ describe("a write and the read after it", () => {
   it("does not call a commit failed when only the read after it failed", async () => {
     ipc.worktreeFiles.mockRejectedValueOnce(new Error("cannot read"));
 
-    await expect(worktree.commit(REPO, "message", false, false)).resolves.toBeUndefined();
+    await expect(worktree.commit(REPO, "message", false, false)).resolves.toBeNull();
 
     expect(worktree.error).not.toBeNull();
   });
+});
+
+// The commit read the list back and dropped the counters that came with it, so the status
+// was walked a second time (R-316).
+it("hands on the counters read after a commit", async () => {
+  const state = { conflicted: [] };
+  ipc.worktreeFiles.mockResolvedValueOnce({ staged: [], unstaged: [], state } as never);
+
+  await expect(worktree.commit(REPO, "message", false, false)).resolves.toBe(state);
+  expect(ipc.worktreeFiles).toHaveBeenCalledTimes(1);
 });
 
 describe("the file list of a repository left", () => {

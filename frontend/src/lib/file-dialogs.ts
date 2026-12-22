@@ -23,6 +23,16 @@ export function listedMessage(question: string, paths: readonly string[]): strin
   return [question, "", ...shown, ...(rest > 0 ? [`and ${rest} more`] : [])].join("\n");
 }
 
+export function discardQuestion(paths: readonly string[], modules: readonly string[]): string {
+  const what = paths.length === 1 ? paths[0] : `${paths.length} files`;
+  if (modules.length === 0) return listedMessage(`Discard the changes in ${what}? Undo can bring them back.`, paths);
+  const named = modules.length === 1 ? `Submodule ${modules[0]}` : `${modules.length} submodules`;
+  return listedMessage(
+    `Discard the changes in ${what}? ${named} will be reset to the commit this repository records; Undo cannot move it back.`,
+    paths,
+  );
+}
+
 /** One pane of the Index Editor. A textarea only ever holds `\n`, so the side remembers
     the ending of each of its lines and gives it back on save. */
 export interface EditorSide {
