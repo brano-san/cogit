@@ -137,6 +137,10 @@ describe("theme files", () => {
     expect(bad).toEqual([]);
   });
 
+  it.each(IDS)("%s: the label of folded lines reads at 4.5:1", (id) => {
+    expect(ratios(id, ["diff.hunkHeader.fg"], ["diff.hunkHeader.bg"])).toEqual([]);
+  });
+
   it("is the surfaces that differ: app, panel, editor and elevated are four tones", () => {
     for (const id of IDS) {
       const { tokens } = THEME_FILES[id];
