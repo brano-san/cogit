@@ -12,7 +12,7 @@ import { WINDOW_LAYOUT_CHOICES, type WindowLayout } from "./window-layout";
 
 export const PANEL_TITLES: Record<PanelId, string> = {
   repositories: "Repositories",
-  refs: "References",
+  refs: "Branches",
   graph: "Graph",
   files: "Files",
   commit: "Commit Message",

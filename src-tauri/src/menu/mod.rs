@@ -59,7 +59,7 @@ const VIEW: &[Entry] = &[
         "Repositories Panel",
         Some("CmdOrCtrl+Shift+1"),
     ),
-    Entry::Check("panel-refs", "References Panel", Some("CmdOrCtrl+Shift+2")),
+    Entry::Check("panel-refs", "Branches Panel", Some("CmdOrCtrl+Shift+2")),
     Entry::Check("panel-graph", "Graph Panel", Some("CmdOrCtrl+Shift+3")),
     Entry::Check("panel-files", "Files Panel", Some("CmdOrCtrl+Shift+4")),
     Entry::Check(

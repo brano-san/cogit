@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { appCommands, type AppCommandActions, type AppCommandFacts } from "./app-commands";
+import { appCommands, PANEL_TITLES, type AppCommandActions, type AppCommandFacts } from "./app-commands";
 import { NOTHING } from "./availability";
+import { PANELS } from "./perspectives";
 import type { Banner } from "./repo-state";
 import { NO_FACTS } from "./toolbar";
 
@@ -165,7 +166,7 @@ describe("app commands", () => {
       ["range-diff", "Compare Before and After Rewrite"],
       ["maintenance-gc", "Run Maintenance (gc)…"],
       ["panel-repositories", "Toggle Repositories Panel"],
-      ["panel-refs", "Toggle References Panel"],
+      ["panel-refs", "Toggle Branches Panel"],
       ["panel-graph", "Toggle Graph Panel"],
       ["panel-files", "Toggle Files Panel"],
       ["panel-commit", "Toggle Commit Message Panel"],
@@ -216,6 +217,7 @@ describe("app commands", () => {
       .filter(({ id, title }) => menu.has(id) && menu.get(id) !== title && !SAID_OTHERWISE.test(id))
       .map(({ id, title }) => [id, title, menu.get(id)]);
     expect(differ).toEqual([]);
+    for (const panel of PANELS) expect(menu.get(`panel-${panel}`)).toBe(`${PANEL_TITLES[panel]} Panel`);
   });
 
   it("runs the action of its own id", () => {
