@@ -60,7 +60,6 @@ pub struct OpenRepo {
     pub(crate) common_dir: PathBuf,
     /// The close count a close was asked at, while it waits for the lane.
     closing: Option<u64>,
-    pub(crate) store: std::sync::Arc<parking_lot::RwLock<()>>,
 }
 
 impl OpenRepo {
@@ -489,7 +488,6 @@ impl AppState {
                 lane: root.clone(),
                 common_dir: root.clone(),
                 closing: None,
-                store: Default::default(),
                 root,
                 display_name,
                 listed,
@@ -586,9 +584,10 @@ impl AppState {
                     .into(),
             ));
         }
-        let sibling = repos.values().find(|r| r.common_dir == common_dir);
-        let store = sibling.map(|r| r.store.clone()).unwrap_or_default();
-        let store_lane = sibling.map(|r| r.lane.clone());
+        let store_lane = repos
+            .values()
+            .find(|r| r.common_dir == common_dir)
+            .map(|r| r.lane.clone());
         let lane = if let Some(owner) = owner {
             let Some(parent) = repos.get(&owner) else {
                 return Ok(None);
@@ -628,7 +627,6 @@ impl AppState {
                 open.closing = None;
             }
             open.common_dir = common_dir;
-            open.store = store;
             open.lane = lane;
             return Ok(Some(open.id));
         }
@@ -644,7 +642,6 @@ impl AppState {
                 lane,
                 common_dir,
                 closing: None,
-                store,
             },
         );
         if let Some(remote) = remote {

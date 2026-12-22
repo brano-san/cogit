@@ -75,12 +75,6 @@ macro_rules! routed {
                 }
             }
 
-            pub(crate) fn repo(&self) -> RepoId {
-                match self {
-                    $(Self::$name(each) => each.repo,)*
-                }
-            }
-
             pub(crate) fn name(&self) -> &'static str {
                 match self {
                     $(Self::$name(_) => stringify!($name),)*
