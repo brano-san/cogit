@@ -45,7 +45,7 @@
     tracked: Branch | undefined;
     afterMutation: () => Promise<void>;
     afterFetch: (worked: RepoId) => Promise<void>;
-    afterRefChange: (worked?: RepoId) => Promise<void>;
+    afterRefChange: (worked: RepoId) => Promise<void>;
     pushNeedsDialog: () => boolean;
     /** Push To for HEAD: a detached HEAD with nothing else to push asks where it goes. */
     pushHeadTo: () => void;

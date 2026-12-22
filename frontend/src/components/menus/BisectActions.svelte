@@ -24,7 +24,7 @@
   /** `git bisect` from the graph's menu, Branch ▸ Bisect, the palette and the banner, with
       its two dialogs (F-565, F-567, F-568). App lends only its refresh after a ref change. */
   interface Props {
-    afterRefChange: (worked?: RepoId) => Promise<void>;
+    afterRefChange: (worked: RepoId) => Promise<void>;
   }
 
   let { afterRefChange }: Props = $props();

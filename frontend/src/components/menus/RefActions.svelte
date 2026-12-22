@@ -121,7 +121,7 @@
       #28, Reset Advanced…). App keeps only the wiring: it hands over the right-click and
       the chosen item id, and lends the flows it already owns. */
   interface Props {
-    afterRefChange: () => Promise<void>;
+    afterRefChange: (worked: RepoId) => Promise<void>;
     afterMutation: () => Promise<void>;
     /** App's write to the working tree: it names the paths, so the open diff is read again. */
     mutate: (step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack: boolean, repo?: RepoId) => Promise<boolean>;
@@ -449,9 +449,10 @@
   }
 
   async function attempt(
+    id: RepoId,
     title: string,
     step: () => Promise<unknown>,
-    after: () => Promise<void> = afterRefChange,
+    after: () => Promise<void> = () => afterRefChange(id),
   ): Promise<boolean> {
     let done = true;
     try {
@@ -499,7 +500,7 @@
         if (oid) {
           const source = revisionOf(at, oid);
           const way = await askMerge(id, source, repository.localBranches.find((branch) => branch.isHead)?.name ?? "HEAD");
-          if (way) await attempt("Could not merge", () => mergeInto(id, { source, ...way, squash: false, message: null }, settings.current.autoStash));
+          if (way) await attempt(id, "Could not merge", () => mergeInto(id, { source, ...way, squash: false, message: null }, settings.current.autoStash));
         }
         return;
       case "merge-squash":
@@ -507,19 +508,19 @@
           const source = revisionOf(at, oid);
           const into = repository.localBranches.find((branch) => branch.isHead)?.name ?? "HEAD";
           if (await confirmation.ask(squashQuestion(source, into)))
-            await attempt("Could not merge", () =>
+            await attempt(id, "Could not merge", () =>
               mergeInto(id, { source, noFastForward: false, squash: true, message: null }, settings.current.autoStash),
             );
         }
         return;
       case "cherry-pick":
-        if (oid) await attempt("Cherry-pick failed", () => cherryPick(id, [oid], settings.current.autoStash));
+        if (oid) await attempt(id, "Cherry-pick failed", () => cherryPick(id, [oid], settings.current.autoStash));
         return;
       case "revert":
-        if (oid) await attempt("Revert failed", () => revertCommits(id, [oid]));
+        if (oid) await attempt(id, "Revert failed", () => revertCommits(id, [oid]));
         return;
       case "rebase":
-        if (oid) await attempt("Could not rebase", () => rebaseOnto(id, { onto: revisionOf(at, oid), autostash: settings.current.rebaseAutoStash }));
+        if (oid) await attempt(id, "Could not rebase", () => rebaseOnto(id, { onto: revisionOf(at, oid), autostash: settings.current.rebaseAutoStash }));
         return;
       case "modify":
         return modify(id, at);
@@ -578,6 +579,7 @@
       case "edit-note":
         if (oid) {
           await attempt(
+            id,
             "Could not read the note",
             async () => editNote(at.details ?? (await commitDetails(id, oid))),
             async () => {},
@@ -585,7 +587,7 @@
         }
         return;
       case "reset":
-        if (oid) await attempt("Could not reset", () => resetTo(id, oid, "mixed"));
+        if (oid) await attempt(id, "Could not reset", () => resetTo(id, oid, "mixed"));
         return;
       case "reset-advanced":
         if (oid) refDialogs.reset = { oid, subject: at.details?.summary ?? "", moving: movingRef() };
@@ -610,7 +612,7 @@
       case "stop-tracking":
         if (at.ref?.kind === "branch") {
           const branch = `${at.ref.kind === "branch" ? "refs/heads" : "refs/remotes"}/${at.ref.name}`;
-          await attempt("Could not stop tracking", () => setUpstream(id, branch, null));
+          await attempt(id, "Could not stop tracking", () => setUpstream(id, branch, null));
         }
         return;
       case "delete":
@@ -645,7 +647,7 @@
       case "review":
         if (at.ref && (at.ref.kind === "branch" || at.ref.kind === "remote")) {
           const branch = at.ref.name;
-          await attempt("Could not open Review Branch", () => openReview(id, branch), async () => {});
+          await attempt(id, "Could not open Review Branch", () => openReview(id, branch), async () => {});
         }
         return;
       case "toggle":
@@ -666,7 +668,7 @@
       case "pop-stash":
         if (at.stash) {
           const oid = at.stash.oid;
-          await attempt("Could not pop the stash", () => stashes.apply(id, oid, true));
+          await attempt(id, "Could not pop the stash", () => stashes.apply(id, oid, true));
         }
         return;
       case "rename-stash":
@@ -752,13 +754,13 @@
     refDialogs.applyStash = null;
     if (!id || !stash) return;
     if (paths) {
-      await attempt("Could not apply the chosen files of the stash", () =>
+      await attempt(id, "Could not apply the chosen files of the stash", () =>
         stashes.applyPaths(id, stash.oid, paths, restoreIndex),
       );
       return;
     }
     // A conflicted apply still changed the working tree: `attempt` reads back either way.
-    await attempt(drop ? "Could not apply and drop the stash" : "Could not apply the stash", () =>
+    await attempt(id, drop ? "Could not apply and drop the stash" : "Could not apply the stash", () =>
       stashes.apply(id, stash.oid, drop, restoreIndex),
     );
   }
@@ -767,7 +769,7 @@
     const oid = at.oid;
     if (!oid || !at.details || !(await publishedOk(at, "Modify"))) return;
     const base = baseBefore(oid, at.details.parents);
-    await attempt("Could not start Modify", async () => {
+    await attempt(id, "Could not start Modify", async () => {
       const plan = modifyPlan(await rebaseTodo(id, base), oid);
       if (!plan) throw notOnBranch();
       await interactiveRebase(id, base, plan, false);
@@ -785,7 +787,7 @@
       confirm: "Squash",
     });
     if (!go) return;
-    await attempt("Could not squash", async () => {
+    await attempt(id, "Could not squash", async () => {
       const base = baseBefore(parent, (await commitDetails(id, parent)).parents);
       const plan = squashPlan(await rebaseTodo(id, base), oid);
       if (!plan) throw notOnBranch();
@@ -796,7 +798,7 @@
   async function fixup(id: RepoId, at: Target) {
     const oid = at.oid;
     if (!oid || !(await publishedOk(at, "Fix Up"))) return;
-    await attempt("Could not fix up the commit", () => fixupInto(id, oid));
+    await attempt(id, "Could not fix up the commit", () => fixupInto(id, oid));
   }
 
   async function rebaseRange(id: RepoId, at: Target) {
@@ -809,7 +811,7 @@
       validate: (value) => (value.trim() === "" ? "Name a branch, tag or commit" : null),
     });
     if (onto === null) return;
-    await attempt("Could not rebase", () => rebaseOnto(id, { onto: onto.trim(), upstream: oid, autostash: settings.current.rebaseAutoStash }));
+    await attempt(id, "Could not rebase", () => rebaseOnto(id, { onto: onto.trim(), upstream: oid, autostash: settings.current.rebaseAutoStash }));
   }
 
   async function saveMessage(message: string) {
@@ -818,7 +820,7 @@
     refDialogs.message = null;
     if (!id || !dialog) return;
     const base = baseBefore(dialog.oid, dialog.parents);
-    await attempt("Could not edit the message", async () => {
+    await attempt(id, "Could not edit the message", async () => {
       const plan = rewordPlan(await rebaseTodo(id, base), dialog.oid, message);
       if (!plan) throw notOnBranch();
       await interactiveRebase(id, base, plan, false);
@@ -835,7 +837,7 @@
     const dialog = refDialogs.note;
     refDialogs.note = null;
     if (!id || !dialog) return;
-    await attempt("Could not save the note", () => setNote(id, dialog.oid, text));
+    await attempt(id, "Could not save the note", () => setNote(id, dialog.oid, text));
     await notedCommitsStore.refresh(id);
     if (commit.oid === dialog.oid) await commit.select(id, dialog.oid);
   }
@@ -845,7 +847,7 @@
     const dialog = refDialogs.author;
     refDialogs.author = null;
     if (!id || !dialog) return;
-    await attempt("Could not edit the author", () => editAuthor(id, dialog.oid, name, email));
+    await attempt(id, "Could not edit the author", () => editAuthor(id, dialog.oid, name, email));
   }
 
   async function addBranch(id: RepoId, at: Target) {
@@ -859,7 +861,7 @@
       validate: (value) => branchNameProblem(value, repository.localBranches.map((entry) => entry.name)),
     });
     if (name === null) return;
-    await attempt("Could not add the branch", () => createBranch(id, name, oid, false));
+    await attempt(id, "Could not add the branch", () => createBranch(id, name, oid, false));
   }
 
   async function createTagFrom(name: string, message: string, remote: string | null) {
@@ -875,12 +877,12 @@
     }
     refDialogs.tag = null;
     if (remote === null) {
-      await afterRefChange();
+      await afterRefChange(id);
       return;
     }
     // A refused push keeps the local tag: it was made, only publishing it failed.
     const ref = `refs/tags/${request.name}`;
-    const pushed = await attempt(`Added tag '${request.name}', could not push it to '${remote}'`, () =>
+    const pushed = await attempt(id, `Added tag '${request.name}', could not push it to '${remote}'`, () =>
       network.run(id, "Pushing", (onLine, credential) => pushTo(id, remote, `${ref}:${ref}`, false, onLine, credential)),
     );
     if (pushed) successToast.show(`Pushed tag '${request.name}' to ${remote}`);
@@ -921,7 +923,7 @@
       });
       if (!go) return;
     }
-    await attempt("Could not reset", () => resetTo(id, dialog.oid, mode));
+    await attempt(id, "Could not reset", () => resetTo(id, dialog.oid, mode));
   }
 
   function pushSourceOf(at: Target): PushSource | null {
@@ -933,7 +935,7 @@
   }
 
   async function push(id: RepoId, remote: string, refspec: string, track = false) {
-    await attempt("Could not push", () =>
+    await attempt(id, "Could not push", () =>
       network.run(id, "Pushing", (onLine, credential) => pushTo(id, remote, refspec, track, onLine, credential)),
     );
   }
@@ -969,7 +971,7 @@
     const dialog = refDialogs.upstream;
     refDialogs.upstream = null;
     if (!id || !dialog) return;
-    await attempt("Could not set the upstream", () => setUpstream(id, dialog.branch, upstream));
+    await attempt(id, "Could not set the upstream", () => setUpstream(id, dialog.branch, upstream));
   }
 
   async function restoreFromReflog(entry: ReflogEntry) {
@@ -986,7 +988,7 @@
     });
     if (!ok) return;
     refDialogs.reflog = null;
-    await attempt("Could not restore the branch", () => restoreBranch(id, dialog.branch, entry.oid));
+    await attempt(id, "Could not restore the branch", () => restoreBranch(id, dialog.branch, entry.oid));
   }
 
   async function deleteTarget(id: RepoId, at: Target) {
@@ -1006,7 +1008,7 @@
         warning: true,
       });
       if (!go) return;
-      await attempt("Could not delete the remote branch", async () => {
+      await attempt(id, "Could not delete the remote branch", async () => {
         // Someone else deleted it first: what was asked for is done (R-480).
         if ((await signedIn((credential) => deleteRemoteBranch(id, remote, ref.name, credential))) === "alreadyGone") {
           notices.inform("Branch already deleted", `${ref.name} was no longer on ${remote}.`);
@@ -1033,7 +1035,7 @@
       option: copy ? `Delete from remote '${copy.remote}'` : undefined,
     });
     if (!yes) return;
-    let done = await attempt(`Could not delete the ${what}`, async () => {
+    let done = await attempt(id, `Could not delete the ${what}`, async () => {
       if (ref.kind === "tag") return deleteTag(id, ref.name);
       if ((await deleteBranch(id, ref.name, false)) === "deleted") return;
       // Git kept it: the branch has commits nothing else reaches.
@@ -1050,7 +1052,7 @@
     });
     if (forceDeclined) done = false;
     if (!done || !checked || !copy) return;
-    await attempt(`Could not delete the ${what} from ${copy.remote}`, () =>
+    await attempt(id, `Could not delete the ${what} from ${copy.remote}`, () =>
       signedIn((credential) =>
         ref.kind === "tag"
           ? deleteRemoteTag(id, copy.remote, copy.name, credential)
@@ -1081,7 +1083,7 @@
                 : branchNameProblem(value, repository.localBranches.map((entry) => entry.name)),
     });
     if (to === null || to === ref.name) return;
-    await attempt(`Could not rename the ${ref.kind === "tag" ? "tag" : "branch"}`, () =>
+    await attempt(id, `Could not rename the ${ref.kind === "tag" ? "tag" : "branch"}`, () =>
       ref.kind === "tag" ? renameTag(id, ref.name, to) : renameBranch(id, ref.name, to, false),
     );
   }
@@ -1097,7 +1099,7 @@
       validate: textProblem,
     });
     if (message === null || message === stash.message) return;
-    await attempt("Could not rename the stash", () => renameStash(id, stash.oid, message), afterMutation);
+    await attempt(id, "Could not rename the stash", () => renameStash(id, stash.oid, message), afterMutation);
   }
 
   async function dropStashTarget(id: RepoId, at: Target) {
@@ -1109,7 +1111,7 @@
       confirm: "Drop",
       warning: true,
     });
-    if (go) await attempt("Could not drop the stash", () => stashes.drop(id, stash.oid), afterMutation);
+    if (go) await attempt(id, "Could not drop the stash", () => stashes.drop(id, stash.oid), afterMutation);
   }
 
   async function tickNode(node: RefNode) {

@@ -1594,8 +1594,6 @@ ${event.error}`,
     void graph.load(id, graph.query);
   }
 
-  /** `worked` is the repository the change was made in; once the panels show another,
-      reloading them would clear that one's selection and diff for nothing. */
   /** Repository ▸ Sparse Checkout (F-955): the working tree changes as on a checkout. */
   async function applySparse(id: RepoId, change: SparseChange) {
     sparseOpen = false;
@@ -1609,9 +1607,11 @@ ${event.error}`,
     void repository.refreshList().catch((err) => errors.report(err, "Could not read the repository list"));
   }
 
-  async function afterRefChange(worked?: RepoId) {
+  /** `worked` is the repository the change was made in; once the panels show another,
+      reloading them would clear that one's selection and diff for nothing. */
+  async function afterRefChange(worked: RepoId) {
     const id = repository.current?.repo;
-    if (!id || (worked !== undefined && worked !== id)) return;
+    if (!id || worked !== id) return;
     const epoch = repository.epoch;
     commit.clear();
     diff.clear();

@@ -1,0 +1,64 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { answers, calls, summary } from "./test-ipc";
+import { exportsOf } from "./test-component";
+import type { RefNode } from "./ref-nodes";
+import type { RepoId } from "./ipc";
+
+vi.mock("$lib/ipc/bindings", async () => (await import("./test-ipc")).bindings);
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
+
+const { default: RefActions } = await import("../components/menus/RefActions.svelte");
+const { repository } = await import("$stores/repository.svelte");
+
+const A = 1 as RepoId;
+const B = 2 as RepoId;
+
+const branch = { id: "local:main", kind: "local", label: "main", depth: 1, rev: "main", oid: "a1", branch: summary(A, "A").branches[0] } as RefNode;
+
+const afterRefChange = vi.fn(async (_worked: RepoId) => {});
+
+function mounted() {
+  return exportsOf(RefActions, ["run", "branchesContext", "addTag"], {
+    afterRefChange,
+    afterMutation: vi.fn(async () => {}),
+    mutate: vi.fn(async () => true),
+    reloadGraph: vi.fn(async () => {}),
+    checkOut: vi.fn(async () => {}),
+    openSplit: vi.fn(async () => {}),
+    openSplitCommit: vi.fn(async () => {}),
+    openRebase: vi.fn(async () => {}),
+    openAddWorktree: vi.fn(),
+    desktopBlock: null,
+    rollbackTree: vi.fn(async () => {}),
+  });
+}
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 80));
+
+beforeEach(() => {
+  calls.length = 0;
+  answers.clear();
+  afterRefChange.mockClear();
+  answers.set("commitDetails", (_repo: unknown, oid: string) => ({
+    oid, summary: "s", body: "", parents: ["p1"], notes: [], author: { name: "Ann", email: "a@x" },
+  }));
+  repository.adopt(summary(A, "A"));
+});
+
+describe("a change that ends after the panels have left its repository", () => {
+  // Without a repository to compare, the refresh cleared the selection and the diff of B.
+  it("names the repository it was made in", async () => {
+    let finish = (_: unknown) => {};
+    answers.set("setUpstream", () => new Promise((resolve) => (finish = resolve)));
+    const menus = mounted();
+    await menus.branchesContext(branch, 0, 0);
+    menus.run("ref:stop-tracking");
+    await settled();
+    repository.adopt(summary(B, "B"));
+    finish(null);
+    await settled();
+
+    expect(afterRefChange.mock.calls).toEqual([[A]]);
+  });
+});

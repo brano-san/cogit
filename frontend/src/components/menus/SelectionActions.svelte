@@ -55,7 +55,7 @@
   interface Props {
     /** What the tree in Branches is built from: Toggle counts the same rows its boxes do. */
     input: RefTreeInput;
-    afterRefChange: (worked?: RepoId) => Promise<void>;
+    afterRefChange: (worked: RepoId) => Promise<void>;
     reloadGraph: () => Promise<void>;
   }
 
