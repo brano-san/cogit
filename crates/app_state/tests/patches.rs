@@ -145,6 +145,41 @@ fn unstaged_and_staged_changes_are_saved_with_binaries() {
 }
 
 #[test]
+fn a_saved_patch_applies_whatever_the_diff_settings_say() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file(".gitattributes", "*.up diff=up\n").unwrap();
+    f.write_file("a.up", "hello\n").unwrap();
+    f.git(&["add", "."]).unwrap();
+    f.commit_staged(1, "converted file").unwrap();
+    f.git(&["config", "diff.up.textconv", "tr a-z A-Z <"])
+        .unwrap();
+    f.git(&["config", "diff.noprefix", "true"]).unwrap();
+    let (state, repo) = open(&f);
+
+    for staged in [false, true] {
+        f.write_file("a.up", "hello world\n").unwrap();
+        f.write_file("new.up", "brand new\n").unwrap();
+        if staged {
+            f.git(&["add", "."]).unwrap();
+        }
+        let patch = state
+            .worktree_patch_text(repo, &paths(&["a.up", "new.up"]), staged)
+            .unwrap();
+        f.git(&["reset", "-q", "--hard"]).unwrap();
+        f.git(&["clean", "-fdq"]).unwrap();
+
+        state
+            .apply_user_patch(repo, &patch, PatchMode::WorkTree)
+            .unwrap();
+
+        assert_eq!(text(&f, "a.up"), "hello world\n");
+        assert_eq!(text(&f, "new.up"), "brand new\n");
+        f.git(&["reset", "-q", "--hard"]).unwrap();
+        f.git(&["clean", "-fdq"]).unwrap();
+    }
+}
+
+#[test]
 fn a_plain_diff_goes_to_the_working_tree_or_to_the_index() {
     let f = test_fixtures::linear(2).unwrap();
     let (state, repo) = open(&f);

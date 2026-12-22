@@ -3012,7 +3012,7 @@ export type RepoPulse = {
 	branch: string | null,
 	/**  On a detached HEAD, a branch whose tip it is, else `abc1234: subject` (`detached_name`). */
 	branchAt: string | null,
-	/**  HEAD's branch has an upstream and its remote-tracking ref exists locally. */
+	/**  HEAD's branch has an upstream, and the ref it is read from exists here. */
 	tracked: boolean,
 	ahead: number,
 	behind: number,
