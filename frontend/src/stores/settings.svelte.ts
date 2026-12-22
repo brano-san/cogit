@@ -1,4 +1,4 @@
-import { forgetSettings, readKey, writeKey } from "$lib/settings-file";
+import { forgetSettings, readKey, wasUnread, writeKey } from "$lib/settings-file";
 import { announceSettings } from "$lib/settings-sync";
 import { displayDate } from "$lib/format";
 import { setLaneWidth } from "$lib/graph-geometry";
@@ -41,15 +41,14 @@ class SettingsStore {
       settings: a new object for an unchanged file would run that effect again, and the
       load with it, for ever. So what did not change keeps its object. */
   async load(): Promise<void> {
-    try {
-      const current = merge(await readKey<Partial<Settings>>(KEY));
-      if (!same(current, $state.snapshot(this.current))) this.current = current;
-      const keymap = mergeKeymap(await readKey<unknown>(KEYMAP_KEY));
-      if (!same(keymap, this.keymap)) this.keymap = keymap;
-    } catch {
-      // Unreadable store: a fresh install or a locked profile. Defaults still work.
-      this.current = { ...DEFAULT_SETTINGS, firstRunDone: true };
-    }
+    const read = await readKey<Partial<Settings>>(KEY);
+    // A file that cannot be read (a scanner holding it, a locked profile) says nothing about
+    // the settings: what is in use stays, and it is not a first run (R-937).
+    const current = wasUnread(KEY) ? { ...$state.snapshot(this.current), firstRunDone: true } : merge(read);
+    if (!same(current, $state.snapshot(this.current))) this.current = current;
+    const keys = await readKey<unknown>(KEYMAP_KEY);
+    const keymap = wasUnread(KEYMAP_KEY) ? this.keymap : mergeKeymap(keys);
+    if (!same(keymap, this.keymap)) this.keymap = keymap;
     this.#apply();
     await themeStore.loadUser();
   }

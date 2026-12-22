@@ -3,12 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const stored = vi.hoisted(() => new Map<string, unknown>());
 const announced = vi.hoisted(() => [] as number[]);
 const forgets = vi.hoisted(() => ({ count: 0 }));
-const disk = vi.hoisted(() => ({ refuses: false }));
+const disk = vi.hoisted(() => ({ refuses: false, locked: false }));
 const report = vi.hoisted(() => vi.fn());
 const forgotten = () => forgets.count;
 
 vi.mock("$lib/settings-file", () => ({
-  readKey: async (key: string) => stored.get(key),
+  readKey: async (key: string) => (disk.locked ? undefined : stored.get(key)),
+  wasUnread: () => disk.locked,
   writeKey: async (key: string, value: unknown) => {
     if (disk.refuses) throw new Error("access is denied");
     stored.set(key, value);
@@ -24,6 +25,7 @@ const { settings } = await import("./settings.svelte");
 
 beforeEach(() => {
   disk.refuses = false;
+  disk.locked = false;
   report.mockClear();
   stored.clear();
   stored.set("settings", { dateFormat: "iso", contextLines: 5 });
@@ -103,6 +105,27 @@ describe("a disk that refuses the settings", () => {
     expect(saves).toHaveLength(3);
     expect(saves[0]?.[0]).toBeInstanceOf(Error);
     expect(announced).toHaveLength(0);
+  });
+});
+
+// `readKey` answers `undefined` for a file it could not read, as for a key never set: a
+// scanner holding the file at start opened the first-run wizard, and a child window that
+// read it again fell back to the default theme.
+describe("a settings file that cannot be read", () => {
+  it("is not a first run", async () => {
+    settings.current = { ...settings.current, firstRunDone: false };
+    disk.locked = true;
+    await settings.load();
+    expect(settings.current.firstRunDone).toBe(true);
+  });
+
+  it("leaves the settings and the keys in use as they are", async () => {
+    stored.set("settings", { theme: "light", contextLines: 5 });
+    await settings.load();
+    disk.locked = true;
+    await settings.reload();
+    expect(settings.current).toMatchObject({ theme: "light", contextLines: 5 });
+    expect(settings.keymap).toEqual({ fetch: "CmdOrCtrl+Alt+F" });
   });
 });
 

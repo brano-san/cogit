@@ -34,6 +34,11 @@ export async function readKey<T>(key: string): Promise<T | undefined> {
   return read?.[key] as T | undefined;
 }
 
+/** The last read of `key` failed, so its `undefined` does not mean "never set". */
+export function wasUnread(key: string): boolean {
+  return unread.has(key);
+}
+
 export async function writeKey(key: string, value: unknown): Promise<void> {
   if (unread.has(key)) throw new Error("settings.json could not be read, so it is not written over");
   const read = await load();
