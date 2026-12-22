@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
-import { commands, type FetchOptions, type NetworkDefaults, type PullOptions, type PushOptions, type RepoId, type SignIn } from "./bindings";
-import { unwrap } from "./index";
+import type { FetchOptions, NetworkDefaults, PullOptions, PushOptions, RepoId, SignIn } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type {
   FetchOptions,

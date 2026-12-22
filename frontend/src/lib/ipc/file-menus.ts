@@ -1,16 +1,10 @@
-import { commands } from "./bindings";
-import type { DesktopInfo, DiffSpec, GitError, IndexEditorSides, IndexFlag, RepoId } from "./bindings";
-import { CogitError } from "./index";
+import type { DesktopInfo, DiffSpec, IndexEditorSides, IndexFlag, RepoId } from "./bindings";
+import { commands, unwrap } from "./call";
 
 /** The commands behind the repository and file context menus (#36, #40, #41), kept apart
     from `index.ts` so the menus can grow without touching the shared wrapper file. */
 
 export type { DesktopInfo, IndexEditorSides, IndexFlag };
-
-function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: GitError }): T {
-  if (result.status === "error") throw new CogitError(result.error);
-  return result.data;
-}
 
 export async function desktopInfo() {
   return unwrap(await commands.desktopInfo());

@@ -1,5 +1,5 @@
-import { commands, type PatchMode, type PatchPreview, type RepoId } from "./bindings";
-import { unwrap } from "./index";
+import type { PatchMode, PatchPreview, RepoId } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type { PatchPreview, PatchStat } from "./bindings";
 

@@ -1,6 +1,4 @@
-import { commands } from "./bindings";
 import type {
-  GitError,
   LfsOp,
   RepoId,
   RepoSetting,
@@ -8,14 +6,9 @@ import type {
   SubmoduleOp,
   SubtreeOp,
 } from "./bindings";
-import { CogitError } from "./index";
+import { commands, unwrap } from "./call";
 
 export type { LfsOp, RepoSetting, RepoSettingChange, SubmoduleOp, SubtreeOp };
-
-function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: GitError }): T {
-  if (result.status === "error") throw new CogitError(result.error);
-  return result.data;
-}
 
 /** Empty `paths` means every submodule, for Initialize and Synchronize only. */
 export async function submoduleOp(repo: RepoId, op: SubmoduleOp, paths: string[]) {

@@ -1,13 +1,7 @@
-import { commands } from "./bindings";
-import type { GitError, RepoId, SparseChange, SparseFolder, SparsePreview, SparseState } from "./bindings";
-import { CogitError } from "./index";
+import type { RepoId, SparseChange, SparseFolder, SparsePreview, SparseState } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type { SparseChange, SparseFolder, SparsePreview, SparseState };
-
-function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: GitError }): T {
-  if (result.status === "error") throw new CogitError(result.error);
-  return result.data;
-}
 
 /** Repository ▸ Sparse Checkout (F-955). */
 export async function sparseState(repo: RepoId) {

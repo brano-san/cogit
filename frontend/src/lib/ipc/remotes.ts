@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
-import { commands, type RemoteInfo, type RepoId, type SignIn } from "./bindings";
-import { unwrap } from "./index";
+import type { RemoteInfo, RepoId, SignIn } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type { RemoteInfo } from "./bindings";
 
