@@ -173,12 +173,12 @@
     {/if}
     <span class="grow"></span>
     <span class="nav">
-      <button type="button" class="btn sm" onclick={() => step(-1)} disabled={conflicts.length === 0} title="Previous conflict (F6 / {prettyKeys('Shift+F6')})"><Icon name="prevConflict" /></button>
+      <button type="button" class="btn sm" onclick={() => step(-1)} disabled={conflicts.length === 0} title="Previous conflict ({prettyKeys('Shift+F6')})"><Icon name="prevConflict" /></button>
       <span class="tabular">{current}/{conflicts.length}</span>
-      <button type="button" class="btn sm" onclick={() => step(1)} disabled={conflicts.length === 0} title="Next conflict"><Icon name="nextConflict" /></button>
+      <button type="button" class="btn sm" onclick={() => step(1)} disabled={conflicts.length === 0} title="Next conflict ({prettyKeys('F6')})"><Icon name="nextConflict" /></button>
     </span>
-    <button type="button" class="btn sm" onclick={() => onresolve("ours")} title="Take the whole file as Ours has it">Take ours</button>
-    <button type="button" class="btn sm" onclick={() => onresolve("theirs")} title="Take the whole file as Theirs has it">Take theirs</button>
+    <button type="button" class="btn sm" onclick={() => onresolve("ours")} title="Take the whole file as Ours has it">Take Ours</button>
+    <button type="button" class="btn sm" onclick={() => onresolve("theirs")} title="Take the whole file as Theirs has it">Take Theirs</button>
     <button type="button" class="btn sm primary" onclick={onsolver} title="Open the Conflict Solver for this file">Resolve…</button>
     <button type="button" class="btn sm" onclick={oncancel}>Close</button>
   </div>

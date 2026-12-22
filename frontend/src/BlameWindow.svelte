@@ -5,8 +5,8 @@
   import BlameView from "$components/diff/BlameView.svelte";
   import Select from "$components/common/Select.svelte";
   import Button from "$components/common/Button.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
-  import { installChildWindow, onMenuAction } from "$lib/child-window";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
+  import { onMenuAction } from "$lib/child-window";
   import {
     BLAME_ROW_HEIGHT,
     age,
@@ -20,17 +20,12 @@
   import { shortOid } from "$lib/format";
   import { revealCommit, type CommitRow, type LineVersion } from "$lib/ipc";
   import { blameWindow as blame } from "$stores/blame-window.svelte";
-  import { followSettings } from "$lib/settings-sync";
   import { settings } from "$stores/settings.svelte";
   import { userTools } from "$stores/user-tools.svelte";
 
   const request = parseBlame(window.location.search);
 
-  // No browser menu (R-127), Esc / Ctrl+W close, and the window's own menu bar reaches here.
-  $effect(() => installChildWindow(window));
   $effect(() => userTools.relayLineMenus());
-  // What Preferences changes in the main window reaches this one too (F-335).
-  $effect(() => followSettings(() => void settings.reload()));
   $effect(() =>
     onMenuAction(window, (action) => {
       if (action === "refresh") void blame.refresh();
@@ -40,12 +35,9 @@
   );
 
   // Once, on opening: what the loads read must not make this effect run them again.
-  $effect(() =>
-    untrack(() => {
-      void settings.load();
-      if (request) void blame.open(request);
-    }),
-  );
+  $effect(() => {
+    if (request) untrack(() => void blame.open(request));
+  });
 
   const date = (row: CommitRow) => settings.formatDate(row.timestamp, row.tzOffsetMinutes);
   const highlighted = $derived(changedSince(blame.revisions, blame.since));
@@ -87,7 +79,7 @@
 
 <svelte:window {onkeydown} />
 
-<TooltipLayer />
+<ChildWindow />
 
 <div class="window">
   {#if !request}

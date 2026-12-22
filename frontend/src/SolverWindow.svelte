@@ -5,7 +5,7 @@
   import { untrack } from "svelte";
   import { chooseTool, matches as matchingTools } from "$lib/file-tools";
   import ConfirmDialog from "$components/common/ConfirmDialog.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
   import SolverBand from "$components/solver/SolverBand.svelte";
   import ScrollMarks from "$components/common/ScrollMarks.svelte";
   import SolverMenuBar from "$components/solver/SolverMenuBar.svelte";
@@ -29,12 +29,11 @@
     type MergeToolFinished,
     type SolverData,
   } from "$lib/ipc";
-  import { closeGuard, installChildWindow, onDiskChange, onMenuAction } from "$lib/child-window";
+  import { closeGuard, onDiskChange, onMenuAction } from "$lib/child-window";
   import { failureText } from "$lib/merge-params";
   import { modals } from "$lib/modal-stack";
   import { editContext } from "$lib/mac-edit-context";
   import { foreign, ON_MAC, primary } from "$lib/platform";
-  import { followSettings } from "$lib/settings-sync";
   import { followGrammar } from "$lib/highlight";
   import { createSolverSession } from "$lib/solver-session.svelte";
   import { SolverEditors, languageExtension, type PaneName, type Snapshot } from "$lib/solver-editor";
@@ -71,11 +70,6 @@
   const toolBlock = request?.ssh ? SSH_DESKTOP_REASON : null;
   const win = getCurrentWindow();
 
-  // No browser menu, and Esc / Ctrl+W close the window.
-  $effect(() => installChildWindow(window, "solver"));
-  // What Preferences changes in the main window reaches this one too (F-335).
-  $effect(() => followSettings(() => void settings.reload()));
-
   let data = $state.raw<SolverData | null>(null);
   let loadFailed = $state<string | null>(null);
   const reloadAction = new BannerActionGuard();
@@ -94,6 +88,9 @@
   let outdated = $state(false);
   let toolRunning = $state(false);
   let saving = $state(false);
+  /** Mark Resolved closes the window once written: nothing may be typed meanwhile. */
+  let resolving = $state(false);
+  const locked = $derived(toolRunning || resolving);
   /** The close question on screen, and how it is answered. */
   let closing = $state.raw<ResolveClose | null>(null);
   let closeAnswer: ((choice: ResolveChoice) => void) | null = null;
@@ -145,9 +142,8 @@
   }
 
   $effect(() => {
-    const ready = settings.load();
     if (!request) return;
-    void Promise.all([load(), ready]).then(async () => {
+    void Promise.all([load(), settings.ready()]).then(async () => {
       if ((await mergeToolsRunning(request.repo)).includes(request.path)) toolRunning = true;
       else if (data && (request.tool || matchingTools(settings.current.mergeRules, request.path).length)) void runExternal();
     });
@@ -169,10 +165,6 @@
         })
       : undefined,
   );
-
-  $effect(() => {
-    document.title = request ? `Cogit — Conflict Solver — ${request.path}` : "Cogit — Conflict Solver";
-  });
 
   // The editors are made once the page has somewhere to put them, and again for another read.
   $effect(() => {
@@ -355,11 +347,13 @@
   async function save(offerResolve = true): Promise<boolean> {
     if (!editors || !request || !docs || saving || toolRunning) return false;
     const { repo, path } = request;
+    const made = editors;
+    const doc = made.resultDoc;
     saving = true;
     saveFailed = null;
     try {
-      await saveConflictText(repo, path, textToWrite(), data?.stages ?? null);
-      editors.markSaved();
+      await saveConflictText(repo, path, doc.toString(), data?.stages ?? null);
+      made.markSaved(doc);
       note = "Saved. The file stays conflicted until you Mark Resolved.";
       if (offerResolve && (snapshot?.unresolved.length ?? 0) === 0) void offerMarkResolved(path);
       return true;
@@ -398,12 +392,16 @@
           confirm: "Save",
           warning: true,
         }),
-      write: () => resolveConflictText(repo, path, text, stages),
+      write: () => {
+        resolving = true;
+        return resolveConflictText(repo, path, text, stages);
+      },
       announce: () => mergeResolved(repo, path),
       saved: () => (saved = true),
       close: () => closeThisWindow(),
     });
     saving = false;
+    resolving = false;
     if (result.kind === "failed") saveFailed = result.message;
   }
 
@@ -529,7 +527,7 @@
         return true;
       case "keep":
         if (!(snapshot?.dirty ?? false)) return true;
-        void save(false).then((written) => written && closeThisWindow());
+        void save(false).then((written) => written && !snapshot?.dirty && closeThisWindow());
         return false;
       case "resolve":
         // The markers were warned about in the same question: no second one before staging.
@@ -623,7 +621,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (modals.any || toolRunning || !docs || foreign(event, ON_MAC)) return;
+    if (modals.any || locked || !docs || foreign(event, ON_MAC)) return;
     const action = solverKey({
       key: event.key,
       code: event.code,
@@ -652,7 +650,7 @@
 
 <svelte:window {onkeydown} />
 
-<TooltipLayer />
+<ChildWindow surface="solver" title={request ? `Cogit — Conflict Solver — ${request.path}` : "Cogit — Conflict Solver"} />
 
 <div class="window">
   {#if !request}
@@ -692,7 +690,7 @@
         onsave={() => void save()}
         onresolve={() => void markResolved()}
         dirty={snapshot?.dirty ?? false}
-        locked={toolRunning}
+        {locked}
         {saving}
       />
     {/if}
@@ -722,7 +720,7 @@
     {/if}
 
     {#if docs}
-      <div class="panes layout-{prefs.layout}" inert={toolRunning}>
+      <div class="panes layout-{prefs.layout}" inert={locked}>
         <section class="pane ours" aria-label="Ours">
           <header title={titleOf("ours", true)}><span class="truncate">{titleOf("ours")}</span></header>
           <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
-import { commands, type RepoId, type ResetMode, type SignIn } from "./bindings";
-import { unwrap } from "./index";
+import type { RepoId, ResetMode, SignIn } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type { ResetMode, UndoRewrite } from "./bindings";
 

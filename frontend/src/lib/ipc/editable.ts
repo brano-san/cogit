@@ -1,5 +1,5 @@
-import { commands, type DiffOptions, type DiffSpec, type RepoId, type Shape } from "./bindings";
-import { unwrap } from "./index";
+import type { DiffOptions, DiffSpec, RepoId, Shape } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type { EditableFile, SaveOutcome, Shape } from "./bindings";
 

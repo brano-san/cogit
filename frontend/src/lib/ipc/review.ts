@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
-import { commands, type DiffSpec, type FileEntry, type RepoId, type ReviewCommit, type ReviewPath } from "./bindings";
-import { unwrap } from "./index";
+import type { DiffSpec, FileEntry, RepoId, ReviewCommit, ReviewPath } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type { BranchReview, LineCounts, ReviewCommit, ReviewPath } from "./bindings";
 

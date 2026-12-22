@@ -82,14 +82,14 @@
         class="btn sm"
         disabled={saving}
         title={oursGone ? "Ours deleted the file: taking it deletes the file" : undefined}
-        onclick={() => onresolve("ours")}>{oursGone ? "Take ours (delete)" : "Take ours"}</button
+        onclick={() => onresolve("ours")}>{oursGone ? "Take Ours (delete)" : "Take Ours"}</button
       >
       <button
         type="button"
         class="btn sm"
         disabled={saving}
         title={theirsGone ? "Theirs deleted the file: taking it deletes the file" : undefined}
-        onclick={() => onresolve("theirs")}>{theirsGone ? "Take theirs (delete)" : "Take theirs"}</button
+        onclick={() => onresolve("theirs")}>{theirsGone ? "Take Theirs (delete)" : "Take Theirs"}</button
       >
     {/if}
   </div>

@@ -1,6 +1,5 @@
 import { sshHost, SSH_DESKTOP_REASON } from "$lib/ssh-repositories";
-import { commands } from "./bindings";
-import { unwrap } from "./index";
+import { commands, unwrap } from "./call";
 
 /** Reads for list rows that are not on screen, by folder (doc/04-ipc-contract.md). */
 export async function submoduleOutline(root: string, parent = "") {

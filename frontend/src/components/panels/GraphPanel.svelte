@@ -54,9 +54,7 @@
   <!-- Blank on purpose: the footer is the one place an open in progress is reported (#4),
      and the window's empty state (StartScreen) the one place that nothing is open. -->
 {:else if view === "content"}
-  {#if banner}
-    <StateBanner {banner} {busy} onaction={onbanneraction} />
-  {/if}
+  <StateBanner {banner} {busy} onaction={onbanneraction} />
   {#if graphFilter.showsFields}
     <GraphFilterFields />
   {/if}

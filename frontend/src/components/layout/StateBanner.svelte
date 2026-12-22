@@ -2,7 +2,7 @@
   import type { Banner, BannerAction } from "$lib/repo-state";
 
   interface Props {
-    banner: Banner;
+    banner: Banner | null;
     busy?: boolean;
     onaction: (action: BannerAction) => void;
   }
@@ -23,21 +23,29 @@
   };
 </script>
 
-<div class="banner {banner.severity}">
-  <span class="title">{banner.title}</span>
-  <span class="detail truncate" title={banner.detail}>{busy ? "Repository operation in progress…" : banner.detail}</span>
-  {#each banner.actions as action (action)}
-    <button type="button" disabled={busy} onclick={() => onaction(action)}>{LABELS[action]}</button>
-  {/each}
+<!-- Always there: a live region that arrives with its text is not read out. -->
+<div class="region" role="status">
+  {#if banner}
+    <div class="banner {banner.severity}">
+      <span class="title">{banner.title}</span>
+      <span class="detail truncate" title={banner.detail}>{busy ? "Repository operation in progress…" : banner.detail}</span>
+      {#each banner.actions as action (action)}
+        <button type="button" disabled={busy} onclick={() => onaction(action)}>{LABELS[action]}</button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
+  .region {
+    flex: 0 0 auto;
+  }
+
   .banner {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-4);
-    flex: 0 0 auto;
     padding: var(--sp-3) var(--sp-5);
     border-bottom: 1px solid var(--divider);
     font-size: var(--fs-dense);

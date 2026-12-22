@@ -1,6 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
 
-import { commands } from "./bindings";
 import type {
   BlameChunk,
   BlameCommit,
@@ -13,7 +12,7 @@ import type {
   OriginReport,
   RepoId,
 } from "./bindings";
-import { CogitError } from "./index";
+import { CogitError, commands } from "./call";
 
 export type {
   BlameCommit,

@@ -1,6 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
-import { commands } from "./bindings";
-import { unwrap } from "./index";
+import { commands, unwrap } from "./call";
 
 export type { CloneDestination, CloneRequest, FolderKind, RemoteBranches, SignIn } from "./bindings";
 import type { CloneRequest, SignIn } from "./bindings";

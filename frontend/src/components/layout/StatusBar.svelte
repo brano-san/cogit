@@ -43,6 +43,8 @@
     ongitmissing,
     oncancel,
   }: Props = $props();
+
+  const output = $derived(`Show Output${problems > 0 ? `, ${problems} problem${problems === 1 ? "" : "s"}` : ""}`);
 </script>
 
 <footer class="status-bar">
@@ -50,8 +52,8 @@
     type="button"
     class={["foot-button output", { problems: problems > 0 }]}
     onclick={() => onproblems?.()}
-    title="Show Output"
-    aria-label="Show Output"
+    title={output}
+    aria-label={output}
   >
     {#if problems > 0}
       <Icon name="warning" class="warn" />

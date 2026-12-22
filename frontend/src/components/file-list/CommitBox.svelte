@@ -105,20 +105,29 @@
   $effect(() => {
     if (unborn) amend = false;
   });
-  const blocked = $derived(
-    commitBlocker({ message, template: seed, stagedCount, amend, busy, committing, scopeEmpty: scope.empty, unborn }),
-  );
+  // The draft is kept per repository; what was ticked for one must not commit in the next.
+  const owner = $derived(draftKey);
+  $effect(() => {
+    void owner;
+    amend = false;
+    noVerify = false;
+  });
+  const blockedAs = (amend: boolean) =>
+    commitBlocker({ message, template: seed, stagedCount, amend, busy, committing, scopeEmpty: scope.empty, unborn });
+  const blocked = $derived(blockedAs(amend));
   const ready = $derived(blocked === null && !ai.active);
 
   // Cleared once the commit is made, not before: a cancelled question or a hook that
   // refused left the box empty, and a retry without Amend made a new commit instead.
-  async function submit() {
-    if (!ready) return;
+  async function submit(withAmend = amend) {
+    if (ai.active || blockedAs(withAmend) !== null) return;
+    amend = withAmend;
     committing = true;
     const keyAtStart = draftKey;
+    const sent = message;
     let made: boolean | void;
     try {
-      made = await oncommit(message, amending, noVerify);
+      made = await oncommit(sent, amending, noVerify);
     } finally {
       committing = false;
     }
@@ -131,11 +140,13 @@
       }
     }
     if (!after.resetField) return;
+    amend = false;
+    noVerify = false;
+    // Typed while a slow hook ran: that is the next message already.
+    if (message !== sent) return;
     message = messageAfterCommit(seed);
     ai.shortened = false;
     void caretAfterPrefix();
-    amend = false;
-    noVerify = false;
   }
 
   let field: HTMLTextAreaElement | undefined = $state();
@@ -156,12 +167,9 @@
       generating: () => ai.active,
       draft: () => ({ key: draftKey, text: message, write: (text) => { ai.cancel(); message = text; } }),
       submit: async (withAmend) => {
-        if (withAmend) {
-          // Commit with Amend before the first commit: there is nothing to amend.
-          if (unborn) return;
-          amend = true;
-        }
-        await submit();
+        // Commit with Amend before the first commit: there is nothing to amend.
+        if (withAmend && unborn) return;
+        await submit(withAmend || amend);
       },
     }),
   );
@@ -266,7 +274,7 @@
       type="button"
       disabled={!ready}
       title={blocked ?? undefined}
-      onclick={submit}
+      onclick={() => void submit()}
     >
       {amending ? "Amend" : scope.label}
     </button>

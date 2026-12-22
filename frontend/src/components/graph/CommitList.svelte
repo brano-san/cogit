@@ -640,8 +640,20 @@
       .map(({ listRow }) => listRow),
   );
 
+  const uid = $props.id();
+  /** The row the arrows move from: the list keeps the focus and names it. */
+  const cursorOid = $derived(picks.cursor ?? selection.oid);
+  const onWorkingTree = $derived(workingTreeRow && selection.oid === null && stashView.contents === null);
+  const treeDrawn = $derived(workingTreeRow && range.start <= wtAt && wtAt < range.end);
+  const activeRow = $derived(
+    cursorOid === null
+      ? onWorkingTree && treeDrawn ? `${uid}-tree` : undefined
+      : visibleOids.includes(cursorOid) ? `${uid}-${cursorOid}` : undefined,
+  );
+
   /** Selection and scroll move together: an arrow key that selects off-screen is useless. */
   function onkeydown(event: KeyboardEvent) {
+    menuKey = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
     const id = repository.current?.repo;
     if (!id) return;
 
@@ -652,7 +664,7 @@
     const version = graph.beginSelection();
     const walk = graph.walk;
     const stale = () => version !== graph.selectionVersion || walk !== graph.walk || id !== repository.current?.repo;
-    void keyTarget(graph, picks.cursor ?? selection.oid, event.key, graph.total, page).then((target) => {
+    void keyTarget(graph, cursorOid, event.key, graph.total, page).then((target) => {
       if (target === null || stale()) return;
       void graph.entry(target).then((row) => {
         if (!row || stale()) return;
@@ -759,19 +771,42 @@
     else void pick(repo, oid);
   }
 
+  /** The menu being asked for comes from the Menu key or Shift+F10. By the key, not by the
+      event: WebKit gives a keyboard's `contextmenu` the right button too. */
+  let menuKey = false;
+
   /** The row under the pointer by geometry, like click: the rows trail a fast scroll, so the
       element under the pointer can be a few rows off the one the scroll offset points at. */
   function oncontextmenu(event: MouseEvent) {
     if (!scroller) return;
     event.preventDefault();
     if (graph.stale) return;
+    // The list has the focus, not a row, so a keyboard's coordinates name no row.
+    if (menuKey && document.activeElement === scroller) return void openCursorMenu();
     const y = event.clientY - scroller.getBoundingClientRect().top;
     const row = listRowAt(y, readScroll(), rowHeight, listRows);
-    if (row === null) return;
+    if (row !== null) openRowMenu(row, event.clientX, event.clientY);
+  }
+
+  async function openCursorMenu() {
+    const walk = graph.walk;
+    const oid = cursorOid;
+    if (oid === null && !onWorkingTree) return;
+    const at = oid === null ? null : await graph.indexOf(oid);
+    if (oid !== null && (at === null || !(await graph.entry(at)))) return;
+    if (!scroller || walk !== graph.walk || graph.stale || oid !== cursorOid) return;
+    const row = at === null ? wtAt : toListRow(at, headerRows, wtAt);
+    const offset = scrollRowIntoView(row, scrollTop, viewportHeight, rowHeight);
+    if (offset !== null) writeScroll(offset);
+    const box = scroller.getBoundingClientRect();
+    openRowMenu(row, box.left + Math.min(canvasWidth, box.width / 2), box.top + (row + 1) * rowHeight - (offset ?? scrollTop));
+  }
+
+  function openRowMenu(row: number, x: number, y: number) {
     // The rebase rows sit under the Working Tree row: the step applied, the steps left, Onto.
     const virtual = virtualRows[row - wtAt - HEADER_ROWS];
     if (virtual?.kind === "todo") {
-      ontodocontext?.(virtual.step, event.clientX, event.clientY);
+      ontodocontext?.(virtual.step, x, y);
       return;
     }
     const oid = clickedCommit(row, headerRows, (at) => graph.rowAt(at)?.commit.oid, wtAt);
@@ -780,7 +815,7 @@
     if (oid === null) {
       if (!onworktreecontext) return;
       selection.showWorkingTree();
-      onworktreecontext(event.clientX, event.clientY);
+      onworktreecontext(x, y);
       return;
     }
     if (!oncontext) return;
@@ -789,12 +824,12 @@
     const next = rightClickItem(picks, oid);
     picks = next;
     if (next.ids.size > 1 && ongroupcontext) {
-      ongroupcontext([...next.ids], event.clientX, event.clientY);
+      ongroupcontext([...next.ids], x, y);
       return;
     }
     const repo = repository.current?.repo;
     if (repo !== undefined) void pick(repo, oid);
-    oncontext(oid, event.clientX, event.clientY);
+    oncontext(oid, x, y);
   }
 
   /** Anywhere on the commit's row, its lines included; a button in it answers for itself. */
@@ -878,8 +913,11 @@
     {onpointermove}
     onpointerleave={() => (hoverRow = null)}
     {onkeydown}
+    onpointerdown={() => (menuKey = false)}
     role="listbox"
     aria-label="Commits"
+    aria-multiselectable="true"
+    aria-activedescendant={activeRow}
     tabindex="0"
   >
     <div class="viewport">
@@ -910,10 +948,13 @@
         style:--row-h="{rowHeight}px"
         style:--overlap-w="{COLUMN_WIDTH.overlap}px"
       >
-        {#if workingTreeRow && range.start <= wtAt && wtAt < range.end}
+        {#if treeDrawn}
           <button
             type="button"
-            class={["row header", { selected: selection.oid === null && stashView.contents === null }]}
+            id="{uid}-tree"
+            role="option"
+            aria-selected={onWorkingTree}
+            class={["row header", { selected: onWorkingTree }]}
             style:top="{(wtAt - range.start) * rowHeight}px"
             style:padding-left="{headerX}px"
             title="Show the working tree in Files and Diff"
@@ -947,7 +988,12 @@
           {const trailers = $derived(hoverDetails && hoverDetails.repo === graph.rowsRepo && hoverDetails.oid === item.entry.commit.oid
             ? hoverDetails.trailers
             : undefined)}
+          <!-- Not focusable on purpose: the list keeps the focus, and with it the arrow keys. -->
+          <!-- svelte-ignore a11y_interactive_supports_focus -->
           <div
+            id="{uid}-{item.entry.commit.oid}"
+            role="option"
+            aria-selected={picks.ids.has(item.entry.commit.oid)}
             class={["row", {
               striped: stripes && striped(item.listRow),
               "bisect-current": look?.row === "current",
@@ -959,7 +1005,6 @@
             data-ref={ondrop ? `commit:${item.entry.commit.oid}` : undefined}
             style:top="{(item.listRow - range.start) * rowHeight}px"
             style:padding-left="{rowTextX(item.entry.layout.width, clipX)}px"
-            role="listitem"
             onpointerenter={() => hover(item.entry.commit.oid)}
           >
             {#if look?.tag}

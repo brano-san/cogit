@@ -2,24 +2,19 @@
   import EmptyState from "$components/common/EmptyState.svelte";
   import { tick, untrack } from "svelte";
   import DiffView from "$components/diff/DiffView.svelte";
-  import UnsavedDialog from "$components/common/UnsavedDialog.svelte";
+  import UnsavedEdits from "$components/diff/UnsavedEdits.svelte";
   import { editOffer } from "$lib/diff-edit";
   import { diffEdit } from "$stores/diff-edit.svelte";
-  import { unsavedPrompt } from "$stores/unsaved-prompt.svelte";
-  import { closeGuard } from "$lib/child-window";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
   import ImageDiff from "$components/diff/ImageDiff.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
-  import Notifications from "$components/layout/Notifications.svelte";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
   import { errors } from "$stores/errors.svelte";
   import { runMutation, type MutationContext } from "$lib/mutation";
   import { announceTreeChange } from "$lib/tree-sync";
-  import { installChildWindow, onDiskChange } from "$lib/child-window";
+  import { onDiskChange } from "$lib/child-window";
   import { compareLabel, diffWindowTitle, parseCompare, sideCaptions } from "$lib/compare-params";
   import { firstParent, handOverModule, loadCompare } from "$lib/compare-window";
   import { closeThisWindow, revealThisWindow } from "$lib/ipc";
   import { diff } from "$stores/diff.svelte";
-  import { followSettings } from "$lib/settings-sync";
   import { settings } from "$stores/settings.svelte";
   import { userTools } from "$stores/user-tools.svelte";
 
@@ -28,19 +23,12 @@
   // The diff follows the disk; an editor with unsaved edits offers Reload / Keep Mine.
   $effect(() => (request ? onDiskChange(request.repo, () => void diff.refreshFromDisk()) : undefined));
 
-  // No browser menu (R-127), and Esc / Ctrl+W close the window.
-  $effect(() => installChildWindow(window));
   $effect(() => userTools.relayLineMenus());
-  // What Preferences changes in the main window reaches this one too (F-335).
-  $effect(() => followSettings(() => void settings.reload()));
 
   // Once, on opening: what the loads read must not make this effect run them again.
-  $effect(() =>
-    untrack(() => {
-      if (request) void loadCompare(request, { settings, diff });
-      else void settings.load();
-    }),
-  );
+  $effect(() => {
+    if (request) untrack(() => void loadCompare(request, { settings, diff }));
+  });
 
   /** Unknown until read; the header names the commit meanwhile. */
   let parent = $state<string | null | undefined>(undefined);
@@ -57,12 +45,6 @@
   const title = $derived(
     request ? `${diffWindowTitle(diff.shownPath ?? request.path)}${diffEdit.dirty ? " *" : ""}` : "Cogit — Compare",
   );
-
-  $effect(() => {
-    document.title = title;
-    // The native title bar is not the page's `<title>`; outside the app (a browser) there is none.
-    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().setTitle(title)).catch(() => {});
-  });
 
   /** Stage, Unstage and Discard here end like the Diff panel's: through `runMutation`, a
       failure goes to the notification queue with git's own words, and on success the diff
@@ -82,23 +64,6 @@
 
   // A save here reads this diff again and tells the main window, as a stage would.
   diffEdit.onSaved = (path) => void mutation.after([path], null);
-
-  // Unsaved edits are saved or dropped on purpose before the window goes.
-  $effect(() => {
-    const guard = closeGuard(
-      () => diffEdit.dirty,
-      async () => {
-        const opened = diffEdit.opened;
-        if (!opened) return true;
-        const choice = await unsavedPrompt.ask("Unsaved Edits", opened.path);
-        if (choice === "cancel") return false;
-        if (choice === "save") return diffEdit.save(diffEdit.currentText());
-        return true;
-      },
-    );
-    const pending = getCurrentWindow().onCloseRequested(guard);
-    return () => void pending.then((stop) => stop()).catch(() => {});
-  });
 
   function stageLines(keys: ReadonlySet<string>, reverse: boolean) {
     const path = diff.shownPath;
@@ -140,16 +105,8 @@
   });
 </script>
 
-<TooltipLayer />
-{#if unsavedPrompt.open}
-  <UnsavedDialog
-    title={unsavedPrompt.open.title}
-    path={unsavedPrompt.open.path}
-    cancellable={unsavedPrompt.open.cancellable}
-    onanswer={(choice) => unsavedPrompt.answer(choice)}
-  />
-{/if}
-<Notifications />
+<ChildWindow {title} />
+<UnsavedEdits />
 
 <div class="window">
   {#if !request}

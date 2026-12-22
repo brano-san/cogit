@@ -2,8 +2,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Button from "$components/common/Button.svelte";
   import CommandOutput from "$components/layout/CommandOutput.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
-  import { installChildWindow } from "$lib/child-window";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
   import { outputToShow, repoNameOf, windowTitle } from "$lib/error-window";
   import {
     closeThisWindow,
@@ -17,15 +16,9 @@
   } from "$lib/ipc";
   import { revealOnDesktop } from "$lib/ipc/file-menus";
   import { asCogitError } from "$lib/notices";
-  import { followSettings } from "$lib/settings-sync";
-  import { settings } from "$stores/settings.svelte";
 
   /** Every failed git command and every one that stopped on conflicts, with the whole output
       (doc/12-risks.md, R-639). The main window owns the queue and sends it on each change. */
-  $effect(() => installChildWindow(window));
-  $effect(() => followSettings(() => void settings.reload()));
-  $effect(() => void settings.load());
-
   let entries = $state.raw<ErrorEntry[]>([]);
   let selected = $state<number | null>(null);
   let record = $state.raw<{ id: number; shown: GitOutput | "gone" } | null>(null);
@@ -34,13 +27,6 @@
   /** What the journal gave for an entry, kept while the entry is in the queue: the journal
       is a ring of 100 commands and may lose it before the user comes back. */
   const outputs = new Map<number, GitOutput>();
-
-  $effect(() => {
-    const title = windowTitle(entries);
-    if (entries.length === 0) return;
-    document.title = title;
-    void getCurrentWindow().setTitle(title).catch(() => {});
-  });
 
   const current = $derived(entries.find((entry) => entry.id === selected) ?? entries[0]);
   // Keyed by id: every queue update brings new entry objects, and asking again for an
@@ -188,7 +174,7 @@
   </div>
 </main>
 
-<TooltipLayer />
+<ChildWindow title={entries.length > 0 ? windowTitle(entries) : undefined} notifications={false} />
 
 <style>
   .errors {

@@ -1,4 +1,4 @@
-import { commands } from "./bindings";
+import { commands } from "./call";
 import type { CommitRow, RepoId } from "./bindings";
 import { collect } from "./investigate";
 

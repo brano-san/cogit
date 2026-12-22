@@ -1,5 +1,5 @@
-import { commands, type BisectMark, type RepoId } from "./bindings";
-import { unwrap } from "./index";
+import type { BisectMark, RepoId } from "./bindings";
+import { commands, unwrap } from "./call";
 
 export type { BisectMark, BisectState } from "./bindings";
 

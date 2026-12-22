@@ -88,7 +88,7 @@
     "diff.move.line": "#34304a",
     "diff.move.word": "#4c447a",
     "diff.hunkHeader.bg": "#3c3c3c",
-    "diff.hunkHeader.fg": "#787878",
+    "diff.hunkHeader.fg": "#b0b0b0",
     "diff.lineNumber": "#c0c0c0",
     "diff.centerGutter.bg": "#49463f",
     "diff.centerGutter.action": "#a0a0a0",

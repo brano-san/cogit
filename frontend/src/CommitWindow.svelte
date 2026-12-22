@@ -8,11 +8,9 @@
   import Caret from "$components/common/Caret.svelte";
   import ConfirmDialog from "$components/common/ConfirmDialog.svelte";
   import Dialog from "$components/common/Dialog.svelte";
-  import Notifications from "$components/layout/Notifications.svelte";
+  import ChildWindow from "$components/layout/ChildWindow.svelte";
   import Radio from "$components/common/Radio.svelte";
-  import TooltipLayer from "$components/common/TooltipLayer.svelte";
   import VirtualList from "$components/common/VirtualList.svelte";
-  import { installChildWindow } from "$lib/child-window";
   import { draftToSave, initialMessage, messageAfterCommit } from "$lib/commit-draft";
   import { amendedMessage, branchPrefix, effectiveRule, headBranch, messageSeed, repoRule } from "$lib/commit-prefix";
   import { repoSettings } from "$lib/ipc/remote-ops";
@@ -60,7 +58,6 @@
   import { publishedOrAssume } from "$lib/published";
   import { requestPush } from "$lib/push-head";
   import { placePopup, type Box, type Placed } from "$lib/popup-place";
-  import { followSettings } from "$lib/settings-sync";
   import { messageGuides } from "$lib/commit-message";
   import { spellField } from "$lib/spell-field.svelte";
   import type { ConfirmRequest } from "$stores/confirm.svelte";
@@ -70,9 +67,6 @@
 
   const request = parseCommitWindow(window.location.search);
   const draftKey = request ? draftKeyOf(request.root) : "";
-
-  $effect(() => installChildWindow(window));
-  $effect(() => followSettings(() => void settings.reload()));
 
   let mode = $state<CommitMode>("staged");
   let ticked = $state.raw<ReadonlySet<string>>(new Set());
@@ -234,7 +228,7 @@
           recentCommits(id, 100).catch(() => [] as CommitDetails[]),
           repoSettings(id).catch(() => []),
           worktree.load(id),
-          settings.load().catch(() => undefined),
+          settings.ready(),
         ]);
         template = text ?? null;
         unborn = refs?.head.kind === "unborn";
@@ -371,7 +365,7 @@
 
 <svelte:window onfocus={() => void reread()} {onkeydown} onresize={() => (menuAt = null)} />
 
-<TooltipLayer />
+<ChildWindow />
 
 {#if !request}
   <EmptyState title="This window needs a repository. Open it with {prettyKeys('CmdOrCtrl+K')} in the main window." />
@@ -474,6 +468,7 @@
       <textarea
         bind:this={field}
         bind:value={message}
+        readonly={committing}
         aria-label="Commit message"
         spellcheck="false"
         class={{ "commit-message-guides": guides !== null }}
@@ -621,8 +616,6 @@
       }}
     />
   {/if}
-
-  <Notifications />
 {/if}
 
 <style>
