@@ -92,17 +92,21 @@
     afterMutation: () => afterMutation(),
   };
 
-  export async function run(kind: "fetch" | "pull" | "push") {
+  /** False when nothing was done: it failed, or only the Push dialog opened. */
+  export async function run(kind: "fetch" | "pull" | "push"): Promise<boolean> {
     // One Pull everywhere: the remote HEAD tracks and the fast-forward setting (#26).
     if (kind === "pull") return pullNow();
-    if (kind === "push" && !detached && pushNeedsDialog()) return openPush();
+    if (kind === "push" && !detached && pushNeedsDialog()) {
+      await openPush();
+      return false;
+    }
     const id = repository.current?.repo;
     const root = repository.current?.root;
     const remote = kind === "fetch" ? pullRemote : pushRemote;
-    if (!id || !root) return;
+    if (!id || !root) return false;
     if (!remote) {
       errors.message(...noRemote(kind));
-      return;
+      return false;
     }
     let epoch: number | null;
     try {
@@ -116,19 +120,19 @@
     } finally {
       hooksDone();
     }
-    if (epoch === null) return;
+    if (epoch === null) return false;
     if (kind === "fetch") repoPulse.fetched(root);
-    if (repository.epoch !== epoch) return;
-    await (kind === "fetch" ? afterFetch(id) : afterRefChange(id));
+    if (repository.epoch === epoch) await (kind === "fetch" ? afterFetch(id) : afterRefChange(id));
+    return true;
   }
 
   /** Pull as the toolbar's own choices say: which remotes to fetch first, whether to delete
       merged branches afterwards, and the fast-forward setting from Preferences (#26). Each
       step waits for the one before; the first failure stops the rest. */
-  async function runRemoteSteps(steps: readonly ("pull" | "push")[], failure: string) {
+  async function runRemoteSteps(steps: readonly ("pull" | "push")[], failure: string): Promise<boolean> {
     const id = repository.current?.repo;
     const root = repository.current?.root;
-    if (!id || !root) return;
+    if (!id || !root) return false;
     const headless = detached;
     let pushed: Pushed | null = null;
     const ran = await runGuarded(host, failure, async () => {
@@ -146,10 +150,11 @@
         deletedToast(await deleteMergedBranches(id));
       });
     });
-    if (ran === null) return;
+    if (ran === null) return false;
     if (headless) successToast.show(steps.includes("push") ? syncDoneText(pushed) : FETCHED_DETACHED);
     if (steps.includes("pull")) repoPulse.fetched(root);
     await afterRefChange(id);
+    return true;
   }
 
   const flowUi: FlowUi = {
@@ -234,7 +239,7 @@
     const head = tracked;
     if (!id) return;
     // The Push dialog is about one branch; detached, Push sends what can go (F-710).
-    if (detached) return run("push");
+    if (detached) return void (await run("push"));
     if (!head) {
       errors.message("HEAD is not on a branch. Check out the branch you want to push.", "Could not push");
       return;

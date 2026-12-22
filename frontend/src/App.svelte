@@ -1102,7 +1102,7 @@
         confirm: "Push and Open",
       });
       if (!push) return;
-      await networkActions?.run("push");
+      if (!(await networkActions?.run("push"))) return;
     }
     await fileMenus.openExternal(url);
   }

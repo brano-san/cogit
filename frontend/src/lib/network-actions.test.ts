@@ -48,3 +48,20 @@ it.each(["openPull", "openPush"] as const)("%s does not open once the panels sho
 
   expect(networkDialog.open).toBeNull();
 });
+
+// "Push and Open" opened the pull request's form after a push that failed or never ran.
+it.each([
+  ["sent", false, () => ({ notesRejected: null }), true],
+  ["refused", false, () => Promise.reject({ kind: "internal", data: "rejected" }), false],
+  ["left to the Push dialog", true, () => ({ notesRejected: null }), false],
+] as const)("tells whether the branch was pushed: %s", async (_, needsDialog, answer, pushed) => {
+  answers.set("pushWith", answer);
+  answers.set("networkDefaults", () => ({ pull: null, push: null, pushRemote: null }));
+
+  expect(await mounted(needsDialog).run("push")).toBe(pushed);
+});
+
+it("tells that nothing was pushed without a remote", async () => {
+  network.remotes = [];
+  expect(await mounted().run("push")).toBe(false);
+});
