@@ -2663,7 +2663,6 @@ ${event.error}`,
     try {
       await interactiveRebase(id, rebaseBase, rebasePlan, rebasePaused);
       rebaseOpen = false;
-      commit.clear();
     } catch (err) {
       errors.report(err, "Could not rebase");
     } finally {
@@ -3715,20 +3714,18 @@ ${event.error}`,
 
   async function runSplit(paths: string[], message: string, splitFirst: boolean) {
     const id = repository.current?.repo;
-    const rev = split?.oid;
-    if (!id || !rev) return;
+    const request = split;
+    if (!id || !request) return;
     splitBusy = true;
     try {
-      await splitOff(id, rev, paths, message, splitFirst);
-      split = null;
-      await repository.refresh();
-      commit.clear();
+      await splitOff(id, request.oid, paths, message, splitFirst);
+      if (split === request) split = null;
     } catch (err) {
       errors.report(err, "Could not split the commit");
     } finally {
       splitBusy = false;
     }
-    await afterMutation();
+    await afterRefChange(id);
   }
 
   async function openSplitCommit(rev = commit.oid) {
@@ -3851,8 +3848,7 @@ ${event.error}`,
       errors.report(err, "Could not undo");
     }
     try {
-      await repository.refresh();
-      await afterWorkingTreeChange();
+      await afterRefChange(id);
     } finally {
       journalBusy = false;
     }

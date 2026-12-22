@@ -1111,7 +1111,7 @@
       confirm: "Drop",
       warning: true,
     });
-    if (go) await attempt(id, "Could not drop the stash", () => stashes.drop(id, stash.oid), afterMutation);
+    if (go) await attempt(id, "Could not drop the stash", () => stashes.drop(id, stash.oid));
   }
 
   async function tickNode(node: RefNode) {
