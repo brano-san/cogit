@@ -839,22 +839,29 @@
     void toolbar.checkMerged(currentRepo, commit.oid, headOid);
   });
 
-  /** What the toolbar's rules read; recomputed on every selection change (task #31). */
   const stageable = $derived(worktree.unstaged.filter(isChange));
   const quietFiles = $derived(worktree.found.concat(worktree.unstaged.filter((file) => !isChange(file))));
-  const toolbarFacts = $derived<ToolbarFacts>({
-    repository: repo !== null,
-    remote: Boolean(network.primary),
-    onWorkingTree: onWorkingTree && (layout.arrangement.files === "worktree" || stashView.contents === null),
-    ...splitMarked({
+  // Apart from `toolbarFacts`: that one is made anew on every click in the graph, and a large
+  // working tree took tens of milliseconds to list each time.
+  const unstagedPaths = $derived(stageable.map((file) => file.path));
+  const stagedPaths = $derived(worktree.staged.map((file) => file.path));
+  const marked = $derived(
+    splitMarked({
       marked: markedFiles,
       unstaged: stageable,
       staged: worktree.staged,
       unchanged: quietFiles,
       bySection: markedBySection,
     }),
-    unstaged: stageable.map((file) => file.path),
-    staged: worktree.staged.map((file) => file.path),
+  );
+  /** What the toolbar's rules read; recomputed on every selection change (task #31). */
+  const toolbarFacts = $derived<ToolbarFacts>({
+    repository: repo !== null,
+    remote: Boolean(network.primary),
+    onWorkingTree: onWorkingTree && (layout.arrangement.files === "worktree" || stashView.contents === null),
+    ...marked,
+    unstaged: unstagedPaths,
+    staged: stagedPaths,
     commit: commit.oid,
     head: headOid,
     branch: repo?.head.kind === "branch",
