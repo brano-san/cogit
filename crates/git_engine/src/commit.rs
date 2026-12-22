@@ -618,6 +618,16 @@ fn commit_at<'r>(repo: &'r gix::Repository, rev: &str) -> Result<gix::Commit<'r>
         .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))
 }
 
+/// As git sees it: a commit in `shallow` (sorted) still names a parent the clone was cut off
+/// from. A parent missing for any other reason stays, and reading it fails.
+pub(crate) fn first_parent(
+    commit: &gix::Commit<'_>,
+    shallow: &[gix::ObjectId],
+) -> Option<gix::ObjectId> {
+    let parent = commit.parent_ids().next()?.detach();
+    shallow.binary_search(&commit.id).is_err().then_some(parent)
+}
+
 pub(crate) fn commit_trees<'r>(
     repo: &'r gix::Repository,
     rev: &str,
@@ -627,9 +637,9 @@ pub(crate) fn commit_trees<'r>(
         .tree()
         .map_err(|err| GitError::Internal(format!("cannot read commit tree: {err}")))?;
 
-    let parent_tree = match commit.parent_ids().next() {
+    let parent_tree = match first_parent(&commit, &crate::graph_walk::shallow_commits(repo)) {
         Some(id) => repo
-            .find_commit(id.detach())
+            .find_commit(id)
             .map_err(|err| GitError::Internal(format!("cannot read parent commit: {err}")))?
             .tree()
             .map_err(|err| GitError::Internal(format!("cannot read parent tree: {err}")))?,

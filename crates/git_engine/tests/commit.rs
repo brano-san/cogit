@@ -366,3 +366,86 @@ fn a_configured_commit_encoding_leaves_utf8_messages_alone() {
     assert_eq!(details.summary, "Привет café");
     assert_eq!(details.encoding, None);
 }
+
+fn shallow_clone(upstream: &test_fixtures::Fixture, into: &std::path::Path) -> RepoHandle {
+    let url = format!(
+        "file://{}",
+        upstream.path().to_string_lossy().replace('\\', "/")
+    );
+    let target = into.join("shallow");
+    let status = test_fixtures::git_command_in(into)
+        .args(["clone", "-q", "--depth", "1", &url])
+        .arg(&target)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    RepoHandle::open(&target).unwrap()
+}
+
+// The oldest commit of a shallow clone names a parent that is not there: git shows it as
+// one that added every file.
+#[test]
+fn the_oldest_commit_of_a_shallow_clone_adds_every_file() {
+    let upstream = test_fixtures::linear(3).unwrap();
+    let dir = test_fixtures::tempdir().unwrap();
+    let repo = shallow_clone(&upstream, dir.path());
+
+    let files = repo.commit_files("HEAD").unwrap();
+
+    assert_eq!(paths(&files), ["file0.txt", "file1.txt", "file2.txt"]);
+    assert!(files.iter().all(|file| file.status == FileStatus::Added));
+    assert_eq!(repo.changed_paths("HEAD").unwrap().len(), 3);
+    assert_eq!(repo.file_before("HEAD", "file0.txt").unwrap(), None);
+}
+
+#[test]
+fn the_oldest_commit_of_a_shallow_clone_has_an_empty_old_side() {
+    let upstream = test_fixtures::linear(3).unwrap();
+    let dir = test_fixtures::tempdir().unwrap();
+    let repo = shallow_clone(&upstream, dir.path());
+    let spec = git_engine::DiffSpec::CommitVsParent {
+        oid: upstream.oid("HEAD").unwrap(),
+    };
+
+    let (old, new) = repo.diff_sides(&spec, "file0.txt").unwrap();
+
+    assert_eq!(old, None);
+    assert!(new.is_some());
+}
+
+#[test]
+fn the_oldest_commit_of_a_shallow_clone_is_found_by_file_name() {
+    let upstream = test_fixtures::linear(3).unwrap();
+    let dir = test_fixtures::tempdir().unwrap();
+    let repo = shallow_clone(&upstream, dir.path());
+    let query = git_engine::CommitQuery {
+        text: Some("file0".to_owned()),
+        text_in: git_engine::TextFields {
+            message: false,
+            name: true,
+            ..git_engine::TextFields::default()
+        },
+        ..git_engine::CommitQuery::default()
+    };
+
+    let mut found = 0;
+    repo.search_commits(&query, 10, |rows| {
+        found += rows.len();
+        true
+    })
+    .unwrap();
+
+    assert_eq!(found, 1);
+}
+
+#[test]
+fn a_parent_missing_from_a_full_clone_stays_an_error() {
+    let f = test_fixtures::empty().unwrap();
+    let parent = f.commit_file(1, "a.txt", "a\n").unwrap();
+    f.commit_file(2, "b.txt", "b\n").unwrap();
+    let (folder, name) = parent.split_at(2);
+    let object = f.git_dir().join("objects").join(folder).join(name);
+    std::fs::rename(&object, f.git_dir().join("taken-away")).unwrap();
+
+    assert!(open(&f).commit_files("HEAD").is_err());
+}

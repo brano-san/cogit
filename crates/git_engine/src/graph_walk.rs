@@ -492,17 +492,22 @@ impl RepoHandle {
     }
 
     pub(crate) fn shallow_commits(&self) -> Vec<ObjectId> {
-        match self.repo.shallow_commits() {
-            Ok(Some(commits)) => {
-                let mut commits: Vec<ObjectId> = commits.iter().copied().collect();
-                commits.sort_unstable();
-                commits
-            }
-            Ok(None) => Vec::new(),
-            Err(err) => {
-                tracing::error!(error = ?err, context = "graph walk: shallow file");
-                Vec::new()
-            }
+        shallow_commits(&self.repo)
+    }
+}
+
+/// Sorted.
+pub(crate) fn shallow_commits(repo: &gix::Repository) -> Vec<ObjectId> {
+    match repo.shallow_commits() {
+        Ok(Some(commits)) => {
+            let mut commits: Vec<ObjectId> = commits.iter().copied().collect();
+            commits.sort_unstable();
+            commits
+        }
+        Ok(None) => Vec::new(),
+        Err(err) => {
+            tracing::error!(error = ?err, context = "shallow file");
+            Vec::new()
         }
     }
 }

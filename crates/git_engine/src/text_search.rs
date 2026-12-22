@@ -178,6 +178,7 @@ pub(crate) struct TextMatch {
     fields: TextFields,
     refs: gix::hashtable::HashSet<gix::ObjectId>,
     notes: HashMap<gix::ObjectId, Vec<gix::ObjectId>>,
+    shallow: Vec<gix::ObjectId>,
 }
 
 fn lower(text: &str) -> String {
@@ -228,6 +229,7 @@ impl RepoHandle {
             fields: query.text_in,
             refs,
             notes,
+            shallow: self.shallow_commits(),
         })
     }
 
@@ -308,9 +310,9 @@ impl TextMatch {
         let Ok(after) = commit.tree_id() else {
             return false;
         };
-        let before = match commit.parent_ids().next() {
+        let before = match crate::commit::first_parent(commit, &self.shallow) {
             Some(parent) => match repo
-                .find_commit(parent.detach())
+                .find_commit(parent)
                 .map_err(|err| err.to_string())
                 .and_then(|parent| parent.tree_id().map_err(|err| err.to_string()))
             {
@@ -583,6 +585,7 @@ mod tests {
                         },
                         refs: gix::hashtable::HashSet::default(),
                         notes: HashMap::new(),
+                        shallow: Vec::new(),
                     };
                     for id in &ids {
                         let fast =
