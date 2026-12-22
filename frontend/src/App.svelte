@@ -1999,7 +1999,7 @@ ${event.error}`,
     try {
       const question = undoRewriteQuestion(await undoRewriteInfo(id));
       if ("refused" in question) {
-        await confirmation.ask({ title: "Undo Last Merge / Rebase / Reset", message: question.refused, confirm: "OK" });
+        notices.inform("Undo Last Merge / Rebase / Reset", question.refused);
         return;
       }
       const go = await confirmation.ask({
