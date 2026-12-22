@@ -511,3 +511,60 @@ fn the_repository_scope_needs_a_repository() {
             .is_err()
     );
 }
+
+/// The main repository and its worktrees `names`, opened by hand or not at all yet.
+fn worktrees_of(f: &test_fixtures::Fixture, names: &[&str]) -> Vec<String> {
+    for name in names {
+        let folder = f.path().join("wt").join(name);
+        f.git(&["worktree", "add", "--detach", folder.to_str().unwrap()])
+            .unwrap();
+    }
+    let listed = AppState::new();
+    let repo = listed.open_repository(f.path()).unwrap().repo;
+    let entries = listed.worktrees(repo).unwrap();
+    names
+        .iter()
+        .map(|name| {
+            let end = format!("/wt/{name}");
+            let entry = entries.iter().find(|entry| entry.path.ends_with(&end));
+            entry.unwrap().path.clone()
+        })
+        .collect()
+}
+
+// Opened from the panel of another row since, the worktree on screen closed with the row it
+// had been opened from first, and its Undo journal went with it.
+#[test]
+fn a_worktree_closes_with_the_repository_it_was_last_opened_from() {
+    let f = test_fixtures::linear(2).unwrap();
+    let paths = worktrees_of(&f, &["listed", "shown"]);
+    let state = AppState::new();
+    let main = state.open_repository(f.path()).unwrap().repo;
+    let linked = state
+        .open_repository(std::path::Path::new(&paths[0]))
+        .unwrap()
+        .repo;
+    let shown = state.open_worktree(main, &paths[1]).unwrap().repo;
+    assert_eq!(state.open_worktree(linked, &paths[1]).unwrap().repo, shown);
+    state.reread_repository(shown).unwrap();
+
+    state.close_repository(main);
+    assert!(state.repo_status(shown).is_ok(), "closed with the first");
+
+    state.close_repository(linked);
+    assert!(state.list().is_empty());
+}
+
+#[test]
+fn worktrees_opened_from_each_other_still_close_with_the_listed_one() {
+    let f = test_fixtures::linear(2).unwrap();
+    let paths = worktrees_of(&f, &["one", "two"]);
+    let state = AppState::new();
+    let main = state.open_repository(f.path()).unwrap().repo;
+    let one = state.open_worktree(main, &paths[0]).unwrap().repo;
+    let two = state.open_worktree(one, &paths[1]).unwrap().repo;
+    assert_eq!(state.open_worktree(two, &paths[0]).unwrap().repo, one);
+
+    state.close_repository(main);
+    assert!(state.list().is_empty());
+}

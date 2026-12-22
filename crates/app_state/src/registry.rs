@@ -2,6 +2,7 @@
 
 use crate::{AppEvent, AppState, RepoId};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -22,7 +23,7 @@ const PARKED_REACHABLE: usize = 4;
 pub(crate) struct CloseHistory {
     count: u64,
     opening: usize,
-    last: std::collections::HashMap<PathBuf, u64>,
+    last: HashMap<PathBuf, u64>,
 }
 
 pub(crate) struct Opening<'a> {
@@ -47,12 +48,8 @@ pub struct OpenRepo {
     pub id: RepoId,
     pub root: PathBuf,
     pub display_name: String,
-    /// Whether it appears in the Repositories panel as an entry of its own. A submodule
-    /// reached by double-clicking its node is open and workable but not listed: it is
-    /// already on screen, as a node of its parent (doc/12-risks.md, R-109).
-    pub listed: bool,
-    /// The repository whose tree it was opened from, a submodule's or a worktree's; one
-    /// that is not listed closes with it (R-508).
+    /// The repository whose tree it was last opened from, a submodule's or a worktree's: it
+    /// closes with that one (R-508). `None` for an entry of the Repositories panel.
     pub owner: Option<RepoId>,
     /// The queue lane its writes wait in: the common git directory at the top of its owners,
     /// so a linked worktree and a submodule wait beside the repository they belong to.
@@ -63,10 +60,12 @@ pub struct OpenRepo {
 }
 
 impl OpenRepo {
-    /// One whose close waits for the lane is off the list already.
+    /// Whether the Repositories panel has it as an entry of its own. A submodule reached by
+    /// double-clicking its node is there as a node of its parent (doc/12-risks.md, R-109);
+    /// one whose close waits for the lane is off the list already.
     #[must_use]
     pub fn listed(&self) -> bool {
-        self.listed && self.closing.is_none()
+        self.owner.is_none() && self.closing.is_none()
     }
 }
 
@@ -108,6 +107,11 @@ pub struct ScanHit {
     pub already_open: bool,
     #[specta(optional)]
     pub identity: Option<String>,
+}
+
+/// `repo` and those it was opened from, up to the entry of the list.
+fn with_owners(repos: &HashMap<RepoId, OpenRepo>, repo: RepoId) -> impl Iterator<Item = &OpenRepo> {
+    std::iter::successors(repos.get(&repo), |open| repos.get(&open.owner?))
 }
 
 impl AppState {
@@ -379,9 +383,7 @@ impl AppState {
 
     /// It, or a repository it closes with, waits for the lane to close.
     pub(crate) fn is_closing(&self, repo: RepoId) -> bool {
-        let repos = self.repos.read();
-        std::iter::successors(repos.get(&repo), |open| repos.get(&open.owner?))
-            .any(|open| open.closing.is_some())
+        with_owners(&self.repos.read(), repo).any(|open| open.closing.is_some())
     }
 
     fn close_family(&self, repo: RepoId, owner: Option<RepoId>) -> bool {
@@ -429,7 +431,7 @@ impl AppState {
             .repos
             .read()
             .values()
-            .filter(|open| !open.listed && open.owner == Some(repo))
+            .filter(|open| open.owner == Some(repo))
             .map(|open| open.id)
             .collect();
         for inner in opened_from {
@@ -476,10 +478,6 @@ impl AppState {
     }
 
     pub fn register(&self, root: PathBuf, display_name: String) -> RepoId {
-        self.register_as(root, display_name, true)
-    }
-
-    fn register_as(&self, root: PathBuf, display_name: String, listed: bool) -> RepoId {
         let id = RepoId(self.next_repo_id.fetch_add(1, Ordering::Relaxed));
         self.repos.write().insert(
             id,
@@ -490,7 +488,6 @@ impl AppState {
                 closing: None,
                 root,
                 display_name,
-                listed,
                 owner: None,
             },
         );
@@ -534,7 +531,6 @@ impl AppState {
         began: Opening<'_>,
         remote: Option<crate::backend::Remote>,
     ) -> Result<Option<RepoId>, git_engine::GitError> {
-        let listed = owner.is_none();
         let probe = probe_key(&root);
         let (mut repos, existing) = loop {
             let repos = self.repos.read();
@@ -610,6 +606,15 @@ impl AppState {
         } else {
             store_lane.unwrap_or_else(|| common_dir.clone())
         };
+        // Under the same entry the old owner stays: two worktrees opened from each other
+        // would own each other, and no close would reach them.
+        let entry = |id| with_owners(&repos, id).last().map(|open| open.id);
+        let moved = began.asked
+            && existing.is_some_and(|id| {
+                owner.is_none_or(|owner| {
+                    entry(id).is_some_and(|top| top != id) && entry(id) != entry(owner)
+                })
+            });
         if let Some(id) = existing
             && let Some(open) = repos.get_mut(&id)
         {
@@ -619,9 +624,8 @@ impl AppState {
                     routes.insert(id, remote);
                 }
             }
-            if listed {
-                open.listed = true;
-                open.owner = None;
+            if moved {
+                open.owner = owner;
             }
             if began.asked {
                 open.closing = None;
@@ -637,7 +641,6 @@ impl AppState {
                 id,
                 root: root.clone(),
                 display_name,
-                listed,
                 owner,
                 lane,
                 common_dir,
@@ -709,7 +712,7 @@ impl AppState {
                     return false;
                 };
                 let kept = match owner {
-                    Some(_) => open.listed || open.owner != owner,
+                    Some(_) => open.owner != owner,
                     None => open.closing.is_none(),
                 };
                 if kept {
@@ -894,7 +897,7 @@ mod tests {
         assert_eq!(candidate.owner, Some(owner));
         assert_eq!(state.open_repository(&candidate.root).unwrap().repo, child);
         state.close_family(child, Some(owner));
-        assert!(state.get(child).unwrap().listed);
+        assert!(state.get(child).unwrap().listed());
     }
 
     #[test]
