@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { appCommands, type AppCommandActions, type AppCommandFacts } from "./app-commands";
 import { NOTHING } from "./availability";
@@ -61,6 +62,17 @@ const CLOSED: AppCommandFacts = {
   canCycleTabs: false,
 };
 
+/** The menu's own titles, built in Rust. */
+function menuTitles(): Map<string, string> {
+  const source = readFileSync(new URL("../../../src-tauri/src/menu/mod.rs", import.meta.url), "utf8");
+  return new Map(
+    [...source.matchAll(/Entry::(?:Item|Check)\(\s*"([^"]+)",\s*"([^"]+)"/g)].map((match) => [match[1]!, match[2]!]),
+  );
+}
+
+/** Under a submenu, or a state with a tick there; the palette has to spell the title out. */
+const SAID_OTHERWISE = /^(output|panel-|window-layout-|tab-select-|edit-config-|clone$|reveal-log$|commit-message$)/;
+
 const reason = (facts: AppCommandFacts, id: string) =>
   appCommands(facts, spies()).find((command) => command.id === id)?.unavailable;
 
@@ -107,12 +119,12 @@ describe("app commands", () => {
       ["push-defaults", "Push with Defaults"],
       ["stash", "Stash All"],
       ["stash-selection", "Stash Selection"],
-      ["tag", "Create Tag"],
+      ["tag", "Create Tag…"],
       ["stage", "Stage"],
       ["unstage", "Unstage"],
       ["commit", "Commit Staged"],
       ["commit-amend", "Commit with Amend"],
-      ["commit-window", "Commit…"],
+      ["commit-window", "Commit Window…"],
       ["commit-message", "Go to the Commit Message"],
       ["generate-commit-message", "Generate Commit Message"],
       ["undo", "Undo Last Operation"],
@@ -173,18 +185,18 @@ describe("app commands", () => {
       ["window-size-1600x1000", "Window Size: 1600 × 1000"],
       ["window-size-1920x1080", "Window Size: 1920 × 1080"],
       ["window-size-fit", "Window Size: Fit to Screen"],
-      ["palette", "Find Command"],
-      ["check-updates", "Check for Updates"],
+      ["palette", "Find Command…"],
+      ["check-updates", "Check for Updates…"],
       ["edit-config-repository", "Edit Git Config: Repository"],
       ["edit-config-user", "Edit Git Config: User"],
-      ["edit-ignore", "Edit .gitignore"],
+      ["edit-ignore", "Edit .gitignore…"],
       ["exit", "Exit"],
       ["about", "About Cogit"],
-      ["settings", "Preferences"],
-      ["find", "Find Object"],
+      ["settings", "Preferences…"],
+      ["find", "Find Object…"],
       ["pr", "Create Pull Request"],
-      ["scan", "Search for Repositories"],
-      ["journal", "Safety Journal"],
+      ["scan", "Search for Repositories…"],
+      ["journal", "Safety Journal…"],
       ["fetch-all", "Fetch All"],
       ["reveal-log", "Reveal Log File"],
       ["copy-pr", "Copy Pull Request Link"],
@@ -192,6 +204,16 @@ describe("app commands", () => {
       ["diff-wrap", "Toggle Wrapped Lines in Diff"],
       ["abort", "Abort Operation In Progress"],
     ]);
+  });
+
+  // "Commit…" was the Commit window here and an immediate commit in the menu.
+  it("calls a command what the native menu calls it", () => {
+    const menu = menuTitles();
+    expect(menu.size).toBeGreaterThan(50);
+    const differ = appCommands(OPEN, spies())
+      .filter(({ id, title }) => menu.has(id) && menu.get(id) !== title && !SAID_OTHERWISE.test(id))
+      .map(({ id, title }) => [id, title, menu.get(id)]);
+    expect(differ).toEqual([]);
   });
 
   it("runs the action of its own id", () => {

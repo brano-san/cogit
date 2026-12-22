@@ -119,8 +119,8 @@ const LFS: &[Entry] = &[
 const REMOTE: &[Entry] = &[
     Entry::Item("fetch", "Fetch", Some("CmdOrCtrl+Shift+F")),
     Entry::Item("fetch-all", "Fetch All", Some("CmdOrCtrl+Alt+Shift+F")),
-    Entry::Item("pull", "Pull", Some("CmdOrCtrl+Shift+U")),
-    Entry::Item("push", "Push", Some("CmdOrCtrl+Shift+O")),
+    Entry::Item("pull", "Pull…", Some("CmdOrCtrl+Shift+U")),
+    Entry::Item("push", "Push…", Some("CmdOrCtrl+Shift+O")),
     Entry::Item("synchronize", "Synchronize", Some("CmdOrCtrl+Shift+S")),
     Entry::Separator,
     Entry::Item("add-remote", "Add Remote…", None),
@@ -133,7 +133,7 @@ const REMOTE: &[Entry] = &[
 ];
 
 const LOCAL: &[Entry] = &[
-    Entry::Item("commit", "Commit…", Some("CmdOrCtrl+Enter")),
+    Entry::Item("commit", "Commit Staged", Some("CmdOrCtrl+Enter")),
     Entry::Item("stage", "Stage", Some("CmdOrCtrl+T")),
     Entry::Item("unstage", "Unstage", Some("CmdOrCtrl+Shift+T")),
     Entry::Item("stash", "Stash All", Some("CmdOrCtrl+S")),
@@ -177,7 +177,7 @@ const BISECT: &[Entry] = &[
 
 const BRANCH: &[Entry] = &[
     Entry::Item("branch", "New Branch…", Some("F7")),
-    Entry::Item("tag", "Create Tag", Some("Shift+F7")),
+    Entry::Item("tag", "Create Tag…", Some("Shift+F7")),
     Entry::Separator,
     Entry::Nested("Bisect", BISECT),
 ];
@@ -299,7 +299,7 @@ const OFF_THE_BAR: &[(&str, &[Entry])] = &[
                 "Commit with Amend",
                 Some("CmdOrCtrl+Shift+Enter"),
             ),
-            Entry::Item("commit-window", "Commit Window", Some("CmdOrCtrl+K")),
+            Entry::Item("commit-window", "Commit Window…", Some("CmdOrCtrl+K")),
             Entry::Item("commit-message", "Commit Message", None),
         ],
     ),

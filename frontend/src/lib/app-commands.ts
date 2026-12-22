@@ -182,13 +182,13 @@ export function appCommands(facts: AppCommandFacts, run: AppCommandActions): Pal
       unavailable: noRepo ?? toolbar("stash-selection"),
       run: run["stash-selection"],
     },
-    { id: "tag", title: "Create Tag", unavailable: toolbar("tag"), run: run.tag },
+    { id: "tag", title: "Create Tag…", unavailable: toolbar("tag"), run: run.tag },
     { id: "stage", title: "Stage", unavailable: toolbar("stage"), run: run.stage },
     { id: "unstage", title: "Unstage", unavailable: toolbar("unstage"), run: run.unstage },
     // The box decides whether it can commit: with Amend ticked nothing has to be staged.
     { id: "commit", title: "Commit Staged", unavailable: noRepo, run: run.commit },
     { id: "commit-amend", title: "Commit with Amend", unavailable: noRepo, run: run["commit-amend"] },
-    { id: "commit-window", title: "Commit…", unavailable: noRepo, run: run["commit-window"] },
+    { id: "commit-window", title: "Commit Window…", unavailable: noRepo, run: run["commit-window"] },
     { id: "commit-message", title: "Go to the Commit Message", unavailable: noRepo, run: run["commit-message"] },
     {
       id: "generate-commit-message",
@@ -404,8 +404,8 @@ export function appCommands(facts: AppCommandFacts, run: AppCommandActions): Pal
       synonyms: ["resize window", "window size", "screen", "screenshot"],
       run: () => run.windowSize(size.id),
     })),
-    { id: "palette", title: "Find Command", run: run.palette },
-    { id: "check-updates", title: "Check for Updates", run: run["check-updates"] },
+    { id: "palette", title: "Find Command…", run: run.palette },
+    { id: "check-updates", title: "Check for Updates…", run: run["check-updates"] },
     {
       id: "edit-config-repository",
       title: "Edit Git Config: Repository",
@@ -421,7 +421,7 @@ export function appCommands(facts: AppCommandFacts, run: AppCommandActions): Pal
     },
     {
       id: "edit-ignore",
-      title: "Edit .gitignore",
+      title: "Edit .gitignore…",
       synonyms: ["gitignore", "ignore", "exclude", "excludesFile", "info/exclude"],
       unavailable: noRepo,
       run: run["edit-ignore"],
@@ -430,11 +430,11 @@ export function appCommands(facts: AppCommandFacts, run: AppCommandActions): Pal
     { id: "about", title: "About Cogit", run: run.about },
     {
       id: "settings",
-      title: "Preferences",
+      title: "Preferences…",
       synonyms: ["settings", "options", "customize toolbar", "toolbar buttons"],
       run: run.settings,
     },
-    { id: "find", title: "Find Object", synonyms: ["goto", "jump"], unavailable: noRepo, run: run.find },
+    { id: "find", title: "Find Object…", synonyms: ["goto", "jump"], unavailable: noRepo, run: run.find },
     {
       id: "pr",
       title: "Create Pull Request",
@@ -444,13 +444,13 @@ export function appCommands(facts: AppCommandFacts, run: AppCommandActions): Pal
     },
     {
       id: "scan",
-      title: "Search for Repositories",
+      title: "Search for Repositories…",
       synonyms: ["discover", "find repositories", "import"],
       run: run.scan,
     },
     {
       id: "journal",
-      title: "Safety Journal",
+      title: "Safety Journal…",
       synonyms: ["undo history", "recover", "what did I just do"],
       unavailable: noRepo,
       run: run.journal,
