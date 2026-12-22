@@ -176,6 +176,8 @@ pub fn http_config(
     Ok(ureq::Agent::config_builder()
         .http_status_as_error(false)
         .user_agent(concat!("cogit/", env!("CARGO_PKG_VERSION")))
+        // A renamed repository answers with a redirect; without the token it looks missing.
+        .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
         .timeout_global(total)
         .timeout_resolve(connect)
         .timeout_connect(connect)

@@ -246,7 +246,7 @@ mod tests {
                 .change_counts()
         };
         let trees = || {
-            let entries = state.worktrees(id).unwrap();
+            let entries = state.worktrees(id, false).unwrap();
             let here = entries.iter().find(|e| e.is_current).unwrap();
             (here.changed, here.untracked)
         };

@@ -527,7 +527,7 @@ export const commands = {
 	rerereStatus: (repo: RepoId) => typedError<RerereStatus, GitError>(__TAURI_INVOKE("rerere_status", { repo })),
 	rerereForget: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("rerere_forget", { repo, paths })),
 	rangeDiff: (repo: RepoId, before: string, after: string) => typedError<GitOutput, GitError>(__TAURI_INVOKE("range_diff", { repo, before, after })),
-	worktrees: (repo: RepoId) => typedError<WorktreeEntry[], GitError>(__TAURI_INVOKE("worktrees", { repo })),
+	worktrees: (repo: RepoId, paced: boolean) => typedError<WorktreeEntry[], GitError>(__TAURI_INVOKE("worktrees", { repo, paced })),
 	worktreeHolding: (repo: RepoId, branch: string) => typedError<{
 	path: string,
 	name: string,

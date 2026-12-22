@@ -679,8 +679,8 @@ export async function safetyLog() {
 }
 
 
-export async function listWorktrees(repo: RepoId) {
-  return unwrap(await commands.worktrees(repo));
+export async function listWorktrees(repo: RepoId, paced: boolean) {
+  return unwrap(await commands.worktrees(repo, paced));
 }
 
 export async function worktreeHolding(repo: RepoId, branch: string) {

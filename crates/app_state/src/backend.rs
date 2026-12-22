@@ -1221,29 +1221,6 @@ fn serve_request(
             "not a request of this agent: {err}"
         )))
     })?;
-    let probe = match &request {
-        Request::PullProbe { root } => Some(state.probe_turn(Path::new(root))),
-        _ => None,
-    };
-    let target = match &request {
-        Request::Repo(action) => Some(action.repo()),
-        Request::Undo { repo, .. } | Request::Trash { repo, .. } => Some(*repo),
-        Request::PullProbe { .. } => probe.as_ref().and_then(|(repo, _)| *repo),
-        _ => None,
-    };
-    let store = target.and_then(|id| state.get(id)).map(|open| open.store);
-    let maintenance = matches!(
-        &request,
-        Request::Repo(RepoCall::run_maintenance(_) | RepoCall::run_maintenance_with(_))
-    );
-    let _exclusive = store
-        .as_ref()
-        .filter(|_| maintenance)
-        .map(|store| store.write());
-    let _shared = store
-        .as_ref()
-        .filter(|_| !maintenance)
-        .map(|store| store.read());
     match request {
         Request::Open { path, compact } => {
             opened(state, state.open_repository(Path::new(&path)), compact)
@@ -1294,6 +1271,7 @@ fn serve_request(
             &parent,
         )),
         Request::PullProbe { root } => {
+            let _turn = state.probe_turn(Path::new(&root));
             answer(state.pull_probe_until(Path::new(&root), Some(call.stop())))
         }
         Request::Scan { root, max_depth } => {

@@ -1075,7 +1075,7 @@ fn agent_lists_and_opens_both_backslash_worktrees() {
             )
             .unwrap();
     }
-    let entries = state.worktrees(repo).unwrap();
+    let entries = state.worktrees(repo, false).unwrap();
     let heads = paths.map(|path| {
         let path = path.to_str().unwrap();
         let entry = entries.iter().find(|row| row.path == path).unwrap();
@@ -1174,4 +1174,57 @@ fn queued_stage_does_not_expand_a_copy_into_a_rename() {
         fixture.git(&["show", ":copy.txt"]).unwrap().trim(),
         "content 0"
     );
+}
+
+// The agent held every read of the repository, and of its worktrees, until gc ended.
+#[test]
+fn reads_answer_while_the_agent_runs_gc() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["repack", "-d"]).unwrap();
+    f.commit_file(9, "later.txt", "later\n").unwrap();
+    f.git(&["repack", "-d"]).unwrap();
+    f.git(&["config", "gc.auto", "6700"]).unwrap();
+    f.git(&["config", "gc.autoPackLimit", "1"]).unwrap();
+    let hooks = f.path().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-auto-gc");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\n: > gc-began\ni=0\nwhile [ ! -e gc-go ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let state = AppState::new();
+    let repo = state
+        .open_repository_on(&loopback(), f.path())
+        .unwrap()
+        .repo;
+    let (state, files) = (&state, f.path());
+    std::thread::scope(|scope| {
+        let gc = scope.spawn(move || {
+            let options = git_engine::GcOptions {
+                automatic: true,
+                ..Default::default()
+            };
+            state.run_maintenance_with(repo, git_engine::MaintenanceTask::Gc, options, |_| {})
+        });
+        let began = || ["gc-began", ".git/gc-began"].map(|name| files.join(name).exists());
+        while began() == [false, false] {
+            assert!(!gc.is_finished(), "gc had nothing to do");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (done, answered) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = done.send(state.repo_refs(repo));
+        });
+        let refs = answered.recv_timeout(std::time::Duration::from_secs(20));
+        std::fs::write(files.join("gc-go"), "").unwrap();
+        std::fs::write(files.join(".git/gc-go"), "").unwrap();
+        gc.join().unwrap().unwrap();
+        refs.expect("the read waited for gc").unwrap();
+    });
 }

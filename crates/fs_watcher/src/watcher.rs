@@ -52,8 +52,8 @@ impl Silence {
 pub struct RepoWatcher {
     paused: Arc<AtomicBool>,
     silence: Silence,
-    /// Cleared when the watched folder is removed or moved: notify drops its watch then and
-    /// says nothing more.
+    /// Cleared when the watched folder is removed or moved, or can no longer be read: notify
+    /// drops its watch then and says nothing more.
     alive: Arc<AtomicBool>,
     /// Why the working tree is not watched, when the watch of the root was refused.
     degraded: Option<String>,
@@ -203,7 +203,7 @@ impl RepoWatcher {
         self.silence.hold()
     }
 
-    /// `false` once the folder was removed or moved away; the repository has to be watched anew.
+    /// `false` once the folder was removed, moved away or lost; the repository has to be watched anew.
     #[must_use]
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::Relaxed)
@@ -372,6 +372,13 @@ impl Route {
             self.alive.store(false, Ordering::Relaxed);
             return everything(seen);
         }
+        if let Err(error) = &received
+            && ended_the_watch(error)
+        {
+            tracing::warn!(?error, "the file watcher stopped");
+            self.alive.store(false, Ordering::Relaxed);
+            return everything(seen);
+        }
         // Judged when the event is taken off the channel, not when its window closes: a
         // stranger's write a moment before our own mutation must still get through.
         if self.paused.load(Ordering::Relaxed) || self.is_quiet() {
@@ -481,6 +488,13 @@ fn watch_relative<'a>(
     canonical
         .and_then(|root| path.strip_prefix(root).ok())
         .or_else(|| path.strip_prefix(requested).ok())
+}
+
+/// On Windows notify gives a folder up after an error the system reported for it: a network
+/// drive gone, a read that could not be started again. Elsewhere one names a single folder.
+fn ended_the_watch(error: &notify::Error) -> bool {
+    cfg!(windows)
+        && matches!(&error.kind, notify::ErrorKind::Io(source) if source.raw_os_error().is_some())
 }
 
 /// What every worktree of a repository shares, at the top of the common folder.
@@ -806,6 +820,25 @@ mod tests {
         route.silence.quiet_for(Duration::from_secs(60));
         route.absorb(Err(notify::Error::generic("lost")), &mut seen);
         assert!(seen.is_empty());
+    }
+
+    // notify drops the watch after such an error; the panels then heard nothing until the
+    // repository was shown again, and F5 did not help.
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_directory_read_ends_the_watch_even_while_quiet() {
+        const NETWORK_NAME_DELETED: i32 = 64;
+        for quiet in [false, true] {
+            let route = route();
+            if quiet {
+                route.silence.quiet_for(Duration::from_secs(60));
+            }
+            let mut seen = Vec::new();
+            let error = std::io::Error::from_raw_os_error(NETWORK_NAME_DELETED);
+            route.absorb(Err(notify::Error::io(error)), &mut seen);
+            assert!(!route.alive.load(Ordering::Relaxed), "quiet={quiet}");
+            assert!(!seen.is_empty());
+        }
     }
 
     #[test]

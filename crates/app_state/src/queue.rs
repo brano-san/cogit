@@ -63,7 +63,8 @@ pub struct Operation {
 }
 
 /// A background fetch holds the lane like any operation and counts for the session end and
-/// `until_idle`, but the footer hears of it only once someone waits behind it (R-946).
+/// `until_idle`, but the footer hears of it only once someone waits behind it (R-946). A
+/// close is heard of when it has to wait itself.
 #[derive(Debug)]
 struct Turn {
     operation: Operation,
@@ -101,7 +102,7 @@ impl Lane {
     /// The background fetch running here, made visible: it is in the way now.
     fn announce_background(&mut self) -> Option<Operation> {
         let running = self.running.as_mut()?;
-        if running.announced || self.waiting.iter().all(|(turn, _)| turn.background) {
+        if running.announced || self.waiting.iter().all(|(turn, _)| !turn.announced) {
             return None;
         }
         running.announced = true;
@@ -164,13 +165,15 @@ impl Queue {
         (operation, Some(wait))
     }
 
-    /// The background fetch's operation id, and the wait while the lane is someone else's.
+    /// The turn of a background fetch or a close, and the wait while the lane is someone
+    /// else's.
     fn admit_background(
         &self,
         lane: &Path,
         repo: Option<RepoId>,
         closing: bool,
-    ) -> (u32, Option<oneshot::Receiver<()>>) {
+        events: &tokio::sync::broadcast::Sender<AppEvent>,
+    ) -> (Operation, Option<oneshot::Receiver<()>>) {
         let mut lanes = self.lanes.lock();
         let lane = lanes.entry(lane.to_path_buf()).or_default();
         let mut turn = Turn {
@@ -197,15 +200,31 @@ impl Queue {
             background: true,
             announced: false,
         };
-        let id = turn.operation.id;
         if lane.running.is_none() {
             turn.operation.phase = OperationPhase::Running;
+            let operation = turn.operation.clone();
             lane.running = Some(turn);
-            return (id, None);
+            return (operation, None);
         }
+        turn.announced = closing;
+        let operation = turn.operation.clone();
         let (wake, wait) = oneshot::channel();
         lane.waiting.push_back((turn, wake));
-        (id, Some(wait))
+        if let Some(blocker) = lane.announce_background() {
+            let _ = events.send(AppEvent::Operation(blocker));
+        }
+        (operation, Some(wait))
+    }
+
+    /// The background fetch running in this lane, and whose it is.
+    fn background_fetch(&self, lane: &Path) -> Option<(u32, RepoId)> {
+        let lanes = self.lanes.lock();
+        let running = lanes.get(lane)?.running.as_ref()?;
+        let fetches = running.background && running.operation.kind == OperationKind::Fetch;
+        Some((
+            running.operation.id,
+            running.operation.repo.filter(|_| fetches)?,
+        ))
     }
 
     /// Hands the lane to whoever is next in it. Returns what the footer must hear of
@@ -395,7 +414,9 @@ impl crate::AppState {
             if self.next_repo_id.load(Ordering::Relaxed) != since {
                 continue;
             }
-            let (operation, wait) = self.queue.admit_background(&lane, None, false);
+            let (operation, wait) = self
+                .queue
+                .admit_background(&lane, None, false, &self.events);
             drop(repos);
             if let Some(wait) = wait {
                 let _ = wait.blocking_recv();
@@ -405,7 +426,7 @@ impl crate::AppState {
                 BackgroundTurn {
                     state: self,
                     lane,
-                    operation,
+                    operation: operation.id,
                 },
             );
         }
@@ -417,16 +438,39 @@ impl crate::AppState {
         detached: PathBuf,
         closing: bool,
     ) -> BackgroundTurn<'_> {
-        let (lane, (operation, wait)) = self.in_lane(repo, detached, |lane| {
-            self.queue.admit_background(lane, repo, closing)
+        let (lane, (mut operation, wait)) = self.in_lane(repo, detached, |lane| {
+            self.queue
+                .admit_background(lane, repo, closing, &self.events)
         });
+        let id = operation.id;
         if let Some(wait) = wait {
+            if closing {
+                self.emit(AppEvent::Operation(operation.clone()));
+            }
             let _ = wait.blocking_recv();
+            if closing {
+                operation.phase = OperationPhase::Running;
+                self.emit(AppEvent::Operation(operation));
+            }
         }
         BackgroundTurn {
             state: self,
             lane,
-            operation,
+            operation: id,
+        }
+    }
+
+    /// The background fetch `repo` would wait for, when it is for what closes: a hung
+    /// remote kept the closed repository around for minutes. One for another repository of
+    /// the lane goes on.
+    pub(crate) fn stop_unwanted_fetch(&self, repo: RepoId) {
+        let (_, fetch) = self.in_lane(Some(repo), PathBuf::new(), |lane| {
+            self.queue.background_fetch(lane)
+        });
+        if let Some((operation, owner)) = fetch
+            && self.is_closing(owner)
+        {
+            self.cancel_network(operation);
         }
     }
 

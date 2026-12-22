@@ -8,6 +8,7 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use zeroize::Zeroizing;
 
 const VERSION: u32 = 1;
@@ -88,6 +89,8 @@ struct Open {
 pub struct PasswordStore {
     path: PathBuf,
     open: Mutex<Option<Open>>,
+    /// Held over a whole read-change-write. Locked before `open`.
+    writing: Mutex<()>,
 }
 
 impl std::fmt::Debug for Open {
@@ -102,6 +105,7 @@ impl PasswordStore {
         Self {
             path,
             open: Mutex::new(None),
+            writing: Mutex::new(()),
         }
     }
 
@@ -171,6 +175,7 @@ impl PasswordStore {
 
     /// The first store, empty. `None`: no master password.
     pub fn create(&self, password: Option<&str>) -> Result<(), StoreError> {
+        let _writing = self.writing.lock();
         if self.path.exists() {
             return Err(StoreError::Exists);
         }
@@ -199,13 +204,18 @@ impl PasswordStore {
         &self,
         change: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, StoreError>,
     ) -> Result<(), StoreError> {
+        let _writing = self.writing.lock();
         let Some(file) = self.load()? else {
             return Err(StoreError::Locked);
         };
         let plain = self.read()?;
         let changed = change(&plain)?;
         let open = self.open.lock();
-        let open = open.as_ref().ok_or(StoreError::Locked)?;
+        // The salt written has to be the one this key came from.
+        let open = open
+            .as_ref()
+            .filter(|open| open.salt == file.salt)
+            .ok_or(StoreError::Locked)?;
         self.write(
             file.master_password,
             file.kdf,
@@ -217,6 +227,7 @@ impl PasswordStore {
 
     /// Keeps what is stored; `false`: `current` is not the master password.
     pub fn change_password(&self, current: &str, new: Option<&str>) -> Result<bool, StoreError> {
+        let _writing = self.writing.lock();
         let file = self.load()?.ok_or(StoreError::Locked)?;
         let key = derive(current, &file.salt, file.kdf)?;
         let Ok(plain) = decrypt(&file, &key) else {
@@ -228,6 +239,7 @@ impl PasswordStore {
 
     /// The master password is forgotten: a new one (or none), and everything stored is gone.
     pub fn reset(&self, new: Option<&str>) -> Result<(), StoreError> {
+        let _writing = self.writing.lock();
         self.write_new(new, b"[]")
     }
 
@@ -334,7 +346,9 @@ fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    static RUN: AtomicU32 = AtomicU32::new(0);
+    let run = RUN.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_extension(format!("tmp-{}-{run}", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -517,6 +531,62 @@ mod tests {
         assert_eq!(second.read().unwrap().as_slice(), b"from-second+first");
         let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(names.len(), 1);
+    }
+
+    fn add(store: &PasswordStore, number: usize) {
+        store
+            .update(|old| {
+                let mut entries: Vec<usize> = serde_json::from_slice(old).unwrap();
+                entries.push(number);
+                Ok(Zeroizing::new(serde_json::to_vec(&entries).unwrap()))
+            })
+            .unwrap();
+    }
+
+    // Two repositories whose fetches end together each remember a sign-in.
+    #[test]
+    fn simultaneous_changes_are_all_kept() {
+        let (_dir, store) = store();
+        store.create(None).unwrap();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for number in 0..8 {
+                let (store, start) = (&store, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    add(store, number);
+                });
+            }
+        });
+
+        let mut kept: Vec<usize> = serde_json::from_slice(&reopen(&store).read().unwrap()).unwrap();
+        kept.sort_unstable();
+        assert_eq!(kept, (0..8).collect::<Vec<_>>());
+    }
+
+    // The change ended with the old salt under the new key: no password opened that again.
+    #[test]
+    fn a_change_during_a_new_master_password_leaves_a_store_it_opens() {
+        let (_dir, store) = store();
+        store.create(Some("old")).unwrap();
+        let changing = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                store
+                    .update(|_| {
+                        changing.wait();
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        Ok(Zeroizing::new(b"[7]".to_vec()))
+                    })
+                    .unwrap();
+            });
+            changing.wait();
+            assert!(store.change_password("old", Some("new")).unwrap());
+        });
+
+        let again = reopen(&store);
+        assert!(again.unlock("new").unwrap());
+        assert_eq!(again.read().unwrap().as_slice(), b"[7]");
     }
 
     #[test]

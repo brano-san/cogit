@@ -56,14 +56,18 @@ impl crate::AppState {
         if self.exiting() {
             return Ok(None);
         }
-        if let Some(repo) = open
-            && self.get(repo).is_none()
-        {
-            return Err(crate::not_open(repo));
+        // Cancel in the footer stops it, here or in the agent (R-946), and so does a close:
+        // registered before the look below, so one asked for in between is not missed.
+        let run = self.network_stop(turn.operation);
+        if let Some(repo) = open {
+            if self.get(repo).is_none() {
+                return Err(crate::not_open(repo));
+            }
+            if self.is_closing(repo) {
+                return Ok(None);
+            }
         }
         let _quiet = open.map(|repo| self.quiet_briefly(repo));
-        // Cancel in the footer stops it, here or in the agent (R-946).
-        let run = self.network_stop(turn.operation);
         self.pull_probe_until(root, Some(&run.token()))
     }
 

@@ -332,7 +332,7 @@ async fn a_worktree_opened_from_its_owner_waits_in_the_owners_lane() {
     let state = Arc::new(AppState::new());
     let owner = state.open_repository(f.path()).unwrap().repo;
     let path = state
-        .worktrees(owner)
+        .worktrees(owner, false)
         .unwrap()
         .into_iter()
         .find(|entry| !entry.is_main)
@@ -350,7 +350,7 @@ async fn a_linked_worktree_opened_by_hand_shares_its_repository_lane() {
     let state = Arc::new(AppState::new());
     let owner = state.open_repository(f.path()).unwrap().repo;
     let path = state
-        .worktrees(owner)
+        .worktrees(owner, false)
         .unwrap()
         .into_iter()
         .find(|entry| !entry.is_main)
@@ -535,7 +535,7 @@ fn unregister_detaches_the_route() {
         .open_repository_on(&agent_host(), f.path())
         .unwrap()
         .repo;
-    assert!(state.unregister(id));
+    assert!(state.close_repository(id));
     assert!(!state.is_remote(id));
 }
 
@@ -552,7 +552,7 @@ async fn owner_close_drains_child_writes() {
         .unwrap()
         .repo;
         let path = state
-            .worktrees(parent)
+            .worktrees(parent, false)
             .unwrap()
             .into_iter()
             .find(|w| !w.is_main)

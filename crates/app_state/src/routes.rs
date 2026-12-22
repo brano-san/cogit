@@ -75,12 +75,6 @@ macro_rules! routed {
                 }
             }
 
-            pub(crate) fn repo(&self) -> RepoId {
-                match self {
-                    $(Self::$name(each) => each.repo,)*
-                }
-            }
-
             pub(crate) fn name(&self) -> &'static str {
                 match self {
                     $(Self::$name(_) => stringify!($name),)*
@@ -641,7 +635,7 @@ fn bisect_start(bad: &str, good: Option<&str>) -> Result<(), GitError> = local_b
     fn apply_user_patch(text: &str, mode: git_engine::PatchMode) -> Result<(), GitError> = local_apply_user_patch;
     fn switch_with_autostash(target: &git_engine::CheckoutTarget, message: &str, drop_after_clean: bool) -> Result<git_engine::AutostashOutcome, git_engine::GitError> = local_switch_with_autostash;
     fn stash_drop(oid: &str) -> Result<(), git_engine::GitError> = local_stash_drop;
-    fn worktrees() -> Result<Vec<git_engine::WorktreeEntry>, git_engine::GitError> = local_worktrees;
+    fn worktrees(#[serde(default)] paced: bool) -> Result<Vec<git_engine::WorktreeEntry>, git_engine::GitError> = local_worktrees;
     fn worktree_holding(branch: &str) -> Result<Option<git_engine::WorktreeEntry>, git_engine::GitError> = local_worktree_holding;
     fn add_worktree(path: &str, branch: &git_engine::WorktreeBranch) -> Result<(), git_engine::GitError> = local_add_worktree;
     fn check_revision(rev: &str) -> Result<git_engine::RevisionCheck, git_engine::GitError> = local_check_revision;

@@ -14,6 +14,21 @@ thread_local! {
     static SIGNING_IN: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Puts the flag back even when the command panics: the thread goes on to other work.
+struct SigningIn(bool);
+
+impl SigningIn {
+    fn begin() -> Self {
+        Self(SIGNING_IN.replace(true))
+    }
+}
+
+impl Drop for SigningIn {
+    fn drop(&mut self) {
+        SIGNING_IN.set(self.0);
+    }
+}
+
 /// A refusal the Sign in dialog asks about is no error notice as well. A host it cannot
 /// sign in to still reaches the Errors window: the rejected call carries no `authRequired`.
 pub(crate) fn asks_sign_in(trouble: Option<CredentialTrouble>) -> bool {
@@ -298,9 +313,10 @@ impl AppState {
             });
             credential
         };
-        SIGNING_IN.set(true);
-        let outcome = run(&credential);
-        SIGNING_IN.set(false);
+        let outcome = {
+            let _asking = SigningIn::begin();
+            run(&credential)
+        };
         match outcome {
             Ok(done) => {
                 if let Some((_, sign_in)) = typed.filter(|(_, s)| s.remember && used_typed.get())
@@ -370,5 +386,16 @@ mod tests {
         assert!(!asks_sign_in(Some(CredentialTrouble::NoPrompt)));
         let other = state.signed_in(None, |_| Ok::<_, GitError>(asks_sign_in(None)));
         assert!(matches!(other, Ok(false)));
+    }
+
+    // tokio catches the panic and gives the thread to another command.
+    #[test]
+    fn a_panic_while_signing_in_does_not_hide_later_refusals() {
+        let state = AppState::new();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            state.signed_in(None, |_| -> Result<(), GitError> { panic!("fixture") })
+        }));
+        assert!(panicked.is_err());
+        assert!(!asks_sign_in(Some(CredentialTrouble::Refused)));
     }
 }
