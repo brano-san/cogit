@@ -646,6 +646,37 @@ fn undoing_a_finished_feature_restores_the_branch_not_a_tag_of_that_name() {
     );
 }
 
+// Dragging a tag onto another commit replaced its object: message, tagger and signature were
+// gone, and nothing was in the journal.
+#[test]
+fn undoing_a_moved_tag_puts_its_object_back() {
+    let f = test_fixtures::linear(3).unwrap();
+    f.git(&["tag", "--annotate", "v1", "--message", "first", "HEAD~1"])
+        .unwrap();
+    let tag = || f.git(&["rev-parse", "refs/tags/v1"]).unwrap();
+    let was = tag();
+    let (state, repo) = open(&f);
+    let moved = |target: &str| git_engine::TagRequest {
+        name: "v1".to_owned(),
+        target: Some(target.to_owned()),
+        message: None,
+        force: true,
+    };
+
+    state.create_tag(repo, &moved("HEAD")).unwrap();
+    assert_ne!(tag(), was);
+    f.git(&["gc", "--quiet", "--prune=now"]).unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(tag(), was);
+    assert!(backups(&f).is_empty());
+
+    state.create_tag(repo, &moved("HEAD")).unwrap();
+    f.git(&["tag", "--force", "v1", "HEAD~2"]).unwrap();
+    let elsewhere = tag();
+    assert!(state.undo_last(repo).is_err());
+    assert_eq!(tag(), elsewhere);
+}
+
 /// `main` and `side` both change `c.txt`, so merging `side` stops on a conflict.
 fn about_to_conflict() -> test_fixtures::Fixture {
     let f = test_fixtures::linear(1).unwrap();

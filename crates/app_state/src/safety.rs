@@ -91,6 +91,12 @@ pub enum Recovery {
         name: String,
         oid: String,
     },
+    /// A tag pointed elsewhere (`after`): undo points it back at the object it had.
+    MovedTag {
+        name: String,
+        oid: String,
+        after: String,
+    },
     /// The patch that was reversed. Undo applies it again, which puts back exactly the
     /// lines that went and leaves the rest of the file alone. `reverse`: the patch was
     /// applied forward (F-948), so undo takes it back out, of the index too when `index`.
@@ -236,7 +242,9 @@ impl Recovery {
                 .collect(),
             Self::Overwritten { stash, .. } => stash.as_deref().into_iter().collect(),
             Self::DroppedStash { entry } => vec![entry.oid.as_str()],
-            Self::Branch { oid, .. } | Self::Tag { oid, .. } => vec![oid.as_str()],
+            Self::Branch { oid, .. } | Self::Tag { oid, .. } | Self::MovedTag { oid, .. } => {
+                vec![oid.as_str()]
+            }
             _ => Vec::new(),
         }
     }
@@ -652,6 +660,10 @@ impl AppState {
                 message: None,
                 force: false,
             })?,
+            Recovery::MovedTag { name, oid, after } => {
+                ensure_tag_unmoved(&handle, name, after)?;
+                handle.write_git(&["update-ref", &format!("refs/tags/{name}"), oid, after])?;
+            }
             Recovery::Patch {
                 patch,
                 reverse: false,
@@ -766,6 +778,19 @@ impl AppState {
             );
         }
     }
+}
+
+fn ensure_tag_unmoved(
+    handle: &git_engine::RepoHandle,
+    name: &str,
+    after: &str,
+) -> Result<(), git_engine::GitError> {
+    if handle.tag_target(name).as_deref() == Some(after) {
+        return Ok(());
+    }
+    Err(git_engine::GitError::InvalidState(format!(
+        "Tag {name} was moved or deleted since. Undo would discard that."
+    )))
 }
 
 /// Git refuses to move a branch under a stopped merge or rebase and says nothing of what to
