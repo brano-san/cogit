@@ -146,7 +146,7 @@
   import { compareView } from "$stores/compare-view.svelte";
   import { confirmation } from "$stores/confirm.svelte";
   import { undoRewriteQuestion } from "$lib/undo-rewrite";
-  import { isAncestor, tagMessage, undoRewrite, undoRewriteInfo } from "$lib/ipc/ref-ops";
+  import { tagMessage, undoRewrite, undoRewriteInfo } from "$lib/ipc/ref-ops";
   import { effective, withShortcuts } from "$lib/keymap";
   import { binName, foreign, ON_MAC, ON_WINDOWS, OS, primary } from "$lib/platform";
   import { pageCommand } from "$lib/page-accelerators";
@@ -222,7 +222,6 @@
     ignoreFiles,
     closeThisWindow,
     isPublished,
-    protectingRefs,
     rebaseProgress,
     editRebaseTodo,
     cherryPick,
@@ -285,6 +284,7 @@
   import { openBlame } from "$lib/blame-window";
   import { ShownRepository } from "$lib/shown-repository";
   import { commit } from "$stores/commit.svelte";
+  import { commitReach } from "$stores/commit-reach.svelte";
   import { commitTree } from "$stores/commit-tree.svelte";
   import { conflicts } from "$stores/conflicts.svelte";
   import { worktree } from "$stores/worktree.svelte";
@@ -437,14 +437,6 @@
   );
   /** The commit Split Off is open on, as it was when it opened. */
   let split = $state.raw<import("$lib/split-off").SplitRequest | null>(null);
-  /** Which shared branches hold a commit, once asked. Answering costs a graph walk per
-      remote ref, so it is asked when the user opens a menu, not on every selection. */
-  let protection = $state.raw<ReadonlyMap<string, readonly string[]>>(new Map());
-  const protectedBy = $derived(protection.get(commit.oid ?? "") ?? []);
-  /** Whether a commit is on the checked-out branch, once asked; same lifetime as `protection`. */
-  let headness = $state.raw<ReadonlyMap<string, boolean>>(new Map());
-  const onHead = $derived(headness.get(commit.oid ?? "") ?? true);
-
   /** Help ▸ Check for Updates, and the start-up check when the setting is on. The
       plugin is loaded on demand: nobody pays for the updater until it is wanted. */
   const runUpdateCheck = oneCheckAtATime(async (quiet) => {
@@ -472,20 +464,6 @@
     );
   });
 
-  async function learnProtection(oid: string): Promise<readonly string[]> {
-    const id = repository.current?.repo;
-    if (!id) return [];
-    if (!headness.has(oid)) {
-      void isAncestor(id, oid, "HEAD")
-        .catch(() => true)
-        .then((on) => (headness = new Map(headness).set(oid, on)));
-    }
-    const known = protection.get(oid);
-    if (known) return known;
-    const refs = await protectingRefs(id, oid).catch(() => [] as string[]);
-    protection = new Map(protection).set(oid, refs);
-    return refs;
-  }
   /** Panels a disk event has outdated; cleared as each reload lands. */
   let stale = $state.raw<ReadonlySet<PanelId>>(new Set());
   let splitBusy = $state(false);
@@ -1006,7 +984,7 @@
     togglePanel: (panel) => layout.togglePanel(panel),
     windowSize: (id) => void runMenuCommand(id).catch((err) => errors.report(err, "Could not resize the window")),
     palette: () => {
-      if (commit.oid) void learnProtection(commit.oid);
+      if (repo && commit.oid) void commitReach.learn(repo.repo, commit.oid);
       paletteOpen = true;
     },
     "check-updates": () => void runUpdateCheck(),
@@ -1058,8 +1036,8 @@
         branch: tracked !== undefined,
         commitOid: commit.oid,
         flow: { initialised: flow.status.initialised, current: Boolean(flow.current) },
-        protectedBy,
-        onHead,
+        protectedBy: commitReach.protectedBy(commit.oid),
+        onHead: commitReach.onHead(commit.oid),
         splitCommitBlocked: splitReason,
         worktrees: { removable: removable(worktrees.current), stale: hasStale(worktrees.entries) },
         conflicts: conflicts.paths.length,
@@ -1397,10 +1375,7 @@ ${event.error}`,
         epoch: () => repository.epoch,
         workingFiles: () => onWorkingTree,
         refreshRefs: () => repository.refreshRefs(),
-        resetProtection: () => {
-          protection = new Map();
-          headness = new Map();
-        },
+        resetProtection: () => commitReach.forget(),
         hooksOpen: () => hooks.open,
         refreshHooks: (id) => void hooks.refresh(id),
         loadWorktree: (id) => worktree.load(id, true),
@@ -1545,6 +1520,7 @@ ${event.error}`,
       runningHooks = undefined;
     }
     if (repository.epoch !== epoch) return true;
+    commitReach.forget();
     diff.clear();
     await repository.refreshRefs();
     await afterMutation();
@@ -1555,6 +1531,7 @@ ${event.error}`,
   /** The Commit window committed: what this window's own commit reloads, but the message.
       The file list too: here no `worktree.commit` read it back, so it kept the staged files. */
   async function afterCommitElsewhere(id: RepoId) {
+    commitReach.forget();
     diff.clear();
     await repository.refreshRefs();
     await afterWorkingTreeChange();
@@ -1567,8 +1544,7 @@ ${event.error}`,
     const id = repository.current?.repo;
     if (!id || worked !== id) return;
     const epoch = repository.epoch;
-    protection = new Map();
-    headness = new Map();
+    commitReach.forget();
     await repository.refreshRefs();
     if (repository.epoch !== epoch) return;
     await afterMutation();
@@ -1595,6 +1571,7 @@ ${event.error}`,
     const id = repository.current?.repo;
     if (!id || worked !== id) return;
     const epoch = repository.epoch;
+    commitReach.forget();
     commit.clear();
     diff.clear();
     await repository.refreshRefs();
@@ -2324,8 +2301,7 @@ ${event.error}`,
     if (!keepWorktrees) worktrees.clear();
     refs.clear();
     compareView.clear();
-    protection = new Map();
-    headness = new Map();
+    commitReach.forget();
     // A path or author filter names the last repository's history, not the next one's.
     graph.query = parseQuery("");
   }
@@ -2662,7 +2638,7 @@ ${event.error}`,
   async function commitContext(oid: string, x: number, y: number) {
     const id = repository.current?.repo;
     if (!id) return;
-    void learnProtection(oid);
+    void commitReach.learn(id, oid);
     await refActions?.commitContext(oid, x, y);
   }
 
