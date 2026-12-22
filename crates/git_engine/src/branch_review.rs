@@ -169,7 +169,8 @@ impl RepoHandle {
         let decoded = commit
             .decode()
             .map_err(|err| GitError::Internal(format!("cannot decode commit {oid}: {err}")))?;
-        let summary = decoded.message_summary().to_string();
+        let (text, _) = self.decoded_commit_message(decoded.message, decoded.encoding);
+        let summary = crate::commit::split_subject(&text).0.into_owned();
         let author = decoded
             .author()
             .map_err(|err| GitError::Internal(format!("cannot read the author of {oid}: {err}")))?;

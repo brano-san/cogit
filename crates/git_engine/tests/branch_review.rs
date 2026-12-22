@@ -347,3 +347,25 @@ fn a_change_of_mode_alone_is_in_the_review_with_the_working_tree() {
 
     assert_eq!(paths(&files), [("file0.txt", FileStatus::Modified)]);
 }
+
+#[test]
+fn a_subject_in_a_legacy_encoding_is_decoded() {
+    let f = test_fixtures::branched().unwrap();
+    f.git(&["switch", "-q", "dev"]).unwrap();
+    let file = f.path().join(".git/raw-message");
+    std::fs::write(&file, b"\xcf\xf0\xe8\xe2\xe5\xf2\n").unwrap();
+    f.git(&[
+        "-c",
+        "i18n.commitEncoding=windows-1251",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-F",
+        &file.to_string_lossy(),
+    ])
+    .unwrap();
+
+    let review = open(&f).branch_review("main", "dev").unwrap();
+
+    assert_eq!(review.commits[0].summary, "Привет");
+}
