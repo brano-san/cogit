@@ -160,7 +160,7 @@ export function appCommands(facts: AppCommandFacts, run: AppCommandActions): Pal
   const noOtherTab = facts.canCycleTabs ? undefined : "No other repository tab";
 
   return [
-    { id: "open", title: "Open Repository…", run: run.open },
+    { id: "open", title: "Open Repository…", synonyms: ["init", "new", "create"], run: run.open },
     { id: "open-ssh", title: "Add Remote Repository…", synonyms: ["SSH", "open on server"], run: run["open-ssh"] },
     {
       id: "clone",

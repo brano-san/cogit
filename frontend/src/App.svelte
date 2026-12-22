@@ -73,7 +73,6 @@
   import { welcome } from "$stores/welcome.svelte";
   import {
     filterRows,
-    folderPlan,
     forgetMissing,
     missingPaths,
     mruRows,
@@ -84,7 +83,7 @@
     WELCOME_FORGET_MISSING,
     type WelcomeAction,
   } from "$lib/welcome";
-  import { folderKind, initRepository } from "$lib/ipc/clone";
+  import { repositoryAt } from "$lib/open-folder";
   import { cloneWizard } from "$stores/clone.svelte";
   import { parentFolder, runClone } from "$lib/clone";
   import { cloneRepository, type CloneRequest } from "$lib/ipc/clone";
@@ -3843,9 +3842,11 @@ ${event.error}`,
 
   /** The root opened, or null when the dialog was cancelled or the open did not win. */
   async function pickRepository(remote = false): Promise<string | null> {
-    const picked = await requestLocation(remote, remote ? "Add Remote Repository" : "Open Repository");
-    if (typeof picked !== "string") return null;
-    return activate(picked);
+    const title = remote ? "Add Remote Repository" : "Open Repository";
+    const picked = await requestLocation(remote, title);
+    if (picked === null) return null;
+    const root = remote ? picked : await repositoryAt(picked, title);
+    return root === null ? null : activate(root);
   }
 
   async function openCloneWizard() {
@@ -3943,33 +3944,8 @@ ${event.error}`,
 
     const picked = await requestLocation(false, "Open or Create Repository");
     if (picked === null) return;
-    if (sshHost((await backendLabels([picked]))[0])) return openFromWelcome(picked);
-    const kind = await folderKind(picked).catch((err) => {
-      errors.report(err, "Could not read the folder");
-      return null;
-    });
-    if (kind === null) return;
-    const plan = folderPlan(kind);
-    if (plan === "gone") {
-      notices.inform("Open or Create Repository", `${picked} is not a folder.`);
-      return;
-    }
-    let root = picked;
-    if (plan === "init") {
-      const go = await confirmation.ask({
-        title: "Initialize Repository",
-        message: `${picked} is not a Git repository. Run git init there and open it?`,
-        confirm: "Initialize",
-      });
-      if (!go) return;
-      try {
-        root = await initRepository(picked);
-      } catch (err) {
-        errors.report(err, "Could not initialize the repository");
-        return;
-      }
-    }
-    await openFromWelcome(root);
+    const root = await repositoryAt(picked, "Open or Create Repository");
+    if (root !== null) await openFromWelcome(root);
   }
 
   /** Repository ▸ Clone…'s Finish: the clone runs in the footer, then opens as Open would. */
