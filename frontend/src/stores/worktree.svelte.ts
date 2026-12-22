@@ -154,8 +154,8 @@ class WorktreeStore {
     noVerify: boolean,
     only: string[] = [],
     signoff = false,
-  ): Promise<void> {
-    await this.mutate(repo, () => createCommit(repo, {
+  ): Promise<WorkingState | null> {
+    return this.mutate(repo, () => createCommit(repo, {
       message, amend, noVerify, only, signoff, stripComments: settings.current.commitComments === "strip",
     }));
   }

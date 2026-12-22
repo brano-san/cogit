@@ -1517,8 +1517,9 @@ ${event.error}`,
     const epoch = repository.epoch;
     const startedIn = repository.current?.root ?? "";
     if (!noVerify) await announceHooks(id, "commit");
+    let state: WorkingState | null;
     try {
-      await worktree.commit(id, message, amend, noVerify, paths);
+      state = await worktree.commit(id, message, amend, noVerify, paths);
     } catch (err) {
       // A hook's refusal: the message stays in the box for another try.
       errors.report(err, commitFailureTitle(startedIn, repository.current?.root));
@@ -1530,7 +1531,7 @@ ${event.error}`,
     commitReach.forget();
     diff.clear();
     await repository.refreshRefs();
-    await afterMutation();
+    await afterMutation([], state);
     void graph.load(id, graph.query);
     return true;
   }
