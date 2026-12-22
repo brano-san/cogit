@@ -44,21 +44,24 @@ class WorktreesStore {
 
   /** The read in flight: asks for the same repository meanwhile become one read after it,
       since each read is a status of every worktree (doc/12-risks.md, R-788). */
-  #reading: { repo: RepoId; again: boolean; done: Promise<void> } | null = null;
+  #reading: { repo: RepoId; again: boolean; paced: boolean; done: Promise<void> } | null = null;
 
-  refresh(repo: RepoId): Promise<void> {
+  /** `paced`: after every save on disk, when counts of the other worktrees may be reused
+      for longer the more they cost (doc/12-risks.md, R-1008). */
+  refresh(repo: RepoId, paced = false): Promise<void> {
     const reading = this.#reading;
     if (reading?.repo === repo) {
+      reading.paced = paced && (reading.paced || !reading.again);
       reading.again = true;
       return reading.done;
     }
-    const next = { repo, again: false, done: Promise.resolve() };
+    const next = { repo, again: false, paced, done: Promise.resolve() };
     this.#reading = next;
     next.done = (async () => {
       try {
         do {
           next.again = false;
-          await this.#read(repo);
+          await this.#read(repo, next.paced);
         } while (next.again && this.#reading === next);
       } finally {
         if (this.#reading === next) this.#reading = null;
@@ -67,10 +70,10 @@ class WorktreesStore {
     return next.done;
   }
 
-  async #read(repo: RepoId): Promise<void> {
+  async #read(repo: RepoId, paced = false): Promise<void> {
     const generation = ++this.#generation;
     this.repo = repo;
-    const entries = await listWorktrees(repo).catch(() => []);
+    const entries = await listWorktrees(repo, paced).catch(() => []);
     if (generation !== this.#generation) return;
     this.entries = entries;
     if (this.selected && !this.entries.some((entry) => entry.path === this.selected)) {

@@ -1,9 +1,29 @@
 use crate::desktop::DirectoryIdentity;
 use crate::{AppState, Recovery, RepoId, RepoSummary, Steps};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-const OTHER_COUNTS_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+const OTHER_COUNTS_FOR: Duration = Duration::from_secs(30);
 
-pub(crate) type KeptCounts = (std::time::Instant, (u32, u32));
+pub(crate) struct KeptCounts {
+    at: Instant,
+    /// What the read that counted them took.
+    cost: Duration,
+    counts: (u32, u32),
+}
+
+impl KeptCounts {
+    /// `paced`: a read after every save may not walk the other worktrees for more than
+    /// about 3 % of the time, as the timer does not (doc/12-risks.md, R-1008).
+    fn holds(&self, paced: bool) -> bool {
+        let pace = if paced {
+            self.cost * 30
+        } else {
+            Duration::ZERO
+        };
+        self.at.elapsed() < OTHER_COUNTS_FOR.max(pace)
+    }
+}
 
 fn check_target(path: &str) -> Result<(), git_engine::GitError> {
     if crate::ssh_transport::inside_agent() && (!path.starts_with('/') || path.starts_with("//")) {
@@ -18,6 +38,7 @@ impl AppState {
     pub(crate) fn local_worktrees(
         &self,
         repo: RepoId,
+        paced: bool,
     ) -> Result<Vec<git_engine::WorktreeEntry>, git_engine::GitError> {
         let handle = self.handle(repo)?;
         let here = match self.walked(repo) {
@@ -25,24 +46,33 @@ impl AppState {
             result => result?.change_counts(),
         };
         let root = git_engine::native_path(&portable::real_path(handle.root()));
-        let kept = self.worktree_counts.lock().clone();
+        let known: HashMap<String, (u32, u32)> = self
+            .worktree_counts
+            .lock()
+            .iter()
+            .filter(|(_, kept)| kept.holds(paced))
+            .map(|(path, kept)| (path.clone(), kept.counts))
+            .collect();
+        let started = Instant::now();
         let entries = handle.worktrees_known(&|path| {
             if path == root {
                 return Some(here);
             }
-            kept.get(path)
-                .filter(|(at, _)| at.elapsed() < OTHER_COUNTS_FOR)
-                .map(|(_, counts)| *counts)
+            known.get(path).copied()
         })?;
+        let cost = started.elapsed();
         let mut counts = self.worktree_counts.lock();
-        counts.retain(|_, (at, _)| at.elapsed() < OTHER_COUNTS_FOR);
+        counts.retain(|_, kept| kept.holds(true));
         for entry in entries
             .iter()
-            .filter(|entry| !entry.is_current && !entry.missing)
+            .filter(|entry| !entry.is_current && !entry.missing && !known.contains_key(&entry.path))
         {
-            counts
-                .entry(entry.path.clone())
-                .or_insert((std::time::Instant::now(), (entry.changed, entry.untracked)));
+            let read = KeptCounts {
+                at: Instant::now(),
+                cost,
+                counts: (entry.changed, entry.untracked),
+            };
+            counts.insert(entry.path.clone(), read);
         }
         Ok(entries)
     }
@@ -377,7 +407,34 @@ pub enum WorktreeScanChunk {
 
 #[cfg(test)]
 mod tests {
-    use super::put_back;
+    use super::{Duration, Instant, put_back};
+
+    #[test]
+    fn a_read_after_a_save_reuses_counts_in_proportion_to_their_cost() {
+        let f = test_fixtures::with_worktree().unwrap();
+        let state = crate::AppState::new();
+        let repo = state.open_repository(f.path()).unwrap().repo;
+        let linked = |paced| {
+            let entries = state.local_worktrees(repo, paced).unwrap();
+            entries.into_iter().find(|entry| !entry.is_main).unwrap()
+        };
+        let aged = |cost| {
+            for kept in state.worktree_counts.lock().values_mut() {
+                kept.at = Instant::now() - Duration::from_secs(40);
+                kept.cost = cost;
+            }
+        };
+        let first = linked(false);
+        assert_eq!(first.untracked, 0);
+        std::fs::write(std::path::Path::new(&first.path).join("one"), "").unwrap();
+        aged(Duration::from_secs(2));
+        assert_eq!(linked(true).untracked, 0, "a 2 s read once a minute");
+        assert_eq!(linked(false).untracked, 1, "the timer and the focus read");
+
+        std::fs::write(std::path::Path::new(&first.path).join("two"), "").unwrap();
+        aged(Duration::from_millis(100));
+        assert_eq!(linked(true).untracked, 2, "a cheap read twice a minute");
+    }
 
     // `put_back` runs on a worktree that is still registered; the stash is of its work.
     fn stashed() -> (

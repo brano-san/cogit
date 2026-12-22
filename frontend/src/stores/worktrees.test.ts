@@ -79,13 +79,31 @@ describe("Refresh", () => {
     expect(ipc.listWorktrees).toHaveBeenCalledTimes(2);
   });
 
+  // The timer and the return of focus exist to read again; a save beside them must not
+  // turn their read into one that reuses old counts (R-1008).
+  it("paces the read after it only when every ask was a save", async () => {
+    const follows = async (...asks: boolean[]) => {
+      let finish: (value: never[]) => void = () => {};
+      ipc.listWorktrees.mockReset();
+      ipc.listWorktrees.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      ipc.listWorktrees.mockResolvedValue([]);
+      const first = worktrees.refresh(A, true);
+      for (const paced of asks) void worktrees.refresh(A, paced);
+      finish([]);
+      await first;
+      return ipc.listWorktrees.mock.calls;
+    };
+    expect(await follows(true, true)).toEqual([[A, true], [A, true]]);
+    expect(await follows(true, false, true)).toEqual([[A, true], [A, false]]);
+  });
+
   it("reads another repository at once instead of waiting for the one in flight", async () => {
     ipc.listWorktrees.mockReset();
     ipc.listWorktrees.mockImplementationOnce(() => new Promise(() => {}));
     ipc.listWorktrees.mockResolvedValue([]);
     void worktrees.refresh(A);
     await worktrees.refresh(2 as never);
-    expect(ipc.listWorktrees).toHaveBeenLastCalledWith(2);
+    expect(ipc.listWorktrees).toHaveBeenLastCalledWith(2, false);
     worktrees.clear();
   });
 });

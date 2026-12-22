@@ -1410,7 +1410,7 @@ ${event.error}`,
         hooksOpen: () => hooks.open,
         refreshHooks: (id) => void hooks.refresh(id),
         loadWorktree: (id) => worktree.load(id, true),
-        refreshWorktrees: (id) => void worktrees.refresh(id),
+        refreshWorktrees: (id) => void worktrees.refresh(id, true),
         // `refreshDiff` follows and reads the diff itself.
         afterMutation: (state, refsMoved) => afterMutation([], state, false, Promise.resolve(), refsMoved),
         refreshDiff: () => diff.refreshFromDisk(),

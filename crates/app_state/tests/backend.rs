@@ -1075,7 +1075,7 @@ fn agent_lists_and_opens_both_backslash_worktrees() {
             )
             .unwrap();
     }
-    let entries = state.worktrees(repo).unwrap();
+    let entries = state.worktrees(repo, false).unwrap();
     let heads = paths.map(|path| {
         let path = path.to_str().unwrap();
         let entry = entries.iter().find(|row| row.path == path).unwrap();

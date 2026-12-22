@@ -996,7 +996,7 @@ mod tests {
         let f = test_fixtures::with_worktree().unwrap();
         let state = AppState::new();
         let parent = state.open_repository(f.path()).unwrap().repo;
-        let entries = state.worktrees(parent).unwrap();
+        let entries = state.worktrees(parent, false).unwrap();
         let linked = entries.iter().find(|entry| !entry.is_main).unwrap();
         let child = state.open_worktree(parent, &linked.path).unwrap().repo;
         for repo in [parent, child] {

@@ -521,7 +521,7 @@ fn worktrees_of(f: &test_fixtures::Fixture, names: &[&str]) -> Vec<String> {
     }
     let listed = AppState::new();
     let repo = listed.open_repository(f.path()).unwrap().repo;
-    let entries = listed.worktrees(repo).unwrap();
+    let entries = listed.worktrees(repo, false).unwrap();
     names
         .iter()
         .map(|name| {

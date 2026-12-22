@@ -157,7 +157,7 @@ async fn closing_a_worktree_leaves_the_background_fetch_of_the_main_one() {
     let state = Arc::new(AppState::new());
     let main = open(&state, false, f.path());
     let linked = state
-        .worktrees(main)
+        .worktrees(main, false)
         .unwrap()
         .into_iter()
         .find(|entry| !entry.is_main)

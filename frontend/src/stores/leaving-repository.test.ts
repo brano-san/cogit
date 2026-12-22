@@ -100,7 +100,7 @@ describe("an answer for the repository the panels have left", () => {
   it("does not reach the worktree list", async () => {
     const late = worktrees.refresh(A);
     worktrees.clear();
-    answer("worktrees:1", [{ path: "C:/a-worktree" }]);
+    answer("worktrees:1:false", [{ path: "C:/a-worktree" }]);
     await late;
     expect(worktrees.entries).toEqual([]);
   });

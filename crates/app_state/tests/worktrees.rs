@@ -14,7 +14,7 @@ fn open(f: &test_fixtures::Fixture) -> (AppState, RepoId) {
 
 fn linked(state: &AppState, repo: RepoId) -> git_engine::WorktreeEntry {
     state
-        .worktrees(repo)
+        .worktrees(repo, false)
         .unwrap()
         .into_iter()
         .find(|entry| !entry.is_main)
@@ -49,7 +49,7 @@ fn only_the_original_leftover_is_eligible_for_cleanup() {
             continue;
         }
         assert!(removed.is_err());
-        assert_eq!(state.worktrees(owner).unwrap().len(), 1);
+        assert_eq!(state.worktrees(owner, false).unwrap().len(), 1);
         // git empties the folder in readdir order, which ext4 takes from the volume's hash
         // seed: `.git` goes before the stuck folder on one machine and after it on another.
         // Either way the folder is a leftover, by identity or by its orphaned `.git` file.
@@ -112,7 +112,7 @@ fn a_worktree_opens_in_the_panels_without_joining_the_repository_list() {
     assert_ne!(opened.repo, owner);
     assert_eq!(state.overviews().len(), 1, "the list is not rebuilt");
     let current: Vec<bool> = state
-        .worktrees(opened.repo)
+        .worktrees(opened.repo, false)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.path == path)
@@ -156,7 +156,7 @@ fn a_dirty_worktree_removed_by_force_leaves_its_changes_in_a_stash() {
 
     state.remove_worktree(owner, &path, true).unwrap();
 
-    assert_eq!(state.worktrees(owner).unwrap().len(), 1);
+    assert_eq!(state.worktrees(owner, false).unwrap().len(), 1);
     // A backup for Undo, not an entry of the user's stash list (R-514).
     assert!(state.stashes(owner).unwrap().is_empty());
     let kept = f
@@ -201,7 +201,7 @@ fn undoing_a_forced_removal_brings_the_worktree_back_with_its_changes() {
         std::fs::read_to_string(std::path::Path::new(&path).join("file0.txt")).unwrap(),
         "work\n"
     );
-    assert_eq!(state.worktrees(owner).unwrap().len(), 2);
+    assert_eq!(state.worktrees(owner, false).unwrap().len(), 2);
 }
 
 // The scan greyed out a worktree opened from the panel as "already open", though it was in
@@ -328,7 +328,7 @@ fn a_locked_worktree_removed_by_force_keeps_its_changes_for_undo() {
     assert!(state.remove_worktree(owner, &path, false).is_err());
     state.remove_worktree(owner, &path, true).unwrap();
 
-    assert_eq!(state.worktrees(owner).unwrap().len(), 1);
+    assert_eq!(state.worktrees(owner, false).unwrap().len(), 1);
     let kept = f
         .git(&["for-each-ref", "--format=%(subject)", "refs/cogit/backup/"])
         .unwrap();
@@ -411,7 +411,7 @@ fn a_removal_that_failed_half_way_still_records_the_undo() {
     }
     assert!(removed.is_err());
 
-    assert_eq!(state.worktrees(owner).unwrap().len(), 1);
+    assert_eq!(state.worktrees(owner, false).unwrap().len(), 1);
     let journal = state.safety_log();
     assert!(journal[0].undoable, "{journal:?}");
     let kept = f
