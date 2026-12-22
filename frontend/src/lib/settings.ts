@@ -295,7 +295,7 @@ export const DEFAULT_SETTINGS: Settings = {
   graphWorkingTreeAlways: true,
   graphFilterFields: [...DEFAULT_FILTER_FIELDS],
   graphFilterPatterns: [],
-  protectedBranches: ["main", "master", "develop"],
+  protectedBranches: ["main", "master", "develop", "release/*"],
   fetchStaleHours: 24,
 
   backgroundFetchMinutes: 5,

@@ -32,6 +32,7 @@
     commitsText,
     effectiveChoice,
     leaseLine,
+    isProtected,
     protectedQuestion,
     pushButton,
     pushCommand,
@@ -110,7 +111,7 @@
   const lease = $derived(leaseLine(choice.remote, choice.branch, preview?.remoteTip ?? null));
 
   async function push() {
-    if (danger && settings.current.protectedBranches.includes(choice.branch)) {
+    if (danger && isProtected(choice.branch, settings.current.protectedBranches)) {
       if (!(await confirmation.ask(protectedQuestion(choice.remote, choice.branch)))) return;
     }
     onpush(choice, pushOptionsOf(sent, preview?.remoteTip ?? null), remember);

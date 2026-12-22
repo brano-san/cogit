@@ -83,7 +83,7 @@ describe("merge", () => {
   });
 
   it("keeps the protected branch names, each once", () => {
-    expect(merge({}).protectedBranches).toEqual(["main", "master", "develop"]);
+    expect(merge({}).protectedBranches).toEqual(["main", "master", "develop", "release/*"]);
     expect(merge({ protectedBranches: ["trunk", " trunk ", 3, ""] } as never).protectedBranches).toEqual(["trunk"]);
     expect(merge({ protectedBranches: [] }).protectedBranches).toEqual([]);
   });

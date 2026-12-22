@@ -8,6 +8,7 @@ import {
   effectiveChoice,
   fetchedText,
   leaseLine,
+  isProtected,
   protectedNames,
   pushButton,
   pushCommand,
@@ -289,3 +290,12 @@ describe("advanced options", () => {
   });
 });
 
+
+describe("isProtected", () => {
+  it("matches names and patterns as Split Off does", () => {
+    const list = ["main", "release/*", "v?", "hot.fix", "team/**"];
+    for (const name of ["main", "release/1.0", "v1", "hot.fix", "team/a/b"]) expect(isProtected(name, list)).toBe(true);
+    for (const name of ["maine", "release/1/x", "release", "v10", "hotxfix", "Main"]) expect(isProtected(name, list)).toBe(false);
+    expect(isProtected("main", [])).toBe(false);
+  });
+});

@@ -85,7 +85,7 @@ export const CATEGORIES: Category[] = [
           {
             key: "protectedBranches",
             label: "Protected branches",
-            hint: "A force push to a remote branch with one of these names asks first. Separate the names with commas.",
+            hint: "A force push to a remote branch with one of these names asks first. Separate the names with commas; release/* covers release/1.0.",
             keywords: ["force", "push", "protect", "lease", "main", "master", "develop"],
           },
           {

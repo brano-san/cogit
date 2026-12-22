@@ -78,6 +78,16 @@ export function protectedNames(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).filter((name) => name !== ""))];
 }
 
+/** As in the list Split Off reads (`protecting_refs`): `*` stays within one part of
+    the name, `**` crosses `/`. */
+export function isProtected(branch: string, patterns: readonly string[]): boolean {
+  return patterns.some((pattern) => {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    const glob = escaped.replace(/\*\*|\*|\?/g, (sign) => (sign === "**" ? ".*" : sign === "*" ? "[^/]*" : "[^/]"));
+    return new RegExp(`^${glob}$`).test(branch);
+  });
+}
+
 export function protectedQuestion(remote: string, branch: string): ConfirmRequest {
   return {
     title: "Force push to a protected branch?",
