@@ -97,6 +97,13 @@ pub enum Recovery {
         oid: String,
         after: String,
     },
+    /// A Git-Flow Finish: the branch it deleted (name, tip, upstream), the branches it merged
+    /// into and the tag it made. Undo refuses once any of them moved on.
+    Finish {
+        branch: Option<(String, String, Option<String>)>,
+        moved: Vec<StackedMove>,
+        tag: Option<(String, String)>,
+    },
     /// The patch that was reversed. Undo applies it again, which puts back exactly the
     /// lines that went and leaves the rest of the file alone. `reverse`: the patch was
     /// applied forward (F-948), so undo takes it back out, of the index too when `index`.
@@ -274,6 +281,10 @@ impl Recovery {
             Self::StashPaths { head, .. } => objects.push(head),
             Self::StashedHunks { stash, .. } => objects.push(stash),
             Self::Worktree { checkout, .. } => objects.push(checkout),
+            Self::Finish { branch, moved, .. } => {
+                objects.extend(branch.iter().map(|(_, oid, _)| oid.as_str()));
+                objects.extend(moved.iter().map(|each| each.oid.as_str()));
+            }
             _ => {}
         }
         objects
@@ -511,15 +522,7 @@ impl AppState {
                 name,
                 oid,
                 upstream,
-            } => {
-                handle.create_branch(name, Some(oid), false)?;
-                // `branch -d` took the config section; a remote branch gone since stays gone.
-                if let Some(upstream) = upstream
-                    && let Err(err) = handle.set_upstream(name, Some(upstream))
-                {
-                    tracing::warn!(error = ?err, branch = %name, "the branch is back without its upstream");
-                }
-            }
+            } => bring_branch_back(&handle, name, oid, upstream.as_deref())?,
             Recovery::Moved {
                 name,
                 oid,
@@ -664,6 +667,9 @@ impl AppState {
                 ensure_tag_unmoved(&handle, name, after)?;
                 handle.write_git(&["update-ref", &format!("refs/tags/{name}"), oid, after])?;
             }
+            Recovery::Finish { branch, moved, tag } => {
+                undo_finish(&handle, branch.as_ref(), moved, tag.as_ref())?;
+            }
             Recovery::Patch {
                 patch,
                 reverse: false,
@@ -780,6 +786,22 @@ impl AppState {
     }
 }
 
+fn bring_branch_back(
+    handle: &git_engine::RepoHandle,
+    name: &str,
+    oid: &str,
+    upstream: Option<&str>,
+) -> Result<(), git_engine::GitError> {
+    handle.create_branch(name, Some(oid), false)?;
+    // `branch -d` took the config section; a remote branch gone since stays gone.
+    if let Some(upstream) = upstream
+        && let Err(err) = handle.set_upstream(name, Some(upstream))
+    {
+        tracing::warn!(error = ?err, branch = %name, "the branch is back without its upstream");
+    }
+    Ok(())
+}
+
 fn ensure_tag_unmoved(
     handle: &git_engine::RepoHandle,
     name: &str,
@@ -791,6 +813,55 @@ fn ensure_tag_unmoved(
     Err(git_engine::GitError::InvalidState(format!(
         "Tag {name} was moved or deleted since. Undo would discard that."
     )))
+}
+
+/// Everything is checked before anything moves. The checked-out branch goes first: git can
+/// still refuse that one, over local changes.
+fn undo_finish(
+    handle: &git_engine::RepoHandle,
+    branch: Option<&(String, String, Option<String>)>,
+    moved: &[StackedMove],
+    tag: Option<&(String, String)>,
+) -> Result<(), git_engine::GitError> {
+    wait_for_the_operation(handle)?;
+    let current = match handle.head()? {
+        git_engine::Head::Branch { name, .. } => Some(name),
+        _ => None,
+    };
+    for each in moved {
+        let tip = tip_of(handle, Some(&each.name));
+        ensure_unmoved(handle, &each.name, tip.as_deref(), each.after.as_deref())?;
+        if current.as_ref() != Some(&each.name) && handle.worktree_holding(&each.name)?.is_some() {
+            return Err(git_engine::GitError::InvalidState(format!(
+                "{} is checked out in another working tree.",
+                each.name
+            )));
+        }
+    }
+    if let Some((name, oid)) = tag {
+        ensure_tag_unmoved(handle, name, oid)?;
+    }
+    if let Some((name, ..)) = branch
+        && handle.branch_tip(name).is_ok()
+    {
+        return Err(git_engine::GitError::InvalidState(format!(
+            "Branch {name} exists again. Rename it before undoing."
+        )));
+    }
+    let (first, rest): (Vec<_>, Vec<_>) = moved
+        .iter()
+        .partition(|each| current.as_ref() == Some(&each.name));
+    for each in first.into_iter().chain(rest) {
+        let from = each.after.as_deref().unwrap_or_default();
+        handle.undo_branch_move(&each.name, from, &each.oid)?;
+    }
+    if let Some((name, oid)) = tag {
+        handle.write_git(&["update-ref", "-d", &format!("refs/tags/{name}"), oid])?;
+    }
+    if let Some((name, oid, upstream)) = branch {
+        bring_branch_back(handle, name, oid, upstream.as_deref())?;
+    }
+    Ok(())
 }
 
 /// Git refuses to move a branch under a stopped merge or rebase and says nothing of what to
