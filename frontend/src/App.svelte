@@ -9,6 +9,7 @@
   import { publishedOrAssume, publishedRewriteWarning } from "$lib/published";
   import { menuStatePusher } from "$lib/menu-state";
   import { MenuTarget } from "$lib/menu-target";
+  import { copyText } from "$lib/clipboard";
   import { branchNameProblem, optional, presetNameProblem, textProblem } from "$lib/names";
   import { finder } from "$stores/finder.svelte";
   import { THIRD_PARTY_FILE } from "$lib/third-party";
@@ -1030,9 +1031,7 @@
     },
     "fetch-all": () => void networkActions?.fetchAll(markedRepos),
     "reveal-log": () => void revealLog(),
-    "copy-pr": () => {
-      if (prUrl) void import("@tauri-apps/plugin-clipboard-manager").then((m) => m.writeText(prUrl));
-    },
+    "copy-pr": () => void copyText(prUrl ?? ""),
     blame: () => void showBlame(),
     "diff-wrap": () => void settings.set("diffWrap", !settings.current.diffWrap),
     abort: () => {
@@ -3379,7 +3378,7 @@ ${event.error}`,
         shell(fileMenus.revealOnDesktop(root), "Could not reveal the folder");
         return true;
       case "repo-copy-path":
-        shell(copyText(root), "Could not copy the path");
+        void copyText(root, "Could not copy the path");
         return true;
       case "repo-terminal":
         shell(openInTerminal(root, settings.current.terminal), "Could not open a terminal");
@@ -3560,7 +3559,7 @@ ${event.error}`,
       case "tab-close": void closeTabs(root, "this"); break;
       case "tab-close-others": void closeTabs(root, "others"); break;
       case "tab-close-right": void closeTabs(root, "right"); break;
-      case "tab-copy-path": void copyText(root).catch((err) => errors.report(err, "Could not copy the path")); break;
+      case "tab-copy-path": void copyText(root, "Could not copy the path"); break;
       case "tab-show-repository": void revealTab(root); break;
       default: return false;
     }
@@ -4070,12 +4069,6 @@ ${event.error}`,
     const epoch = repository.epoch;
     const found = (await commitTemplate(id).catch(() => null)) ?? null;
     if (repository.epoch === epoch) template = found;
-  }
-
-  async function copyText(text: string) {
-    if (text === "") return;
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text);
   }
 
   /** Ctrl+W: Close Repository of the row the panels show, which its menu names with the
@@ -5343,7 +5336,6 @@ ${event.error}`,
   <WorktreeActions
     bind:this={worktreeActions}
     openRow={openWorktreeRow}
-    {copyText}
     graphFocused={focused === "graph"}
   />
 

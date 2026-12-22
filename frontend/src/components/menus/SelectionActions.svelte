@@ -2,6 +2,7 @@
   import { settings } from "$stores/settings.svelte";
   import { userTools } from "$stores/user-tools.svelte";
   import { commit } from "$stores/commit.svelte";
+  import { copyText } from "$lib/clipboard";
   import { withTools, otherCommit } from "$lib/user-commands";
   import PushBranchesDialog from "./PushBranchesDialog.svelte";
   import {
@@ -166,12 +167,6 @@
     }
   }
 
-  async function copy(text: string) {
-    if (text === "") return;
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text).catch((err: unknown) => errors.report(err, "Could not copy"));
-  }
-
   /** The graph row of each commit: a larger row is an older commit. */
   async function rowsOf(oids: readonly string[]): Promise<Map<string, number>> {
     return graph.selectionRows(oids);
@@ -217,11 +212,11 @@
         case "copy-patch":
           return patches.copyCommits(id, at.oids);
         case "copy-id":
-          return copy(replayOrder(await rowsOf(at.oids), at.oids, "newest-first").join("\n"));
+          return copyText(replayOrder(await rowsOf(at.oids), at.oids, "newest-first").join("\n"));
         case "copy-message": {
           const ordered = replayOrder(await rowsOf(at.oids), at.oids, "newest-first");
           try {
-            return copy(await selectedMessages(ordered, (oids) => commitMessages(id, oids), (oid) => commitDetails(id, oid)));
+            return copyText(await selectedMessages(ordered, (oids) => commitMessages(id, oids), (oid) => commitDetails(id, oid)));
           } catch (err) {
             errors.report(err, "Could not copy the messages");
             return;
@@ -251,7 +246,7 @@
               ? [node.tag?.name ?? ""]
               : [],
         );
-        return copy(names.join("\n"));
+        return copyText(names.join("\n"));
       }
       case "toggle":
         return toggleRows(at.nodes);

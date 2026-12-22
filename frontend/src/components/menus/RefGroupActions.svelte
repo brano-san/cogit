@@ -1,6 +1,7 @@
 <script lang="ts">
   import AddRemoteDialog from "./AddRemoteDialog.svelte";
   import RemotePropertiesDialog from "./RemotePropertiesDialog.svelte";
+  import { copyText } from "$lib/clipboard";
   import { createBranch, popupContextMenu, type ContextItem, type RepoId } from "$lib/ipc";
   import {
     addRemote,
@@ -194,7 +195,7 @@
       case "delete":
         return remove(id, remote, at.info?.url ?? null);
       case "copy-url":
-        return copy(at.info?.url ?? "");
+        return copyText(at.info?.url ?? "");
       case "set-depth":
         return setDepth(id, remote);
       case "unshallow":
@@ -335,12 +336,6 @@
     await attempt("Could not delete the remote", () => removeRemote(id, remote));
     void refs.loadUrls(id);
     await afterRefChange(id);
-  }
-
-  async function copy(text: string) {
-    if (text === "") return;
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text).catch((err: unknown) => errors.report(err, "Could not copy"));
   }
 
   async function saveProperties(url: string, backgroundFetch: boolean) {

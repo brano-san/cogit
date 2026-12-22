@@ -5,6 +5,7 @@
   import { openInTerminal, popupContextMenu, type WorktreeBranch, type WorktreeEntry } from "$lib/ipc";
   import { desktopBlock } from "$lib/ipc/repo-rows";
   import { openOnDesktop } from "$lib/ipc/file-menus";
+  import { copyText } from "$lib/clipboard";
   import { MenuTarget } from "$lib/menu-target";
   import { optional } from "$lib/names";
   import type { AddOrigin } from "$lib/worktree-add";
@@ -31,12 +32,11 @@
       dialogs (R-184). App lends opening a row in the panels and the clipboard. */
   interface Props {
     openRow: (entry: WorktreeEntry) => Promise<void>;
-    copyText: (text: string) => Promise<void>;
     /** Whether the graph has the focus: Add then starts at its selected commit. */
     graphFocused: boolean;
   }
 
-  let { openRow, copyText, graphFocused }: Props = $props();
+  let { openRow, graphFocused }: Props = $props();
 
   let addOpen = $state(false);
   let addRemote = $state(false);

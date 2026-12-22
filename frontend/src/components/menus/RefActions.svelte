@@ -10,6 +10,7 @@
   import ResetDialog from "./ResetDialog.svelte";
   import SetUpstreamDialog from "./SetUpstreamDialog.svelte";
   import BranchReflogDialog from "./BranchReflogDialog.svelte";
+  import { copyText } from "$lib/clipboard";
   import {
     CogitError,
     cherryPick,
@@ -456,12 +457,6 @@
     return done;
   }
 
-  async function copy(text: string) {
-    if (text === "") return;
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text).catch((err: unknown) => errors.report(err, "Could not copy"));
-  }
-
   function notOnBranch(): CogitError {
     return new CogitError({ kind: "invalidState", data: "The commit is not on the checked-out branch." });
   }
@@ -610,9 +605,9 @@
       case "rename":
         return renameTarget(id, at);
       case "copy-name":
-        return copy(at.node?.kind === "other" ? (at.node.rev ?? at.node.label) : (at.ref?.name ?? ""));
+        return copyText(at.node?.kind === "other" ? (at.node.rev ?? at.node.label) : (at.ref?.name ?? ""));
       case "copy-message":
-        return copy(at.details ? fullMessage(at.details) : "");
+        return copyText(at.details ? fullMessage(at.details) : "");
       case "save-patch":
         if (oid) await patches.saveCommits(id, [oid], at.details?.summary ?? null);
         return;
@@ -620,7 +615,7 @@
         if (oid) await patches.copyCommits(id, [oid]);
         return;
       case "copy-id":
-        return copy(oid ?? "");
+        return copyText(oid ?? "");
       case "reveal":
         if (oid && at.node) await reveal(id, at.node, oid);
         return;
@@ -649,7 +644,7 @@
             errors.report(err, "Could not read the tag message");
             return null;
           });
-          if (text) await copy(text);
+          if (text) await copyText(text);
         }
         return;
       case "apply-stash":
@@ -666,7 +661,7 @@
       case "drop-stash":
         return dropStashTarget(id, at);
       case "copy-stash-message":
-        return copy(at.stash?.message ?? "");
+        return copyText(at.stash?.message ?? "");
     }
   }
 
