@@ -535,7 +535,7 @@ fn unregister_detaches_the_route() {
         .open_repository_on(&agent_host(), f.path())
         .unwrap()
         .repo;
-    assert!(state.unregister(id));
+    assert!(state.close_repository(id));
     assert!(!state.is_remote(id));
 }
 
