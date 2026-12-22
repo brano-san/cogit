@@ -199,6 +199,13 @@ export function bannerQuestion(
   return null;
 }
 
+/** The error's title when a banner button fails. */
+export function bannerFailure(action: BannerAction): string {
+  if (action === "createBranch") return "Could not create the branch";
+  if (action === "deleteLock") return "Could not delete index.lock";
+  return `Could not ${action}`;
+}
+
 /** What Abort Operation In Progress runs: a bisect has no abort, it ends with Reset. */
 export function abortAction(banner: Banner | null): BannerAction | null {
   if (banner?.actions.includes("abort")) return "abort";

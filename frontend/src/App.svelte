@@ -181,7 +181,7 @@
   import { splitRequest } from "$lib/split-off";
   import { splitCommitRequest, type SplitCommitRequest } from "$lib/split-commit";
   import { readsAgain } from "$lib/file-view";
-  import { abortAction, bannerQuestion, stateBanner, stoppedHalfWay, type BannerAction } from "$lib/repo-state";
+  import { abortAction, bannerFailure, bannerQuestion, stateBanner, stoppedHalfWay, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
   import { toolBlocked, commandProblem } from "$lib/user-commands";
   import { chooseTool, comparisonRequest } from "$lib/file-tools";
@@ -2137,7 +2137,7 @@ ${event.error}`,
         await createBranch(id, name, null, true);
       }
     } catch (err) {
-      errors.report(err, action === "createBranch" ? "Could not create the branch" : `Could not ${action}`);
+      errors.report(err, bannerFailure(action));
       // A Continue or Skip that stopped on the next step's conflicts moved the operation on.
       if (action !== "continue" && action !== "skip") return;
     }
