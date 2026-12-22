@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import CommitList from "../components/graph/CommitList.svelte";
 import CommandPalette from "../components/layout/CommandPalette.svelte";
 import FindObject from "../components/layout/FindObject.svelte";
+import StateBanner from "../components/layout/StateBanner.svelte";
+import StatusBar from "../components/layout/StatusBar.svelte";
 import { repository } from "$stores/repository.svelte";
 
 vi.stubGlobal("document", { activeElement: null, body: null });
@@ -56,5 +58,19 @@ describe("lists whose focus stays on one element", () => {
     expect(attribute(tags(body, "dialog")[0], "aria-modal")).toBe("true");
     expect(attribute(tags(body, "combobox")[0], "aria-expanded")).toBe("false");
     expect(named(body, "combobox")).toBeUndefined();
+  });
+});
+
+describe("what the window says of its state", () => {
+  it("keeps the banner's live region while there is no banner", () => {
+    const { body } = render(StateBanner, { props: { banner: null, onaction: noop } });
+    expect(tags(body, "status")).toHaveLength(1);
+    expect(body).not.toContain("<button");
+  });
+
+  it("names the number of problems on the output button", () => {
+    const label = (problems: number) =>
+      /aria-label="(Show Output[^"]*)"/.exec(render(StatusBar, { props: { activity: { label: "", tone: "idle", busy: false } as never, problems } }).body)?.[1];
+    expect([0, 1, 3].map(label)).toEqual(["Show Output", "Show Output, 1 problem", "Show Output, 3 problems"]);
   });
 });
