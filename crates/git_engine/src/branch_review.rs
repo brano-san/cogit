@@ -211,8 +211,10 @@ impl RepoHandle {
                 std::iter::once((file.path.clone(), file)).chain(old)
             })
             .collect();
-        let base = merge_base.to_owned();
-        let snapshot = self.diff_snapshot(&crate::DiffSpec::CommitVsWorkTree { oid: base })?;
+        let spec = crate::DiffSpec::CommitVsWorkTree {
+            oid: merge_base.to_owned(),
+        };
+        let snapshot = self.diff_snapshot(&spec)?;
         let mut files = BTreeMap::new();
         for file in committed {
             let source_touched = file
@@ -231,7 +233,12 @@ impl RepoHandle {
             }
         }
         for (path, template) in &touched {
-            if let Some(status) = against_disk(&snapshot, path)? {
+            let status = against_disk(&snapshot, path)?.or_else(|| {
+                let modes = self.side_modes(&spec, path, path);
+                matches!(modes, (Some(old), Some(new)) if old != new)
+                    .then_some(FileStatus::Modified)
+            });
+            if let Some(status) = status {
                 let mut entry = template.clone();
                 entry.path.clone_from(path);
                 entry.old_path = None;

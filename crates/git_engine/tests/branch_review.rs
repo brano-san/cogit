@@ -323,3 +323,27 @@ fn a_branch_touching_thousands_of_files_lists_them_all() {
     assert_eq!(files.len(), 1500);
     assert!(files.windows(2).all(|pair| pair[0].path < pair[1].path));
 }
+
+#[test]
+fn a_change_of_mode_alone_is_in_the_review_with_the_working_tree() {
+    let f = test_fixtures::linear(2).unwrap();
+    let base = f.oid("HEAD").unwrap();
+    // Kept by the index where the file system has no executable bit, set on disk elsewhere.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = f.path().join("file0.txt");
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        f.git(&["config", "core.fileMode", "true"]).unwrap();
+    }
+    #[cfg(windows)]
+    f.git(&["update-index", "--chmod=+x", "file0.txt"]).unwrap();
+    let listed = f.git(&["diff", "--name-status", &base]).unwrap();
+    assert_eq!(listed.trim(), "M\tfile0.txt");
+
+    let files = open(&f)
+        .review_files(&base, "refs/heads/main", true)
+        .unwrap();
+
+    assert_eq!(paths(&files), [("file0.txt", FileStatus::Modified)]);
+}
