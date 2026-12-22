@@ -212,8 +212,42 @@ impl AppState {
             if let Some(tap) = tap.get() {
                 tap(&entry);
             }
-            let _ = events.send(AppEvent::CommandRecorded(CommandNotice::from(&entry)));
+            // Recorded first: whoever hears of it asks for the entry.
+            let notice = CommandNotice::from(&entry);
             record(&mut journal.write(), JOURNAL_CAPACITY, entry);
+            let _ = events.send(AppEvent::CommandRecorded(notice));
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The Errors window asks for the output as soon as it hears of the command.
+    #[test]
+    fn a_command_is_in_the_journal_before_anyone_hears_of_it() {
+        let state = AppState::new();
+        for sink in [state.command_sink(RepoId(1)), state.unowned_sink()] {
+            let mut heard = state.subscribe();
+            let entry = git_engine::GitOutput::record(
+                std::path::Path::new("."),
+                "git status".into(),
+                Some(1),
+                "",
+                "",
+                0,
+            );
+            let reading = state.journal.read();
+            let writer = std::thread::spawn(move || sink(entry));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(heard.try_recv().is_err(), "told before it was recorded");
+            drop(reading);
+            writer.join().unwrap();
+            let Ok(AppEvent::CommandRecorded(notice)) = heard.try_recv() else {
+                panic!("nobody was told");
+            };
+            assert!(state.command_outcome(notice.id).is_some());
+        }
     }
 }

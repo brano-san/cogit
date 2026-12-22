@@ -60,12 +60,13 @@ impl AppState {
             if let Some(tap) = tap.get() {
                 tap(&entry);
             }
-            let _ = events.send(AppEvent::CommandRecorded(CommandNotice::from(&entry)));
+            let notice = CommandNotice::from(&entry);
             crate::record(
                 &mut journal.write(),
                 crate::journal::JOURNAL_CAPACITY,
                 entry,
             );
+            let _ = events.send(AppEvent::CommandRecorded(notice));
         })
     }
 }
