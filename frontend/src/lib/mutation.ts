@@ -6,8 +6,9 @@ export interface MutationContext {
   epoch: () => number;
   report: (err: unknown) => void;
   loadWorktree: (repo: RepoId) => Promise<WorkingState | null>;
-  /** `state`: the counters of the list read just before, so the status is not walked again. */
-  after: (paths: string[], state: WorkingState | null) => Promise<void>;
+  /** `state`: the counters of the list read just before, so the status is not walked again.
+      `refsMoved`: false when only the index can have changed. */
+  after: (paths: string[], state: WorkingState | null, refsMoved?: boolean) => Promise<void>;
 }
 
 /** Every change to the working tree ends the same way: reload it and refresh what depends
@@ -22,6 +23,9 @@ export async function runMutation(
   readsBack: boolean,
   /** The repository a dialog was opened on, when that may no longer be the shown one. */
   repo?: RepoId,
+  /** False for a step that writes no ref, stash or object of its own (Stage, an ignore rule):
+      Lost Commits then need not list every object again for the blob it wrote. */
+  refsMoved = true,
 ): Promise<boolean> {
   const id = repo ?? context.repo();
   if (!id) return false;
@@ -32,12 +36,12 @@ export async function runMutation(
   } catch (err) {
     context.report(err);
     if (context.epoch() === epoch && context.repo() === id) {
-      await context.after(paths, readsBack ? null : await context.loadWorktree(id));
+      await context.after(paths, readsBack ? null : await context.loadWorktree(id), refsMoved);
     }
     return false;
   }
   if (context.epoch() !== epoch || context.repo() !== id) return true;
   const state = readsBack ? ((result as WorkingState | null | undefined) ?? null) : await context.loadWorktree(id);
-  await context.after(paths, state);
+  await context.after(paths, state, refsMoved);
   return true;
 }

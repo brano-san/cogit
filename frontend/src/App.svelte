@@ -746,7 +746,7 @@
     epoch: () => repository.epoch,
     report: (err) => errors.report(err, "Could not change the working tree"),
     loadWorktree: (id) => worktree.load(id, true),
-    after: (paths, state) => afterMutation(paths, state),
+    after: (paths, state, refsMoved) => afterMutation(paths, state, true, undefined, refsMoved),
   };
   diff.useMutation(mutation);
 
@@ -758,6 +758,12 @@
     repo?: import("$lib/ipc").RepoId,
   ): Promise<boolean> {
     return runMutation(mutation, step, paths, readsBack, repo);
+  }
+
+  /** `mutate` for a change of the index or of an ignore file alone. Not Discard: its backup
+      commit is one of the Lost Commits. */
+  async function mutateIndex(step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack = false) {
+    return runMutation(mutation, step, paths, readsBack, undefined, false);
   }
 
   /** For a change `mutate` did not make: resolving a conflict, an Undo from the journal,
@@ -1409,19 +1415,19 @@ ${event.error}`,
   }
 
   async function stage(paths: string[]) {
-    await mutate((id) => worktree.stage(id, paths), paths, true);
+    await mutateIndex((id) => worktree.stage(id, paths), paths, true);
   }
 
   async function unstage(paths: string[]) {
-    await mutate((id) => worktree.unstage(id, paths), paths, true);
+    await mutateIndex((id) => worktree.unstage(id, paths), paths, true);
   }
 
   async function ignore(paths: string[]) {
-    await mutate((id) => addToGitignore(id, paths), paths);
+    await mutateIndex((id) => addToGitignore(id, paths), paths);
   }
 
   async function ignoreLocally(paths: string[]) {
-    await mutate((id) => addToExclude(id, paths), paths);
+    await mutateIndex((id) => addToExclude(id, paths), paths);
   }
 
   async function whyIgnored(paths: string[]) {
@@ -1757,7 +1763,7 @@ ${event.error}`,
   async function stageLines(keys: ReadonlySet<string>, reverse: boolean) {
     const path = diff.shownPath;
     if (!path) return;
-    await mutate(() => diff.stageLines(keys, reverse), [path]);
+    await mutateIndex(() => diff.stageLines(keys, reverse), [path]);
   }
 
   async function refreshSubmodule(row: import("$lib/module-tree").ModuleRow) {
@@ -2891,7 +2897,7 @@ ${event.error}`,
     savePatch: (paths) => void withRepo((id) => patches.saveChanges(id, paths, fileMenuTarget.value?.section === "index"), "Could not save the patch"),
     copyPatch: (paths) => void withRepo((id) => patches.copyChanges(id, paths, fileMenuTarget.value?.section === "index"), "Could not copy the patch"),
     copy: (text) => void copyText(text),
-    setFlag: (paths, flag, on) => void mutate((id) => fileMenus.setIndexFlag(id, paths, flag, on), paths),
+    setFlag: (paths, flag, on) => void mutateIndex((id) => fileMenus.setIndexFlag(id, paths, flag, on), paths),
   };
 
   /** What a double-click on that row shows: the side of the diff its list stands for. */
