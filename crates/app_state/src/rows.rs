@@ -69,7 +69,7 @@ impl AppState {
             let repos = self.repos.read();
             let cache = self.cached_rows.read();
             rows.reserve(repos.len());
-            for open in repos.values().filter(|open| open.listed) {
+            for open in repos.values().filter(|open| open.listed()) {
                 if let Some(row) = cache.get(open.id) {
                     rows.push(row.clone());
                 } else {

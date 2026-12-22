@@ -12,7 +12,7 @@ enum Scope {
 
 impl Scope {
     fn includes(&self, open: &OpenRepo) -> bool {
-        open.listed || matches!(self, Self::Registered)
+        open.listed() || matches!(self, Self::Registered)
     }
 }
 
@@ -28,6 +28,8 @@ pub(crate) struct CloseHistory {
 pub(crate) struct Opening<'a> {
     history: &'a parking_lot::Mutex<CloseHistory>,
     since: u64,
+    /// The user asked for it, which takes back a close still waiting; a re-read does not.
+    asked: bool,
 }
 
 impl Drop for Opening<'_> {
@@ -56,7 +58,17 @@ pub struct OpenRepo {
     /// so a linked worktree and a submodule wait beside the repository they belong to.
     pub lane: PathBuf,
     pub(crate) common_dir: PathBuf,
+    /// The close count a close was asked at, while it waits for the lane.
+    closing: Option<u64>,
     pub(crate) store: std::sync::Arc<parking_lot::RwLock<()>>,
+}
+
+impl OpenRepo {
+    /// One whose close waits for the lane is off the list already.
+    #[must_use]
+    pub fn listed(&self) -> bool {
+        self.listed && self.closing.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -207,7 +219,8 @@ impl AppState {
         if let Some(remote) = self.remote(repo) {
             return self.reread_through(repo, &remote, background);
         }
-        let began = self.closes_so_far();
+        let mut began = self.closes_so_far();
+        began.asked = false;
         let open = self.get(repo).ok_or_else(|| crate::not_open(repo))?;
         let mut watch = Steps::new();
         let handle = git_engine::RepoHandle::open_root(&open.root)?;
@@ -347,9 +360,29 @@ impl AppState {
     ///
     /// The watcher is now lifted out of the map, the guard is dropped, and only then is
     /// the watcher itself dropped. Every step says how long it took.
+    ///
+    /// Until the lane is free the close is only asked for: `false` when the repository was
+    /// opened again meanwhile and stays.
     pub fn close_repository(&self, repo: RepoId) -> bool {
+        self.ask_to_close(repo);
+        self.stop_unwanted_fetch(repo);
         let _turn = self.blocking_turn(Some(repo), PathBuf::new(), true);
         self.close_family(repo, None)
+    }
+
+    fn ask_to_close(&self, repo: RepoId) {
+        if let Some(open) = self.repos.write().get_mut(&repo) {
+            let mut history = self.closes.lock();
+            history.count += 1;
+            open.closing = Some(history.count);
+        }
+    }
+
+    /// It, or a repository it closes with, waits for the lane to close.
+    pub(crate) fn is_closing(&self, repo: RepoId) -> bool {
+        let repos = self.repos.read();
+        std::iter::successors(repos.get(&repo), |open| repos.get(&open.owner?))
+            .any(|open| open.closing.is_some())
     }
 
     fn close_family(&self, repo: RepoId, owner: Option<RepoId>) -> bool {
@@ -455,6 +488,7 @@ impl AppState {
                 id,
                 lane: root.clone(),
                 common_dir: root.clone(),
+                closing: None,
                 store: Default::default(),
                 root,
                 display_name,
@@ -473,6 +507,7 @@ impl AppState {
         Opening {
             history: &self.closes,
             since: history.count,
+            asked: true,
         }
     }
 
@@ -534,7 +569,8 @@ impl AppState {
             if repos.len() != size || began.history.lock().count != count {
                 continue;
             }
-            if stale {
+            let closing = existing.and_then(|id| repos.get(&id)?.closing);
+            if stale || closing.is_some_and(|asked| asked > began.since) {
                 return Ok(None);
             }
             break (repos, existing);
@@ -588,6 +624,9 @@ impl AppState {
                 open.listed = true;
                 open.owner = None;
             }
+            if began.asked {
+                open.closing = None;
+            }
             open.common_dir = common_dir;
             open.store = store;
             open.lane = lane;
@@ -604,6 +643,7 @@ impl AppState {
                 owner,
                 lane,
                 common_dir,
+                closing: None,
                 store,
             },
         );
@@ -652,6 +692,7 @@ impl AppState {
     }
 
     pub fn unregister(&self, id: RepoId) -> bool {
+        self.ask_to_close(id);
         self.unregister_if(id, None)
     }
 
@@ -670,13 +711,18 @@ impl AppState {
                 let Some(open) = repos.get(&id) else {
                     return false;
                 };
-                if owner.is_some() && (open.listed || open.owner != owner) {
+                let kept = match owner {
+                    Some(_) => open.listed || open.owner != owner,
+                    None => open.closing.is_none(),
+                };
+                if kept {
                     return false;
                 }
                 let retired = self.walks.forget(&open.root);
                 let mut history = self.closes.lock();
                 history.count += 1;
-                let at = history.count;
+                // An open begun after the close was asked for is newer than it.
+                let at = open.closing.unwrap_or(history.count);
                 if history.opening != 0 {
                     history.last.insert(open.root.clone(), at);
                 }
