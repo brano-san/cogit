@@ -646,6 +646,103 @@ fn undoing_a_finished_feature_restores_the_branch_not_a_tag_of_that_name() {
     );
 }
 
+// Dragging a tag onto another commit replaced its object: message, tagger and signature were
+// gone, and nothing was in the journal.
+#[test]
+fn undoing_a_moved_tag_puts_its_object_back() {
+    let f = test_fixtures::linear(3).unwrap();
+    f.git(&["tag", "--annotate", "v1", "--message", "first", "HEAD~1"])
+        .unwrap();
+    let tag = || f.git(&["rev-parse", "refs/tags/v1"]).unwrap();
+    let was = tag();
+    let (state, repo) = open(&f);
+    let moved = |target: &str| git_engine::TagRequest {
+        name: "v1".to_owned(),
+        target: Some(target.to_owned()),
+        message: None,
+        force: true,
+    };
+
+    state.create_tag(repo, &moved("HEAD")).unwrap();
+    assert_ne!(tag(), was);
+    f.git(&["gc", "--quiet", "--prune=now"]).unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(tag(), was);
+    assert!(backups(&f).is_empty());
+
+    state.create_tag(repo, &moved("HEAD")).unwrap();
+    f.git(&["tag", "--force", "v1", "HEAD~2"]).unwrap();
+    let elsewhere = tag();
+    assert!(state.undo_last(repo).is_err());
+    assert_eq!(tag(), elsewhere);
+}
+
+fn release_ready() -> (test_fixtures::Fixture, AppState, RepoId) {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    state
+        .flow_init(repo, &git_engine::FlowConfig::default())
+        .unwrap();
+    state
+        .flow_start(repo, git_engine::FlowKind::Release, "1.0")
+        .unwrap();
+    f.commit_file(5, "notes.txt", "1.0\n").unwrap();
+    (f, state, repo)
+}
+
+fn refs(f: &test_fixtures::Fixture) -> String {
+    f.git(&["for-each-ref", "refs/heads", "refs/tags"]).unwrap()
+}
+
+// Undo recreated the branch and left the merges and the tag.
+#[test]
+fn undoing_a_finished_release_takes_back_the_merges_and_the_tag() {
+    let (f, state, repo) = release_ready();
+    let before = refs(&f);
+
+    state
+        .flow_finish(repo, git_engine::FlowKind::Release, "1.0", Some("v1.0"))
+        .unwrap();
+    assert_ne!(refs(&f), before);
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(refs(&f), before);
+    assert!(f.git(&["status", "--porcelain"]).unwrap().is_empty());
+}
+
+#[test]
+fn undoing_a_finished_release_is_refused_once_a_branch_moved_on() {
+    let (f, state, repo) = release_ready();
+    state
+        .flow_finish(repo, git_engine::FlowKind::Release, "1.0", Some("v1.0"))
+        .unwrap();
+    f.commit_file(6, "next.txt", "next\n").unwrap();
+    let before = refs(&f);
+
+    let err = state.undo_last(repo).unwrap_err().to_string();
+
+    assert!(err.contains("develop"), "{err}");
+    assert_eq!(refs(&f), before);
+}
+
+#[test]
+fn a_release_that_stops_on_the_way_back_to_develop_can_be_undone() {
+    let (f, state, repo) = release_ready();
+    f.git(&["switch", "-q", "develop"]).unwrap();
+    f.commit_file(6, "notes.txt", "develop\n").unwrap();
+    let before = refs(&f);
+    assert!(
+        state
+            .flow_finish(repo, git_engine::FlowKind::Release, "1.0", Some("v1.0"))
+            .is_err()
+    );
+    f.git(&["merge", "--abort"]).unwrap();
+
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(refs(&f), before);
+}
+
 /// `main` and `side` both change `c.txt`, so merging `side` stops on a conflict.
 fn about_to_conflict() -> test_fixtures::Fixture {
     let f = test_fixtures::linear(1).unwrap();
@@ -703,17 +800,8 @@ fn a_pull_can_be_undone() {
     assert_eq!(head_oid(&state, repo), before);
 }
 
-fn command_output(err: &git_engine::GitError) -> String {
-    match err {
-        git_engine::GitError::Command(command) => format!("{}{}", command.stdout, command.stderr),
-        other => panic!("expected git's own output, got {other:?}"),
-    }
-}
-
-// `stash apply --index` stopped on the conflict and wrote its markers; the retry without
-// `--index` then failed with "needs merge", and that was all the user saw.
 #[test]
-fn undoing_a_discard_over_a_conflicting_commit_shows_the_conflict() {
+fn undoing_a_discard_is_refused_once_the_file_was_committed() {
     let f = test_fixtures::linear(1).unwrap();
     let (state, repo) = open(&f);
     f.write_file("file0.txt", "work in progress\n").unwrap();
@@ -723,9 +811,11 @@ fn undoing_a_discard_over_a_conflicting_commit_shows_the_conflict() {
     f.commit_file(5, "file0.txt", "committed meanwhile\n")
         .unwrap();
 
-    let err = state.undo_last(repo).unwrap_err();
+    let err = state.undo_last(repo).unwrap_err().to_string();
 
-    assert!(command_output(&err).contains("CONFLICT"), "{err:?}");
+    assert!(err.contains("file0.txt changed"), "{err}");
+    assert!(err.contains("git stash apply"), "{err}");
+    assert_eq!(text(&f, "file0.txt"), "committed meanwhile\n");
 }
 
 fn merge_side(state: &AppState, repo: RepoId) -> Result<(), git_engine::GitError> {

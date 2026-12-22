@@ -119,7 +119,13 @@ impl AppState {
         // Recorded whatever came of it: a stop on conflicts has written its markers. Only a
         // refusal that left every file as it was has nothing to undo.
         let recovery = match handle.file_hashes(pick.paths()) {
-            Ok(left) if applied.is_err() && kept.iter().map(|(_, oid)| oid).eq(left.iter()) => {
+            Ok(left)
+                if applied.is_err()
+                    && kept
+                        .iter()
+                        .map(|(_, file)| file.as_ref().map(|file| &file.oid))
+                        .eq(left.iter().map(Option::as_ref)) =>
+            {
                 return applied;
             }
             Ok(left) => Recovery::StashPaths {

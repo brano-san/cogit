@@ -192,6 +192,24 @@ fn undoing_a_fix_up_keeps_the_folded_changes_as_a_commit_of_their_own() {
     );
 }
 
+// It amends HEAD, and was the one amend the journal knew nothing of: Undo then took back an
+// older, unrelated operation.
+#[test]
+fn undoing_a_fix_up_into_head_puts_the_commit_back_and_the_changes_staged() {
+    let f = test_fixtures::linear(3).unwrap();
+    let before = f.oid("HEAD").unwrap();
+    f.write_file("fix.txt", "the fix\n").unwrap();
+    f.git(&["add", "--", "fix.txt"]).unwrap();
+    let (state, repo) = open(&f);
+
+    state.fixup_into(repo, "HEAD").unwrap();
+    assert_ne!(f.oid("HEAD").unwrap(), before);
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(f.oid("HEAD").unwrap(), before);
+    assert_eq!(f.git(&["status", "--porcelain"]).unwrap(), "A  fix.txt\n");
+}
+
 fn rebase_onto(onto: &str) -> git_engine::RebaseOptions {
     git_engine::RebaseOptions {
         onto: onto.to_owned(),

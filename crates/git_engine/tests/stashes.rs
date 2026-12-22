@@ -411,3 +411,22 @@ fn a_clean_tree_is_still_refused_when_untracked_files_are_asked_for() {
 
     assert!(open(&f).stash_push(&with_untracked("nothing")).is_err());
 }
+
+// `stash apply --index` stopped on the conflict and wrote its markers; the retry without
+// `--index` then failed with "needs merge", and that was all the user saw.
+#[test]
+fn applying_over_a_conflicting_commit_shows_the_conflict() {
+    let f = test_fixtures::linear(1).unwrap();
+    dirty(&f, "file0.txt", "work in progress\n");
+    f.git(&["stash", "push"]).unwrap();
+    f.commit_file(5, "file0.txt", "committed meanwhile\n")
+        .unwrap();
+    let repo = open(&f);
+
+    let err = repo.stash_apply(&oid_at(&repo, 0)).unwrap_err();
+
+    let git_engine::GitError::Command(command) = &err else {
+        panic!("expected git's own output, got {err:?}");
+    };
+    assert!(command.stdout.contains("CONFLICT"), "{err:?}");
+}

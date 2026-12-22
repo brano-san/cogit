@@ -1,0 +1,611 @@
+// clippy.toml's allow-unwrap-in-tests does not reach helpers beside `#[test]` fns.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+//! Discard and Roll back of chosen files: what the copy for Undo holds, and what Undo
+//! touches when it puts it back.
+
+use app_state::{AppState, RepoId};
+use test_fixtures::Fixture;
+
+fn open(f: &Fixture) -> (AppState, RepoId) {
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    (state, repo)
+}
+
+fn bytes(f: &Fixture, name: &str) -> Vec<u8> {
+    std::fs::read(f.path().join(name)).unwrap()
+}
+
+fn text(f: &Fixture, name: &str) -> String {
+    String::from_utf8(bytes(f, name)).unwrap()
+}
+
+fn status(f: &Fixture) -> String {
+    f.git(&["status", "--porcelain"]).unwrap()
+}
+
+fn discard(state: &AppState, repo: RepoId, name: &str) {
+    state.discard_paths(repo, &[name.to_owned()]).unwrap();
+}
+
+/// `old.bin` committed through Git LFS; `None` on a machine without it.
+fn with_lfs() -> Option<Fixture> {
+    let f = test_fixtures::linear(1).unwrap();
+    if f.git(&["lfs", "install", "--local"]).is_err() {
+        return None;
+    }
+    f.write_file(
+        ".gitattributes",
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    f.write_file("old.bin", "committed\n").unwrap();
+    f.git(&["add", "."]).unwrap();
+    f.commit_staged(2, "lfs").unwrap();
+    f.git(&["branch", "topic"]).unwrap();
+    Some(f)
+}
+
+#[test]
+fn undo_brings_back_a_discarded_edit_of_an_lfs_file() {
+    let Some(f) = with_lfs() else { return };
+    let (state, repo) = open(&f);
+    f.write_file("old.bin", "edited\n").unwrap();
+
+    discard(&state, repo, "old.bin");
+    assert_eq!(text(&f, "old.bin"), "committed\n");
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "old.bin"), "edited\n");
+}
+
+#[test]
+fn undo_brings_back_a_discarded_new_lfs_file() {
+    let Some(f) = with_lfs() else { return };
+    let (state, repo) = open(&f);
+    f.write_file("new.bin", "never committed\n").unwrap();
+
+    discard(&state, repo, "new.bin");
+    assert!(!f.path().join("new.bin").exists());
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "new.bin"), "never committed\n");
+}
+
+#[test]
+fn a_switch_carries_an_lfs_edit_over() {
+    let Some(f) = with_lfs() else { return };
+    f.git(&["config", "lfs.storage", "elsewhere"]).unwrap();
+    std::fs::rename(f.git_dir().join("lfs"), f.git_dir().join("elsewhere")).unwrap();
+    let (state, repo) = open(&f);
+    f.write_file("old.bin", "edited\n").unwrap();
+
+    state
+        .switch_with_autostash(
+            repo,
+            &git_engine::CheckoutTarget::Branch {
+                name: "topic".to_owned(),
+            },
+            "before switch",
+            true,
+        )
+        .unwrap();
+
+    assert_eq!(text(&f, "old.bin"), "edited\n");
+    assert!(f.git_dir().join("elsewhere/objects").is_dir());
+}
+
+// The shared part of a split index was written beside the temporary Git directory and went
+// with it: every later command failed with "index file open failed".
+#[test]
+fn a_discard_leaves_a_split_index_readable() {
+    for already in [true, false] {
+        let f = test_fixtures::linear(2).unwrap();
+        if already {
+            f.git(&["update-index", "--split-index"]).unwrap();
+        } else {
+            f.git(&["config", "core.splitIndex", "true"]).unwrap();
+        }
+        f.write_file("file1.txt", "staged\n").unwrap();
+        f.git(&["add", "file1.txt"]).unwrap();
+        f.write_file("file0.txt", "edited\n").unwrap();
+        let (state, repo) = open(&f);
+
+        discard(&state, repo, "file0.txt");
+        assert_eq!(status(&f), "M  file1.txt\n");
+        state.undo_last(repo).unwrap();
+
+        assert_eq!(status(&f), " M file0.txt\nM  file1.txt\n");
+    }
+}
+
+// `extensions.worktreeConfig` is not read from an included file, so the copied
+// `config.worktree` had no effect.
+#[test]
+fn a_discard_follows_the_worktree_config() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["config", "extensions.worktreeConfig", "true"])
+        .unwrap();
+    f.git(&["config", "--worktree", "core.autocrlf", "true"])
+        .unwrap();
+    f.write_file("file0.txt", "edited\r\n").unwrap();
+    let (state, repo) = open(&f);
+
+    discard(&state, repo, "file0.txt");
+
+    assert_eq!(text(&f, "file0.txt"), "content 0\r\n");
+    assert_eq!(status(&f), "");
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "edited\r\n");
+}
+
+// git-crypt keeps its key under the Git directory and fails without it, so nothing could be
+// discarded in such a repository.
+#[test]
+fn a_filter_finds_its_key_during_a_discard() {
+    let f = test_fixtures::linear(1).unwrap();
+    std::fs::create_dir_all(f.git_dir().join("git-crypt/keys")).unwrap();
+    std::fs::write(f.git_dir().join("git-crypt/keys/default"), "key").unwrap();
+    let filter = r#"cat "$(git rev-parse --git-dir)/git-crypt/keys/default" >/dev/null && cat"#;
+    for (name, value) in [("clean", filter), ("smudge", filter), ("required", "true")] {
+        f.git(&["config", &format!("filter.sealed.{name}"), value])
+            .unwrap();
+    }
+    f.write_file(".gitattributes", "file0.txt filter=sealed\n")
+        .unwrap();
+    f.write_file("file0.txt", "edited\n").unwrap();
+    let (state, repo) = open(&f);
+
+    discard(&state, repo, "file0.txt");
+    assert_eq!(text(&f, "file0.txt"), "content 0\n");
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "file0.txt"), "edited\n");
+}
+
+/// `a.txt` and `other.txt` committed, both changed, `other.txt` staged; `a.txt` discarded.
+fn discarded_beside_staged() -> (Fixture, AppState, RepoId) {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, "a.txt", "a\n").unwrap();
+    f.commit_file(3, "other.txt", "other\n").unwrap();
+    f.write_file("a.txt", "work\n").unwrap();
+    f.write_file("other.txt", "staged\n").unwrap();
+    f.git(&["add", "other.txt"]).unwrap();
+    let (state, repo) = open(&f);
+    discard(&state, repo, "a.txt");
+    assert_eq!(status(&f), "M  other.txt\n");
+    (f, state, repo)
+}
+
+// The stash of `a.txt` records the whole index, and Undo applied all of it.
+#[test]
+fn undoing_a_discard_leaves_a_file_committed_since_alone() {
+    let (f, state, repo) = discarded_beside_staged();
+    f.commit_staged(4, "other").unwrap();
+    f.commit_file(5, "other.txt", "later\n").unwrap();
+
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "a.txt"), "work\n");
+    assert_eq!(text(&f, "other.txt"), "later\n");
+    assert_eq!(status(&f), " M a.txt\n");
+}
+
+#[test]
+fn undoing_a_discard_does_not_bring_back_what_was_reverted_since() {
+    let (f, state, repo) = discarded_beside_staged();
+    f.git(&["restore", "--staged", "--worktree", "other.txt"])
+        .unwrap();
+
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(status(&f), " M a.txt\n");
+    assert_eq!(text(&f, "a.txt"), "work\n");
+}
+
+#[test]
+fn undoing_a_discard_works_beside_a_file_unstaged_since() {
+    let (f, state, repo) = discarded_beside_staged();
+    f.git(&["restore", "--staged", "other.txt"]).unwrap();
+
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(status(&f), " M a.txt\n M other.txt\n");
+    assert_eq!(text(&f, "a.txt"), "work\n");
+    assert_eq!(text(&f, "other.txt"), "staged\n");
+}
+
+// `stash apply --index` could not follow the rename and stopped on a conflict.
+#[test]
+fn undoing_a_discard_of_an_edit_to_a_renamed_file_keeps_the_rename() {
+    for renamed in ["moved.txt", "FILE0.txt"] {
+        let f = test_fixtures::linear(1).unwrap();
+        let ignorecase = cfg!(any(windows, target_os = "macos")).to_string();
+        f.git(&["config", "core.ignorecase", &ignorecase]).unwrap();
+        f.git(&["mv", "file0.txt", renamed]).unwrap();
+        f.write_file(renamed, "content 0\nmore\n").unwrap();
+        let before = status(&f);
+        let (state, repo) = open(&f);
+
+        discard(&state, repo, renamed);
+        assert_eq!(text(&f, renamed), "content 0\n");
+        state.undo_last(repo).unwrap();
+
+        assert_eq!(status(&f), before);
+        assert_eq!(text(&f, renamed), "content 0\nmore\n");
+    }
+}
+
+/// Every kind of change at once: edited, partly staged, staged and deleted on disk, deleted,
+/// new, new in a new folder, a file replaced by a folder and a folder by a file.
+#[test]
+fn an_undo_right_after_puts_every_kind_of_change_back() {
+    let f = test_fixtures::linear(1).unwrap();
+    for (at, name) in ["edit", "part", "gone", "lost", "swap", "dir/leaf"]
+        .into_iter()
+        .enumerate()
+    {
+        f.commit_file(10 + i64::try_from(at).unwrap(), name, "base\n")
+            .unwrap();
+    }
+    let build = || {
+        f.write_file("part", "staged\n").unwrap();
+        f.write_file("gone", "staged\n").unwrap();
+        f.write_file("added", "staged\n").unwrap();
+        f.git(&["add", "part", "gone", "added"]).unwrap();
+        for name in ["edit", "part", "added", "new", "deep/er/new"] {
+            f.write_file(name, "work\n").unwrap();
+        }
+        for name in ["gone", "lost", "swap", "dir/leaf"] {
+            std::fs::remove_file(f.path().join(name)).unwrap();
+        }
+        std::fs::remove_dir(f.path().join("dir")).unwrap();
+        f.write_file("swap/inner", "work\n").unwrap();
+        f.write_file("dir", "work\n").unwrap();
+    };
+    build();
+    let paths: Vec<String> = [
+        "edit",
+        "part",
+        "gone",
+        "added",
+        "lost",
+        "swap",
+        "swap/inner",
+        "dir",
+        "dir/leaf",
+        "new",
+        "deep/er/new",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let seen = || {
+        let all = f
+            .git(&["status", "--porcelain", "--untracked-files=all"])
+            .unwrap();
+        let staged = f.git(&["ls-files", "--stage"]).unwrap();
+        let files: Vec<Option<String>> = paths
+            .iter()
+            .map(|name| std::fs::read_to_string(f.path().join(name)).ok())
+            .collect();
+        (all, staged, files)
+    };
+    let before = seen();
+    let (state, repo) = open(&f);
+
+    state.discard_paths(repo, &paths).unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(seen(), before);
+
+    // A rollback refuses where a file and a folder traded places; the rest it takes.
+    for name in ["swap/inner", "dir"] {
+        std::fs::remove_file(f.path().join(name)).unwrap();
+    }
+    std::fs::remove_dir(f.path().join("swap")).unwrap();
+    let before = seen();
+    state.rollback_to(repo, "HEAD~1", &[]).unwrap();
+    assert_ne!(seen(), before);
+    state.undo_last(repo).unwrap();
+    assert_eq!(seen(), before);
+}
+
+#[test]
+fn undoing_a_discard_refuses_once_the_file_changed_and_says_where_the_work_is() {
+    for staged in [false, true] {
+        let f = test_fixtures::linear(1).unwrap();
+        let (state, repo) = open(&f);
+        f.write_file("file0.txt", "work\n").unwrap();
+        discard(&state, repo, "file0.txt");
+        f.write_file("file0.txt", "later\n").unwrap();
+        if staged {
+            f.git(&["add", "file0.txt"]).unwrap();
+            f.write_file("file0.txt", "content 0\n").unwrap();
+        }
+        let before = (status(&f), text(&f, "file0.txt"));
+
+        let err = state.undo_last(repo).unwrap_err().to_string();
+
+        assert!(err.contains("file0.txt changed"), "{err}");
+        let kept = f
+            .git(&[
+                "for-each-ref",
+                "--format=%(objectname)",
+                "refs/cogit/backup",
+            ])
+            .unwrap();
+        assert!(err.contains(kept.trim()), "{err}");
+        assert_eq!((status(&f), text(&f, "file0.txt")), before);
+        assert!(state.safety_log()[0].undoable);
+    }
+}
+
+// The edits made since went into a backup nobody was told of.
+#[test]
+fn undoing_a_rollback_refuses_once_the_file_was_edited() {
+    for paths in [vec!["a.txt".to_owned()], Vec::new()] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(2, "a.txt", "v1\n").unwrap();
+        f.commit_file(3, "a.txt", "v2\n").unwrap();
+        let (state, repo) = open(&f);
+        state.rollback_to(repo, "HEAD~1", &paths).unwrap();
+        f.write_file("a.txt", "an hour of work\n").unwrap();
+
+        let err = state.undo_last(repo).unwrap_err().to_string();
+        assert!(err.contains("a.txt changed"), "{err}");
+        assert_eq!(text(&f, "a.txt"), "an hour of work\n");
+
+        f.write_file("a.txt", "v1\n").unwrap();
+        state.undo_last(repo).unwrap();
+        assert_eq!(text(&f, "a.txt"), "v2\n");
+        assert_eq!(status(&f), "");
+    }
+}
+
+#[test]
+fn undoing_a_rollback_removes_the_files_it_brought() {
+    for paths in [vec!["old.txt".to_owned()], Vec::new()] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(2, "old.txt", "v1\n").unwrap();
+        f.git(&["rm", "-q", "old.txt"]).unwrap();
+        f.commit_staged(3, "drop").unwrap();
+        let (state, repo) = open(&f);
+
+        state.rollback_to(repo, "HEAD~1", &paths).unwrap();
+        assert_eq!(text(&f, "old.txt"), "v1\n");
+        state.undo_last(repo).unwrap();
+
+        assert!(!f.path().join("old.txt").exists());
+        assert_eq!(status(&f), "");
+    }
+}
+
+// Git replaces a file standing where a folder has to be, and a folder standing where a file
+// has to be, without a word.
+#[test]
+fn undoing_a_discard_never_replaces_what_stands_in_its_way() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("deep/new.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+    discard(&state, repo, "deep/new.txt");
+    f.write_file("deep", "a file now\n").unwrap();
+
+    let err = state.undo_last(repo).unwrap_err().to_string();
+    assert!(err.contains("deep"), "{err}");
+    assert_eq!(text(&f, "deep"), "a file now\n");
+
+    std::fs::remove_file(f.path().join("deep")).unwrap();
+    f.write_file("deep/new.txt/inner.txt", "a folder now\n")
+        .unwrap();
+    assert!(state.undo_last(repo).is_err());
+    assert_eq!(text(&f, "deep/new.txt/inner.txt"), "a folder now\n");
+}
+
+/// Fails on the way out for `poison`, as a smudge filter that cannot fetch an old version.
+fn failing_smudge(f: &Fixture) {
+    for (name, value) in [
+        ("clean", "cat"),
+        ("smudge", "! grep poison"),
+        ("required", "true"),
+    ] {
+        f.git(&["config", &format!("filter.brittle.{name}"), value])
+            .unwrap();
+    }
+    f.write_file(".git/info/attributes", "b.txt filter=brittle\n")
+        .unwrap();
+}
+
+#[test]
+fn a_rollback_that_fails_halfway_can_be_undone() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, "b.txt", "poison\n").unwrap();
+    f.commit_file(3, "a.txt", "v1\n").unwrap();
+    f.commit_file(4, "a.txt", "v2\n").unwrap();
+    f.commit_file(5, "b.txt", "fine\n").unwrap();
+    f.write_file("a.txt", "work\n").unwrap();
+    failing_smudge(&f);
+    let (state, repo) = open(&f);
+    let paths = ["a.txt".to_owned(), "b.txt".to_owned()];
+
+    assert!(state.rollback_to(repo, "HEAD~2", &paths).is_err());
+    assert_eq!(text(&f, "a.txt"), "v1\n");
+
+    f.git(&["config", "filter.brittle.smudge", "cat"]).unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "a.txt"), "work\n");
+    assert_eq!(text(&f, "b.txt"), "fine\n");
+}
+
+#[test]
+fn a_delete_that_fails_halfway_can_be_undone() {
+    let f = test_fixtures::linear(2).unwrap();
+    f.write_file("file0.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+    let paths = ["file0.txt".to_owned(), "file1.txt".to_owned()];
+
+    let halfway = |paths: &[std::path::PathBuf]| {
+        std::fs::remove_file(&paths[0])?;
+        Err(std::io::Error::other("the bin is full"))
+    };
+    assert!(state.move_to_trash(repo, &paths, halfway).is_err());
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "file0.txt"), "work\n");
+    assert_eq!(text(&f, "file1.txt"), "content 1\n");
+}
+
+/// `file0.txt` edited behind `flag`, a visible edit in `file1.txt`.
+fn hidden_edit(flag: git_engine::IndexFlag) -> (Fixture, AppState, RepoId) {
+    let f = test_fixtures::linear(2).unwrap();
+    f.commit_file(5, "file0.txt", "second\n").unwrap();
+    f.git(&["branch", "topic"]).unwrap();
+    let (state, repo) = open(&f);
+    state
+        .set_index_flag(repo, &["file0.txt".to_owned()], flag, true)
+        .unwrap();
+    f.write_file("file0.txt", "hidden\n").unwrap();
+    f.write_file("file1.txt", "visible\n").unwrap();
+    (f, state, repo)
+}
+
+fn refused(f: &Fixture, result: Result<(), git_engine::GitError>) {
+    let err = result.unwrap_err().to_string();
+    assert!(err.contains("file0.txt"), "{err}");
+    assert_eq!(text(f, "file0.txt"), "hidden\n");
+    assert_eq!(text(f, "file1.txt"), "visible\n");
+}
+
+// Status does not list such a file, so nothing was kept of it and nobody was warned.
+#[test]
+fn edits_behind_assume_unchanged_are_not_overwritten() {
+    use git_engine::{IndexFlag, ResetMode};
+    let (f, state, repo) = hidden_edit(IndexFlag::AssumeUnchanged);
+    let one = ["file0.txt".to_owned()];
+    let topic = git_engine::CheckoutTarget::Branch {
+        name: "topic".to_owned(),
+    };
+
+    refused(&f, state.reset_to(repo, "HEAD", ResetMode::Hard));
+    refused(&f, state.rollback_to(repo, "HEAD~1", &[]));
+    refused(&f, state.rollback_to(repo, "HEAD~1", &one));
+    refused(&f, state.discard_paths(repo, &one));
+    refused(
+        &f,
+        state
+            .switch_with_autostash(repo, &topic, "before switch", true)
+            .map(drop),
+    );
+    let head = f.oid("HEAD").unwrap();
+    refused(&f, state.cherry_pick(repo, true, &[head]));
+}
+
+#[test]
+fn edits_behind_skip_worktree_are_not_overwritten() {
+    let (f, state, repo) = hidden_edit(git_engine::IndexFlag::SkipWorktree);
+
+    refused(&f, state.rollback_to(repo, "HEAD~1", &[]));
+    refused(
+        &f,
+        state.rollback_to(repo, "HEAD~1", &["file0.txt".to_owned()]),
+    );
+}
+
+#[test]
+fn a_hidden_edit_nothing_would_overwrite_is_no_reason_to_refuse() {
+    use git_engine::{IndexFlag, ResetMode};
+    let (f, state, repo) = hidden_edit(IndexFlag::AssumeUnchanged);
+    discard(&state, repo, "file1.txt");
+    state.undo_last(repo).unwrap();
+    state
+        .rollback_to(repo, "HEAD~1", &["file1.txt".to_owned()])
+        .unwrap();
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+
+    let (f, state, repo) = hidden_edit(IndexFlag::SkipWorktree);
+    state.reset_to(repo, "HEAD", ResetMode::Hard).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+    // The same version there and here: git leaves the file alone.
+    f.write_file("file1.txt", "visible\n").unwrap();
+    state.rollback_to(repo, "topic", &[]).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+
+    let (f, state, repo) = hidden_edit(IndexFlag::AssumeUnchanged);
+    f.write_file("file0.txt", "second\n").unwrap();
+    state.reset_to(repo, "HEAD", ResetMode::Hard).unwrap();
+    assert_eq!(text(&f, "file1.txt"), "content 1\n");
+}
+
+#[test]
+fn a_worktree_with_a_hidden_edit_is_not_removed_by_force() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let f = test_fixtures::linear(1).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let dir = outside.path().join("linked");
+        f.git(&["worktree", "add", "--detach", dir.to_str().unwrap()])
+            .unwrap();
+        f.git_in(&dir, &["update-index", flag, "file0.txt"])
+            .unwrap();
+        std::fs::write(dir.join("file0.txt"), "hidden\n").unwrap();
+        let (state, repo) = open(&f);
+
+        let err = state
+            .remove_worktree(repo, dir.to_str().unwrap(), true)
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("file0.txt"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("file0.txt")).unwrap(),
+            "hidden\n"
+        );
+    }
+}
+
+#[test]
+fn undoing_a_rollback_works_in_a_sparse_checkout() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(10, "in/a.txt", "v1\n").unwrap();
+    f.commit_file(11, "out/b.txt", "v1\n").unwrap();
+    f.commit_file(12, "in/a.txt", "v2\n").unwrap();
+    f.commit_file(13, "out/new.txt", "v1\n").unwrap();
+    f.commit_file(14, "out/b.txt", "v2\n").unwrap();
+    f.git(&["sparse-checkout", "set", "in"]).unwrap();
+    f.write_file("in/a.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state.rollback_to(repo, "HEAD~3", &[]).unwrap();
+    assert_eq!(text(&f, "in/a.txt"), "v1\n");
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "in/a.txt"), "work\n");
+    assert_eq!(status(&f), " M in/a.txt\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn undoing_a_delete_keeps_the_executable_bit_and_the_links() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "real.txt", "real\n").unwrap();
+    f.write_file("run.sh", "#!/bin/sh\n").unwrap();
+    let run = f.path().join("run.sh");
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("real.txt", f.path().join("link")).unwrap();
+    symlink("nowhere", f.path().join("dangling")).unwrap();
+    let (state, repo) = open(&f);
+    let paths = ["run.sh", "link", "dangling"].map(str::to_owned);
+
+    state
+        .move_to_trash(repo, &paths, |files| {
+            files.iter().try_for_each(std::fs::remove_file)
+        })
+        .unwrap();
+    state.undo_last(repo).unwrap();
+
+    let mode = std::fs::metadata(&run).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111);
+    let target = |name: &str| std::fs::read_link(f.path().join(name)).unwrap();
+    assert_eq!(target("link"), std::path::Path::new("real.txt"));
+    assert_eq!(target("dangling"), std::path::Path::new("nowhere"));
+    assert_eq!(text(&f, "real.txt"), "real\n");
+}

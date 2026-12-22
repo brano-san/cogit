@@ -131,7 +131,29 @@ impl AppState {
         request: &git_engine::TagRequest,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
-        self.handle(repo)?.create_tag(request)
+        let handle = self.handle(repo)?;
+        let name = request.name.trim();
+        // The object of an annotated tag has a message and a signature of its own.
+        let Some(oid) = handle.tag_target(name).filter(|_| request.force) else {
+            return handle.create_tag(request);
+        };
+        handle
+            .pin_for_undo(&oid)
+            .map_err(|err| crate::backup_failed("moving a tag", &err))?;
+        let created = handle.create_tag(request);
+        match handle.tag_target(name) {
+            Some(after) if created.is_ok() && after != oid => self.record(
+                repo,
+                format!("Move tag {name}"),
+                Recovery::MovedTag {
+                    name: name.to_owned(),
+                    oid,
+                    after,
+                },
+            ),
+            _ => self.unpin(&handle, repo, &oid, None),
+        }
+        created
     }
 
     pub(crate) fn local_delete_remote_tag(

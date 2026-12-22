@@ -124,26 +124,31 @@ impl AppState {
             let kept = handle
                 .keep_files(&files)
                 .map_err(|err| backup_failed("discarding", &err))?;
-            handle.discard(paths)?;
+            let discarded = handle.discard(paths);
             let left = handle.file_hashes(paths).map_err(|err| {
                 crate::safety::retain_blobs(
                     handle,
-                    files
-                        .iter()
-                        .zip(&kept)
-                        .map(|(path, id)| (path.as_str(), id.as_str())),
+                    kept.iter()
+                        .map(|file| (file.path.as_str(), file.oid.as_str())),
                     err,
                 )
             })?;
+            let untouched = |file: &git_engine::KeptFile| {
+                let mut now = paths.iter().zip(&left);
+                now.any(|(path, now)| *path == file.path && now.as_ref() == Some(&file.oid))
+            };
+            if discarded.is_err() && kept.iter().all(untouched) {
+                return discarded;
+            }
             self.record(
                 repo,
                 format!("Discard {}", named(paths)),
                 Recovery::Discarded {
                     left: paths.iter().cloned().zip(left).collect(),
-                    kept: files.into_iter().zip(kept).collect(),
+                    kept,
                 },
             );
-            return Ok(());
+            return discarded;
         }
         // Read before the stash, which empties the folder at a new file: only these did it take.
         let taken = handle.stashable(paths)?;
@@ -153,33 +158,27 @@ impl AppState {
             .backup_paths(paths, &format!("cogit: discard {}", named(paths)))
             .map_err(|err| backup_failed("discarding", &err))?;
         let Some(oid) = stashed else {
+            handle.refuse_hidden_edits(paths, false)?;
             handle.discard(paths)?;
             self.record(repo, format!("Discard {}", named(paths)), Recovery::None);
             return Ok(());
         };
 
         // A stash of paths takes their staged side too, and only the unstaged one goes.
-        let staged = handle.staged_in_stash(&oid, &taken).inspect_err(|_| {
-            self.record(
-                repo,
-                format!("Restore files after incomplete discard ({oid})"),
-                Recovery::Stash { oid: oid.clone() },
-            );
-        })?;
-        if staged.is_empty() {
-            self.record(
-                repo,
-                format!("Discard {}", named(paths)),
-                Recovery::Stash { oid },
-            );
-            return Ok(());
-        }
-        let restored = handle.restore_staged_from(&oid, &staged);
-        // Recorded whatever came of it: until the restore, the staged side is in the stash only.
-        self.record(
+        let restored = handle.staged_in_stash(&oid, &taken).and_then(|staged| {
+            if staged.is_empty() {
+                Ok(())
+            } else {
+                handle.restore_staged_from(&oid, &staged)
+            }
+        });
+        let files = handle.files_in_stash(&oid, paths);
+        self.record_overwritten(
             repo,
+            handle,
             format!("Discard {}", named(paths)),
-            Recovery::Discard { staged, stash: oid },
+            Some(oid),
+            files,
         );
         restored
     }
@@ -222,14 +221,8 @@ impl AppState {
         let finishing = handle
             .state()
             .is_ok_and(|state| state.is_interrupted_operation());
-        // What an amend replaces: undo puts HEAD back on it softly, the amended changes
-        // staged again, so nothing the amend took in is lost and no dialog has to ask first.
         let replaced = if request.amend && !finishing {
-            match handle.head()? {
-                git_engine::Head::Branch { name, oid } => Some((Some(name), oid)),
-                git_engine::Head::Detached { oid } => Some((None, oid)),
-                git_engine::Head::Unborn { .. } => None,
-            }
+            Some(handle.head()?)
         } else {
             None
         };
@@ -238,23 +231,40 @@ impl AppState {
         if finishing {
             self.settle_moves(repo, pending, false);
         }
-        if let Some((branch, was)) = replaced {
-            self.record(
-                repo,
-                format!("Amend {}", &was[..was.len().min(8)]),
-                crate::Recovery::Reset {
-                    branch,
-                    oid: was,
-                    mode: git_engine::ResetMode::Soft,
-                    stash: None,
-                    kept: Vec::new(),
-                    after: Some(oid.clone()),
-                    index: None,
-                    index_at: None,
-                },
-            );
+        if let Some(replaced) = replaced {
+            self.record_amend(repo, "Amend", replaced, &oid);
         }
         Ok(oid)
+    }
+
+    /// Undo puts HEAD back on the commit an amend replaced, softly: the amended changes are
+    /// staged again, so nothing it took in is lost and no dialog has to ask first.
+    pub(crate) fn record_amend(
+        &self,
+        repo: RepoId,
+        verb: &str,
+        replaced: git_engine::Head,
+        after: &str,
+    ) {
+        let (branch, oid) = match replaced {
+            git_engine::Head::Branch { name, oid } => (Some(name), oid),
+            git_engine::Head::Detached { oid } => (None, oid),
+            git_engine::Head::Unborn { .. } => return,
+        };
+        self.record(
+            repo,
+            format!("{verb} {}", &oid[..oid.len().min(8)]),
+            Recovery::Reset {
+                branch,
+                oid,
+                mode: git_engine::ResetMode::Soft,
+                stash: None,
+                kept: Vec::new(),
+                after: Some(after.to_owned()),
+                index: None,
+                index_at: None,
+            },
+        );
     }
 
     pub(crate) fn local_wants_maintenance(

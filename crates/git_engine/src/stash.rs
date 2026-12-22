@@ -106,6 +106,13 @@ impl RepoHandle {
         untracked: bool,
         paths: &[String],
     ) -> Result<Option<String>> {
+        // A stash of the whole tree resets it; one of paths touches only what status lists.
+        if paths.is_empty()
+            && let Err(refusal) = self.refuse_hidden_edits(&[], false)
+            && (untracked || self.has_tracked_changes()?)
+        {
+            return Err(refusal);
+        }
         let head = self.resolve_commit("HEAD")?;
         if self
             .repo
@@ -140,15 +147,32 @@ impl RepoHandle {
                 std::fs::copy(from, dir.join(name))?;
             }
         }
+        // Where git-crypt looks for its keys: under the Git directory.
+        let keys = self.common_dir().join("git-crypt/keys");
+        if keys.try_exists()? {
+            std::fs::create_dir_all(dir.join("git-crypt/keys"))?;
+            for key in std::fs::read_dir(keys)? {
+                let key = key?;
+                std::fs::copy(key.path(), dir.join("git-crypt/keys").join(key.file_name()))?;
+            }
+        }
+        let snapshot = self.repo.config_snapshot();
         let config = self.common_dir().join("config");
         if config.try_exists()? {
             let path = crate::native_path(&config)
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"")
                 .replace('\n', "\\n");
+            // Git reads these from the file itself, never from an included one, and an
+            // extension only beside a version.
+            let extensions = if snapshot.boolean("extensions.worktreeConfig") == Some(true) {
+                "[core]\nrepositoryformatversion = 0\n[extensions]\nworktreeConfig = true\n"
+            } else {
+                ""
+            };
             std::fs::write(
                 dir.join("config"),
-                format!("[include]\npath = \"{path}\"\n"),
+                format!("{extensions}[include]\npath = \"{path}\"\n"),
             )?;
         }
         let scratch = crate::commit_write::Scratch::beside_index(self, "private");
@@ -190,8 +214,23 @@ impl RepoHandle {
             })
         })
         .collect::<Result<Vec<_>>>()?;
+        // Both would go into this directory and away with it: the objects Git LFS writes, and
+        // the shared part of a split index the repository is left pointing at.
+        let storage = snapshot
+            .string("lfs.storage")
+            .map_or_else(|| "lfs".to_owned(), |path| path.to_string());
+        let storage = std::path::absolute(self.common_dir().join(storage))?;
+        let settings = crate::network::config_env(&[
+            ("lfs.storage".to_owned(), crate::native_path(&storage)),
+            ("core.splitIndex".to_owned(), "false".to_owned()),
+        ]);
         let mut env = env;
         env.push(("GIT_LITERAL_PATHSPECS", "1"));
+        env.extend(
+            settings
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        );
         let result = self.write_git_with_env(&args, &env);
         let reference = dir.join("refs/stash");
         let oid = match std::fs::read_to_string(reference) {

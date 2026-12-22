@@ -23,6 +23,67 @@ pub struct IndexEditorSides {
     pub index_identity: Option<String>,
 }
 
+/// A file kept in the object store, and what else it takes to write it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptFile {
+    pub path: String,
+    pub oid: String,
+    pub kind: KeptKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeptKind {
+    File,
+    Executable,
+    /// The object holds the link's target.
+    Link,
+}
+
+impl KeptKind {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        if meta.is_symlink() {
+            return Self::Link;
+        }
+        #[cfg(unix)]
+        if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o100 != 0 {
+            return Self::Executable;
+        }
+        Self::File
+    }
+}
+
+/// As git sets the bit: executable by whoever may read the file.
+#[cfg(unix)]
+fn set_executable(file: &Path, on: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = std::fs::metadata(file)?.permissions().mode();
+    let wanted = if on {
+        mode | ((mode & 0o444) >> 2)
+    } else {
+        mode & !0o111
+    };
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(wanted))
+}
+
+#[cfg(unix)]
+fn link(target: &Path, file: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, file)
+}
+
+#[cfg(windows)]
+fn link(target: &Path, file: &Path) -> std::io::Result<()> {
+    if file
+        .parent()
+        .is_some_and(|folder| folder.join(target).is_dir())
+    {
+        std::os::windows::fs::symlink_dir(target, file)
+    } else {
+        std::os::windows::fs::symlink_file(target, file)
+    }
+}
+
 fn as_text(bytes: Option<Vec<u8>>) -> std::result::Result<Option<String>, ()> {
     match bytes {
         None => Ok(None),
@@ -135,21 +196,55 @@ impl RepoHandle {
 
     /// Each file as it is on disk, kept in the object store: what Delete throws away, for
     /// Undo to write back. Read whole, not through the journal's trimmed record.
-    pub fn keep_files(&self, paths: &[String]) -> Result<Vec<String>> {
+    pub fn keep_files(&self, paths: &[String]) -> Result<Vec<KeptFile>> {
         let mut kept = Vec::with_capacity(paths.len());
-        for batch in crate::runner::command_line_batches(paths) {
-            let mut args = vec!["hash-object", "-w", "--no-filters", "--"];
-            args.extend(batch.iter().map(String::as_str));
-            kept.extend(self.read_git_literal(&args)?.lines().map(str::to_owned));
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let kind = KeptKind::of(&self.root().join(path).symlink_metadata()?);
+            let oid = if kind == KeptKind::Link {
+                self.repo
+                    .write_blob(self.link_target(path)?)
+                    .map_err(|err| GitError::Internal(format!("cannot keep {path}: {err}")))?
+                    .to_string()
+            } else {
+                files.push(path.clone());
+                String::new()
+            };
+            kept.push(KeptFile {
+                path: path.clone(),
+                oid,
+                kind,
+            });
         }
-        if kept.len() != paths.len() {
+        let hashes = self.hash_files(&["hash-object", "-w", "--no-filters", "--"], &files)?;
+        let regular = kept.iter_mut().filter(|file| file.kind != KeptKind::Link);
+        for (file, hash) in regular.zip(hashes) {
+            file.oid = hash;
+        }
+        Ok(kept)
+    }
+
+    pub(crate) fn hash_files(&self, command: &[&str], paths: &[String]) -> Result<Vec<String>> {
+        let mut hashes = Vec::with_capacity(paths.len());
+        for batch in crate::runner::command_line_batches(paths) {
+            let mut args = command.to_vec();
+            args.extend(batch.iter().map(String::as_str));
+            hashes.extend(self.read_git_literal(&args)?.lines().map(str::to_owned));
+        }
+        if hashes.len() != paths.len() {
             return Err(GitError::Internal(format!(
-                "git kept {} of {} files",
-                kept.len(),
+                "git hashed {} of {} files",
+                hashes.len(),
                 paths.len()
             )));
         }
-        Ok(kept)
+        Ok(hashes)
+    }
+
+    /// `hash-object` would read the file the link leads to.
+    fn link_target(&self, path: &str) -> Result<Vec<u8>> {
+        let target = std::fs::read_link(self.root().join(path))?;
+        Ok(target.into_os_string().into_encoded_bytes())
     }
 
     /// Files of `rev` (within `paths`, or all) that the index does not track but the disk
@@ -229,40 +324,50 @@ impl RepoHandle {
     }
 
     /// What `keep_files` kept, written back — never over a file that is there again.
-    pub fn write_back(&self, kept: &[(String, String)]) -> Result<()> {
-        if let Some((path, _)) = kept
+    pub fn write_back(&self, kept: &[KeptFile]) -> Result<()> {
+        if let Some(file) = kept
             .iter()
-            .find(|(path, _)| self.root().join(path).exists())
+            .find(|file| self.root().join(&file.path).symlink_metadata().is_ok())
         {
             return Err(GitError::InvalidState(format!(
-                "{path} is there again: Undo would write over it"
+                "{} is there again: Undo would write over it",
+                file.path
             )));
         }
         self.write_kept(kept)
     }
 
     pub fn file_hashes(&self, paths: &[String]) -> Result<Vec<Option<String>>> {
-        let present: Vec<String> = paths
-            .iter()
-            .filter(|path| self.root().join(path).is_file())
-            .cloned()
-            .collect();
-        let mut hashes = Vec::with_capacity(present.len());
-        for batch in crate::runner::command_line_batches(&present) {
-            let mut args = vec!["hash-object", "--no-filters", "--"];
-            args.extend(batch.iter().map(String::as_str));
-            hashes.extend(self.read_git_literal(&args)?.lines().map(str::to_owned));
+        let mut found = Vec::with_capacity(paths.len());
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let meta = self.root().join(path).symlink_metadata();
+            found.push(match meta {
+                Ok(meta) if meta.is_symlink() => {
+                    let kind = gix::objs::Kind::Blob;
+                    let target = self.link_target(path)?;
+                    let id = gix::objs::compute_hash(self.repo.object_hash(), kind, &target)
+                        .map_err(|err| GitError::Internal(format!("cannot hash {path}: {err}")))?;
+                    Some(id.to_string())
+                }
+                Ok(meta) if meta.is_file() => {
+                    files.push(path.clone());
+                    Some(String::new())
+                }
+                _ => None,
+            });
         }
-        let mut hashes = hashes.into_iter();
-        Ok(paths
-            .iter()
-            .map(|path| present.contains(path).then(|| hashes.next()).flatten())
-            .collect())
+        let hashes = self.hash_files(&["hash-object", "--no-filters", "--"], &files)?;
+        let regular = found.iter_mut().flatten().filter(|hash| hash.is_empty());
+        for (slot, hash) in regular.zip(hashes) {
+            *slot = hash;
+        }
+        Ok(found)
     }
 
     pub fn write_back_over(
         &self,
-        kept: &[(String, String)],
+        kept: &[KeptFile],
         left: &[(String, Option<String>)],
     ) -> Result<()> {
         let paths: Vec<String> = left.iter().map(|(path, _)| path.clone()).collect();
@@ -277,7 +382,7 @@ impl RepoHandle {
         // the index. Undo takes that restored copy away because the path was absent.
         if kept.len() < left.len() {
             let saved: std::collections::HashSet<&str> =
-                kept.iter().map(|(path, _)| path.as_str()).collect();
+                kept.iter().map(|file| file.path.as_str()).collect();
             for (path, _) in left
                 .iter()
                 .filter(|(path, left)| left.is_some() && !saved.contains(path.as_str()))
@@ -288,8 +393,8 @@ impl RepoHandle {
         Ok(())
     }
 
-    pub(crate) fn write_kept(&self, kept: &[(String, String)]) -> Result<()> {
-        for (path, oid) in kept {
+    pub(crate) fn write_kept(&self, kept: &[KeptFile]) -> Result<()> {
+        for KeptFile { path, oid, kind } in kept {
             let id = gix::ObjectId::from_hex(oid.as_bytes())
                 .map_err(|err| GitError::Internal(format!("bad kept object {oid}: {err}")))?;
             let bytes = self
@@ -302,7 +407,20 @@ impl RepoHandle {
             if let Some(folder) = file.parent() {
                 std::fs::create_dir_all(folder)?;
             }
-            std::fs::write(file, bytes)?;
+            // Written through, a link would change the file it leads to.
+            let there = file.symlink_metadata();
+            if there.is_ok_and(|meta| meta.is_symlink() || *kind == KeptKind::Link) {
+                std::fs::remove_file(&file)?;
+            }
+            if *kind == KeptKind::Link {
+                let target = gix::path::from_byte_slice(&bytes)
+                    .map_err(|err| GitError::InvalidState(format!("cannot link {path}: {err}")))?;
+                link(target, &file)?;
+                continue;
+            }
+            std::fs::write(&file, bytes)?;
+            #[cfg(unix)]
+            set_executable(&file, *kind == KeptKind::Executable)?;
         }
         Ok(())
     }

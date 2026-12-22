@@ -141,19 +141,16 @@ impl RepoHandle {
     }
 
     /// Each of `paths` as on disk, kept in the object store; `None` where there is no file.
-    pub fn keep_present(&self, paths: &[String]) -> Result<Vec<(String, Option<String>)>> {
-        let present: Vec<String> = paths
-            .iter()
-            .filter(|path| self.root().join(path).is_file())
-            .cloned()
-            .collect();
-        let mut kept = self.keep_files(&present)?.into_iter();
+    pub fn keep_present(&self, paths: &[String]) -> Result<Vec<(String, Option<crate::KeptFile>)>> {
+        let there = |path: &&String| {
+            let meta = self.root().join(path).symlink_metadata();
+            meta.is_ok_and(|meta| !meta.is_dir())
+        };
+        let present: Vec<String> = paths.iter().filter(there).cloned().collect();
+        let mut kept = self.keep_files(&present)?.into_iter().peekable();
         Ok(paths
             .iter()
-            .map(|path| {
-                let oid = present.contains(path).then(|| kept.next()).flatten();
-                (path.clone(), oid)
-            })
+            .map(|path| (path.clone(), kept.next_if(|file| file.path == *path)))
             .collect())
     }
 
@@ -238,7 +235,7 @@ impl RepoHandle {
     pub fn undo_stash_pick(
         &self,
         head: &str,
-        kept: &[(String, Option<String>)],
+        kept: &[(String, Option<crate::KeptFile>)],
         left: &[(String, Option<String>)],
     ) -> Result<()> {
         let paths: Vec<String> = left.iter().map(|(path, _)| path.clone()).collect();
@@ -249,9 +246,9 @@ impl RepoHandle {
             )));
         }
         let mut back = Vec::new();
-        for (path, oid) in kept {
-            match oid {
-                Some(oid) => back.push((path.clone(), oid.clone())),
+        for (path, file) in kept {
+            match file {
+                Some(file) => back.push(file.clone()),
                 None => match std::fs::remove_file(self.root().join(path)) {
                     Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
                         return Err(err.into());
