@@ -160,7 +160,7 @@
   import { isChange } from "$lib/stage-all";
   import { commitFileMenu, menuRows, modeSelection, worktreeFileMenu } from "$lib/file-menu";
   import { fileName, runFileMenuCommand, type FileActions, type FileScope } from "$lib/file-actions";
-  import { listedMessage } from "$lib/file-dialogs";
+  import { discardQuestion, listedMessage } from "$lib/file-dialogs";
   import * as fileMenus from "$lib/ipc/file-menus";
   import { desktop } from "$stores/desktop.svelte";
   import { groupChoices, parseRepoCommand, repoMenu } from "$lib/repo-menu";
@@ -357,7 +357,7 @@
   $effect(() => installMacEditContext(window, focused === "files" ? "files" : null));
   $effect(() => onMenuAction(window, (action) => {
     if (action === "edit-undo" && focused === "files" && !editContext("files", document.activeElement, modals.any).nativeUndo) {
-      void discardFromToolbar(targetsOf("discard", toolbarFacts));
+      void discard(targetsOf("discard", toolbarFacts));
     }
   }));
   $effect(() => installSelectAll(window, () => (modals.any ? "modal" : focused)));
@@ -1202,7 +1202,7 @@
     if (primary(event, ON_MAC) && !event.shiftKey && !event.altKey && event.code === "KeyZ") {
       if (focused === "files" && !typing(event)) {
         event.preventDefault();
-        void discardFromToolbar(targetsOf("discard", toolbarFacts));
+        void discard(targetsOf("discard", toolbarFacts));
       }
       return;
     }
@@ -1451,38 +1451,18 @@ ${event.error}`,
     }
   }
 
-  function discardQuestion(paths: string[]) {
-    const what = paths.length === 1 ? paths[0] : `${paths.length} files`;
-    const modules = paths.filter((path) => rowFile(path).mode === "submodule");
-    if (modules.length === 0) return `Discard the changes in ${what}? Undo can bring them back.`;
-    const named = modules.length === 1 ? `Submodule ${modules[0]}` : `${modules.length} submodules`;
-    return `Discard the changes in ${what}? ${named} will be reset to the commit this repository records; Undo cannot move it back.`;
-  }
-
+  /** The file menu, the toolbar and Ctrl+Z; focus on Cancel (R-255). */
   async function discard(paths: string[]) {
-    const id = repository.current?.repo;
-    if (!id) return;
-    const confirmed = await confirmation.ask({
-      title: "Discard",
-      message: listedMessage(discardQuestion(paths), paths),
-      confirm: "Discard",
-      warning: true,
-    });
-    if (!confirmed || repository.current?.repo !== id) return;
-    await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
-  }
-
-  /** Toolbar Discard asks in the app's own modal, focus on Cancel (R-255). */
-  async function discardFromToolbar(paths: string[]) {
     const id = repository.current?.repo;
     if (!id || paths.length === 0) return;
     const go = await confirmation.ask({
       title: "Discard Changes",
-      message: discardQuestion(paths),
+      message: discardQuestion(paths, paths.filter((path) => rowFile(path).mode === "submodule")),
       confirm: "Discard",
       warning: true,
     });
-    if (go && repository.current?.repo === id) await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
+    if (!go || repository.current?.repo !== id) return;
+    await mutate((repo) => worktree.discard(repo, paths), paths, true, id);
   }
 
   /** To the Recycle Bin, from the menu and the list's own Delete button alike (#40). */
@@ -4536,7 +4516,7 @@ ${event.error}`,
             void toolbar.set("deleteMergedAfterPull", !toolbar.prefs.deleteMergedAfterPull),
           stage: actions.stage,
           unstage: actions.unstage,
-          discard: () => void discardFromToolbar(targetsOf("discard", toolbarFacts)),
+          discard: () => void discard(targetsOf("discard", toolbarFacts)),
           merge: () => mergeSelected(),
           rebase: () => rebaseSelected(),
           "rebase-i": actions["rebase-i"],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editedSides, editorSide, forDisk, listedMessage, removeRows } from "./file-dialogs";
+import { discardQuestion, editedSides, editorSide, forDisk, listedMessage, removeRows } from "./file-dialogs";
 
 describe("removeRows", () => {
   it("splits each path into name and directory, in path order", () => {
@@ -7,6 +7,20 @@ describe("removeRows", () => {
       { path: "README.md", name: "README.md", directory: "" },
       { path: "src/lib/a.ts", name: "a.ts", directory: "src/lib" },
     ]);
+  });
+});
+
+describe("discardQuestion", () => {
+  it("names the files that are about to lose their changes", () => {
+    expect(discardQuestion(["a.txt", "b.txt"], [])).toBe(
+      "Discard the changes in 2 files? Undo can bring them back.\n\na.txt\nb.txt",
+    );
+  });
+
+  it("does not promise Undo for a submodule", () => {
+    const question = discardQuestion(["lib"], ["lib"]);
+    expect(question).toContain("Submodule lib will be reset");
+    expect(question).not.toContain("Undo can bring");
   });
 });
 
