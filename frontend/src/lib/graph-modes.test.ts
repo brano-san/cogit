@@ -24,7 +24,7 @@ const ticked = new Set(["HEAD", "local:topic", "local:main", "remote:origin/topi
 
 describe("checkedTips", () => {
   it("lists the ticked branches by name, each with the slot of its name", () => {
-    expect(checkedTips(branches, ticked)).toEqual([
+    expect(checkedTips(branches, ticked, ["origin"])).toEqual([
       { name: "main", oid: "m", slot: branchSlot("main") },
       { name: "origin/topic", oid: "r", slot: branchSlot("topic") },
       { name: "topic", oid: "t", slot: branchSlot("topic") },
@@ -32,13 +32,13 @@ describe("checkedTips", () => {
   });
 
   it("gives a remote branch the colour of the local one it mirrors", () => {
-    const [, remote, local] = checkedTips(branches, ticked);
+    const [, remote, local] = checkedTips(branches, ticked, ["origin"]);
     expect(remote!.slot).toBe(local!.slot);
   });
 });
 
 describe("paintRequest", () => {
-  const tips = checkedTips(branches, ticked);
+  const tips = checkedTips(branches, ticked, ["origin"]);
 
   it("colours the ticked branches by default", () => {
     expect(GRAPH_MODE_DEFAULTS.highlightChecked).toBe(true);
@@ -136,7 +136,7 @@ describe("focusLane", () => {
       { name: "feature/x", kind: "local" as const, oid: "a" },
       { name: "origin/feature/x", kind: "remote" as const, oid: "b" },
     ];
-    const tips = branchTips(branches);
+    const tips = branchTips(branches, ["origin"]);
     expect(tips.map((tip) => tip.slot)).toEqual([branchSlot("feature/x"), branchSlot("feature/x")]);
     expect(paintRequest({ ...on, highlightChecked: false }, tips)?.tips).toHaveLength(2);
   });

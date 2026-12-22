@@ -575,8 +575,8 @@
   const filterless = $derived(isEmptyQuery(graph.query));
   const paintTips = $derived(
     modes.coloring === "branch"
-      ? branchTips(repository.current?.branches ?? [])
-      : modes.highlightChecked ? checkedTips(repository.current?.branches ?? [], ticks) : [],
+      ? branchTips(repository.current?.branches ?? [], network.remotes)
+      : modes.highlightChecked ? checkedTips(repository.current?.branches ?? [], ticks, network.remotes) : [],
   );
   const paint = $derived(filterless ? paintRequest(modes, paintTips, selection) : null);
   $effect(() => {

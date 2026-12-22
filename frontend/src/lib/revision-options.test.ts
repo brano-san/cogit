@@ -10,7 +10,7 @@ const branches = [branch("main", "local"), branch("dev", "local"), branch("origi
 
 describe("revisionOptions", () => {
   it("lists HEAD and the selected commit first, then branches and tags in groups", () => {
-    const options = revisionOptions({ branches, tags: [tag("v1")], selectedCommit: "c".repeat(40) });
+    const options = revisionOptions({ branches, remotes: ["origin"], tags: [tag("v1")], selectedCommit: "c".repeat(40) });
     expect(options.map((o) => [o.group, o.label])).toEqual([
       ["", "HEAD"],
       ["", "Selected commit"],
@@ -23,13 +23,13 @@ describe("revisionOptions", () => {
   });
 
   it("leaves out the selected commit when none is selected and the remote HEAD alias", () => {
-    const labels = revisionOptions({ branches, tags: [] }).map((o) => o.label);
+    const labels = revisionOptions({ branches, remotes: ["origin"], tags: [] }).map((o) => o.label);
     expect(labels).not.toContain("Selected commit");
     expect(labels).not.toContain("origin/HEAD");
   });
 
   it("disables a branch held by another worktree, with where", () => {
-    const options = revisionOptions({ branches, tags: [], special: false, held: new Map([["dev", "C:/wt/dev"]]) });
+    const options = revisionOptions({ branches, remotes: ["origin"], tags: [], special: false, held: new Map([["dev", "C:/wt/dev"]]) });
     const dev = options.find((o) => o.label === "dev")!;
     expect(dev.disabled).toBe(true);
     expect(dev.reason).toBe("Checked out in C:/wt/dev");
@@ -37,7 +37,7 @@ describe("revisionOptions", () => {
   });
 
   it("disables a remote branch whose local twin exists when asked to create tracking branches", () => {
-    const options = revisionOptions({ branches, tags: [], special: false, localTwins: true });
+    const options = revisionOptions({ branches, remotes: ["origin"], tags: [], special: false, localTwins: true });
     const remote = options.find((o) => o.label === "origin/main")!;
     expect(remote.disabled).toBe(true);
     expect(remote.reason).toContain("main");
@@ -45,7 +45,7 @@ describe("revisionOptions", () => {
 });
 
 describe("filterRevisions", () => {
-  const options = revisionOptions({ branches, tags: [tag("v1"), tag("main-tag")] });
+  const options = revisionOptions({ branches, remotes: ["origin"], tags: [tag("v1"), tag("main-tag")] });
 
   it("matches case-insensitively on any part and keeps group headers of what is left", () => {
     const { rows } = filterRevisions(options, "MAIN");
@@ -62,6 +62,7 @@ describe("filterRevisions", () => {
   it("caps the rows and says how many are hidden", () => {
     const many = revisionOptions({
       branches: Array.from({ length: 500 }, (_, i) => branch(`b${i}`, "local")),
+      remotes: ["origin"],
       tags: [],
     });
     const found = filterRevisions(many, "", 100);

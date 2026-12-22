@@ -9,6 +9,7 @@ import {
   pushUpTo,
   remoteCopy,
   tracksByDefault,
+  localNameOf,
   splitUpstream,
   type PushSource,
 } from "./push-to";
@@ -19,6 +20,11 @@ const untracked: PushSource = { kind: "branch", name: "topic", upstream: null };
 const tag: PushSource = { kind: "tag", name: "v1.0", upstream: null };
 
 describe("splitUpstream", () => {
+  it("names the local branch a remote one checks out as", () => {
+    expect(localNameOf("origin/feature/x", ["origin"])).toBe("feature/x");
+    expect(localNameOf("team/mirror/main", ["origin", "team/mirror"])).toBe("main");
+  });
+
   it("splits at the remote, keeping slashes in the branch", () => {
     expect(splitUpstream("origin/feature/topic", remotes)).toEqual({
       remote: "origin",

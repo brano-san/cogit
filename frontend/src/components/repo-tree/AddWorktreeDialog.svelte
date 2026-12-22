@@ -22,7 +22,6 @@
     commandPreview,
     defaultBase,
     folderLabel,
-    localNameOfRemote,
     newNameProblem,
     rememberOpenAfter,
     rememberedOpenAfter,
@@ -33,6 +32,7 @@
     type AddMode,
     type AddOrigin,
   } from "$lib/worktree-add";
+  import { localNameOf } from "$lib/push-to";
 
   /** Add Worktree (item 13): Branch first, then Folder, over the dialog template. */
   interface Props {
@@ -40,6 +40,7 @@
     root: string;
     ssh: boolean;
     branches: readonly Branch[];
+    remotes: readonly string[];
     tags: readonly Tag[];
     worktrees: readonly WorktreeEntry[];
     origin: AddOrigin;
@@ -48,7 +49,7 @@
     onclose: () => void;
   }
 
-  let { repo, root, ssh, branches, tags, worktrees, origin, onbrowse, onadd, onclose }: Props = $props();
+  let { repo, root, ssh, branches, remotes, tags, worktrees, origin, onbrowse, onadd, onclose }: Props = $props();
 
   const CHECK_DELAY_MS = 200;
   const MODES: readonly (readonly [AddMode, string])[] = [
@@ -87,9 +88,9 @@
   let folderAnswer = $state<AddChecks["folder"]>(null);
 
   const form = $derived<AddForm>({ mode, name, base, track, existing, folder });
-  const baseOptions = $derived(revisionOptions({ branches, tags, selectedCommit }));
+  const baseOptions = $derived(revisionOptions({ branches, remotes, tags, selectedCommit }));
   const branchOptions = $derived(
-    revisionOptions({ branches, tags: [], special: false, held, localTwins: true }),
+    revisionOptions({ branches, remotes, tags: [], special: false, held, localTwins: true }),
   );
   const remote = $derived(mode === "new" ? remoteBase(base, branches) : null);
   const checks = $derived<AddChecks>({
@@ -100,11 +101,11 @@
   const verdict = $derived(addProblem(form, branches, checks, held));
   const nameError = $derived(name.trim() === "" ? null : newNameProblem(name.trim(), branches, nameAnswer));
   const baseShown = $derived(baseAnswer?.rev === base.trim() ? baseAnswer.check : null);
-  const suggested = $derived(suggestFolder(root, folderLabel(form, branches)));
-  const command = $derived(commandPreview(form, branches, root));
+  const suggested = $derived(suggestFolder(root, folderLabel(form, branches, remotes)));
+  const command = $derived(commandPreview(form, branches, remotes, root));
   const tracking = $derived(
     mode === "existing" && branches.some((branch) => branch.kind === "remote" && branch.name === existing)
-      ? `Creates the local branch ${localNameOfRemote(existing)} tracking ${existing}`
+      ? `Creates the local branch ${localNameOf(existing, remotes)} tracking ${existing}`
       : null,
   );
 
@@ -153,7 +154,7 @@
   function submit() {
     if (verdict.text !== null || verdict.pending) return;
     rememberOpenAfter(openAfter);
-    const { path, branch } = addRequest(form, branches);
+    const { path, branch } = addRequest(form, branches, remotes);
     onadd({ path, branch, open: openAfter });
   }
 

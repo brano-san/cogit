@@ -1,7 +1,8 @@
 import { shortOid } from "./format";
 import type { Branch, CheckoutTarget, Head, Tag } from "./ipc";
 import { branchNameProblem } from "./names";
-import { localNameOf, tagNameOf, type RefTarget } from "./ref-menus";
+import { localNameOf } from "./push-to";
+import { tagNameOf, type RefTarget } from "./ref-menus";
 import type { RefNode } from "./ref-nodes";
 
 export interface NodeTarget {

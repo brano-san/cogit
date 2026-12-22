@@ -909,3 +909,17 @@ describe("Other Refs (B1)", () => {
     expect([...visible].some((id) => id.startsWith("other:"))).toBe(false);
   });
 });
+
+describe("the word for an upstream", () => {
+  const word = (upstream: string, others: Branch[], remotes: string[]) =>
+    buildRefTree(input({ branches: [branch("topic", { upstream, ahead: 1 }), ...others], remotes })).find((node) => node.id === "local:topic");
+
+  it("is the whole name of a remote with a slash in it", () => {
+    const there = branch("team/eu/main", { kind: "remote" });
+    expect(word("team/eu/main", [there], ["team", "team/eu"])?.status).toBe(">team/eu");
+  });
+
+  it("is the branch itself when that one is local", () => {
+    expect(word("feature/base", [branch("feature/base")], ["origin"])?.status).toBe(">feature/base");
+  });
+});

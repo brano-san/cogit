@@ -1,5 +1,6 @@
 import { shortRev } from "$lib/format";
 import type { Branch, WorktreeBranch } from "$lib/ipc";
+import { localNameOf } from "$lib/push-to";
 
 export type AddMode = "new" | "existing" | "detached";
 
@@ -39,11 +40,6 @@ export function suggestFolder(root: string, label: string): string {
   return `${clean}-${slug}`;
 }
 
-/** `origin/feature/x` is `feature/x` locally. */
-export function localNameOfRemote(name: string): string {
-  return name.slice(name.indexOf("/") + 1);
-}
-
 /** The base when it is exactly a remote branch, else null. */
 export function remoteBase(base: string, branches: readonly Branch[]): string | null {
   const name = base.trim();
@@ -53,15 +49,19 @@ export function remoteBase(base: string, branches: readonly Branch[]): string | 
 const isRemote = (name: string, branches: readonly Branch[]) => remoteBase(name, branches) !== null;
 
 /** What the folder name is made from. */
-export function folderLabel(form: AddForm, branches: readonly Branch[]): string {
+export function folderLabel(form: AddForm, branches: readonly Branch[], remotes: readonly string[]): string {
   if (form.mode === "new") return form.name.trim();
   if (form.mode === "existing") {
-    return isRemote(form.existing, branches) ? localNameOfRemote(form.existing) : form.existing;
+    return isRemote(form.existing, branches) ? localNameOf(form.existing, remotes) : form.existing;
   }
   return shortRev(form.base.trim());
 }
 
-export function addRequest(form: AddForm, branches: readonly Branch[]): { path: string; branch: WorktreeBranch } {
+export function addRequest(
+  form: AddForm,
+  branches: readonly Branch[],
+  remotes: readonly string[],
+): { path: string; branch: WorktreeBranch } {
   const start = form.base.trim() === "" ? null : form.base.trim();
   const path = slash(form.folder.trim());
   if (form.mode === "detached") return { path, branch: { kind: "detached", start } };
@@ -72,7 +72,7 @@ export function addRequest(form: AddForm, branches: readonly Branch[]): { path: 
   if (isRemote(form.existing, branches)) {
     return {
       path,
-      branch: { kind: "new", name: localNameOfRemote(form.existing), start: form.existing, track: true },
+      branch: { kind: "new", name: localNameOf(form.existing, remotes), start: form.existing, track: true },
     };
   }
   return { path, branch: { kind: "existing", name: form.existing } };
@@ -88,8 +88,13 @@ function shown(folder: string, root: string): string {
 const quote = (arg: string) => (/\s/.test(arg) ? `"${arg}"` : arg);
 
 /** The command the dialog will run, mirroring `WorktreeBranch::add_args` in git_engine. */
-export function commandPreview(form: AddForm, branches: readonly Branch[], root: string): string {
-  const { path, branch } = addRequest(form, branches);
+export function commandPreview(
+  form: AddForm,
+  branches: readonly Branch[],
+  remotes: readonly string[],
+  root: string,
+): string {
+  const { path, branch } = addRequest(form, branches, remotes);
   const where = shown(path, root) || "<folder>";
   const args = ["git", "worktree", "add"];
   if (branch.kind === "new") {

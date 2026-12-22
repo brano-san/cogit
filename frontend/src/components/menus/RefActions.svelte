@@ -55,7 +55,7 @@
   } from "$lib/ipc/ref-ops";
   import { shortOid, type RefLabel } from "$lib/format";
   import type { RefNode } from "$lib/ref-nodes";
-  import { choosesRemote, menuPush, pushUpTo, remoteCopy, splitUpstream, type PushSource } from "$lib/push-to";
+  import { choosesRemote, menuPush, pushUpTo, remoteCopy, remoteOf, type PushSource } from "$lib/push-to";
   import {
     REF_MENU_PREFIX,
     branchesBranchMenu,
@@ -993,7 +993,7 @@
     const ref = at.ref;
     if (!ref) return;
     if (ref.kind === "remote") {
-      const remote = splitUpstream(ref.name, network.remotes)?.remote ?? ref.name.split("/")[0] ?? "origin";
+      const remote = remoteOf(ref.name, network.remotes);
       const go = await confirmation.ask({
         title: "Delete Remote Branch",
         message: "Delete remote branch?",

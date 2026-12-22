@@ -6,7 +6,6 @@ import {
   commandPreview,
   defaultBase,
   folderLabel,
-  localNameOfRemote,
   remoteBase,
   suggestFolder,
   type AddForm,
@@ -14,6 +13,7 @@ import {
 
 const b = (name: string, kind: "local" | "remote" = "local"): Branch => ({ name, kind }) as Branch;
 const branches = [b("main"), b("dev"), b("origin/master", "remote"), b("origin/feature/x", "remote")];
+const remotes = ["origin"];
 const root = "C:/Work/dtv_device";
 
 const form = (patch: Partial<AddForm> = {}): AddForm => ({
@@ -39,11 +39,11 @@ describe("suggestFolder", () => {
 
 describe("folderLabel", () => {
   it("is the new name, the local name of an existing branch, or the revision", () => {
-    expect(folderLabel(form(), branches)).toBe("feature/x");
-    expect(folderLabel(form({ mode: "existing", existing: "origin/feature/x" }), branches)).toBe("feature/x");
-    expect(folderLabel(form({ mode: "existing", existing: "dev" }), branches)).toBe("dev");
-    expect(folderLabel(form({ mode: "detached", base: "origin/master" }), branches)).toBe("origin/master");
-    expect(folderLabel(form({ mode: "detached", base: "a".repeat(40) }), branches)).toBe("a".repeat(7));
+    expect(folderLabel(form(), branches, remotes)).toBe("feature/x");
+    expect(folderLabel(form({ mode: "existing", existing: "origin/feature/x" }), branches, remotes)).toBe("feature/x");
+    expect(folderLabel(form({ mode: "existing", existing: "dev" }), branches, remotes)).toBe("dev");
+    expect(folderLabel(form({ mode: "detached", base: "origin/master" }), branches, remotes)).toBe("origin/master");
+    expect(folderLabel(form({ mode: "detached", base: "a".repeat(40) }), branches, remotes)).toBe("a".repeat(7));
   });
 });
 
@@ -52,7 +52,6 @@ describe("remote branches", () => {
     expect(remoteBase("origin/master", branches)).toBe("origin/master");
     expect(remoteBase("main", branches)).toBeNull();
     expect(remoteBase("HEAD", branches)).toBeNull();
-    expect(localNameOfRemote("origin/feature/x")).toBe("feature/x");
   });
 });
 
@@ -67,32 +66,32 @@ describe("defaultBase", () => {
 
 describe("addRequest", () => {
   it("new branch from a remote branch tracks only when asked", () => {
-    expect(addRequest(form(), branches).branch).toEqual({
+    expect(addRequest(form(), branches, remotes).branch).toEqual({
       kind: "new",
       name: "feature/x",
       start: "origin/master",
       track: true,
     });
-    expect(addRequest(form({ track: false }), branches).branch).toMatchObject({ track: false });
-    expect(addRequest(form({ base: "main" }), branches).branch).toMatchObject({ track: false });
+    expect(addRequest(form({ track: false }), branches, remotes).branch).toMatchObject({ track: false });
+    expect(addRequest(form({ base: "main" }), branches, remotes).branch).toMatchObject({ track: false });
   });
   it("an empty base means HEAD", () => {
-    expect(addRequest(form({ base: " " }), branches).branch).toMatchObject({ start: null });
+    expect(addRequest(form({ base: " " }), branches, remotes).branch).toMatchObject({ start: null });
   });
   it("existing remote branch becomes a tracking branch of its local name", () => {
-    expect(addRequest(form({ mode: "existing", existing: "origin/feature/x" }), branches).branch).toEqual({
+    expect(addRequest(form({ mode: "existing", existing: "origin/feature/x" }), branches, remotes).branch).toEqual({
       kind: "new",
       name: "feature/x",
       start: "origin/feature/x",
       track: true,
     });
-    expect(addRequest(form({ mode: "existing", existing: "dev" }), branches).branch).toEqual({
+    expect(addRequest(form({ mode: "existing", existing: "dev" }), branches, remotes).branch).toEqual({
       kind: "existing",
       name: "dev",
     });
   });
   it("detached carries the revision", () => {
-    expect(addRequest(form({ mode: "detached", base: "HEAD~2" }), branches).branch).toEqual({
+    expect(addRequest(form({ mode: "detached", base: "HEAD~2" }), branches, remotes).branch).toEqual({
       kind: "detached",
       start: "HEAD~2",
     });
@@ -101,21 +100,21 @@ describe("addRequest", () => {
 
 describe("commandPreview", () => {
   it("shows the command as it will run, the sibling folder relative", () => {
-    expect(commandPreview(form(), branches, root)).toBe(
+    expect(commandPreview(form(), branches, remotes, root)).toBe(
       "git worktree add --track -b feature/x ../dtv_device-feature-x origin/master",
     );
   });
   it("spells out --no-track only for a remote base", () => {
-    expect(commandPreview(form({ track: false }), branches, root)).toContain("--no-track -b");
-    expect(commandPreview(form({ base: "main" }), branches, root)).toBe(
+    expect(commandPreview(form({ track: false }), branches, remotes, root)).toContain("--no-track -b");
+    expect(commandPreview(form({ base: "main" }), branches, remotes, root)).toBe(
       "git worktree add -b feature/x ../dtv_device-feature-x main",
     );
   });
   it("covers existing and detached, and quotes what has spaces", () => {
-    expect(commandPreview(form({ mode: "existing", existing: "dev" }), branches, root)).toBe(
+    expect(commandPreview(form({ mode: "existing", existing: "dev" }), branches, remotes, root)).toBe(
       "git worktree add ../dtv_device-feature-x dev",
     );
-    expect(commandPreview(form({ mode: "detached", base: "HEAD~2", folder: "D:/my wt" }), branches, root)).toBe(
+    expect(commandPreview(form({ mode: "detached", base: "HEAD~2", folder: "D:/my wt" }), branches, remotes, root)).toBe(
       'git worktree add --detach "D:/my wt" HEAD~2',
     );
   });
@@ -170,4 +169,12 @@ describe("addProblem", () => {
   it("detached needs only a base and a folder", () => {
     expect(addProblem(form({ mode: "detached", name: "" }), branches, checks()).text).toBeNull();
   });
+});
+
+// `team/eu` is a remote's name: cut at the first slash, the branch would be `eu/main`.
+it("takes the longest remote name off an existing branch", () => {
+  const nested = [b("team/eu/main", "remote")];
+  const asked = form({ mode: "existing", existing: "team/eu/main" });
+  expect(addRequest(asked, nested, ["team", "team/eu"]).branch).toMatchObject({ name: "main", start: "team/eu/main" });
+  expect(folderLabel(asked, nested, ["team", "team/eu"])).toBe("main");
 });

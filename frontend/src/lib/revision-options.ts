@@ -1,4 +1,5 @@
 import type { Branch, Tag } from "$lib/ipc";
+import { localNameOf } from "$lib/push-to";
 
 export interface RevisionOption {
   /** What goes into the field and to git: a ref name or a full id. */
@@ -24,13 +25,14 @@ const byName = (a: Branch | Tag, b: Branch | Tag) => a.name.localeCompare(b.name
     local namesake exists (a tracking branch could not take that name). */
 export function revisionOptions(input: {
   branches: readonly Branch[];
+  remotes: readonly string[];
   tags: readonly Tag[];
   selectedCommit?: string | null;
   special?: boolean;
   held?: ReadonlyMap<string, string>;
   localTwins?: boolean;
 }): RevisionOption[] {
-  const { branches, tags, selectedCommit = null, special = true, held, localTwins = false } = input;
+  const { branches, remotes, tags, selectedCommit = null, special = true, held, localTwins = false } = input;
   const options: RevisionOption[] = [];
   if (special) {
     options.push({ value: "HEAD", label: "HEAD", group: "" });
@@ -57,7 +59,7 @@ export function revisionOptions(input: {
     });
   }
   for (const branch of branches.filter((b) => b.kind === "remote" && !b.name.endsWith("/HEAD")).sort(byName)) {
-    const twin = branch.name.slice(branch.name.indexOf("/") + 1);
+    const twin = localNameOf(branch.name, remotes);
     const taken = localTwins && names.has(twin);
     options.push({
       value: branch.name,

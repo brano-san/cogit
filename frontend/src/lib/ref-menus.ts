@@ -1,6 +1,5 @@
 import type { Branch, ContextItem, Head, Tag } from "./ipc";
 import { SEPARATOR, offer, tidy } from "./context-menu";
-import { splitUpstream } from "./push-to";
 
 /** What the graph and Branches menus need to know about the commit they act on. */
 export interface CommitFacts {
@@ -390,9 +389,4 @@ export function labelTarget(
 /** A tag row keeps its full ref in `rev`: the label may be only the part after a folder. */
 export function tagNameOf(node: { label: string; rev?: string }): string {
   return node.rev?.startsWith("refs/tags/") ? node.rev.slice("refs/tags/".length) : node.label;
-}
-
-/** The local branch `git switch` makes for a remote one: `origin/topic` becomes `topic`. */
-export function localNameOf(remoteBranch: string, remotes: readonly string[]): string {
-  return splitUpstream(remoteBranch, remotes)?.branch ?? remoteBranch.slice(remoteBranch.indexOf("/") + 1);
 }

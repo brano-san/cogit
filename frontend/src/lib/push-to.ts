@@ -40,6 +40,17 @@ export function splitUpstream(
   return owner ? { remote: owner, branch: upstream.slice(owner.length + 1) } : null;
 }
 
+/** The remote of a remote-tracking branch; one whose remote is no longer configured is cut at
+    the first slash. */
+export function remoteOf(name: string, remotes: readonly string[]): string {
+  return splitUpstream(name, remotes)?.remote ?? name.split("/", 1)[0] ?? name;
+}
+
+/** The local branch `git switch` makes for a remote one: `origin/topic` becomes `topic`. */
+export function localNameOf(remoteBranch: string, remotes: readonly string[]): string {
+  return splitUpstream(remoteBranch, remotes)?.branch ?? remoteBranch.slice(remoteBranch.indexOf("/") + 1);
+}
+
 export function initialRemote(
   source: PushSource,
   remotes: readonly string[],

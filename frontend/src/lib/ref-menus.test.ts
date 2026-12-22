@@ -9,7 +9,6 @@ import {
   graphCommitMenu,
   graphRefMenu,
   labelTarget,
-  localNameOf,
   tagNameOf,
   workingTreeMenu,
   type BranchesContext,
@@ -549,11 +548,6 @@ describe("names", () => {
   it("reads a tag's full name from its ref, not from a folder-shortened label", () => {
     expect(tagNameOf({ label: "1.0", rev: "refs/tags/release/1.0" })).toBe("release/1.0");
     expect(tagNameOf({ label: "v1" })).toBe("v1");
-  });
-
-  it("names the local branch a remote one checks out as", () => {
-    expect(localNameOf("origin/feature/x", ["origin"])).toBe("feature/x");
-    expect(localNameOf("team/mirror/main", ["origin", "team/mirror"])).toBe("main");
   });
 });
 

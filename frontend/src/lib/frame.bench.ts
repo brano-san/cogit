@@ -35,5 +35,5 @@ it("frame", async ({ bench }) => {
     }).run(settings);
   }
   const branches = Array.from({ length: 500 }, (_, i) => ({ kind: "local" as const, oid: String(i), name: "feature/" + i }));
-  await bench("color 500", () => { branchTips(branches); }).run(settings);
+  await bench("color 500", () => { branchTips(branches, ["origin"]); }).run(settings);
 });

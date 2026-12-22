@@ -1,6 +1,7 @@
 import type { GraphColoring } from "$lib/graph-coloring";
 import { branchSlot } from "$lib/graph-style";
 import type { Branch, CommitQuery, GraphPaintRequest, GraphView } from "$lib/ipc";
+import { localNameOf } from "$lib/push-to";
 import { isEmptyQuery } from "$lib/query";
 import type { GraphSort } from "$lib/settings";
 
@@ -74,10 +75,8 @@ export interface CheckedTip {
 }
 
 /** A remote branch shares the colour of the local one it mirrors: `origin/x` is `x`. */
-function colourName(branch: Pick<Branch, "name" | "kind">): string {
-  if (branch.kind !== "remote") return branch.name;
-  const cut = branch.name.indexOf("/");
-  return cut < 0 ? branch.name : branch.name.slice(cut + 1);
+function colourName(branch: Pick<Branch, "name" | "kind">, remotes: readonly string[]): string {
+  return branch.kind === "remote" ? localNameOf(branch.name, remotes) : branch.name;
 }
 
 /** Branches ticked in Branches, by the ids the tree ticks (`local:x`, `remote:origin/x`).
@@ -86,14 +85,18 @@ function colourName(branch: Pick<Branch, "name" | "kind">): string {
 export function checkedTips(
   branches: readonly Pick<Branch, "name" | "kind" | "oid">[],
   visible: ReadonlySet<string>,
+  remotes: readonly string[],
 ): CheckedTip[] {
-  return branchTips(branches.filter((branch) => visible.has(`${branch.kind}:${branch.name}`)));
+  return branchTips(branches.filter((branch) => visible.has(`${branch.kind}:${branch.name}`)), remotes);
 }
 
 /** Branch Coloring: every branch in the colour of its name. */
-export function branchTips(branches: readonly Pick<Branch, "name" | "kind" | "oid">[]): CheckedTip[] {
+export function branchTips(
+  branches: readonly Pick<Branch, "name" | "kind" | "oid">[],
+  remotes: readonly string[],
+): CheckedTip[] {
   return branches
-    .map((branch) => ({ name: branch.name, oid: branch.oid, slot: branchSlot(colourName(branch)) }))
+    .map((branch) => ({ name: branch.name, oid: branch.oid, slot: branchSlot(colourName(branch, remotes)) }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 

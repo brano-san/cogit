@@ -4,7 +4,7 @@ import { groupVariant } from "./group-menu";
 import type { FolderDeletion } from "./folder-delete";
 import { leavesAt, leavesUnder, type RefNode } from "./ref-nodes";
 import { REF_MENU_PREFIX, branchesBranchMenu, graphCommitMenu, type CommitFacts } from "./ref-menus";
-import { splitUpstream } from "./push-to";
+import { remoteOf } from "./push-to";
 
 /** Items of the menu of several rows (graph commits or Branches rows). */
 export const SELECTION_MENU_PREFIX = "selection:";
@@ -85,7 +85,7 @@ export function selectionDeletion(nodes: readonly RefNode[], remotes: readonly s
   const byRemote = new Map<string, string[]>();
   for (const node of picks.remotes) {
     const name = (node.branch as { name: string }).name;
-    const remote = splitUpstream(name, remotes)?.remote ?? name.split("/")[0] ?? name;
+    const remote = remoteOf(name, remotes);
     const names = byRemote.get(remote);
     if (names) names.push(name);
     else byRemote.set(remote, [name]);

@@ -22,6 +22,7 @@
   import { confirmation } from "$stores/confirm.svelte";
   import { desktop } from "$stores/desktop.svelte";
   import { errors } from "$stores/errors.svelte";
+  import { network } from "$stores/network.svelte";
   import { prompt } from "$stores/prompt.svelte";
   import { repository } from "$stores/repository.svelte";
   import { safety } from "$stores/safety.svelte";
@@ -233,6 +234,7 @@
     root={addRemote ? worktrees.entries.find((entry) => entry.isCurrent)?.path ?? "" : repo.root}
     ssh={addRemote}
     branches={repo.branches}
+    remotes={network.remotes}
     tags={repo.tags}
     worktrees={worktrees.entries}
     origin={addOrigin}

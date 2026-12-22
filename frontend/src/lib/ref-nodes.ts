@@ -4,6 +4,7 @@ import { shortOid } from "$lib/format";
 import { compareDated, compareNames, DEFAULT_REF_SORT, type RefSort } from "$lib/ref-sort";
 import { upstreamStatus } from "$lib/upstream-status";
 import { worktreeMarks, type WorktreeMark } from "$lib/worktree-list";
+import { remoteOf, splitUpstream } from "$lib/push-to";
 import { NO_FILTER_FOLDS, shownFolds, type FilterFolds } from "$lib/tree";
 
 export type RefKind =
@@ -130,16 +131,17 @@ function leadDate(timestamp: number): string {
   return `${pad(at.getDate())}/${pad(at.getMonth() + 1)}/${pad(at.getFullYear() % 100)} ${pad(hour)}:${pad(at.getMinutes())} ${half}:`;
 }
 
-function upstreamRemote(branch: Branch): string | null {
-  if (branch.upstream === null) return null;
-  const slash = branch.upstream.indexOf("/");
-  return slash < 0 ? branch.upstream : branch.upstream.slice(0, slash);
+/** What the gray word names: the remote of the upstream, or all of a local one. */
+function upstreamOwner(branch: Branch, kinds: ReadonlyMap<string, Branch["kind"]>, remotes: readonly string[]): string | null {
+  const { upstream } = branch;
+  if (upstream === null) return null;
+  const local = kinds.get(upstream) === "local" && splitUpstream(upstream, remotes) === null;
+  return local ? upstream : remoteOf(upstream, remotes);
 }
 
 /** Only a lost upstream is written out; the counts and status come from the branch. */
-function upstreamDetail(branch: Branch, names: ReadonlySet<string>): string | undefined {
-  const remote = upstreamRemote(branch);
-  return remote !== null && branch.upstream !== null && !names.has(branch.upstream) ? `${remote}: gone` : undefined;
+function upstreamDetail(branch: Branch, owner: string | null, kinds: ReadonlyMap<string, Branch["kind"]>): string | undefined {
+  return branch.upstream !== null && !kinds.has(branch.upstream) ? `${owner}: gone` : undefined;
 }
 
 interface Level {
@@ -243,16 +245,6 @@ function group(rows: RefNode[], id: string, label: string, detail?: string): voi
   rows.push({ id, kind: "group", label, depth: 0, detail, children: true });
 }
 
-/** The remote a remote-tracking branch belongs to: the longest configured name before a
-    slash, since a remote's name may hold one; else the first segment. */
-function remoteOf(name: string, remotes: readonly string[]): string {
-  let owner: string | undefined;
-  for (const remote of remotes) {
-    if (name.startsWith(`${remote}/`) && remote.length > (owner?.length ?? 0)) owner = remote;
-  }
-  return owner ?? name.split("/")[0] ?? "origin";
-}
-
 /** Every row, folded or not: a heading's box is read from its children, and a child that
     is not built cannot be counted (R-158). Hiding is `flatten`'s job alone. */
 export function buildRefTree(input: RefTreeInput): RefNode[] {
@@ -279,21 +271,26 @@ export function buildRefTree(input: RefTreeInput): RefNode[] {
   }
   const marks = marksByName(input.merges ?? [], localTips);
   const localBranches = input.branches.filter((branch) => branch.kind === "local" && matches(branch.name, branch.oid, needle));
-  const names = new Set(localBranches.some((branch) => branch.upstream !== null) ? input.branches.map((branch) => branch.name) : []);
-  const locals = localBranches.map<RefNode>((branch) => ({
+  const configured = input.remotes ?? [];
+  const tracked = localBranches.some((branch) => branch.upstream !== null) ? input.branches : [];
+  const kinds = new Map(tracked.map((branch) => [branch.name, branch.kind]));
+  const locals = localBranches.map<RefNode>((branch) => {
+    const owner = upstreamOwner(branch, kinds, configured);
+    return {
       id: `local:${branch.name}`,
       kind: "local",
       label: branch.name,
       depth: 1,
       current: branch.isHead || undefined,
-      detail: upstreamDetail(branch, names),
-      status: upstreamStatus(upstreamRemote(branch), branch.ahead, branch.behind),
+      detail: upstreamDetail(branch, owner, kinds),
+      status: upstreamStatus(owner, branch.ahead, branch.behind),
       ...mergedOf(marks.get(branch.name)),
       rev: branch.fullName,
       oid: branch.oid,
       branch,
       worktree: held.get(branch.name),
-    }));
+    };
+  });
 
   if (locals.length > 0) {
     group(rows, "group:local", `Local Branches (${locals.length})`);
@@ -301,7 +298,6 @@ export function buildRefTree(input: RefTreeInput): RefNode[] {
   }
 
   const remotes = new Map<string, RefNode[]>();
-  const configured = input.remotes ?? [];
   for (const branch of input.branches) {
     if (branch.kind !== "remote" || !matches(branch.name, branch.oid, needle)) continue;
     const remote = remoteOf(branch.name, configured);

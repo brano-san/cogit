@@ -1,11 +1,10 @@
 import { expect, it } from "vitest";
-import { splitUpstream } from "./push-to";
+import { localNameOf, splitUpstream } from "./push-to";
 import { refPicks } from "./ref-selection";
 import { leavesUnder, type RefNode } from "./ref-nodes";
 import { editorSide } from "./file-dialogs";
 import { conflictCount, autoResolvedCount, syntacticCount } from "./merge-view";
 import { currentRemote, pullSteps, remotesInOrder } from "./toolbar-prefs";
-import { localNameOf } from "./ref-menus";
 import type { Region } from "./ipc";
 
 // Previous implementations are kept here as equivalence and timing references.
