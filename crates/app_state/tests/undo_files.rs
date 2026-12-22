@@ -454,6 +454,113 @@ fn a_delete_that_fails_halfway_can_be_undone() {
     assert_eq!(text(&f, "file1.txt"), "content 1\n");
 }
 
+/// `file0.txt` edited behind `flag`, a visible edit in `file1.txt`.
+fn hidden_edit(flag: git_engine::IndexFlag) -> (Fixture, AppState, RepoId) {
+    let f = test_fixtures::linear(2).unwrap();
+    f.commit_file(5, "file0.txt", "second\n").unwrap();
+    f.git(&["branch", "topic"]).unwrap();
+    let (state, repo) = open(&f);
+    state
+        .set_index_flag(repo, &["file0.txt".to_owned()], flag, true)
+        .unwrap();
+    f.write_file("file0.txt", "hidden\n").unwrap();
+    f.write_file("file1.txt", "visible\n").unwrap();
+    (f, state, repo)
+}
+
+fn refused(f: &Fixture, result: Result<(), git_engine::GitError>) {
+    let err = result.unwrap_err().to_string();
+    assert!(err.contains("file0.txt"), "{err}");
+    assert_eq!(text(f, "file0.txt"), "hidden\n");
+    assert_eq!(text(f, "file1.txt"), "visible\n");
+}
+
+// Status does not list such a file, so nothing was kept of it and nobody was warned.
+#[test]
+fn edits_behind_assume_unchanged_are_not_overwritten() {
+    use git_engine::{IndexFlag, ResetMode};
+    let (f, state, repo) = hidden_edit(IndexFlag::AssumeUnchanged);
+    let one = ["file0.txt".to_owned()];
+    let topic = git_engine::CheckoutTarget::Branch {
+        name: "topic".to_owned(),
+    };
+
+    refused(&f, state.reset_to(repo, "HEAD", ResetMode::Hard));
+    refused(&f, state.rollback_to(repo, "HEAD~1", &[]));
+    refused(&f, state.rollback_to(repo, "HEAD~1", &one));
+    refused(&f, state.discard_paths(repo, &one));
+    refused(
+        &f,
+        state
+            .switch_with_autostash(repo, &topic, "before switch", true)
+            .map(drop),
+    );
+    let head = f.oid("HEAD").unwrap();
+    refused(&f, state.cherry_pick(repo, true, &[head]));
+}
+
+#[test]
+fn edits_behind_skip_worktree_are_not_overwritten() {
+    let (f, state, repo) = hidden_edit(git_engine::IndexFlag::SkipWorktree);
+
+    refused(&f, state.rollback_to(repo, "HEAD~1", &[]));
+    refused(
+        &f,
+        state.rollback_to(repo, "HEAD~1", &["file0.txt".to_owned()]),
+    );
+}
+
+#[test]
+fn a_hidden_edit_nothing_would_overwrite_is_no_reason_to_refuse() {
+    use git_engine::{IndexFlag, ResetMode};
+    let (f, state, repo) = hidden_edit(IndexFlag::AssumeUnchanged);
+    discard(&state, repo, "file1.txt");
+    state.undo_last(repo).unwrap();
+    state
+        .rollback_to(repo, "HEAD~1", &["file1.txt".to_owned()])
+        .unwrap();
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+
+    let (f, state, repo) = hidden_edit(IndexFlag::SkipWorktree);
+    state.reset_to(repo, "HEAD", ResetMode::Hard).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+    // The same version there and here: git leaves the file alone.
+    f.write_file("file1.txt", "visible\n").unwrap();
+    state.rollback_to(repo, "topic", &[]).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+
+    let (f, state, repo) = hidden_edit(IndexFlag::AssumeUnchanged);
+    f.write_file("file0.txt", "second\n").unwrap();
+    state.reset_to(repo, "HEAD", ResetMode::Hard).unwrap();
+    assert_eq!(text(&f, "file1.txt"), "content 1\n");
+}
+
+#[test]
+fn a_worktree_with_a_hidden_edit_is_not_removed_by_force() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let f = test_fixtures::linear(1).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let dir = outside.path().join("linked");
+        f.git(&["worktree", "add", "--detach", dir.to_str().unwrap()])
+            .unwrap();
+        f.git_in(&dir, &["update-index", flag, "file0.txt"])
+            .unwrap();
+        std::fs::write(dir.join("file0.txt"), "hidden\n").unwrap();
+        let (state, repo) = open(&f);
+
+        let err = state
+            .remove_worktree(repo, dir.to_str().unwrap(), true)
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("file0.txt"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("file0.txt")).unwrap(),
+            "hidden\n"
+        );
+    }
+}
+
 #[test]
 fn undoing_a_rollback_works_in_a_sparse_checkout() {
     let f = test_fixtures::linear(1).unwrap();

@@ -72,6 +72,7 @@ impl AppState {
                 short(rev)
             )));
         }
+        handle.refuse_hidden_rollback(rev, paths)?;
         let mut files = handle.files_unlike_head(rev, paths)?;
         let message = format!("cogit: before rollback of {label}");
         // An empty selection is the whole tree: `backup_paths` reads it as "nothing".

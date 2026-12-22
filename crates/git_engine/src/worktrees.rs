@@ -352,8 +352,9 @@ impl RepoHandle {
     /// Uncommitted work, untracked included, into a backup that outlives the worktree: its
     /// ref lives in the common git directory.
     pub fn stash_worktree_changes(&self, path: &str, message: &str) -> Result<Option<String>> {
-        self.linked_handle(path)?
-            .backup_paths(&[".".to_owned()], message)
+        let linked = self.linked_handle(path)?;
+        linked.refuse_hidden_edits(&[], true)?;
+        linked.backup_paths(&[".".to_owned()], message)
     }
 
     /// Around the shared `.git`, which a linked worktree reports as `.git/worktrees/<n>/../..`.

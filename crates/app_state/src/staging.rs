@@ -160,6 +160,7 @@ impl AppState {
             .backup_paths(paths, &format!("cogit: discard {}", named(paths)))
             .map_err(|err| backup_failed("discarding", &err))?;
         let Some(oid) = stashed else {
+            handle.refuse_hidden_edits(paths, false)?;
             handle.discard(paths)?;
             self.record(repo, format!("Discard {}", named(paths)), Recovery::None);
             return Ok(());

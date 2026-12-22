@@ -71,6 +71,7 @@ impl RepoHandle {
                     ));
                 }
                 if mode == ResetMode::Hard {
+                    self.refuse_hidden_edits(&[], false)?;
                     let collisions = self.untracked_in(target, &[])?;
                     let blobs = self.keep_files(&collisions)?;
                     backup.kept = collisions.into_iter().zip(blobs).collect();

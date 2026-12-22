@@ -106,6 +106,13 @@ impl RepoHandle {
         untracked: bool,
         paths: &[String],
     ) -> Result<Option<String>> {
+        // A stash of the whole tree resets it; one of paths touches only what status lists.
+        if paths.is_empty()
+            && let Err(refusal) = self.refuse_hidden_edits(&[], false)
+            && (untracked || self.has_tracked_changes()?)
+        {
+            return Err(refusal);
+        }
         let head = self.resolve_commit("HEAD")?;
         if self
             .repo

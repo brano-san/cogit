@@ -17,6 +17,81 @@ impl RepoHandle {
         self.write_git_paths(&["restore", source.as_str()], paths)
     }
 
+    /// Refuses when a rollback of `paths` to `rev` would take edits that status does not
+    /// list. Git leaves a skip-worktree file alone unless `rev` has another version of it.
+    pub fn refuse_hidden_rollback(&self, rev: &str, paths: &[String]) -> Result<()> {
+        let edits = self.hidden_edits(paths)?;
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let tree = self.tree_of(self.resolve_commit(rev)?)?;
+        let mut lost = Vec::new();
+        for edit in edits {
+            let there = tree
+                .lookup_entry_by_path(&edit.path)
+                .map_err(|err| GitError::Internal(format!("cannot look up {}: {err}", edit.path)))?
+                .map(|entry| entry.object_id());
+            let overwritten = match there {
+                Some(id) => id != edit.now && !(edit.skipped && id == edit.staged),
+                None => !edit.skipped,
+            };
+            if overwritten {
+                lost.push(edit);
+            }
+        }
+        refuse_losing(&lost)
+    }
+
+    /// For what overwrites every file of `paths` (empty: all) with the version git knows.
+    /// `skipped`: skip-worktree files too, which most commands leave alone.
+    pub fn refuse_hidden_edits(&self, paths: &[String], skipped: bool) -> Result<()> {
+        let mut edits = self.hidden_edits(paths)?;
+        edits.retain(|edit| skipped || !edit.skipped);
+        refuse_losing(&edits)
+    }
+
+    /// Files edited behind assume-unchanged or skip-worktree. Neither status nor a stash
+    /// sees them.
+    fn hidden_edits(&self, paths: &[String]) -> Result<Vec<HiddenEdit>> {
+        use gix::index::entry::Flags;
+        let index = self.current_index()?;
+        let within = crate::undo_paths::within(paths);
+        // In a sparse checkout git drops the flag of a file it finds on disk.
+        let sparse = self.sparse_checkout();
+        let mut edits = Vec::new();
+        for entry in index.entries() {
+            let skipped = !sparse && entry.flags.contains(Flags::SKIP_WORKTREE);
+            if !skipped && !entry.flags.contains(Flags::ASSUME_VALID) {
+                continue;
+            }
+            let path = std::str::from_utf8(entry.path(&index))
+                .map_err(|_| crate::worktree::unsupported_path())?;
+            let on_disk = self.root().join(path).symlink_metadata();
+            if within(path) && on_disk.is_ok_and(|meta| meta.is_file()) {
+                edits.push(HiddenEdit {
+                    path: path.to_owned(),
+                    skipped,
+                    staged: entry.id,
+                    now: entry.id,
+                });
+            }
+        }
+        // Through the clean filters, as git compares them.
+        let names: Vec<String> = edits.iter().map(|edit| edit.path.clone()).collect();
+        let mut hashes = Vec::with_capacity(names.len());
+        for batch in crate::runner::command_line_batches(&names) {
+            let mut args = vec!["hash-object", "--"];
+            args.extend(batch.iter().map(String::as_str));
+            hashes.extend(self.read_git_literal(&args)?.lines().map(str::to_owned));
+        }
+        for (edit, hash) in edits.iter_mut().zip(hashes) {
+            edit.now = gix::ObjectId::from_hex(hash.as_bytes())
+                .map_err(|err| GitError::Internal(format!("git gave an id {hash}: {err}")))?;
+        }
+        edits.retain(|edit| edit.now != edit.staged);
+        Ok(edits)
+    }
+
     /// Splits `rev` in two. History from `rev` on is rewritten, so the caller warns first.
     pub fn split_off(
         &self,
@@ -224,6 +299,7 @@ impl RepoHandle {
     }
 
     fn check_clean(&self) -> Result<()> {
+        self.refuse_hidden_edits(&[], false)?;
         let status = self.status()?;
         if status.staged > 0 || status.unstaged > 0 {
             return Err(GitError::InvalidState(
@@ -261,6 +337,24 @@ impl RepoHandle {
         }
         Ok(())
     }
+}
+
+struct HiddenEdit {
+    path: String,
+    skipped: bool,
+    staged: gix::ObjectId,
+    now: gix::ObjectId,
+}
+
+fn refuse_losing(edits: &[HiddenEdit]) -> Result<()> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = edits.iter().map(|edit| edit.path.as_str()).collect();
+    Err(GitError::InvalidState(format!(
+        "This would overwrite edits hidden by assume-unchanged or skip-worktree in {}. Clear the flag, then commit or stash them.",
+        names.join(", ")
+    )))
 }
 
 pub(crate) fn nul_separated(listing: &str) -> Vec<String> {
