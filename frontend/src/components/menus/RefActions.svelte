@@ -119,16 +119,12 @@
   import { stashes } from "$stores/stashes.svelte";
   import { worktree } from "$stores/worktree.svelte";
   import { worktrees } from "$stores/worktrees.svelte";
+  import { workbench } from "$stores/workbench.svelte";
 
   /** The graph and Branches context menus (#33–#35, #37–#39) and their dialogs (#6,
       #28, Reset Advanced…). App keeps only the wiring: it hands over the right-click and
       the chosen item id, and lends the flows it already owns. */
   interface Props {
-    afterRefChange: (worked: RepoId) => Promise<void>;
-    afterMutation: () => Promise<void>;
-    /** App's write to the working tree: it names the paths, so the open diff is read again. */
-    mutate: (step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack: boolean, repo?: RepoId) => Promise<boolean>;
-    reloadGraph: () => Promise<void>;
     /** App's checkout: it knows about worktrees holding the branch and about autostash. */
     checkOut: (request: CheckoutRequest) => Promise<void>;
     /** Open App's dialogs for the selected commit. */
@@ -142,10 +138,6 @@
   }
 
   let {
-    afterRefChange,
-    afterMutation,
-    mutate,
-    reloadGraph,
     checkOut,
     openSplit,
     openSplitCommit,
@@ -439,7 +431,7 @@
     id: RepoId,
     title: string,
     step: () => Promise<unknown>,
-    after: () => Promise<void> = () => afterRefChange(id),
+    after: () => Promise<void> = () => workbench.afterRefChange(id),
   ): Promise<boolean> {
     let done = true;
     try {
@@ -875,7 +867,7 @@
     }
     refDialogs.tag = null;
     if (remote === null) {
-      await afterRefChange(id);
+      await workbench.afterRefChange(id);
       return;
     }
     // A refused push keeps the local tag: it was made, only publishing it failed.
@@ -1097,7 +1089,7 @@
       validate: textProblem,
     });
     if (message === null || message === stash.message) return;
-    await attempt(id, "Could not rename the stash", () => renameStash(id, stash.oid, message), afterMutation);
+    await attempt(id, "Could not rename the stash", () => renameStash(id, stash.oid, message), () => workbench.afterMutation());
   }
 
   async function dropStashTarget(id: RepoId, at: Target) {
@@ -1115,7 +1107,7 @@
   async function tickNode(node: RefNode) {
     if (refs.visible.has(node.id)) return;
     refs.set(new Set([...refs.visible, node.id]));
-    await reloadGraph();
+    await workbench.reloadGraph();
   }
 
   /** Ticks the row, then selects its commit and centres the graph on it. */
@@ -1139,7 +1131,7 @@
     const next = new Set(refs.visible);
     if (!next.delete(node.id)) next.add(node.id);
     refs.set(next);
-    await reloadGraph();
+    await workbench.reloadGraph();
   }
 
   async function worktreeAction(id: RepoId, name: string) {
@@ -1150,7 +1142,7 @@
       stage: async (repo, paths) => void (await worktree.stage(repo, paths)),
       unstage: async (repo, paths) => void (await worktree.unstage(repo, paths)),
       discard: async (repo, paths) => void (await worktree.discard(repo, paths)),
-      mutate: (step, paths, readsBack) => mutate(step, paths, readsBack, id),
+      mutate: (step, paths, readsBack) => workbench.mutate(step, paths, readsBack, id),
       confirmDiscard: (paths) =>
         confirmation.ask({
           title: "Discard",

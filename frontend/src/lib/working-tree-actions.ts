@@ -12,7 +12,7 @@ export interface WorkingTreeHost {
   stage(repo: RepoId, paths: string[]): Promise<void>;
   unstage(repo: RepoId, paths: string[]): Promise<void>;
   discard(repo: RepoId, paths: string[]): Promise<void>;
-  /** App's `mutate`: runs the write and refreshes what depends on `paths`, the open diff
+  /** `workbench.mutate`: runs the write and refreshes what depends on `paths`, the open diff
       among them. */
   mutate(step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack: boolean): Promise<boolean>;
   confirmDiscard(paths: string[]): Promise<boolean>;

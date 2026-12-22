@@ -49,7 +49,7 @@ class DiffStore {
   showMoves = $state(true);
 
   #prefsRead = false;
-  /** How App ends a change to the working tree; see `useMutation`. */
+  /** How the window ends a change to the working tree; see `useMutation`. */
   #mutation: MutationContext | null = null;
   /** Which repository the shown diff came from, so a toggle can recompute it. */
   #repo: RepoId | null = null;

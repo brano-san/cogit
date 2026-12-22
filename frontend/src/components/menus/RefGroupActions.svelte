@@ -45,20 +45,18 @@
   import { repoPulse } from "$stores/repo-pulse.svelte";
   import { repository } from "$stores/repository.svelte";
   import { settings } from "$stores/settings.svelte";
+  import { workbench } from "$stores/workbench.svelte";
 
   /** The Branches menus of HEAD, the headings, the folders and a remote's heading (#19 of
       25.09); the refs themselves keep `RefActions`. App hands over the right-click and the
-      chosen item id, and lends its refreshes. */
+      chosen item id. */
   interface Props {
     /** What the tree in Branches is built from: Toggle counts the same rows its box does. */
     input: RefTreeInput;
-    afterRefChange: (worked: RepoId) => Promise<void>;
-    afterFetch: (worked: RepoId) => Promise<void>;
-    reloadGraph: () => Promise<void>;
     addTag: () => void;
   }
 
-  let { input, afterRefChange, afterFetch, reloadGraph, addTag }: Props = $props();
+  let { input, addTag }: Props = $props();
 
   interface Target {
     node: RefNode;
@@ -146,7 +144,7 @@
   /** A box's click, from the menu: the three-state rule of the tree (R-158). */
   export async function toggle(node: RefNode) {
     refs.set(toggleNode(tree, node.id, refs.visible));
-    await reloadGraph();
+    await workbench.reloadGraph();
   }
 
   async function attempt(title: string, step: () => Promise<unknown>): Promise<boolean> {
@@ -202,7 +200,7 @@
         await attempt(`Could not fetch the full history of ${remote}`, () =>
           network.run(id, "Fetching", (onLine, credential) => fetchDepth(id, remote, 0, onLine, credential)),
         );
-        return afterFetch(id);
+        return workbench.afterFetch(id);
       case "properties":
         if (at.info) remoteDialogs.properties = at.info;
         return;
@@ -227,7 +225,7 @@
     if (failed.length > 0) {
       notices.inform("Some refs were not deleted", `${deleted} deleted, ${failed.length} failed: ${failed.join(", ")}.`);
     }
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function addBranch(id: RepoId) {
@@ -246,7 +244,7 @@
     });
     if (name === null) return;
     await attempt("Could not add the branch", () => createBranch(id, name, oid, false));
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function pull(id: RepoId, remote: string) {
@@ -255,14 +253,14 @@
       network.pull(id, remote),
     );
     if (done && root) repoPulse.fetched(root);
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function fetch(id: RepoId, facts: RemoteFacts) {
     const root = repository.current?.root;
     const done = await attempt(`Could not fetch ${facts.remote}`, () => network.fetch(id, facts.remote));
     if (done && root && facts.remote === facts.upstreamRemote) repoPulse.fetched(root);
-    await afterFetch(id);
+    await workbench.afterFetch(id);
   }
 
   async function fetchMoreFrom(id: RepoId, remote: string) {
@@ -275,7 +273,7 @@
     if (done && !changed) {
       notices.inform("Nothing new", `Every branch and tag of ${remote} is here already.`);
     }
-    await afterFetch(id);
+    await workbench.afterFetch(id);
   }
 
   async function setDepth(id: RepoId, remote: string) {
@@ -289,7 +287,7 @@
     await attempt(`Could not fetch ${remote} at that depth`, () =>
       network.run(id, "Fetching", (onLine, credential) => fetchDepth(id, remote, Number(depth.trim()), onLine, credential)),
     );
-    await afterFetch(id);
+    await workbench.afterFetch(id);
   }
 
   /** The remote is there even when its fetch fails: the failure is reported on its own. */
@@ -299,10 +297,10 @@
     if (!id) return;
     const added = await attempt("Could not add the remote", () => addRemote(id, name, url));
     void refs.loadUrls(id);
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
     if (!added || !andFetch) return;
     await attempt(`Could not fetch ${name}`, () => network.fetch(id, name));
-    await afterFetch(id);
+    await workbench.afterFetch(id);
   }
 
   async function rename(id: RepoId, remote: string) {
@@ -320,7 +318,7 @@
       refs.renameRemote(remote, name);
     }
     void refs.loadUrls(id);
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function remove(id: RepoId, remote: string, url: string | null) {
@@ -335,7 +333,7 @@
     if (!go) return;
     await attempt("Could not delete the remote", () => removeRemote(id, remote));
     void refs.loadUrls(id);
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function saveProperties(url: string, backgroundFetch: boolean) {
@@ -345,7 +343,7 @@
     if (!id || !info) return;
     await attempt("Could not save the remote", () => setRemoteProperties(id, info.name, url, backgroundFetch));
     void refs.loadUrls(id);
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 </script>
 
