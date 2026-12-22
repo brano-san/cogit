@@ -127,3 +127,120 @@ describe("a preset name that makes no id", () => {
     expect(String(hooks.error)).toContain("Latin letters or digits");
   });
 });
+
+// The list of the repository left behind stayed under the next one's Hooks: "Create" on a
+// hook only the first one lacked opened the template, and Save wrote it over the real script.
+describe("Hooks opened in another repository", () => {
+  const listed = (state: string) => ({ hooks: [{ name: "pre-commit", state }] }) as never;
+  const pending = <T>() => {
+    let resolve!: (value: T) => void;
+    return { promise: new Promise<T>((done) => (resolve = done)), resolve };
+  };
+
+  it("shows nothing of the one before while its own list is read", async () => {
+    const ipc = await import("$lib/ipc");
+    vi.mocked(ipc.listHooks).mockResolvedValueOnce(listed("missing"));
+    vi.mocked(ipc.bypassLog).mockResolvedValueOnce([{ oid: "a1" }] as never);
+    vi.mocked(ipc.listPresets).mockResolvedValueOnce([{ id: "a" }] as never);
+    await hooks.show(1 as never);
+    hooks.close();
+
+    const second = pending<never>();
+    vi.mocked(ipc.listHooks).mockReturnValueOnce(second.promise);
+    const shown = hooks.show(2 as never);
+    expect(hooks.overview).toBeNull();
+    expect(hooks.bypasses).toEqual([]);
+    expect(hooks.presets).toEqual([]);
+    second.resolve(listed("enabled"));
+    await shown;
+    expect(hooks.overview?.hooks[0]?.state).toBe("enabled");
+  });
+
+  it("drops a list that answers after the dialog moved on", async () => {
+    const ipc = await import("$lib/ipc");
+    const slow = pending<never>();
+    vi.mocked(ipc.listHooks).mockReturnValueOnce(slow.promise);
+    const first = hooks.show(1 as never);
+    hooks.close();
+    vi.mocked(ipc.listHooks).mockResolvedValueOnce(listed("enabled"));
+    await hooks.show(2 as never);
+    slow.resolve(listed("missing"));
+    await first;
+    expect(hooks.overview?.hooks[0]?.state).toBe("enabled");
+  });
+
+  it("does not re-read the repository left when an action there ends", async () => {
+    const ipc = await import("$lib/ipc");
+    vi.mocked(ipc.listHooks).mockResolvedValueOnce(listed("enabled"));
+    await hooks.show(1 as never);
+    const switched = pending<never>();
+    vi.mocked(ipc.setHookEnabled).mockReturnValueOnce(switched.promise);
+    const toggled = hooks.toggle(1 as never, "pre-commit", false);
+    hooks.close();
+    vi.mocked(ipc.listHooks).mockResolvedValueOnce(listed("enabled"));
+    await hooks.show(2 as never);
+    vi.mocked(ipc.listHooks).mockClear();
+    switched.resolve(undefined as never);
+    await toggled;
+    expect(ipc.listHooks).not.toHaveBeenCalled();
+  });
+
+  it("opens the script on disk whatever the list says, and the template only without one", async () => {
+    const ipc = await import("$lib/ipc");
+    hooks.overview = listed("missing");
+    vi.mocked(ipc.readHook).mockResolvedValueOnce("real script");
+    await hooks.edit(2 as never, "pre-commit");
+    expect(hooks.body).toBe("real script");
+
+    vi.mocked(ipc.readHook).mockRejectedValueOnce(new Error("no such file"));
+    vi.mocked(ipc.listHooks).mockResolvedValueOnce(listed("missing"));
+    await hooks.edit(2 as never, "pre-commit");
+    expect(hooks.body).toBe("#!/bin/sh\nset -e\n\n");
+  });
+
+  it("never puts the same hook of the repository left into the editor", async () => {
+    const ipc = await import("$lib/ipc");
+    const slow = pending<string>();
+    vi.mocked(ipc.readHook).mockReturnValueOnce(slow.promise);
+    const first = hooks.edit(1 as never, "pre-commit");
+    hooks.close();
+    vi.mocked(ipc.readHook).mockResolvedValueOnce("second script");
+    await hooks.edit(2 as never, "pre-commit");
+    slow.resolve("first script");
+    await first;
+    expect(hooks.body).toBe("second script");
+  });
+});
+
+describe("a save that ends after the editor moved on", () => {
+  const saving = async () => {
+    const ipc = await import("$lib/ipc");
+    let written!: () => void;
+    vi.mocked(ipc.writeHook).mockReturnValueOnce(new Promise((done) => (written = () => done(undefined as never))));
+    vi.mocked(ipc.readHook).mockResolvedValueOnce("old");
+    await hooks.edit(1 as never, "pre-commit");
+    hooks.body = "new";
+    return { ipc, saved: hooks.save(1 as never), written };
+  };
+
+  it("leaves another hook's editor open", async () => {
+    const { ipc, saved, written } = await saving();
+    vi.mocked(ipc.readHook).mockResolvedValueOnce("push script");
+    await hooks.edit(1 as never, "pre-push");
+    hooks.body = "typed";
+    written();
+    await saved;
+    expect(hooks.editing).toBe("pre-push");
+    expect(hooks.body).toBe("typed");
+  });
+
+  it("keeps what was typed meanwhile, as unsaved", async () => {
+    const { saved, written } = await saving();
+    hooks.body = "new and more";
+    written();
+    await saved;
+    expect(hooks.editing).toBe("pre-commit");
+    expect(hooks.body).toBe("new and more");
+    expect(hooks.dirty).toBe(true);
+  });
+});

@@ -36,13 +36,24 @@ class HooksStore {
   presets = $state.raw<PresetStatus[]>([]);
   showPresets = $state(false);
 
+  /** The dialog as opened: an answer to an earlier one belongs to the repository left. */
+  #session = 0;
+  #refreshes = 0;
+
   async refresh(repo: RepoId): Promise<void> {
+    const asked = ++this.#refreshes;
+    const stale = () => asked !== this.#refreshes;
     try {
-      this.overview = await listHooks(repo);
-      this.bypasses = await bypassLog(repo);
-      this.presets = await listPresets(repo);
+      const overview = await listHooks(repo);
+      if (stale()) return;
+      this.overview = overview;
+      const bypasses = await bypassLog(repo);
+      if (stale()) return;
+      this.bypasses = bypasses;
+      const presets = await listPresets(repo);
+      if (!stale()) this.presets = presets;
     } catch (err) {
-      this.report(err, "Could not read the hooks");
+      if (!stale()) this.report(err, "Could not read the hooks");
     }
   }
 
@@ -51,124 +62,132 @@ class HooksStore {
     await this.refresh(repo);
   }
 
-  /** The hook whose script is still on its way; Save waits for it. */
-  #reading: string | null = null;
+  #edits = 0;
+  /** The script is still on its way; Save waits for it. */
+  #reading = false;
 
   async edit(repo: RepoId, name: string): Promise<void> {
     this.#clear();
+    const asked = ++this.#edits;
     this.editing = name;
-    this.#reading = name;
+    this.#reading = true;
     this.body = "";
     this.saved = "";
-    const present = this.overview?.hooks.find((hook) => hook.name === name);
-    let body = "#!/bin/sh\nset -e\n\n";
-    if (present && present.state !== "missing") {
-      try {
-        body = await readHook(repo, name);
-      } catch (err) {
-        // Opened empty, Save would replace the real hook with whatever was typed.
-        if (this.editing !== name) return;
-        this.editing = null;
-        this.report(err, "Could not read the hook");
-        return;
-      }
+    let body: string | null = null;
+    let failure: unknown;
+    try {
+      body = await readHook(repo, name);
+    } catch (err) {
+      failure = err;
+      if (await this.#missing(repo, name)) body = "#!/bin/sh\nset -e\n\n";
     }
     // Another hook opened meanwhile; Save would write this body into that one.
-    if (this.editing !== name) return;
+    if (asked !== this.#edits || this.editing !== name) return;
+    this.#reading = false;
+    if (body === null) {
+      // Opened empty, Save would replace the real hook with whatever was typed.
+      this.editing = null;
+      this.report(failure, "Could not read the hook");
+      return;
+    }
     this.body = body;
     this.saved = body;
-    this.#reading = null;
+  }
+
+  /** Asked of the disk: the list on screen may be older than the hook. */
+  async #missing(repo: RepoId, name: string): Promise<boolean> {
+    try {
+      const { hooks } = await listHooks(repo);
+      return hooks.find((hook) => hook.name === name)?.state === "missing";
+    } catch {
+      return false;
+    }
   }
 
   get dirty(): boolean {
     return this.editing !== null && this.body !== this.saved;
   }
 
+  /** One change and the list read again, unless the dialog has left that repository. */
+  async #change(repo: RepoId, failure: string, work: () => Promise<unknown>, done?: () => void): Promise<void> {
+    this.#clear();
+    const session = this.#session;
+    try {
+      await work();
+      if (session !== this.#session) return;
+      done?.();
+      await this.refresh(repo);
+    } catch (err) {
+      this.report(err, failure);
+    }
+  }
+
   async save(repo: RepoId): Promise<void> {
-    this.#clear();
-    if (this.editing === null || this.#reading === this.editing) return;
-    try {
-      await writeHook(repo, this.editing, this.body);
-      this.editing = null;
-      await this.refresh(repo);
-    } catch (err) {
-      this.report(err, "Could not save the hook");
-    }
+    const { editing, body } = this;
+    if (editing === null || this.#reading) return;
+    const edit = this.#edits;
+    await this.#change(repo, "Could not save the hook", () => writeHook(repo, editing, body), () => {
+      if (edit !== this.#edits || this.editing !== editing) return;
+      this.saved = body;
+      if (this.body === body) this.editing = null;
+    });
   }
 
-  async toggle(repo: RepoId, name: string, enabled: boolean): Promise<void> {
-    this.#clear();
-    try {
-      await setHookEnabled(repo, name, enabled);
-      await this.refresh(repo);
-    } catch (err) {
-      this.report(err, "Could not switch the hook");
-    }
+  toggle(repo: RepoId, name: string, enabled: boolean): Promise<void> {
+    return this.#change(repo, "Could not switch the hook", () => setHookEnabled(repo, name, enabled));
   }
 
-  async adopt(repo: RepoId, path: string): Promise<void> {
-    this.#clear();
-    try {
-      await useHooksPath(repo, path);
-      await this.refresh(repo);
-    } catch (err) {
-      this.report(err, "Could not use that hooks folder");
-    }
+  adopt(repo: RepoId, path: string): Promise<void> {
+    return this.#change(repo, "Could not use that hooks folder", () => useHooksPath(repo, path));
   }
 
   /** Runs the hook alone, with no commit behind it. */
   async dryRun(repo: RepoId, name: string): Promise<void> {
     this.#clear();
+    const session = this.#session;
     this.running = true;
     this.lastRun = null;
     try {
-      this.lastRun = await runHook(repo, name);
+      const run = await runHook(repo, name);
+      if (session === this.#session) this.lastRun = run;
     } catch (err) {
       this.report(err, "Could not run the hook");
     } finally {
-      this.running = false;
+      if (session === this.#session) this.running = false;
     }
   }
 
   /** The hook as it stands becomes a preset; the id is derived from the name given. */
   async export(repo: RepoId, hook: string, name: string): Promise<void> {
-    this.#clear();
     const id = presetId(name);
     if (id === "") {
       this.report(PRESET_NAME_PROBLEM, "Could not save the preset");
       return;
     }
-    try {
-      await exportPreset(repo, hook, id, name.trim(), `Saved from ${hook} in this repository`);
-      await this.refresh(repo);
-    } catch (err) {
-      this.report(err, "Could not save the preset");
-    }
+    await this.#change(repo, "Could not save the preset", () =>
+      exportPreset(repo, hook, id, name.trim(), `Saved from ${hook} in this repository`),
+    );
   }
 
-  async removeOwn(repo: RepoId, id: string): Promise<void> {
-    this.#clear();
-    try {
-      await removePreset(id);
-      await this.refresh(repo);
-    } catch (err) {
-      this.report(err, "Could not remove the preset");
-    }
+  removeOwn(repo: RepoId, id: string): Promise<void> {
+    return this.#change(repo, "Could not remove the preset", () => removePreset(id));
   }
 
-  async install(repo: RepoId, id: string): Promise<void> {
-    this.#clear();
-    try {
-      await installPreset(repo, id);
+  install(repo: RepoId, id: string): Promise<void> {
+    return this.#change(repo, "Could not install the preset", () => installPreset(repo, id), () => {
       this.showPresets = false;
-      await this.refresh(repo);
-    } catch (err) {
-      this.report(err, "Could not install the preset");
-    }
+    });
   }
 
   close(): void {
+    this.#session += 1;
+    this.#refreshes += 1;
+    this.#edits += 1;
+    this.overview = null;
+    this.bypasses = [];
+    this.presets = [];
     this.lastRun = null;
+    this.running = false;
     this.showPresets = false;
     this.open = false;
     this.editing = null;
