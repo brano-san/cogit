@@ -297,3 +297,59 @@ fn noted_commits_reads_fanned_out_notes_trees() {
 
     assert_eq!(open(&f).noted_commits(), vec![head]);
 }
+
+/// HEAD rewritten to carry exactly these message bytes.
+fn amend_raw(f: &test_fixtures::Fixture, message: &[u8]) {
+    let file = f.path().join(".git/raw-message");
+    std::fs::write(&file, message).unwrap();
+    f.git(&[
+        "commit",
+        "-q",
+        "--amend",
+        "--cleanup=verbatim",
+        "-F",
+        &file.to_string_lossy(),
+    ])
+    .unwrap();
+}
+
+#[test]
+fn the_subject_ends_where_git_ends_it() {
+    let cases: [&[u8]; 6] = [
+        b"Subject\r\n\r\nBody one\r\nBody two\r\n\r\nSigned-off-by: A <a@b>\r\n",
+        b"Subject\n \nBody one\n",
+        b"\n \nFirst\nsecond\n\t\n\n  Indented body\n",
+        b"Subject\n\n\n\nBody",
+        b"Subject\r\nsecond\r\n\r\nBody\r\n",
+        b"Subject alone",
+    ];
+    for raw in cases {
+        let f = test_fixtures::linear(1).unwrap();
+        amend_raw(&f, raw);
+        let repo = open(&f);
+
+        let details = repo.commit_details("HEAD").unwrap();
+
+        let git = |format: &str| f.git(&["log", "-1", format]).unwrap().replace('\r', "");
+        assert_eq!(details.summary, git("--format=%s").trim_end_matches('\n'));
+        assert_eq!(details.body, git("--format=%b").trim_end());
+        let mut graph = None;
+        repo.search_commits(&git_engine::CommitQuery::default(), 1, |rows| {
+            graph = rows.into_iter().next().map(|row| row.summary);
+            true
+        })
+        .unwrap();
+        assert_eq!(graph.as_deref(), Some(details.summary.as_str()));
+    }
+}
+
+#[test]
+fn trailers_of_a_crlf_message_are_found() {
+    let f = test_fixtures::linear(1).unwrap();
+    amend_raw(&f, b"Subject\r\n\r\nWhy.\r\n\r\nSigned-off-by: A <a@b>\r\n");
+
+    let details = open(&f).commit_details("HEAD").unwrap();
+
+    assert_eq!(details.trailers.len(), 1);
+    assert_eq!(details.trailers[0].value, "A <a@b>");
+}

@@ -1,5 +1,6 @@
 use crate::{GitError, RepoHandle, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -276,19 +277,24 @@ impl RepoHandle {
         }
         // The todo below replaces git's own, so a commit made since the plan was read would
         // be dropped without a word.
-        let fresh: std::collections::HashSet<String> = self
-            .rebase_todo(base)?
-            .into_iter()
-            .map(|entry| entry.oid)
+        let listed = self.rebase_todo(base)?;
+        let fresh: HashMap<&str, &str> = listed
+            .iter()
+            .map(|entry| {
+                (
+                    entry.oid.as_str(),
+                    entry.message.as_deref().unwrap_or_default(),
+                )
+            })
             .collect();
         let planned: std::collections::HashSet<&str> =
             plan.iter().map(|entry| entry.oid.as_str()).collect();
-        if fresh.len() != planned.len() || !fresh.iter().all(|oid| planned.contains(oid.as_str())) {
+        if fresh.len() != planned.len() || !fresh.keys().all(|oid| planned.contains(oid)) {
             return Err(GitError::InvalidState(
                 "the branch moved since the plan was made; reopen the rebase".to_owned(),
             ));
         }
-        let plan = self.settled_messages(plan)?;
+        let plan = self.settled_messages(plan, &fresh)?;
         let body = if paused {
             render_todo_paused(&plan)
         } else {
@@ -297,10 +303,15 @@ impl RepoHandle {
         self.run_rebase_body(base, &body)
     }
 
-    /// The editor hands every row its subject back. A message the user left alone is not
-    /// a new one: rewriting a squash with it would throw away the message git combined. A
-    /// new subject on its own replaces the subject and keeps the body under it.
-    fn settled_messages(&self, plan: &[TodoEntry]) -> Result<Vec<TodoEntry>> {
+    /// The editor hands every row back the subject `rebase_todo` gave it, listed again in
+    /// `subjects`. A message the user left alone is not a new one: rewriting a squash with it
+    /// would throw away the message git combined. A new subject on its own replaces the
+    /// subject and keeps the body under it.
+    fn settled_messages(
+        &self,
+        plan: &[TodoEntry],
+        subjects: &HashMap<&str, &str>,
+    ) -> Result<Vec<TodoEntry>> {
         plan.iter()
             .map(|entry| {
                 let Some(asked) = entry.message.as_deref() else {
@@ -309,16 +320,15 @@ impl RepoHandle {
                 if !matches!(entry.action, TodoAction::Reword | TodoAction::Squash) {
                     return Ok(entry.clone());
                 }
-                let current = self.full_message(&entry.oid)?;
-                // As `%s` made the row's subject: the first paragraph on one line.
-                let (subject, body) = crate::commit::split_message(&current);
-                let message = if asked.trim() == subject.trim() {
+                let untouched = subjects
+                    .get(entry.oid.as_str())
+                    .is_some_and(|subject| subject.trim() == asked.trim());
+                let message = if untouched {
                     None
-                } else if entry.action == TodoAction::Reword
-                    && !asked.contains('\n')
-                    && !body.trim().is_empty()
-                {
-                    Some(format!("{}\n\n{}", asked.trim(), body.trim()))
+                } else if entry.action == TodoAction::Reword && !asked.contains('\n') {
+                    let current = self.commit_message(&entry.oid)?;
+                    let (_, body) = crate::commit::split_message(&current);
+                    Some(format!("{}\n\n{body}", asked.trim()).trim_end().to_owned())
                 } else {
                     Some(asked.to_owned())
                 };
@@ -328,18 +338,6 @@ impl RepoHandle {
                 })
             })
             .collect()
-    }
-
-    fn full_message(&self, oid: &str) -> Result<String> {
-        let id = self.resolve_commit(oid)?;
-        let commit = self
-            .repo
-            .find_commit(id)
-            .map_err(|err| GitError::Internal(format!("cannot read {oid}: {err}")))?;
-        let raw = commit.message_raw().map_err(|err| {
-            GitError::Internal(format!("cannot read the message of {oid}: {err}"))
-        })?;
-        Ok(String::from_utf8_lossy(raw).trim_end().to_owned())
     }
 
     fn run_rebase_body(&self, base: &str, body: &str) -> Result<()> {

@@ -251,14 +251,8 @@ pub(crate) fn inspect_commit<T>(
         .time()
         .map_err(|err| GitError::Internal(format!("cannot read commit time: {err}")))?;
     let raw = history_message(encoding, &commit);
-    let summary = gix::objs::commit::MessageRef::from_bytes(&raw).summary();
-    let summary = match summary {
-        std::borrow::Cow::Borrowed(summary) => crate::search::lossy(summary),
-        std::borrow::Cow::Owned(summary) => std::borrow::Cow::Owned(
-            String::from_utf8(summary.into())
-                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
-        ),
-    };
+    let text = String::from_utf8_lossy(&raw);
+    let (summary, _) = crate::commit::split_subject(&text);
     let (name, email) = (
         crate::search::lossy(author.name),
         crate::search::lossy(author.email),
