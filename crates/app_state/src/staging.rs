@@ -124,7 +124,7 @@ impl AppState {
             let kept = handle
                 .keep_files(&files)
                 .map_err(|err| backup_failed("discarding", &err))?;
-            handle.discard(paths)?;
+            let discarded = handle.discard(paths);
             let left = handle.file_hashes(paths).map_err(|err| {
                 crate::safety::retain_blobs(
                     handle,
@@ -135,6 +135,13 @@ impl AppState {
                     err,
                 )
             })?;
+            let untouched = |(file, oid): (&String, &String)| {
+                let mut now = paths.iter().zip(&left);
+                now.any(|(path, now)| path == file && now.as_ref() == Some(oid))
+            };
+            if discarded.is_err() && files.iter().zip(&kept).all(untouched) {
+                return discarded;
+            }
             self.record(
                 repo,
                 format!("Discard {}", named(paths)),
@@ -143,7 +150,7 @@ impl AppState {
                     kept: files.into_iter().zip(kept).collect(),
                 },
             );
-            return Ok(());
+            return discarded;
         }
         // Read before the stash, which empties the folder at a new file: only these did it take.
         let taken = handle.stashable(paths)?;
@@ -159,27 +166,20 @@ impl AppState {
         };
 
         // A stash of paths takes their staged side too, and only the unstaged one goes.
-        let staged = handle.staged_in_stash(&oid, &taken).inspect_err(|_| {
-            self.record(
-                repo,
-                format!("Restore files after incomplete discard ({oid})"),
-                Recovery::Stash { oid: oid.clone() },
-            );
-        })?;
-        if staged.is_empty() {
-            self.record(
-                repo,
-                format!("Discard {}", named(paths)),
-                Recovery::Stash { oid },
-            );
-            return Ok(());
-        }
-        let restored = handle.restore_staged_from(&oid, &staged);
-        // Recorded whatever came of it: until the restore, the staged side is in the stash only.
-        self.record(
+        let restored = handle.staged_in_stash(&oid, &taken).and_then(|staged| {
+            if staged.is_empty() {
+                Ok(())
+            } else {
+                handle.restore_staged_from(&oid, &staged)
+            }
+        });
+        let files = handle.files_in_stash(&oid, paths);
+        self.record_overwritten(
             repo,
+            handle,
             format!("Discard {}", named(paths)),
-            Recovery::Discard { staged, stash: oid },
+            Some(oid),
+            files,
         );
         restored
     }

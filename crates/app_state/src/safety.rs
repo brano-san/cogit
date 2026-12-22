@@ -26,17 +26,12 @@ pub enum Recovery {
     DroppedStash {
         entry: git_engine::StashEntry,
     },
-    /// A past version written over the paths. Undo stashes it away, as a discard keeps
-    /// what it removes, then applies the stash of the work it replaced, if there was any.
-    Rollback {
-        paths: Vec<String>,
+    /// Files a discard or a rollback wrote over, each with what it left there: undo puts
+    /// back these files alone, from the stash of the work or, had they none, from the index.
+    /// Refused once one of them changed.
+    Overwritten {
         stash: Option<String>,
-    },
-    /// Unstaged changes discarded from paths that keep their staged side: undo stashes
-    /// those paths away, as a rollback's undo does, then applies the stash of the discard.
-    Discard {
-        staged: Vec<String>,
-        stash: String,
+        left: Vec<(String, String)>,
     },
     /// A conflict resolved over the working file: undo recreates the conflict where git
     /// can and writes the file back as it was, hand edits included.
@@ -233,17 +228,13 @@ impl Recovery {
     /// The backups (`refs/cogit/backup`) this recovery puts back.
     fn backups(&self) -> Vec<&str> {
         match self {
-            Self::Stash { oid }
-            | Self::Discard { stash: oid, .. }
-            | Self::Worktree { stash: oid, .. } => {
-                vec![oid.as_str()]
-            }
+            Self::Stash { oid } | Self::Worktree { stash: oid, .. } => vec![oid.as_str()],
             Self::Reset { stash, index, .. } => stash
                 .iter()
                 .chain(index.iter())
                 .map(String::as_str)
                 .collect(),
-            Self::Rollback { stash, .. } => stash.as_deref().into_iter().collect(),
+            Self::Overwritten { stash, .. } => stash.as_deref().into_iter().collect(),
             Self::DroppedStash { entry } => vec![entry.oid.as_str()],
             Self::Branch { oid, .. } | Self::Tag { oid, .. } => vec![oid.as_str()],
             _ => Vec::new(),
@@ -448,20 +439,39 @@ impl AppState {
         match &held.recovery {
             Recovery::Stash { oid } => handle.stash_apply(oid)?,
             Recovery::DroppedStash { entry } => handle.restore_stash(entry)?,
-            Recovery::Rollback { paths, stash } => {
-                crate::rewrite::backup_rollback(&handle, paths, "cogit: before undoing a rollback")
-                    .map_err(|err| crate::backup_failed("undoing the rollback of", &err))?;
-                if let Some(oid) = stash {
-                    handle.stash_apply(oid)?;
+            Recovery::Overwritten { stash, left } => {
+                let saved = reset_backups(None, stash.as_deref(), &[]);
+                let paths: Vec<String> = left.iter().map(|(path, _)| path.clone()).collect();
+                let now = handle.file_states(paths.clone())?;
+                let changed: Vec<String> = left
+                    .iter()
+                    .zip(&now)
+                    .filter(|(left, now)| left != now)
+                    .map(|((path, _), _)| path.clone())
+                    .collect();
+                if !changed.is_empty() {
+                    let err = git_engine::GitError::InvalidState(format!(
+                        "{} changed since. Undo would overwrite later edits.",
+                        crate::named(&changed)
+                    ));
+                    return Err(with_recovery(err, &saved));
                 }
-            }
-            // Applied over the staged side it would conflict with itself: both sides of
-            // the merge add the same lines.
-            Recovery::Discard { staged, stash } => {
-                handle
-                    .backup_paths(staged, "cogit: before undoing a discard")
-                    .map_err(|err| crate::backup_failed("undoing the discard of", &err))?;
-                handle.stash_apply(stash)?;
+                if let Err(err) = handle.restore_files(stash.as_deref(), &paths) {
+                    // What a half-done restore wrote is no later edit: Undo can be repeated.
+                    if let Ok(now) = handle.file_states(paths)
+                        && let Some(item) = self
+                            .safety
+                            .write()
+                            .iter_mut()
+                            .find(|item| item.entry.id == held.entry.id)
+                    {
+                        item.recovery = Recovery::Overwritten {
+                            stash: stash.clone(),
+                            left: now,
+                        };
+                    }
+                    return Err(with_recovery(err, &saved));
+                }
             }
             Recovery::Gitlink {
                 path,
@@ -698,6 +708,26 @@ impl AppState {
             tracing::error!(error = ?err, context = "refresh the index after undoing a worktree patch");
         }
         Ok(held.entry)
+    }
+
+    /// For a discard or a rollback, whatever came of it: by now `stash` holds the only copy
+    /// of the work. `files` are the ones it could write over.
+    pub(crate) fn record_overwritten(
+        &self,
+        repo: RepoId,
+        handle: &git_engine::RepoHandle,
+        description: String,
+        stash: Option<String>,
+        files: Result<std::collections::BTreeSet<String>, git_engine::GitError>,
+    ) {
+        let recovery = match (files.and_then(|files| handle.file_states(files)), stash) {
+            (Ok(left), stash) => Recovery::Overwritten { stash, left },
+            (Err(err), stash) => {
+                tracing::error!(error = ?err, context = "cannot read what was overwritten; undo applies the whole stash");
+                stash.map_or(Recovery::None, |oid| Recovery::Stash { oid })
+            }
+        };
+        self.record(repo, description, recovery);
     }
 
     pub(crate) fn record(&self, repo: RepoId, description: String, recovery: Recovery) {

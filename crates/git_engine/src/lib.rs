@@ -98,6 +98,7 @@ mod text_search;
 mod textconv;
 mod topo;
 mod tree_files;
+mod undo_paths;
 mod user_command;
 mod worktree;
 mod worktree_scan;

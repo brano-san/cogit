@@ -72,23 +72,35 @@ impl AppState {
                 short(rev)
             )));
         }
-        let stashed = backup_rollback(
-            &handle,
-            paths,
-            &format!("cogit: before rollback of {label}"),
-        )
+        let mut files = handle.files_unlike_head(rev, paths)?;
+        let message = format!("cogit: before rollback of {label}");
+        // An empty selection is the whole tree: `backup_paths` reads it as "nothing".
+        let stashed = if paths.is_empty() {
+            handle.backup_before_reset(&message)
+        } else {
+            handle.backup_paths(paths, &message)
+        }
         .map_err(|err| backup_failed("rolling back", &err))?;
 
-        handle.rollback_to(rev, paths)?;
-        self.record(
+        let rolled_back = handle.rollback_to(rev, paths);
+        if rolled_back.is_err() && stashed.is_none() && files.is_empty() {
+            return rolled_back;
+        }
+        let files = match &stashed {
+            Some(oid) => handle.files_in_stash(oid, paths).map(|stashed| {
+                files.extend(stashed);
+                files
+            }),
+            None => Ok(files),
+        };
+        self.record_overwritten(
             repo,
+            &handle,
             format!("Roll back {label} to {}", short(rev)),
-            Recovery::Rollback {
-                paths: paths.to_vec(),
-                stash: stashed,
-            },
+            stashed,
+            files,
         );
-        Ok(())
+        rolled_back
     }
 
     /// Only the rows on screen: the whole history would be tens of thousands of tree
@@ -380,19 +392,6 @@ impl AppState {
         let recovery = crate::safety::moved_from(handle, before, !stopped);
         let what = what + &crate::safety::also_moved_by(&recovery);
         self.record(repo, what, recovery);
-    }
-}
-
-/// An empty selection is the whole tree: `backup_paths` reads it as "nothing".
-pub(crate) fn backup_rollback(
-    handle: &git_engine::RepoHandle,
-    paths: &[String],
-    message: &str,
-) -> Result<Option<String>, git_engine::GitError> {
-    if paths.is_empty() {
-        handle.backup_before_reset(message)
-    } else {
-        handle.backup_paths(paths, message)
     }
 }
 
