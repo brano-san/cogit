@@ -493,3 +493,28 @@ fn a_hook_linked_under_another_name_is_saved_there_too() {
 
     assert_eq!(std::fs::read(&shared).unwrap(), b"two\n");
 }
+
+// A tool installs its own hook after the user had turned theirs off.
+#[test]
+fn a_hook_that_exists_twice_loses_neither_script() {
+    let f = test_fixtures::linear(1).unwrap();
+    let on = f.path().join(".git/hooks/pre-commit");
+    let off = f.path().join(".git/hooks/pre-commit.disabled");
+    std::fs::create_dir_all(on.parent().unwrap()).unwrap();
+    std::fs::write(&on, "tool\n").unwrap();
+    std::fs::write(&off, "mine\n").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+
+    for enabled in [false, true] {
+        let err = repo.set_hook_enabled("pre-commit", enabled).unwrap_err();
+        assert!(err.to_string().contains("pre-commit.disabled"), "{err}");
+        assert_eq!((read(&on), read(&off)), ("tool\n".into(), "mine\n".into()));
+    }
+    repo.save_hook("pre-commit", "edited\n", Some("tool\n"))
+        .unwrap();
+    assert_eq!(
+        (read(&on), read(&off)),
+        ("edited\n".into(), "mine\n".into())
+    );
+}

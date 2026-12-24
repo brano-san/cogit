@@ -297,14 +297,17 @@ impl RepoHandle {
     pub fn save_hook(&self, name: &str, body: &str, expected: Option<&str>) -> Result<()> {
         let path = self.hook_path(name, true)?;
         let disabled = self.hook_path(name, false)?;
-        let opened = if path.is_file() { &path } else { &disabled };
+        let was_on = path.is_file();
+        let opened = if was_on { &path } else { &disabled };
         crate::atomic_file::save_text(
             &path,
             &body.replace("\r\n", "\n"),
             expected.map(|text| (opened.as_path(), text)),
         )?;
         make_executable(&path)?;
-        let _ = std::fs::remove_file(&disabled);
+        if !was_on {
+            let _ = std::fs::remove_file(&disabled);
+        }
         Ok(())
     }
 
@@ -318,6 +321,14 @@ impl RepoHandle {
         if !from.is_file() {
             return Err(GitError::InvalidState(format!(
                 "{name} is not present in the active hooks directory"
+            )));
+        }
+        // Taken by a script of its own: a tool put its hook beside the one turned off.
+        if to.try_exists()? {
+            return Err(GitError::InvalidState(format!(
+                "Both {} and {} exist. Move or delete one of them first.",
+                crate::slash_path(&from),
+                crate::slash_path(&to)
             )));
         }
         std::fs::rename(&from, &to)?;
