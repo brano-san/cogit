@@ -135,7 +135,9 @@ function leadDate(timestamp: number): string {
 function upstreamOwner(branch: Branch, kinds: ReadonlyMap<string, Branch["kind"]>, remotes: readonly string[]): string | null {
   const { upstream } = branch;
   if (upstream === null) return null;
-  const local = kinds.get(upstream) === "local" && splitUpstream(upstream, remotes) === null;
+  const kind = kinds.get(upstream);
+  // A lost one under no remote's name was a local branch; before the remotes are read, unknown.
+  const local = (kind === "local" || (kind === undefined && remotes.length > 0)) && splitUpstream(upstream, remotes) === null;
   return local ? upstream : remoteOf(upstream, remotes);
 }
 

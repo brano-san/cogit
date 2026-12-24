@@ -239,7 +239,7 @@
       branches: summary?.branches ?? [],
       onHead,
       published,
-      hasRemote: network.remotes.length > 0,
+      remotes: network.remotes,
       protectedBy,
     });
     const busy = summary?.state.kind;
