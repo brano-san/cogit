@@ -806,3 +806,24 @@ fn a_reword_is_not_garbled_by_a_legacy_commit_encoding() {
     let git = f.git(&["log", "-2", "--encoding=UTF-8", "--format=%s"]);
     assert_eq!(git.unwrap(), "Другая\nНовая\n");
 }
+
+// Git refuses to amend a commit that changes nothing, and the rebase stayed stopped on it.
+#[test]
+fn a_commit_without_changes_can_be_reworded_and_given_another_author() {
+    let f = test_fixtures::linear(1).unwrap();
+    let base = f.oid("HEAD").unwrap();
+    f.git(&["commit", "-q", "--allow-empty", "-m", "old"])
+        .unwrap();
+    let repo = open(&f);
+    let mut plan = repo.rebase_todo(&base).unwrap();
+    plan[0].action = TodoAction::Reword;
+    plan[0].message = Some("new\n".to_owned());
+
+    repo.interactive_rebase(&base, &plan).unwrap();
+    let commit = f.oid("HEAD").unwrap();
+    repo.edit_author(&commit, "Ada", "ada@example.com").unwrap();
+
+    let shown = f.git(&["log", "-1", "--format=%s by %an"]).unwrap();
+    assert_eq!(shown.trim(), "new by Ada");
+    assert_eq!(open(&f).state().unwrap(), git_engine::RepoState::Clean);
+}

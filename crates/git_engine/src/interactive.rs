@@ -37,7 +37,8 @@ impl TodoAction {
 const ROOT: &str = "--root";
 
 /// Whoever continues the rebase runs it, a terminal with the user's own config included.
-const EXEC_AMEND: &str = "exec git -c i18n.commitEncoding=UTF-8 commit --amend";
+/// A commit that changes nothing stays one: git refuses to amend it otherwise.
+const EXEC_AMEND: &str = "exec git -c i18n.commitEncoding=UTF-8 commit --amend --allow-empty";
 
 fn author_identity(name: &str, email: &str) -> Result<String> {
     let (name, email) = (name.trim(), email.trim());
