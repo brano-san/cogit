@@ -96,6 +96,11 @@ impl RepoHandle {
         self.changed(false)
     }
 
+    /// What a stash takes of them: not a submodule that moved or has changes inside.
+    pub(crate) fn has_stashable_changes(&self) -> Result<bool> {
+        self.changed_reading(false, true)
+    }
+
     fn changed(&self, untracked: bool) -> Result<bool> {
         if self.repo.is_bare() {
             return Ok(false);

@@ -1051,6 +1051,8 @@ pub(crate) enum Request {
         scope: git_engine::ConfigScope,
         text: String,
         crlf: bool,
+        #[serde(default)]
+        opened: Option<String>,
     },
     Close {
         repo: RepoId,
@@ -1250,7 +1252,8 @@ fn serve_request(
             scope,
             text,
             crlf,
-        } => answer(state.save_config_file(Some(repo), scope, &text, crlf)),
+            opened,
+        } => answer(state.save_config_file(Some(repo), scope, &text, crlf, opened.as_deref())),
         Request::Close { repo } => answer(Ok(state.close_repository(repo))),
         Request::SafetyLog => answer(Ok(state.safety_log())),
         Request::Clone { request, sign_in } | Request::ShallowClone { request, sign_in } => answer(

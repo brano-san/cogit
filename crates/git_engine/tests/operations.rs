@@ -266,3 +266,28 @@ fn a_revert_with_reverts_still_waiting_is_in_progress() {
 
     assert_eq!(state, RepoState::Reverting);
 }
+
+// Git had written the prepared message in the legacy encoding, and read it back as UTF-8.
+#[test]
+fn an_operation_started_in_a_terminal_keeps_its_message_in_a_legacy_encoding() {
+    for start in [&["cherry-pick", "topic"][..], &["rebase", "main", "topic"]] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.git(&["switch", "-q", "-c", "topic"]).unwrap();
+        f.write_file("file0.txt", "topic\n").unwrap();
+        f.git(&["commit", "-q", "-am", "Тема коммита"]).unwrap();
+        f.git(&["switch", "-q", "main"]).unwrap();
+        f.commit_file(5, "file0.txt", "main\n").unwrap();
+        f.git(&["config", "i18n.commitEncoding", "windows-1251"])
+            .unwrap();
+        assert!(f.git(start).is_err(), "{start:?} stops on the conflict");
+        f.write_file("file0.txt", "resolved\n").unwrap();
+        f.git(&["add", "file0.txt"]).unwrap();
+
+        open(&f).continue_operation().unwrap();
+
+        let shown = f.git(&["log", "-1", "--encoding=UTF-8", "--format=%s"]);
+        assert_eq!(shown.unwrap().trim(), "Тема коммита", "{start:?}");
+        let details = open(&f).commit_details("HEAD").unwrap();
+        assert_eq!(details.summary, "Тема коммита", "{start:?}");
+    }
+}

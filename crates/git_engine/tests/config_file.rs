@@ -51,7 +51,7 @@ fn a_linked_worktree_edits_the_config_it_shares() {
 fn valid_text_is_saved() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
-    save_config(&path, "[core]\n\tbare = false\n", false).unwrap();
+    save_config(&path, "[core]\n\tbare = false\n", false, None).unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         "[core]\n\tbare = false\n"
@@ -64,7 +64,7 @@ fn text_git_rejects_names_the_line_and_is_not_saved() {
     let path = dir.path().join("config");
     std::fs::write(&path, "[core]\n\tbare = false\n").unwrap();
 
-    let result = save_config(&path, "[core]\n\tbare = false\n[broken\n", false);
+    let result = save_config(&path, "[core]\n\tbare = false\n[broken\n", false, None);
 
     match result {
         Err(GitError::ConfigInvalid(ConfigProblem { line, .. })) => assert_eq!(line, Some(3)),
@@ -90,7 +90,7 @@ fn a_config_git_is_writing_is_left_to_git() {
     let lock = dir.path().join("config.lock");
     std::fs::write(&lock, "[core]\n\tbare = false\n[x]\n\ty = 1\n").unwrap();
 
-    let result = save_config(&path, "[core]\n\tbare = true\n", false);
+    let result = save_config(&path, "[core]\n\tbare = true\n", false, None);
 
     assert!(result.is_err(), "{result:?}");
     assert_eq!(
@@ -108,7 +108,7 @@ fn a_save_takes_the_lock_git_takes_and_lets_it_go() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
 
-    save_config(&path, "[core]\n\tbare = true\n", false).unwrap();
+    save_config(&path, "[core]\n\tbare = true\n", false, None).unwrap();
 
     let left: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
@@ -138,7 +138,7 @@ fn a_config_another_process_is_reading_is_saved_once_it_lets_go() {
         drop(held);
     });
 
-    let result = save_config(&path, "[core]\n\tbare = true\n", false);
+    let result = save_config(&path, "[core]\n\tbare = true\n", false, None);
     reader.join().unwrap();
 
     assert!(result.is_ok(), "{result:?}");
@@ -152,7 +152,7 @@ fn a_config_another_process_is_reading_is_saved_once_it_lets_go() {
 fn a_missing_user_config_is_created_with_its_folder() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("xdg/git/config");
-    save_config(&path, "[user]\n\tname = Ada\n", false).unwrap();
+    save_config(&path, "[user]\n\tname = Ada\n", false, None).unwrap();
     assert!(path.is_file());
 }
 
@@ -167,7 +167,7 @@ fn a_file_with_windows_line_endings_keeps_them() {
     assert_eq!(file.text, "[core]\n\tbare = false\n");
     assert!(file.crlf);
 
-    save_config(&path, "[core]\n\tbare = true\n", file.crlf).unwrap();
+    save_config(&path, "[core]\n\tbare = true\n", file.crlf, None).unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         "[core]\r\n\tbare = true\r\n"
@@ -237,7 +237,7 @@ fn a_save_keeps_the_mode_of_the_file() {
     std::fs::write(&path, "[core]\n\tbare = false\n").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-    save_config(&path, "[core]\n\tbare = true\n", false).unwrap();
+    save_config(&path, "[core]\n\tbare = true\n", false, None).unwrap();
 
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
@@ -266,7 +266,7 @@ fn a_save_through_a_link_writes_the_target_and_keeps_the_link() {
         return;
     }
 
-    save_config(&at, "[core]\n\tbare = true\n", false).unwrap();
+    save_config(&at, "[core]\n\tbare = true\n", false, None).unwrap();
 
     assert!(std::fs::symlink_metadata(&at).unwrap().is_symlink());
     assert_eq!(
@@ -285,8 +285,28 @@ fn a_link_is_locked_where_git_locks_it() {
         return;
     }
 
-    let result = save_config(&at, "[core]\n\tbare = true\n", false);
+    let result = save_config(&at, "[core]\n\tbare = true\n", false, None);
 
     assert!(result.is_err(), "{result:?}");
     assert!(!dir.path().join("link.lock").exists());
+}
+
+// An upstream set in a terminal while the dialog was open disappeared.
+#[test]
+fn a_config_that_changed_since_it_was_opened_is_not_overwritten() {
+    let f = test_fixtures::linear(1).unwrap();
+    let path = f.git_dir().join("config");
+    std::fs::write(&path, "[core]\r\n\tbare = false\r\n").unwrap();
+    let opened = read_config(&path).unwrap();
+    let save = |text: &str, before: &str| save_config(&path, text, opened.crlf, Some(before));
+    f.git(&["config", "branch.main.remote", "origin"]).unwrap();
+
+    let err = save("[core]\n\tbare = true\n", &opened.text).unwrap_err();
+
+    assert!(err.to_string().contains("changed on disk"), "{err}");
+    let kept = read_config(&path).unwrap();
+    assert!(kept.text.contains("remote = origin") && kept.text.contains("bare = false"));
+    assert!(!path.with_extension("lock").exists());
+    save("[core]\n\tbare = true\n", &kept.text).unwrap();
+    assert!(read_config(&path).unwrap().text.contains("bare = true"));
 }

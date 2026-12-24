@@ -72,6 +72,7 @@ impl RepoHandle {
                 }
                 if mode == ResetMode::Hard {
                     self.refuse_hidden_edits(&[], false)?;
+                    self.refuse_hidden_unlike(target, &[])?;
                     let collisions = self.untracked_in(target, &[])?;
                     backup.kept = self.keep_files(&collisions)?;
                 }

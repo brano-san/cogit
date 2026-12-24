@@ -106,15 +106,15 @@ impl RepoHandle {
         self.private_stash(message, false, &[])
     }
 
-    /// `stash push` writes HEAD's version over hidden edits and does not save them: over all of
-    /// them when it takes the whole tree, over those of staged files when it takes `paths`.
-    /// Git refuses some, but goes by the size and time of the file.
+    /// `stash push` writes HEAD's version over hidden edits and does not save them: over those
+    /// of staged files always, over any behind assume-unchanged when it takes the whole tree.
     fn refuse_stash_over_hidden(&self, untracked: bool, paths: &[String]) -> Result<()> {
+        self.refuse_hidden_unlike("HEAD", paths)?;
         if !paths.is_empty() {
-            return self.refuse_hidden_over_staged(paths);
+            return Ok(());
         }
         match self.refuse_hidden_edits(&[], false) {
-            Err(refusal) if untracked || self.has_tracked_changes()? => Err(refusal),
+            Err(refusal) if untracked || self.has_stashable_changes()? => Err(refusal),
             _ => Ok(()),
         }
     }
@@ -364,7 +364,11 @@ impl RepoHandle {
         self.refuse_stash_over_hidden(true, paths)?;
         let before = self.stash_top();
 
-        let mut args = vec!["stash", "push", "--include-untracked"];
+        let mut args = Vec::new();
+        if self.unhide_outside_sparse()? {
+            args.extend(["-c", "core.sparseCheckout=false"]);
+        }
+        args.extend(["stash", "push", "--include-untracked"]);
         if !message.trim().is_empty() {
             args.extend(["--message", message]);
         }

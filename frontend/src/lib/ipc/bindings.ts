@@ -744,7 +744,7 @@ export const commands = {
 	/**  Repository ▸ Edit Git Config. `repo` is only read for the repository scope. */
 	readGitConfig: (repo: number | null, scope: ConfigScope) => typedError<ConfigFile, GitError>(__TAURI_INVOKE("read_git_config", { repo, scope })),
 	/**  Written only after `git config --file` has read the text back without complaint. */
-	writeGitConfig: (repo: number | null, scope: ConfigScope, text: string, crlf: boolean) => typedError<null, GitError>(__TAURI_INVOKE("write_git_config", { repo, scope, text, crlf })),
+	writeGitConfig: (repo: number | null, scope: ConfigScope, text: string, crlf: boolean, opened: string) => typedError<null, GitError>(__TAURI_INVOKE("write_git_config", { repo, scope, text, crlf, opened })),
 	/**  Preferences ▸ Network (F-942): proxy and TLS keys of the user's global Git config. */
 	globalNetworkSettings: () => typedError<GlobalSetting[], GitError>(__TAURI_INVOKE("global_network_settings")),
 	/**  `None` or empty removes the key (`git config --global --unset-all`). */

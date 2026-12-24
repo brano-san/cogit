@@ -1065,7 +1065,7 @@ mod tests {
         let sibling = temp.path().join("\u{fffd}.lock");
         std::fs::write(&sibling, "[core]\n").unwrap();
         assert!(super::native_operand(&path).is_err());
-        assert!(crate::config_file::save_config(&path, "[invalid", false).is_err());
+        assert!(crate::config_file::save_config(&path, "[invalid", false, None).is_err());
         assert!(!path.exists());
         assert_eq!(std::fs::read_to_string(sibling).unwrap(), "[core]\n");
     }

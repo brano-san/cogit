@@ -126,10 +126,7 @@ impl RepoHandle {
     pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool> {
         let ancestor = self.resolve_commit(ancestor)?;
         let descendant = self.resolve_commit(descendant)?;
-        if ancestor == descendant {
-            return Ok(true);
-        }
-        Ok(self.repo.is_ancestor(ancestor, descendant).unwrap_or(false))
+        Ok(self.descends(descendant, ancestor))
     }
 
     pub fn files_between(&self, from: &str, to: &str) -> Result<Vec<crate::FileEntry>> {

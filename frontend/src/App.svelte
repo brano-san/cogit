@@ -2137,7 +2137,7 @@ ${event.error}`,
     if (!edit) return;
     configEdit = { ...edit, saving: true };
     try {
-      await writeGitConfig(edit.repo, edit.scope, text, edit.file.crlf);
+      await writeGitConfig(edit.repo, edit.scope, text, edit.file.crlf, edit.file.text);
     } catch (err) {
       const detail = (err as { detail?: import("$lib/ipc").GitError }).detail;
       if (detail?.kind === "configInvalid") {

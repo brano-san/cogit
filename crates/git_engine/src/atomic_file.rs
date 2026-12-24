@@ -279,10 +279,14 @@ pub(crate) fn save_text(path: &Path, text: &str, opened: Option<(&Path, &str)>) 
     if saved {
         return Ok(());
     }
-    Err(GitError::InvalidState(format!(
+    Err(changed_on_disk(path))
+}
+
+pub(crate) fn changed_on_disk(path: &Path) -> GitError {
+    GitError::InvalidState(format!(
         "{} changed on disk after it was opened, so it was not saved. Copy your text and open it again.",
         crate::slash_path(path)
-    )))
+    ))
 }
 
 fn overwrite_text(path: &Path, text: &str, unchanged: impl Fn() -> Result<bool>) -> Result<bool> {
