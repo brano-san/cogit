@@ -276,8 +276,7 @@ pub(crate) fn spawn(command: &mut Command) -> std::io::Result<OwnedChild> {
     let mut child = spawned?;
     #[cfg(any(test, feature = "test-probes"))]
     if let Some((args, stderr)) = PIPE_COMMAND.get()
-        && command
-            .get_args()
+        && own_args(command)
             .take(args.len())
             .eq(args.iter().map(std::ffi::OsStr::new))
     {
@@ -336,21 +335,26 @@ pub(crate) fn spawn(command: &mut Command) -> std::io::Result<OwnedChild> {
     Ok(owner)
 }
 
-/// The first arguments that say what a command does, past git's `-c key=value` options;
-/// never a path list or a credential.
-fn spawn_summary(command: &Command) -> String {
-    let mut words = Vec::new();
-    let mut args = command.get_args().map(|arg| arg.to_string_lossy());
-    while let Some(arg) = args.next() {
-        if arg == "-c" {
+/// The arguments without git's `-c key=value` options.
+fn own_args(command: &Command) -> impl Iterator<Item = &std::ffi::OsStr> {
+    let mut args = command.get_args();
+    std::iter::from_fn(move || {
+        loop {
+            let arg = args.next()?;
+            if arg != "-c" {
+                return Some(arg);
+            }
             args.next();
-            continue;
         }
-        words.push(arg);
-        if words.len() == 3 {
-            break;
-        }
-    }
+    })
+}
+
+/// The first arguments that say what a command does; never a path list or a credential.
+fn spawn_summary(command: &Command) -> String {
+    let words: Vec<_> = own_args(command)
+        .take(3)
+        .map(std::ffi::OsStr::to_string_lossy)
+        .collect();
     let args: Vec<_> = words.iter().map(AsRef::as_ref).collect();
     crate::runner::redacted_args(&args)
         .map(|arg| arg.chars().take(40).collect::<String>())

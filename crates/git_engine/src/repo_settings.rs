@@ -162,7 +162,9 @@ impl RepoHandle {
                 .collect::<Vec<_>>()
                 .join("|")
         );
-        let mut command = self.base_git(&[
+        // As a reading command: a writing one sets a key of its own on the command line.
+        let mut command = self.git_process(true);
+        command.args([
             "config",
             "--show-scope",
             "--show-origin",

@@ -36,6 +36,9 @@ impl TodoAction {
 
 const ROOT: &str = "--root";
 
+/// Whoever continues the rebase runs it, a terminal with the user's own config included.
+const EXEC_AMEND: &str = "exec git -c i18n.commitEncoding=UTF-8 commit --amend";
+
 fn author_identity(name: &str, email: &str) -> Result<String> {
     let (name, email) = (name.trim(), email.trim());
     let unsafe_char = |c: char| matches!(c, '<' | '>' | '\n' | '\r');
@@ -91,7 +94,8 @@ fn render(plan: &[TodoEntry], paused: bool) -> String {
         let rewrites = matches!(entry.action, TodoAction::Reword | TodoAction::Squash);
         if let Some(message) = entry.message.as_deref().filter(|_| rewrites) {
             // No --no-verify: a native reword runs pre-commit and commit-msg, and so does this.
-            out.push_str("exec git commit --amend -m ");
+            out.push_str(EXEC_AMEND);
+            out.push_str(" -m ");
             out.push_str(&message_argument(message));
             out.push('\n');
         }
@@ -159,7 +163,8 @@ impl RepoHandle {
             if entry.oid == wanted {
                 // Hooks judge a tree and a message, and neither changes here: a mechanical
                 // rewrite, like Split-Off's commits (surgery.rs).
-                body.push_str("exec git commit --amend --no-edit --no-verify --author=");
+                body.push_str(EXEC_AMEND);
+                body.push_str(" --no-edit --no-verify --author=");
                 body.push_str(&shell_quote(&identity));
                 body.push('\n');
             }
@@ -306,7 +311,8 @@ impl RepoHandle {
     /// The editor hands every row back the subject `rebase_todo` gave it, listed again in
     /// `subjects`. A message the user left alone is not a new one: rewriting a squash with it
     /// would throw away the message git combined. A new subject on its own replaces the
-    /// subject and keeps the body under it.
+    /// subject and keeps the body under it; with a line break after it, it is the whole
+    /// message (Edit Message), and the body goes.
     fn settled_messages(
         &self,
         plan: &[TodoEntry],
@@ -320,12 +326,15 @@ impl RepoHandle {
                 if !matches!(entry.action, TodoAction::Reword | TodoAction::Squash) {
                     return Ok(entry.clone());
                 }
+                let whole = entry.action == TodoAction::Reword && asked.contains('\n');
                 let untouched = subjects
                     .get(entry.oid.as_str())
                     .is_some_and(|subject| subject.trim() == asked.trim());
-                let message = if untouched {
+                let message = if whole {
+                    Some(asked.to_owned())
+                } else if untouched {
                     None
-                } else if entry.action == TodoAction::Reword && !asked.contains('\n') {
+                } else if entry.action == TodoAction::Reword {
                     let current = self.commit_message(&entry.oid)?;
                     let (_, body) = crate::commit::split_message(&current);
                     Some(format!("{}\n\n{body}", asked.trim()).trim_end().to_owned())

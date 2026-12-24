@@ -142,7 +142,7 @@ fn notes_mirror(remote: &str) -> String {
 
 /// A row of a list of commits to push; what cannot be read stays empty.
 fn push_commit(repo: &gix::Repository, id: gix::ObjectId, mailmap: &crate::Mailmap) -> PushCommit {
-    let commit = repo.find_commit(id).ok();
+    let commit = crate::lenient::find_commit(repo, id).ok();
     let summary = commit
         .as_ref()
         .and_then(|commit| commit.message().ok().map(|m| m.summary().to_string()))

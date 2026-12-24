@@ -20,12 +20,14 @@ export function modifyPlan(plan: readonly TodoEntry[], oid: string): TodoEntry[]
   return retarget(plan, oid, { action: "edit" });
 }
 
+/** The whole new message: the line break says so, or the backend would keep the old body. */
 export function rewordPlan(
   plan: readonly TodoEntry[],
   oid: string,
   message: string,
 ): TodoEntry[] | null {
-  return retarget(plan, oid, { action: "reword", message });
+  const whole = message.includes("\n") ? message : `${message}\n`;
+  return retarget(plan, oid, { action: "reword", message: whole });
 }
 
 /** Squash into the parent, which has to open the plan. No message: Git joins both. */

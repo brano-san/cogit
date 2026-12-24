@@ -828,6 +828,9 @@ fn base_command(root: &Path, reading: bool) -> Command {
     command.env("GIT_SEQUENCE_EDITOR", "true");
     if reading {
         command.env("GIT_OPTIONAL_LOCKS", "0");
+    } else {
+        // git only records this setting: it takes the text as it comes, and ours is UTF-8.
+        command.args(["-c", "i18n.commitEncoding=UTF-8"]);
     }
     command
 }

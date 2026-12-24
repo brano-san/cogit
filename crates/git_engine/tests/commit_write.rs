@@ -640,3 +640,52 @@ fn a_request_from_an_older_client_keeps_comments() {
         serde_json::from_str(r#"{"message":"Subject","amend":false,"noVerify":false}"#).unwrap();
     assert!(!request.strip_comments);
 }
+
+// git only records `i18n.commitEncoding`; the text it gets from Cogit is UTF-8.
+#[test]
+fn a_legacy_commit_encoding_does_not_garble_what_is_written() {
+    let f = test_fixtures::branched().unwrap();
+    f.git(&["config", "i18n.commitEncoding", "windows-1251"])
+        .unwrap();
+    let check = |rev: &str, summary: &str| {
+        let details = open(&f).commit_details(rev).unwrap();
+        assert_eq!(
+            (details.summary.as_str(), details.encoding),
+            (summary, None)
+        );
+        let git = f.git(&["log", "-1", "--encoding=UTF-8", "--format=%s", rev]);
+        assert_eq!(git.unwrap().trim_end(), summary);
+    };
+    let repo = open(&f);
+
+    f.write_file("x", "x").unwrap();
+    f.git(&["add", "x"]).unwrap();
+    repo.commit(&request("Привет\n\nтело")).unwrap();
+    check("HEAD", "Привет");
+    let amend = CommitRequest {
+        amend: true,
+        ..request("Другой")
+    };
+    repo.commit(&amend).unwrap();
+    check("HEAD", "Другой");
+    repo.revert(&[f.oid("HEAD").unwrap()]).unwrap();
+    check("HEAD", "Revert \"Другой\"");
+    repo.cherry_pick(&[f.oid("HEAD~1").unwrap()]).unwrap();
+    check("HEAD", "Другой");
+    repo.merge(&git_engine::MergeOptions {
+        source: "dev".to_owned(),
+        no_fast_forward: true,
+        squash: false,
+        message: Some("Слияние".to_owned()),
+    })
+    .unwrap();
+    check("HEAD", "Слияние");
+    f.write_file("x", "y").unwrap();
+    repo.stash_push(&git_engine::StashOptions {
+        message: "Запас".to_owned(),
+        include_untracked: false,
+        keep_index: false,
+    })
+    .unwrap();
+    check("stash@{0}", "On main: Запас");
+}

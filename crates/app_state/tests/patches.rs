@@ -445,3 +445,95 @@ fn a_mailbox_that_conflicts_stops_in_am_and_abort_goes_back() {
     assert_eq!(f.oid("HEAD").unwrap(), before);
     assert_eq!(text(&f, "file1.txt"), "ours\n");
 }
+
+/// Settings of `diff.*` and `format.*` that change what a patch holds, or stop git from
+/// writing one. `git apply` and `git am` need the plain form.
+const PATCH_SETTINGS: &[(&str, &str)] = &[
+    ("diff.context", "0"),
+    ("diff.ignoreSubmodules", "all"),
+    ("format.noprefix", "true"),
+    ("format.coverLetter", "true"),
+    ("format.useAutoBase", "true"),
+    ("i18n.logOutputEncoding", "UTF-16"),
+];
+
+#[test]
+fn saved_commits_apply_whatever_the_settings_say() {
+    for (key, value) in PATCH_SETTINGS {
+        let f = test_fixtures::linear(1).unwrap();
+        let lines: Vec<String> = (1..40).map(|n| format!("{n}\n")).collect();
+        let module = |oid: &str| {
+            let entry = format!("160000,{oid},sub");
+            f.git(&["update-index", "--add", "--cacheinfo", &entry])
+                .unwrap();
+        };
+        f.write_file("a.txt", &lines.concat()).unwrap();
+        f.git(&["add", "a.txt"]).unwrap();
+        module(&f.oid("HEAD").unwrap());
+        f.commit_staged(1, "base").unwrap();
+        f.git(&["branch", "up"]).unwrap();
+        f.git(&["branch", "-q", "-u", "up"]).unwrap();
+        f.write_file("a.txt", &lines.concat().replace("20\n", "twenty\n"))
+            .unwrap();
+        f.git(&["add", "a.txt"]).unwrap();
+        f.commit_staged(2, "Правка").unwrap();
+        module(&f.oid("HEAD").unwrap());
+        f.commit_staged(3, "module").unwrap();
+        let wanted = f.oid("HEAD^{tree}").unwrap();
+        f.git(&["config", key, value]).unwrap();
+        let (state, repo) = open(&f);
+
+        for (from, commits) in [("HEAD~1", 1), ("HEAD~2", 2)] {
+            let tip = f.oid("HEAD").unwrap();
+            let oids: Vec<String> = (0..commits)
+                .map(|n| f.oid(&format!("HEAD~{n}")).unwrap())
+                .collect();
+            let patch = state
+                .commit_patch_text(repo, &oids)
+                .unwrap_or_else(|err| panic!("{key}: {err:?}"));
+            f.git(&["reset", "-q", "--hard", from]).unwrap();
+
+            state
+                .apply_user_patch(repo, &patch, PatchMode::Mailbox)
+                .unwrap_or_else(|err| panic!("{key}: {err:?}"));
+
+            assert_eq!(f.oid("HEAD^{tree}").unwrap(), wanted, "{key}");
+            let subjects = f.git(&["log", "-2", "--encoding=UTF-8", "--format=%s"]);
+            assert_eq!(subjects.unwrap(), "module\nПравка\n", "{key}");
+            f.git(&["reset", "-q", "--hard", &tip]).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_saved_worktree_patch_applies_whatever_the_settings_say() {
+    for (key, value) in PATCH_SETTINGS {
+        let f = test_fixtures::linear(1).unwrap();
+        let sub = f.path().join("sub");
+        f.git(&["clone", "-q", ".", "sub"]).unwrap();
+        let old = f.oid("HEAD").unwrap();
+        let lines: Vec<String> = (1..40).map(|n| format!("{n}\n")).collect();
+        f.write_file("a.txt", &lines.concat()).unwrap();
+        f.git(&["add", "a.txt", "sub"]).unwrap();
+        let new = f.commit_staged(1, "base").unwrap();
+        f.git(&["config", key, value]).unwrap();
+        let (state, repo) = open(&f);
+        f.git_in(&sub, &["fetch", "-q"]).unwrap();
+        f.git_in(&sub, &["checkout", "-q", &new]).unwrap();
+        let edited = lines.concat().replace("20\n", "twenty\n");
+        f.write_file("a.txt", &edited).unwrap();
+
+        let patch = state
+            .worktree_patch_text(repo, &paths(&["a.txt", "sub"]), false)
+            .unwrap();
+        f.git(&["checkout", "--", "a.txt"]).unwrap();
+        f.git_in(&sub, &["checkout", "-q", &old]).unwrap();
+        state
+            .apply_user_patch(repo, &patch, PatchMode::Index)
+            .unwrap_or_else(|err| panic!("{key}: {err:?}"));
+
+        assert_eq!(text(&f, "a.txt"), edited, "{key}");
+        let entry = f.git(&["ls-files", "-s", "sub"]).unwrap();
+        assert!(entry.contains(&new), "{key}: {entry}");
+    }
+}

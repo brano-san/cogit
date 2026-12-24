@@ -67,7 +67,11 @@ fn a_new_message_becomes_an_amend_step_rather_than_an_editor_prompt() {
 
     let todo = render_todo(&plan);
 
-    assert!(todo.contains("exec git commit --amend"), "{todo}");
+    // The encoding too: whoever continues the rebase runs the step, a terminal included.
+    assert!(
+        todo.contains("exec git -c i18n.commitEncoding=UTF-8 commit --amend"),
+        "{todo}"
+    );
     assert!(todo.contains("a better subject"), "{todo}");
 }
 
@@ -728,4 +732,77 @@ fn rewording_keeps_a_body_written_with_crlf_or_in_another_encoding() {
             assert_eq!(lines, format!("{subject}\n\n{body}"));
         }
     }
+}
+
+// Edit Message sends the whole message, marked by its line break: the body it leaves out
+// stayed, and the rewrite counted as done.
+#[test]
+fn rewording_with_a_whole_message_of_one_line_drops_the_body() {
+    for root in [false, true] {
+        for subject in ["Old", "New"] {
+            let f = if root {
+                test_fixtures::Fixture::init().unwrap()
+            } else {
+                test_fixtures::linear(1).unwrap()
+            };
+            let base = if root {
+                "--root".to_owned()
+            } else {
+                f.oid("HEAD").unwrap()
+            };
+            commit_raw(&f, "a.txt", None, b"Old\n\npassword: hunter2\n");
+            f.commit_file(9, "after.txt", "after\n").unwrap();
+            let repo = open(&f);
+            let mut plan = repo.rebase_todo(&base).unwrap();
+            plan[0].action = TodoAction::Reword;
+            plan[0].message = Some(format!("{subject}\n"));
+
+            repo.interactive_rebase(&base, &plan).unwrap();
+
+            assert_eq!(message(&f, "HEAD~1"), subject, "root: {root}");
+        }
+    }
+}
+
+#[test]
+fn rewording_a_merge_is_refused_before_anything_moves() {
+    let f = with_a_merge();
+    let repo = open(&f);
+    let head = f.oid("HEAD").unwrap();
+    let merge = f.oid("HEAD~1").unwrap();
+    let base = f.oid("HEAD~2").unwrap();
+    let mut plan = repo.rebase_todo(&base).unwrap();
+    plan.push(TodoEntry {
+        message: Some("New\n".to_owned()),
+        ..entry(&merge, TodoAction::Reword)
+    });
+
+    assert!(repo.interactive_rebase(&base, &plan).is_err());
+    assert_eq!(repo.state().unwrap(), git_engine::RepoState::Clean);
+    assert_eq!(f.oid("HEAD").unwrap(), head);
+}
+
+#[test]
+fn a_reword_is_not_garbled_by_a_legacy_commit_encoding() {
+    let f = test_fixtures::linear(1).unwrap();
+    let base = f.oid("HEAD").unwrap();
+    commit_raw(&f, "a.txt", None, "Старая\n\nТело\n".as_bytes());
+    commit_raw(&f, "b.txt", None, "Другая\n".as_bytes());
+    f.git(&["config", "i18n.commitEncoding", "windows-1251"])
+        .unwrap();
+    let repo = open(&f);
+    let mut plan = repo.rebase_todo(&base).unwrap();
+    plan[0].action = TodoAction::Reword;
+    plan[0].message = Some("Новая".to_owned());
+
+    repo.interactive_rebase(&base, &plan).unwrap();
+
+    let read = |rev: &str| {
+        let details = open(&f).commit_details(rev).unwrap();
+        (details.summary, details.body)
+    };
+    assert_eq!(read("HEAD~1"), ("Новая".to_owned(), "Тело".to_owned()));
+    assert_eq!(read("HEAD"), ("Другая".to_owned(), String::new()));
+    let git = f.git(&["log", "-2", "--encoding=UTF-8", "--format=%s"]);
+    assert_eq!(git.unwrap(), "Другая\nНовая\n");
 }

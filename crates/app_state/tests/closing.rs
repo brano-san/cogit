@@ -178,3 +178,58 @@ async fn closing_a_worktree_leaves_the_background_fetch_of_the_main_one() {
     drop(fetch);
     assert!(close.await.unwrap());
 }
+
+fn tree_path(state: &AppState, repo: RepoId, main: bool) -> String {
+    let all = state.worktrees(repo, false).unwrap();
+    all.into_iter()
+        .find(|entry| entry.is_main == main)
+        .unwrap()
+        .path
+}
+
+#[tokio::test]
+async fn a_closing_entry_opened_from_a_tree_does_not_come_back_to_the_list() {
+    for remote in [false, true] {
+        let f = test_fixtures::with_worktree().unwrap();
+        let state = Arc::new(AppState::new());
+        let main = open(&state, remote, f.path());
+        let path = tree_path(&state, main, false);
+        let entry = open(&state, remote, Path::new(&path));
+        assert_eq!(state.overviews().len(), 2);
+        let push = state.enqueue(main, OperationKind::Push, "Push").await;
+        let close = close_behind(&state, entry, '2').await;
+
+        let again = state.open_worktree(main, &path).unwrap().repo;
+        push.finish(true);
+
+        assert!(!close.await.unwrap(), "closed what was opened again");
+        assert!(state.get(again).is_some());
+        assert_eq!(state.overviews().len(), 1, "remote={remote}");
+        assert!(state.close_repository(main));
+        assert!(state.get(again).is_none(), "outlived its tree");
+    }
+}
+
+// Two repositories that own each other would be reached by no close.
+#[tokio::test]
+async fn a_closing_entry_opened_from_its_own_tree_stays_an_entry() {
+    let f = test_fixtures::with_worktree().unwrap();
+    let state = Arc::new(AppState::new());
+    let main = open(&state, false, f.path());
+    let (root, path) = (
+        tree_path(&state, main, true),
+        tree_path(&state, main, false),
+    );
+    let tree = state.open_worktree(main, &path).unwrap().repo;
+    let push = state.enqueue(main, OperationKind::Push, "Push").await;
+    let close = close_behind(&state, main, '2').await;
+
+    let again = state.open_worktree(tree, &root).unwrap().repo;
+    push.finish(true);
+
+    assert!(!close.await.unwrap());
+    assert_eq!(again, main);
+    assert_eq!(state.overviews().len(), 1);
+    assert!(state.close_repository(main));
+    assert!(state.list().is_empty());
+}

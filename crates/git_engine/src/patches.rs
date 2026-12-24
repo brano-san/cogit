@@ -90,16 +90,32 @@ pub fn pasted_patch(text: &str) -> String {
 }
 
 /// What `git apply` can read back whatever the user's config says: Git for Windows converts
-/// `.docx` and `.pdf` to text by default, and `diff.noprefix` drops the prefixes.
+/// `.docx` and `.pdf` to text by default, `diff.noprefix` drops the prefixes, and
+/// `diff.context=0` the lines a change is found by. Of a submodule a patch carries the commit.
 const PATCH_DIFF: &[&str] = &[
     "diff",
     "--binary",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
+    "--unified=3",
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--submodule=short",
+    "--ignore-submodules=dirty",
+];
+
+/// The same for `format-patch`, which reads `format.*` as well. `format.useAutoBase` fails
+/// on commits below the upstream.
+const MAIL_PATCH: &[&str] = &[
+    "format-patch",
+    "--unified=3",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--ignore-submodules=dirty",
+    "--encoding=UTF-8",
+    "--no-cover-letter",
+    "--no-base",
 ];
 
 impl RepoHandle {
@@ -124,7 +140,8 @@ impl RepoHandle {
         let dir = tempfile::tempdir()?;
         let out = dir.path().to_string_lossy().into_owned();
         // `--root`: a root commit given alone is otherwise skipped without a word.
-        let mut args = vec!["format-patch", "--root", "--no-walk", "-o", &out];
+        let mut args = MAIL_PATCH.to_vec();
+        args.extend(["--root", "--no-walk", "-o", &out]);
         args.extend(oids.iter().map(String::as_str));
         self.write_git(&args)?;
 

@@ -399,7 +399,13 @@ fn read_object(repo: &gix::Repository, id: ObjectId) -> Option<(i64, Parents)> {
         .find_commit(id)
         .inspect_err(|err| tracing::warn!(error = %err, "skipping an unreadable commit"))
         .ok()?;
-    walk_header(commit.iter())
+    // Dropping the commit would drop everything behind it too, which git does not do.
+    let header =
+        walk_header(commit.iter()).or_else(|| walk_header(crate::lenient::mended(commit).iter()));
+    if header.is_none() {
+        tracing::warn!(commit = %id, "skipping a commit with an unreadable header");
+    }
+    header
 }
 
 type Decoded = Option<(i64, Parents)>;
@@ -450,10 +456,7 @@ fn walk_header(iter: gix::objs::CommitRefIter<'_>) -> Option<(i64, Parents)> {
     use gix::objs::commit::ref_iter::Token;
     let mut parents = Parents::new();
     for token in iter {
-        match token
-            .inspect_err(|err| tracing::warn!(error = %err, "skipping a commit without a time"))
-            .ok()?
-        {
+        match token.ok()? {
             Token::Parent { id } => parents.push(id),
             Token::Committer { signature } => {
                 // As git does: dropping the commit would drop everything behind it too.
@@ -469,7 +472,6 @@ fn walk_header(iter: gix::objs::CommitRefIter<'_>) -> Option<(i64, Parents)> {
             _ => {}
         }
     }
-    tracing::warn!("skipping a commit without a time");
     None
 }
 

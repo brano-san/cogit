@@ -618,13 +618,13 @@ impl AppState {
             store_lane.unwrap_or_else(|| common_dir.clone())
         };
         // Under the same entry the old owner stays: two worktrees opened from each other
-        // would own each other, and no close would reach them.
+        // would own each other, and no close would reach them. An entry of the list stays one,
+        // unless the user has just closed it.
         let entry = |id| with_owners(&repos, id).last().map(|open| open.id);
         let moved = began.asked
             && existing.is_some_and(|id| {
-                owner.is_none_or(|owner| {
-                    entry(id).is_some_and(|top| top != id) && entry(id) != entry(owner)
-                })
+                let listed = entry(id) == Some(id) && repos[&id].closing.is_none();
+                owner.is_none_or(|owner| !listed && entry(id) != entry(owner))
             });
         if let Some(id) = existing
             && let Some(open) = repos.get_mut(&id)
