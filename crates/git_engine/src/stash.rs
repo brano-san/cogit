@@ -119,6 +119,7 @@ impl RepoHandle {
         {
             return Err(refusal);
         }
+        let outside = !paths.is_empty() && self.unhide_outside_sparse()?;
         let head = self.resolve_commit("HEAD")?;
         if self
             .repo
@@ -229,10 +230,14 @@ impl RepoHandle {
             .string("lfs.storage")
             .map_or_else(|| "lfs".to_owned(), |path| path.to_string());
         let storage = std::path::absolute(self.common_dir().join(storage))?;
-        let settings = crate::network::config_env(&[
+        let mut settings = vec![
             ("lfs.storage".to_owned(), crate::native_path(&storage)),
             ("core.splitIndex".to_owned(), "false".to_owned()),
-        ]);
+        ];
+        if outside {
+            settings.push(("core.sparseCheckout".to_owned(), "false".to_owned()));
+        }
+        let settings = crate::network::config_env(&settings);
         let mut env = env;
         env.push(("GIT_LITERAL_PATHSPECS", "1"));
         env.extend(
@@ -275,6 +280,25 @@ impl RepoHandle {
             return Err(self.recover_private_stash(&oid, err));
         }
         Ok(Some(oid))
+    }
+
+    /// A stash of paths saves a file outside the sparse checkout and then refuses to clean it
+    /// up, unless the flag is gone from the index and the checkout is not sparse.
+    fn unhide_outside_sparse(&self) -> Result<bool> {
+        let index = self.current_index()?;
+        let mut names = Vec::new();
+        for at in self.present_outside_sparse(&index) {
+            names.extend_from_slice(index.entries()[at].path(&index));
+            names.push(0);
+        }
+        if names.is_empty() {
+            return Ok(false);
+        }
+        self.write_git_fed(
+            &["update-index", "--no-skip-worktree", "-z", "--stdin"],
+            &names,
+        )?;
+        Ok(true)
     }
 
     fn recover_private_stash(&self, oid: &str, err: GitError) -> GitError {

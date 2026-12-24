@@ -755,3 +755,112 @@ fn a_hidden_edit_over_a_staged_change_is_not_overwritten() {
         assert_eq!(text(&f, "file0.txt"), "hidden\n", "{result:?} {undone:?}");
     }
 }
+
+/// A sparse checkout of `in`, and a file outside it that something put on disk and edited.
+fn edited_outside_the_cone() -> (Fixture, AppState, RepoId) {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(10, "in/a.txt", "v1\n").unwrap();
+    f.commit_file(11, "out/b.txt", "v1\n").unwrap();
+    f.commit_file(12, "out/b.txt", "v2\n").unwrap();
+    f.git(&["branch", "topic"]).unwrap();
+    f.commit_file(13, "in/a.txt", "v2\n").unwrap();
+    f.git(&["sparse-checkout", "set", "in"]).unwrap();
+    assert!(!f.path().join("out").exists());
+    std::fs::create_dir(f.path().join("out")).unwrap();
+    f.write_file("out/b.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+    (f, state, repo)
+}
+
+// Git drops skip-worktree from a file it finds on disk; gix does not, so status was clean.
+#[test]
+fn a_hard_reset_keeps_an_edit_outside_a_sparse_checkout_for_undo() {
+    for rev in ["HEAD", "HEAD~2"] {
+        let (f, state, repo) = edited_outside_the_cone();
+
+        state
+            .reset_to(repo, rev, git_engine::ResetMode::Hard)
+            .unwrap();
+        state.undo_last(repo).unwrap();
+
+        assert_eq!(text(&f, "out/b.txt"), "work\n", "{rev}");
+        assert_eq!(status(&f), " M out/b.txt\n", "{rev}");
+    }
+}
+
+#[test]
+fn a_discard_keeps_an_edit_outside_a_sparse_checkout_for_undo() {
+    let (f, state, repo) = edited_outside_the_cone();
+
+    discard(&state, repo, "out/b.txt");
+    assert_eq!(status(&f), "");
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "out/b.txt"), "work\n");
+}
+
+#[test]
+fn a_rollback_keeps_an_edit_outside_a_sparse_checkout_for_undo() {
+    for paths in [&[][..], &["out/b.txt".to_owned()]] {
+        for rev in ["HEAD", "HEAD~2"] {
+            let (f, state, repo) = edited_outside_the_cone();
+
+            state.rollback_to(repo, rev, paths).unwrap();
+            state.undo_last(repo).unwrap();
+
+            assert_eq!(text(&f, "out/b.txt"), "work\n", "{rev} {paths:?}");
+        }
+    }
+}
+
+#[test]
+fn a_switch_carries_an_edit_outside_a_sparse_checkout_over() {
+    let (f, state, repo) = edited_outside_the_cone();
+    let topic = git_engine::CheckoutTarget::Branch {
+        name: "topic".to_owned(),
+    };
+
+    state
+        .switch_with_autostash(repo, &topic, "before switch", true)
+        .unwrap();
+
+    assert_eq!(text(&f, "in/a.txt"), "v1\n");
+    assert_eq!(text(&f, "out/b.txt"), "work\n");
+}
+
+#[test]
+fn a_split_waits_for_an_edit_outside_a_sparse_checkout() {
+    let (f, state, repo) = edited_outside_the_cone();
+    let head = f.oid("HEAD").unwrap();
+    f.git(&["commit", "-q", "--allow-empty", "-m", "on top"])
+        .unwrap();
+    let before = f.oid("HEAD").unwrap();
+
+    let split = state.split_off(repo, &head, &["in/a.txt".to_owned()], "part", true);
+
+    assert!(split.is_err());
+    assert_eq!(f.oid("HEAD").unwrap(), before);
+    assert_eq!(text(&f, "out/b.txt"), "work\n");
+}
+
+#[test]
+fn a_removed_worktree_keeps_an_edit_outside_its_sparse_checkout_for_undo() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(10, "in/a.txt", "v1\n").unwrap();
+    f.commit_file(11, "out/b.txt", "v1\n").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().join("linked");
+    let path = dir.to_str().unwrap();
+    f.git(&["worktree", "add", "-q", "--detach", path]).unwrap();
+    f.git_in(&dir, &["sparse-checkout", "set", "in"]).unwrap();
+    std::fs::create_dir(dir.join("out")).unwrap();
+    std::fs::write(dir.join("out/b.txt"), "work\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state.remove_worktree(repo, path, true).unwrap();
+    assert!(!dir.exists());
+    state.undo_last(repo).unwrap();
+
+    let back = std::fs::read_to_string(dir.join("out/b.txt")).unwrap();
+    assert_eq!(back, "work\n");
+}

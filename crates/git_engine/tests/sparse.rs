@@ -3,7 +3,7 @@
 
 //! Repository ▸ Sparse Checkout (F-955).
 
-use git_engine::{GitError, RepoHandle, SparseChange, SparseFolder, SparseState};
+use git_engine::{DiffSpec, GitError, RepoHandle, SparseChange, SparseFolder, SparseState};
 
 /// `top.txt`, `a/x.txt`, `a/deep/y.txt`, `b/z.txt`, `c/w.txt`: five files, three folders.
 fn folders() -> test_fixtures::Fixture {
@@ -199,4 +199,27 @@ fn cone_control_names_survive_restore() {
     repo.sparse_apply(&cone(&["another"])).unwrap();
     repo.sparse_apply(&cone(&[&listed.set[0]])).unwrap();
     assert!(here(&fixture, &format!("{name}/file")));
+}
+
+// Git drops skip-worktree from a file it finds on disk, and so its status lists the edit.
+#[test]
+fn an_edit_outside_the_cone_is_a_change_like_any_other() {
+    let f = folders();
+    f.git(&["sparse-checkout", "set", "b"]).unwrap();
+    assert!(!open(&f).has_tracked_changes().unwrap());
+    std::fs::create_dir(f.path().join("a")).unwrap();
+    f.write_file("a/x.txt", "edited\n").unwrap();
+    let repo = open(&f);
+
+    let files = repo.worktree_files().unwrap();
+    let rows: Vec<&str> = files.unstaged.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(rows, ["a/x.txt"]);
+    assert!(repo.has_tracked_changes().unwrap());
+    let sides = repo.diff_sides(&DiffSpec::WorkTreeVsIndex, "a/x.txt");
+    assert_eq!(sides.unwrap().1.unwrap(), b"edited\n");
+
+    f.git(&["config", "sparse.expectFilesOutsideOfPatterns", "true"])
+        .unwrap();
+    assert!(!open(&f).has_tracked_changes().unwrap());
+    assert!(f.git(&["status", "--porcelain"]).unwrap().is_empty());
 }

@@ -60,11 +60,10 @@ impl RepoHandle {
         use gix::index::entry::Flags;
         let index = self.current_index()?;
         let within = crate::undo_paths::within(paths);
-        // In a sparse checkout git drops the flag of a file it finds on disk.
-        let sparse = self.sparse_checkout();
+        let listed = self.tracks_present_files();
         let mut edits = Vec::new();
         for entry in index.entries() {
-            let skipped = !sparse && entry.flags.contains(Flags::SKIP_WORKTREE);
+            let skipped = !listed && entry.flags.contains(Flags::SKIP_WORKTREE);
             if !skipped && !entry.flags.contains(Flags::ASSUME_VALID) {
                 continue;
             }

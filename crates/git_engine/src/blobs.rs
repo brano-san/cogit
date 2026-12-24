@@ -425,13 +425,15 @@ impl RepoHandle {
 
     /// An entry marked skip-worktree (sparse checkout) or assume-unchanged stands for the
     /// working file, whatever is on disk or is not: read from disk, a missing one looked
-    /// deleted, and staging that deleted it.
-    fn index_stands_in(index: &gix::index::State, path: &str) -> bool {
+    /// deleted, and staging that deleted it. In a sparse checkout git goes by the disk
+    /// where there is a file.
+    fn index_stands_in(&self, index: &gix::index::State, path: &str) -> bool {
         use gix::index::entry::Flags;
         index.entry_by_path(path.into()).is_some_and(|entry| {
-            entry
-                .flags
-                .intersects(Flags::SKIP_WORKTREE | Flags::ASSUME_VALID)
+            entry.flags.contains(Flags::ASSUME_VALID)
+                || entry.flags.contains(Flags::SKIP_WORKTREE)
+                    && !(self.tracks_present_files()
+                        && self.root().join(path).symlink_metadata().is_ok())
         })
     }
 
@@ -900,7 +902,7 @@ impl<'repo> DiffSnapshot<'repo> {
         match (side, index) {
             (Side::Tree(tree), _) => Source::Tree(tree),
             (Side::Index, Some(index)) => Source::Index(index),
-            (Side::WorkTree, Some(index)) if RepoHandle::index_stands_in(index, path) => {
+            (Side::WorkTree, Some(index)) if self.handle.index_stands_in(index, path) => {
                 Source::Index(index)
             }
             (Side::WorkTree, _) => Source::Disk,
