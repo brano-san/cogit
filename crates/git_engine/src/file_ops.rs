@@ -365,16 +365,20 @@ impl RepoHandle {
         Ok(found)
     }
 
+    /// Over what is there: the caller has compared it with `left`, what the operation left.
     pub fn write_back_over(
         &self,
         kept: &[KeptFile],
         left: &[(String, Option<String>)],
     ) -> Result<()> {
-        let paths: Vec<String> = left.iter().map(|(path, _)| path.clone()).collect();
-        let now = self.file_hashes(&paths)?;
-        if let Some(((path, _), _)) = left.iter().zip(&now).find(|((_, was), now)| was != *now) {
+        let is_folder = |file: &&KeptFile| {
+            let meta = self.root().join(&file.path).symlink_metadata();
+            meta.is_ok_and(|meta| meta.is_dir())
+        };
+        if let Some(file) = kept.iter().find(is_folder) {
             return Err(GitError::InvalidState(format!(
-                "{path} changed since the discard: Undo would write over it"
+                "{} is a folder now. Move it before undoing.",
+                file.path
             )));
         }
         self.write_kept(kept)?;

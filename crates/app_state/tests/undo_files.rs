@@ -864,3 +864,80 @@ fn a_removed_worktree_keeps_an_edit_outside_its_sparse_checkout_for_undo() {
     let back = std::fs::read_to_string(dir.join("out/b.txt")).unwrap();
     assert_eq!(back, "work\n");
 }
+
+#[test]
+fn an_undo_of_a_delete_that_fails_halfway_can_be_repeated() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("a.txt", "a\n").unwrap();
+    std::fs::create_dir(f.path().join("sub")).unwrap();
+    f.write_file("sub/b.txt", "b\n").unwrap();
+    let (state, repo) = open(&f);
+    let paths = ["a.txt".to_owned(), "sub/b.txt".to_owned()];
+    state
+        .move_to_trash(repo, &paths, |files| {
+            files.iter().try_for_each(std::fs::remove_file)?;
+            std::fs::remove_dir(f.path().join("sub"))
+        })
+        .unwrap();
+    f.write_file("sub", "in the way\n").unwrap();
+
+    let err = state.undo_last(repo).unwrap_err().to_string();
+    assert!(err.contains("git cat-file blob"), "{err}");
+    std::fs::remove_file(f.path().join("sub")).unwrap();
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "a.txt"), "a\n");
+    assert_eq!(text(&f, "sub/b.txt"), "b\n");
+}
+
+/// Two staged new files with edits on top, no commit yet, both discarded.
+fn discarded_before_the_first_commit() -> (Fixture, AppState, RepoId) {
+    let f = test_fixtures::empty().unwrap();
+    for name in ["a.txt", "b.txt"] {
+        f.write_file(name, "staged\n").unwrap();
+        f.git(&["add", name]).unwrap();
+        f.write_file(name, "work\n").unwrap();
+    }
+    let (state, repo) = open(&f);
+    let paths = ["a.txt".to_owned(), "b.txt".to_owned()];
+    state.discard_paths(repo, &paths).unwrap();
+    assert_eq!(text(&f, "b.txt"), "staged\n");
+    (f, state, repo)
+}
+
+fn read_only(f: &Fixture, name: &str, on: bool) {
+    let file = f.path().join(name);
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(on);
+    std::fs::set_permissions(&file, permissions).unwrap();
+}
+
+#[test]
+fn an_undo_of_a_discard_that_fails_halfway_can_be_repeated() {
+    let (f, state, repo) = discarded_before_the_first_commit();
+    read_only(&f, "b.txt", true);
+
+    let err = state.undo_last(repo).unwrap_err().to_string();
+    assert!(err.contains("git cat-file blob"), "{err}");
+    assert_eq!(text(&f, "a.txt"), "work\n");
+    read_only(&f, "b.txt", false);
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "a.txt"), "work\n");
+    assert_eq!(text(&f, "b.txt"), "work\n");
+}
+
+#[test]
+fn a_repeated_undo_still_refuses_over_a_later_edit() {
+    let (f, state, repo) = discarded_before_the_first_commit();
+    read_only(&f, "b.txt", true);
+    assert!(state.undo_last(repo).is_err());
+    read_only(&f, "b.txt", false);
+    f.write_file("a.txt", "later\n").unwrap();
+
+    for _ in 0..2 {
+        assert!(state.undo_last(repo).is_err());
+        assert_eq!(text(&f, "a.txt"), "later\n");
+        assert_eq!(text(&f, "b.txt"), "staged\n");
+    }
+}

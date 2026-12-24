@@ -231,20 +231,13 @@ impl RepoHandle {
         Ok(self.run_git_reading(&args)?.stdout.trim().to_owned())
     }
 
-    /// Refused if any path changed since (`left`); the index of the paths goes back to `head`.
+    /// Over what is there: the caller has checked that nothing changed since. The index of
+    /// the paths goes back to `head`.
     pub fn undo_stash_pick(
         &self,
         head: &str,
         kept: &[(String, Option<crate::KeptFile>)],
-        left: &[(String, Option<String>)],
     ) -> Result<()> {
-        let paths: Vec<String> = left.iter().map(|(path, _)| path.clone()).collect();
-        let now = self.file_hashes(&paths)?;
-        if let Some(((path, _), _)) = left.iter().zip(&now).find(|((_, was), now)| was != *now) {
-            return Err(GitError::InvalidState(format!(
-                "{path} changed since the stash was applied: Undo would write over it"
-            )));
-        }
         let mut back = Vec::new();
         for (path, file) in kept {
             match file {
