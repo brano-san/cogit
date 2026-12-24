@@ -106,7 +106,6 @@
   import SparseCheckoutDialog from "$components/repo-tree/SparseCheckoutDialog.svelte";
   import { sparseApply, type SparseChange } from "$lib/ipc/sparse";
   import ApplyPatchDialog from "$components/menus/ApplyPatchDialog.svelte";
-  import { applyPatch } from "$lib/ipc/patches";
   import { patches } from "$stores/patches.svelte";
   import { remoteCommands, submoduleScope } from "$lib/remote-menu";
   import { remoteOps } from "$stores/remote-ops.svelte";
@@ -181,7 +180,7 @@
   import { splitRequest } from "$lib/split-off";
   import { splitCommitRequest, type SplitCommitRequest } from "$lib/split-commit";
   import { readsAgain } from "$lib/file-view";
-  import { abortAction, bannerFailure, bannerQuestion, stateBanner, stoppedHalfWay, type BannerAction } from "$lib/repo-state";
+  import { abortAction, bannerFailure, bannerQuestion, stateBanner, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
   import { toolBlocked, commandProblem } from "$lib/user-commands";
   import { chooseTool, comparisonRequest } from "$lib/file-tools";
@@ -4440,11 +4439,7 @@ ${event.error}`,
     <ApplyPatchDialog
       repo={repo.repo}
       busy={patches.busy}
-      onapply={(text, mode) => void patches.apply(async () => {
-        const before = repository.current;
-        const done = await workbench.mutate((id) => applyPatch(id, text, mode));
-        return done || stoppedHalfWay(before, repository.current);
-      })}
+      onapply={(text, mode) => void patches.apply(() => workbench.applyPatch(repo.repo, text, mode))}
       onclose={() => patches.close()}
     />
   {/if}

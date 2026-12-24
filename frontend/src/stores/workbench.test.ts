@@ -149,6 +149,45 @@ describe("after a commit", () => {
   });
 });
 
+describe("Apply Patch", () => {
+  const paused = () => answers.set("repoRefs", () => ({ ...summary(A, "/A"), state: { kind: "applyingPatches" } }));
+
+  // The watcher is quiet right after Cogit's own writes: Branches and the graph kept the old tip.
+  it("reads the refs and the graph again when it commits", async () => {
+    expect(await workbench.applyPatch(A, "From a1", "mailbox")).toBe(true);
+
+    expect(called("applyPatch")).toEqual([[A, "From a1", "mailbox"]]);
+    for (const read of ["repoRefs", "loadCommits", "worktreeFiles"]) expect(called(read), read).toHaveLength(1);
+  });
+
+  // No conflict is counted when `am` stops, so neither the banner nor the dialog knew.
+  it("knows the patches that stopped half way are in the repository", async () => {
+    answers.set("applyPatch", () => Promise.reject({ kind: "internal", data: "patch does not apply" }));
+    paused();
+    expect(await workbench.applyPatch(A, "From a1", "mailbox")).toBe(true);
+
+    expect(repository.current?.state.kind).toBe("applyingPatches");
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers false when git refused it", async () => {
+    answers.set("applyPatch", () => Promise.reject({ kind: "internal", data: "patch does not apply" }));
+    for (const mode of ["mailbox", "index", "workTree"] as const) expect(await workbench.applyPatch(A, "x", mode), mode).toBe(false);
+  });
+
+  it("knows a patch that left conflicts is in the working tree", async () => {
+    answers.set("applyPatch", () => Promise.reject({ kind: "internal", data: "with conflicts" }));
+    answers.set("worktreeFiles", () => ({ staged: [], unstaged: [], state: { ...state, status: { ...state.status, conflicted: 1 } } }));
+    expect(await workbench.applyPatch(A, "diff", "index")).toBe(true);
+  });
+
+  it("moves no ref in the other modes", async () => {
+    expect(await workbench.applyPatch(A, "diff", "index")).toBe(true);
+    expect(called("worktreeFiles")).toHaveLength(1);
+    expect(called("loadCommits")).toEqual([]);
+  });
+});
+
 it("reports a panel that cannot be read once and still reads the others", async () => {
   answers.set("remotes", () => Promise.reject({ kind: "internal", data: "no remotes" }));
   await workbench.afterMutation();

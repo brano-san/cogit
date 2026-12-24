@@ -1,7 +1,7 @@
 import type { PatchMode, PatchPreview, RepoId } from "./bindings";
 import { commands, unwrap } from "./call";
 
-export type { PatchPreview, PatchStat } from "./bindings";
+export type { PatchMode, PatchPreview, PatchStat } from "./bindings";
 
 /** Patches (F-948, doc/04-ipc-contract.md, «Patches»). */
 export async function saveCommitPatches(repo: RepoId, commits: string[], target: string, oneFile: boolean) {
