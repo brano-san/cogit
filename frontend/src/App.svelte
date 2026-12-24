@@ -833,7 +833,7 @@
     },
     "copy-sha": () => void copyText(commit.oid ?? ""),
     "rebase-i": () => void openRebase(),
-    "flow-init": () => void runFlow(() => flow.init(repo!.repo)),
+    "flow-init": () => void runFlow(repo!.repo, () => flow.init(repo!.repo)),
     flowStart: (kind) => askFlowStart(kind),
     "flow-finish": () => askFlowFinish(),
     "split-off": () => void openSplit(),
@@ -2521,15 +2521,13 @@ ${event.error}`,
 
 
   /** Every flow step ends the same way: refresh what the panels show, or report why not. */
-  async function runFlow(step: () => Promise<void>) {
+  async function runFlow(id: RepoId, step: () => Promise<void>) {
     try {
       await step();
     } catch (err) {
       errors.report(err, "Could not run the git-flow step");
     }
-    await repository.refresh();
-    await workbench.afterWorkingTreeChange();
-    await workbench.reloadGraph();
+    await workbench.afterRefChange(id);
   }
 
   async function askFlowStart(kind: import("$lib/ipc").FlowKind) {
@@ -2543,7 +2541,7 @@ ${event.error}`,
       validate: (value) => branchNameProblem(value, repository.localBranches.map((entry) => entry.name)),
     });
     if (name === null) return;
-    await runFlow(() => flow.start(id, kind, name));
+    await runFlow(id, () => flow.start(id, kind, name));
   }
 
   async function askFlowFinish() {
@@ -2563,7 +2561,7 @@ ${event.error}`,
         confirm: "Finish",
         warning: true,
       });
-      if (go) await runFlow(() => flow.finish(id, branch.kind, branch.name, null));
+      if (go) await runFlow(id, () => flow.finish(id, branch.kind, branch.name, null));
       return;
     }
     const tag = await prompt.ask({
@@ -2575,7 +2573,7 @@ ${event.error}`,
       validate: optional,
     });
     if (tag === null) return;
-    await runFlow(() => flow.finish(id, branch.kind, branch.name, tag.trim() || null));
+    await runFlow(id, () => flow.finish(id, branch.kind, branch.name, tag.trim() || null));
   }
 
   async function askAddGroup() {
