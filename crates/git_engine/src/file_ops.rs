@@ -242,6 +242,13 @@ impl RepoHandle {
     }
 
     /// `hash-object` would read the file the link leads to.
+    /// The blob git makes of a symbolic link.
+    pub(crate) fn link_id(&self, path: &str) -> Result<gix::ObjectId> {
+        let target = self.link_target(path)?;
+        gix::objs::compute_hash(self.repo.object_hash(), gix::objs::Kind::Blob, &target)
+            .map_err(|err| GitError::Internal(format!("cannot hash {path}: {err}")))
+    }
+
     fn link_target(&self, path: &str) -> Result<Vec<u8>> {
         let target = std::fs::read_link(self.root().join(path))?;
         Ok(target.into_os_string().into_encoded_bytes())
@@ -343,13 +350,7 @@ impl RepoHandle {
         for path in paths {
             let meta = self.root().join(path).symlink_metadata();
             found.push(match meta {
-                Ok(meta) if meta.is_symlink() => {
-                    let kind = gix::objs::Kind::Blob;
-                    let target = self.link_target(path)?;
-                    let id = gix::objs::compute_hash(self.repo.object_hash(), kind, &target)
-                        .map_err(|err| GitError::Internal(format!("cannot hash {path}: {err}")))?;
-                    Some(id.to_string())
-                }
+                Ok(meta) if meta.is_symlink() => Some(self.link_id(path)?.to_string()),
                 Ok(meta) if meta.is_file() => {
                     files.push(path.clone());
                     Some(String::new())

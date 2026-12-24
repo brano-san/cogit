@@ -117,10 +117,12 @@ pub enum Recovery {
     },
     /// A worktree removed by force: undo adds it back where it was, on its branch or its
     /// commit, and applies the stash of its changes there, not in the owner's tree.
+    /// `added`: an Undo has added it and stopped at the stash.
     Worktree {
         path: String,
         checkout: String,
         stash: String,
+        added: bool,
     },
     /// The sparse checkout before a change: undo sets it back, or turns it off, and refuses
     /// while a file that would leave the working tree has local changes.
@@ -705,18 +707,35 @@ impl AppState {
                 path,
                 checkout,
                 stash,
+                added,
             } => {
                 let root = std::path::Path::new(path);
                 let wanted = git_engine::native_path(root);
-                let heads = handle.worktree_heads()?;
-                // An Undo that stopped at the stash has added it.
-                if !heads
-                    .iter()
-                    .any(|each| each.path == wanted && !each.missing)
-                {
+                let there = handle
+                    .worktree_heads()?
+                    .into_iter()
+                    .find(|each| *added && each.path == wanted && !each.missing);
+                if let Some(there) = there {
+                    if there.branch.unwrap_or(there.head) != *checkout {
+                        return Err(git_engine::GitError::InvalidState(format!(
+                            "{path} is no longer on {checkout}, where the changes belong. Switch it back, then undo again."
+                        )));
+                    }
+                } else {
                     handle.add_worktree(path, checkout, false)?;
                 }
-                git_engine::RepoHandle::open_exact(root)?.stash_apply(stash)?;
+                let applied = git_engine::RepoHandle::open_exact(root)
+                    .and_then(|worktree| worktree.stash_apply(stash));
+                if applied.is_err() {
+                    let remaining = Recovery::Worktree {
+                        path: path.clone(),
+                        checkout: checkout.clone(),
+                        stash: stash.clone(),
+                        added: true,
+                    };
+                    self.keep_undoable(held.entry.id, remaining, None);
+                }
+                applied?;
             }
             Recovery::Sparse { before } => {
                 handle.sparse_apply(&git_engine::SparseChange::restoring(before))?;

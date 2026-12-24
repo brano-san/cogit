@@ -198,6 +198,7 @@ impl AppState {
                 path: path.to_owned(),
                 checkout,
                 stash,
+                added: false,
             },
             _ => Recovery::None,
         };

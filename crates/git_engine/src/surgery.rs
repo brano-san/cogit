@@ -54,20 +54,23 @@ impl RepoHandle {
         refuse_losing(&edits)
     }
 
-    /// Refuses when a file of `paths` has a staged change with a hidden edit over it.
-    pub(crate) fn refuse_hidden_over_staged(&self, paths: &[String]) -> Result<()> {
+    /// Refuses when a file of `paths` with a hidden edit is another one in `rev` than in the
+    /// index: git writes that version, or deletes the file, and goes by its size and time.
+    pub(crate) fn refuse_hidden_unlike(&self, rev: &str, paths: &[String]) -> Result<()> {
         let edits = self.hidden_edits(paths)?;
         if edits.is_empty() {
             return Ok(());
         }
-        let head = self.tree_of(self.resolve_commit("HEAD")?)?;
+        let tree = self.tree_of(self.resolve_commit(rev)?)?;
         let mut lost = Vec::new();
         for edit in edits {
-            let there = head
+            let there = tree
                 .lookup_entry_by_path(&edit.path)
                 .map_err(|err| GitError::Internal(format!("cannot look up {}: {err}", edit.path)))?
                 .map(|entry| (entry.object_id(), entry.mode()));
-            if there.is_none_or(|(id, mode)| id != edit.staged || Some(mode) != edit.mode) {
+            let kept =
+                |(id, mode)| (id == edit.staged && Some(mode) == edit.mode) || id == edit.now;
+            if !there.is_some_and(kept) {
                 lost.push(edit);
             }
         }
@@ -81,7 +84,7 @@ impl RepoHandle {
         let index = self.current_index()?;
         let within = crate::undo_paths::within(paths);
         let listed = self.tracks_present_files();
-        let mut edits = Vec::new();
+        let (mut edits, mut links) = (Vec::new(), Vec::new());
         for entry in index.entries() {
             let skipped = !listed && entry.flags.contains(Flags::SKIP_WORKTREE);
             if !skipped && !entry.flags.contains(Flags::ASSUME_VALID) {
@@ -92,15 +95,23 @@ impl RepoHandle {
             }
             let path = std::str::from_utf8(entry.path(&index))
                 .map_err(|_| crate::worktree::unsupported_path())?;
-            let on_disk = self.root().join(path).symlink_metadata();
-            if on_disk.is_ok_and(|meta| meta.is_file()) {
-                edits.push(HiddenEdit {
-                    path: path.to_owned(),
-                    skipped,
-                    mode: entry.mode.to_tree_entry_mode(),
-                    staged: entry.id,
-                    now: entry.id,
-                });
+            let Ok(on_disk) = self.root().join(path).symlink_metadata() else {
+                continue;
+            };
+            let mut edit = HiddenEdit {
+                path: path.to_owned(),
+                skipped,
+                mode: entry.mode.to_tree_entry_mode(),
+                staged: entry.id,
+                now: entry.id,
+            };
+            if on_disk.is_symlink() {
+                edit.now = self.link_id(path)?;
+                if edit.now != edit.staged {
+                    links.push(edit);
+                }
+            } else if on_disk.is_file() {
+                edits.push(edit);
             }
         }
         // Through the clean filters, as git compares them.
@@ -116,6 +127,7 @@ impl RepoHandle {
         let raw = self.hash_files(&["hash-object", "--no-filters", "--"], &names)?;
         let mut raw = raw.into_iter();
         edits.retain(|edit| raw.next() != Some(edit.staged.to_string()));
+        edits.append(&mut links);
         Ok(edits)
     }
 

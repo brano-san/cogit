@@ -1042,3 +1042,196 @@ fn an_undo_of_a_removed_worktree_that_fails_halfway_can_be_repeated() {
     let back = std::fs::read_to_string(dir.join("file0.txt")).unwrap();
     assert_eq!(back, "work\n");
 }
+
+fn removed_worktree(f: &Fixture, dir: &std::path::Path) -> (AppState, RepoId) {
+    let path = dir.to_str().unwrap();
+    f.git(&["branch", "side"]).unwrap();
+    f.git(&["branch", "other"]).unwrap();
+    f.git(&["worktree", "add", "-q", path, "side"]).unwrap();
+    std::fs::write(dir.join("file0.txt"), "side work\n").unwrap();
+    let (state, repo) = open(f);
+    state.remove_worktree(repo, path, true).unwrap();
+    (state, repo)
+}
+
+// The changes of `side` landed on the work in whatever worktree had taken the folder.
+#[test]
+fn an_undo_of_a_removed_worktree_leaves_another_one_at_its_path_alone() {
+    let f = test_fixtures::linear(2).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().join("linked");
+    let path = dir.to_str().unwrap();
+    let (state, repo) = removed_worktree(&f, &dir);
+    f.git(&["worktree", "add", "-q", path, "other"]).unwrap();
+    std::fs::write(dir.join("file1.txt"), "other work\n").unwrap();
+
+    assert!(state.undo_last(repo).is_err());
+
+    let status = f.git_in(&dir, &["status", "--porcelain"]).unwrap();
+    assert_eq!(status, " M file1.txt\n");
+    f.git(&["worktree", "remove", "--force", path]).unwrap();
+    state.undo_last(repo).unwrap();
+    let back = std::fs::read_to_string(dir.join("file0.txt")).unwrap();
+    assert_eq!(back, "side work\n");
+}
+
+#[test]
+fn a_repeated_undo_of_a_removed_worktree_wants_the_branch_it_was_on() {
+    let f = test_fixtures::linear(1).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().join("linked");
+    let (state, repo) = removed_worktree(&f, &dir);
+    f.commit_file(5, "file0.txt", "conflicting\n").unwrap();
+    f.git(&["branch", "--force", "side"]).unwrap();
+    assert!(state.undo_last(repo).is_err());
+    f.git_in(&dir, &["reset", "-q", "--hard"]).unwrap();
+    f.git_in(&dir, &["switch", "-q", "other"]).unwrap();
+
+    let err = state.undo_last(repo).unwrap_err().to_string();
+
+    assert!(err.contains("side"), "{err}");
+    let status = f.git_in(&dir, &["status", "--porcelain"]).unwrap();
+    assert_eq!(status, "");
+}
+
+/// `file0.txt` edited behind `flag` so that its size and time are the ones git knows.
+fn unnoticed_edit(f: &Fixture, flag: &str, listed: &str, text: &str) {
+    assert_eq!(listed.len(), text.len());
+    f.git(&["config", "core.trustctime", "false"]).unwrap();
+    let write = |text: &str| {
+        f.write_file("file0.txt", text).unwrap();
+        let path = f.path().join("file0.txt");
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_400_000_000);
+        file.set_modified(then).unwrap();
+    };
+    write(listed);
+    f.git(&["add", "file0.txt"]).unwrap();
+    f.git(&["update-index", flag, "file0.txt"]).unwrap();
+    write(text);
+}
+
+#[test]
+fn a_stash_of_everything_never_drops_a_skip_worktree_edit() {
+    let f = test_fixtures::linear(1).unwrap();
+    unnoticed_edit(&f, "--skip-worktree", "staged\n", "hidden\n");
+    let (state, repo) = open(&f);
+    let options = git_engine::StashOptions {
+        message: String::new(),
+        include_untracked: false,
+        keep_index: false,
+    };
+
+    let stashed = state.stash_push(repo, &options);
+
+    assert!(
+        format!("{stashed:?}").contains("skip-worktree"),
+        "{stashed:?}"
+    );
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+    assert_eq!(kept(&f), "");
+}
+
+// Git deletes the file without a word when the target has none.
+#[test]
+fn a_hard_reset_never_drops_a_skip_worktree_edit() {
+    for gone in [false, true] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.git(&["switch", "-q", "-c", "target"]).unwrap();
+        if gone {
+            f.git(&["rm", "-q", "file0.txt"]).unwrap();
+            f.git(&["commit", "-q", "-m", "gone"]).unwrap();
+        } else {
+            f.commit_file(5, "file0.txt", "target\n").unwrap();
+        }
+        f.git(&["switch", "-q", "main"]).unwrap();
+        let listed = text(&f, "file0.txt");
+        let hidden = "h".repeat(listed.len() - 1) + "\n";
+        unnoticed_edit(&f, "--skip-worktree", &listed, &hidden);
+        let (state, repo) = open(&f);
+
+        let reset = state.reset_to(repo, "target", git_engine::ResetMode::Hard);
+
+        assert!(
+            format!("{reset:?}").contains("skip-worktree"),
+            "{gone} {reset:?}"
+        );
+        assert_eq!(text(&f, "file0.txt"), hidden, "{gone}");
+        // Where the file stays as it is, the reset has nothing to take.
+        state
+            .reset_to(repo, "HEAD", git_engine::ResetMode::Hard)
+            .unwrap();
+        assert_eq!(text(&f, "file0.txt"), hidden, "{gone}");
+    }
+}
+
+// A stash takes no moved submodule, so it would have reset nothing here.
+#[test]
+fn a_moved_submodule_is_nothing_to_stash_over_a_hidden_edit() {
+    let f = test_fixtures::linear(1).unwrap();
+    let module = test_fixtures::linear(2).unwrap();
+    let url = module.path().to_string_lossy().into_owned();
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    f.git(&[&add[..], &[&url, "sub"]].concat()).unwrap();
+    f.git(&["commit", "-q", "-m", "submodule"]).unwrap();
+    f.git(&["branch", "topic"]).unwrap();
+    f.git(&["-C", "sub", "checkout", "-q", "HEAD~1"]).unwrap();
+    f.git(&["update-index", "--assume-unchanged", "file0.txt"])
+        .unwrap();
+    f.write_file("file0.txt", "hidden\n").unwrap();
+    let (state, repo) = open(&f);
+    let options = git_engine::StashOptions {
+        message: String::new(),
+        include_untracked: false,
+        keep_index: false,
+    };
+
+    let err = state.stash_push(repo, &options).unwrap_err().to_string();
+
+    assert!(err.ends_with("there is nothing to stash"), "{err}");
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stash_never_drops_a_hidden_change_of_a_link() {
+    let f = test_fixtures::linear(1).unwrap();
+    let link = f.path().join("link");
+    std::os::unix::fs::symlink("file0.txt", &link).unwrap();
+    f.git(&["add", "link"]).unwrap();
+    f.git(&["commit", "-q", "-m", "link"]).unwrap();
+    f.git(&["update-index", "--assume-unchanged", "link"])
+        .unwrap();
+    f.write_file("file0.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+    let options = git_engine::StashOptions {
+        message: String::new(),
+        include_untracked: false,
+        keep_index: false,
+    };
+    state.stash_push(repo, &options).unwrap();
+
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("elsewhere", &link).unwrap();
+    f.write_file("file0.txt", "more work\n").unwrap();
+
+    assert!(state.stash_push(repo, &options).is_err());
+    assert_eq!(
+        std::fs::read_link(link).unwrap().to_str(),
+        Some("elsewhere")
+    );
+}
+
+// Git made the stash, refused to clean the file up, and said it had failed.
+#[test]
+fn a_chosen_file_outside_a_sparse_checkout_is_stashed() {
+    let (f, state, repo) = edited_outside_the_cone();
+
+    state
+        .stash_selection(repo, &["out/b.txt".to_owned()], "")
+        .unwrap();
+
+    assert_eq!(status(&f), "");
+    let stashed = f.git(&["show", "stash@{0}:out/b.txt"]).unwrap();
+    assert_eq!(stashed, "work\n");
+}
