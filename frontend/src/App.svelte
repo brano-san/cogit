@@ -123,7 +123,7 @@
   import { localRevision, reasonOf, refAt, splitMarked, targetsOf, commitWindowPaths, type MenuContext, type ToolbarFacts } from "$lib/toolbar";
   import { toolbar } from "$stores/toolbar.svelte";
   import { stashDialog } from "$stores/stash-dialog.svelte";
-  import { settle, step } from "$lib/panel-focus";
+  import { focusPanel, panelOf, settle, step } from "$lib/panel-focus";
   import { onMenuAction } from "$lib/child-window";
   import { editContext, installMacEditContext } from "$lib/mac-edit-context";
   import { installSelectAll, selectAllFromMenu } from "$lib/select-all";
@@ -328,8 +328,20 @@
 
   const measure = measurer((label, ms, detail) => void reportTiming(label, ms, detail));
 
-  /** Maximising acts on the panel the pointer last entered; there is no focus ring yet. */
+  /** The panel the keyboard is in, the one with the underlined header. A click names it even
+      where nothing takes the focus; a toolbar button leaves it, so it acts on that panel. */
   let focused = $state<PanelId>("graph");
+
+  function followFocus(event: Event) {
+    const panel = panelOf(event.target);
+    if (panel !== null) focused = panel;
+  }
+
+  function enterPanel(panel: PanelId) {
+    focused = panel;
+    const region = document.querySelector<HTMLElement>(`[data-panel="${panel}"]`);
+    if (region) focusPanel(region);
+  }
 
   $effect(() => {
     const landed = settle(focused, (panel) => layout.visible(panel));
@@ -1080,7 +1092,7 @@
     if (event.key === "F6") {
       if (event.defaultPrevented) return;
       event.preventDefault();
-      focused = step(focused, (panel) => layout.visible(panel), event.shiftKey ? -1 : 1);
+      enterPanel(step(focused, (panel) => layout.visible(panel), event.shiftKey ? -1 : 1));
       return;
     }
 
@@ -3706,6 +3718,8 @@ ${event.error}`,
   bind:innerHeight={windowHeight}
   onkeydowncapture={(event) => runPageShortcut(event, true)}
   {onkeydown}
+  onpointerdowncapture={followFocus}
+  onfocusin={followFocus}
   onfocus={() => {
     repoPulse.revisit();
     void revisitWorktrees();
@@ -3799,7 +3813,7 @@ ${event.error}`,
         hidden={!shown.repositories} class="pane grow"
         role="region"
         aria-label={PANEL_TITLES.repositories}
-        onpointerdown={() => (focused = "repositories")}
+        data-panel="repositories"
       >
         <Panel
           title="Repositories"
@@ -3851,7 +3865,7 @@ ${event.error}`,
         style:flex={shown.repositories ? `0 1 ${fractions.worktreesHeight * leftColumnHeight}px` : undefined}
         role="region"
         aria-label={PANEL_TITLES.worktrees}
-        onpointerdown={() => (focused = "worktrees")}
+        data-panel="worktrees"
       >
         <Panel
           title="Worktrees"
@@ -3917,7 +3931,7 @@ ${event.error}`,
 
       <div hidden={!shown.refs} class="pane grow" role="region"
         aria-label={PANEL_TITLES.refs}
-        onpointerdown={() => (focused = "refs")}>
+        data-panel="refs">
         <Panel
           title="Branches"
           active={focused === "refs"}
@@ -3981,7 +3995,7 @@ ${event.error}`,
           bind:this={graphPane}
           role="region"
         aria-label={PANEL_TITLES.graph}
-        onpointerdown={() => (focused = "graph")}
+        data-panel="graph"
         >
           <Panel
             title="Graph &amp; History"
@@ -4048,7 +4062,7 @@ ${event.error}`,
           style:flex={shown.commit && workbench.onWorkingTree ? "1 1 0" : undefined}
           role="region"
           aria-label={PANEL_TITLES.files}
-          onpointerdown={() => (focused = "files")}>
+          data-panel="files">
           <Panel
             title="Files"
             active={focused === "files"}
@@ -4102,7 +4116,7 @@ ${event.error}`,
         <div hidden={!(shown.commit && workbench.onWorkingTree)} class={["pane commit-pane", { grow: !shown.files }]} role="region"
           style:flex={shown.files ? `0 1 ${fractions.commitHeight * rightAreaHeight}px` : undefined}
           aria-label={PANEL_TITLES.commit}
-          onpointerdown={() => (focused = "commit")}>
+          data-panel="commit">
           <Panel
             title="Commit Message"
             active={focused === "commit"}
@@ -4128,7 +4142,7 @@ ${event.error}`,
 
       <div hidden={!shown.diff} class="pane grow" role="region"
         aria-label={PANEL_TITLES.diff}
-        onpointerdown={() => (focused = "diff")}>
+        data-panel="diff">
         <Panel title="Diff" surface="editor" active={focused === "diff"} view={panelState} stale={workbench.stale.has("diff")}>
           <DiffPanel
             active={focused === "diff"}

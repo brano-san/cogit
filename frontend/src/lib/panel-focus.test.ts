@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { settle, step } from "./panel-focus";
+import { focusPanel, panelOf, settle, step } from "./panel-focus";
 import { PANELS, type PanelId } from "./perspectives";
 
 const all = () => true;
@@ -49,5 +49,56 @@ describe("settle", () => {
 
   it("keeps the current panel when there is nowhere to go", () => {
     expect(settle("commit", () => false)).toBe("commit");
+  });
+});
+
+describe("panelOf", () => {
+  const inside = (dataset: Record<string, string>) => ({ closest: () => ({ dataset }) }) as unknown as EventTarget;
+
+  it("names the panel around an element", () => {
+    expect(panelOf(inside({ panel: "files" }))).toBe("files");
+  });
+
+  it("is nothing for a toolbar button, a dialog or the window", () => {
+    expect(panelOf({ closest: () => null } as unknown as EventTarget)).toBeNull();
+    expect(panelOf(inside({}))).toBeNull();
+    expect(panelOf({} as EventTarget)).toBeNull();
+    expect(panelOf(null)).toBeNull();
+  });
+});
+
+describe("focusPanel", () => {
+  /** A region that answers each selector containing a key of `parts`. */
+  function region(parts: Record<string, { shown?: boolean }>) {
+    const focused: string[] = [];
+    const element = (name: string, shown = true) => ({ checkVisibility: () => shown, focus: () => focused.push(name) });
+    return {
+      focused,
+      element: {
+        tabIndex: 0,
+        focus: () => focused.push("region"),
+        querySelectorAll: (selector: string) =>
+          Object.entries(parts).filter(([part]) => selector.includes(part)).map(([part, { shown }]) => element(part, shown)),
+      } as unknown as HTMLElement,
+    };
+  }
+
+  it("prefers the selected row to the first one", () => {
+    const files = region({ "aria-selected": {}, '.key-list [tabindex="0"]': {} });
+    focusPanel(files.element);
+    expect(files.focused).toEqual(["aria-selected"]);
+  });
+
+  it("passes over a row that is folded away", () => {
+    const refs = region({ "aria-selected": { shown: false }, '.key-list [tabindex="0"]': {} });
+    focusPanel(refs.element);
+    expect(refs.focused).toEqual(['.key-list [tabindex="0"]']);
+  });
+
+  it("takes the keyboard itself when nothing inside does", () => {
+    const empty = region({});
+    focusPanel(empty.element);
+    expect(empty.focused).toEqual(["region"]);
+    expect(empty.element.tabIndex).toBe(-1);
   });
 });
