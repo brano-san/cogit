@@ -31,7 +31,7 @@ if (!REPO) {
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 /** Graph rows carry no test id; the list role is the stable hook. */
-const ROWS = JSON.stringify(`[role="listitem"]`);
+const ROWS = JSON.stringify(`.scroll[aria-label="Commits"] [data-ref^="commit:"]`);
 const ROW_COUNT = `document.querySelectorAll(${ROWS}).length`;
 
 /** The window takes a moment to exist; a refused connection here is normal, not fatal. */

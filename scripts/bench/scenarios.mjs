@@ -10,14 +10,15 @@ import { PORT } from "./app.mjs";
 import { connect } from "./cdp.mjs";
 import { PAGE } from "./page.mjs";
 
-const GRAPH_ROWS = `document.querySelectorAll('[role="listitem"]').length > 0`;
+const COMMITS = `.scroll[aria-label="Commits"] [data-ref^="commit:"]`;
+const GRAPH_ROWS = `document.querySelectorAll('${COMMITS}').length > 0`;
 const REF_ROWS = `document.querySelectorAll('[role="treeitem"]').length > 0`;
 const FILE_ROWS = `document.querySelectorAll('.pane button.row').length > 0`;
 const ALL = ["small", "medium", "large", "submodules", "dirty"];
 /** medium and large with a commit-graph file: graph scenarios only, asked for with --sets. */
 const GRAPH_CG = ["medium-cg", "large-cg"];
 
-const COMMIT_ROW = (index) => ({ sel: `[role="listitem"]`, index });
+const COMMIT_ROW = (index) => ({ sel: COMMITS, index });
 const REPO_ROW = (name) => ({ sel: `.wrapper .row`, text: name, exact: ".name" });
 // A closed repository keeps its row, dimmed; the row has no close button, only the menu.
 const OPEN_REPO_ROW = (name) => ({ sel: `.wrapper .row:not(.closed)`, text: name, exact: ".name" });

@@ -38,7 +38,9 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 # The app_state suite through Cogit's agent (M15): every repository opens through a
 # `cogit-agent` started on this machine. `cargo nextest run -p app_state --features loopback
 # --profile loopback`. Left out:
-# - the handle cache counters count this process's cache; the agent keeps its own;
+# - the handle cache counters count this process's cache; the agent keeps its own, and the
+#   files of branch merge verdicts are its own too;
+# - a test that waits for a git process of this process: the fetch runs in the agent;
 # - a graph walk in the agent does not wait for the window between chunks: refusing a chunk
 #   stops it a few chunks later, and the graph it replaces is gone once it is complete, which
 #   a small repository reaches before the window reads it (doc/12-risks.md, R-899);
@@ -51,6 +53,8 @@ not (
     | (binary(graph_reuse) & test(/^(the_graph_being_replaced_is_still_read_while_the_new_one_is_walked|a_walk_replaced_before_it_ended_is_still_read_while_the_next_one_is_walked)$/))
     | (kind(lib) & test(=graph_cache::tests::a_window_waiting_for_texts_holds_no_copy_of_the_graph))
     | (binary(cancel_network) & test(/^(a_cancelled_fetch_ends_journalled_and_frees_the_lane|a_background_fetch_cancelled_frees_the_work_behind_it)$/))
+    | (binary(merged_branches) & test(/^(branch_merges_judged_once_are_kept_for_the_next_run|a_damaged_cache_file_is_judged_again)$/))
+    | (binary(closing) & test(=a_close_stops_the_background_fetch_of_its_repository))
     | (binary(external) & test(=a_program_from_preferences_receives_both_sides_through_gits_shell))
     | (binary(undo) & test(/^(deleting_a_changed_file_can_be_undone|undoing_a_delete_never_writes_over_a_file_made_since)$/))
     | (binary(undo_files) & test(/^(a_delete_that_fails_halfway_can_be_undone|an_undo_of_a_delete_that_fails_halfway_can_be_repeated)$/))

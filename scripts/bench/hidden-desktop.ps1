@@ -20,6 +20,7 @@ public static class HiddenDesktop {
   static extern bool CreateProcess(string app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags,
     IntPtr env, string dir, ref StartupInfo si, out ProcessInfo pi);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("user32.dll")] static extern uint WaitForInputIdle(IntPtr process, uint ms);
   public static string Start(string exe, string desktop, string dir) {
     IntPtr handle = CreateDesktop(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
     if (handle == IntPtr.Zero) throw new Exception("CreateDesktop failed: " + Marshal.GetLastWin32Error());
@@ -28,6 +29,9 @@ public static class HiddenDesktop {
     if (!CreateProcess(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, dir, ref si, out pi))
       throw new Exception("CreateProcess failed: " + Marshal.GetLastWin32Error());
     long at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    // The desktop is gone with its last handle, and on a busy machine this script ended before
+    // the program had taken one: it died at its start with no window and no log.
+    WaitForInputIdle(pi.process, 15000);
     CloseHandle(pi.thread); CloseHandle(pi.process);
     return pi.pid + " " + at;
   }
