@@ -712,3 +712,46 @@ fn a_rollback_of_one_file_ignores_an_unreadable_name_elsewhere() {
             .is_err()
     );
 }
+
+// What the rollback left alone is not Undo's to write either.
+#[test]
+fn undoing_a_rollback_leaves_a_hidden_edit_equal_to_the_old_version() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "same.txt", "v1\n").unwrap();
+    f.commit_file(6, "same.txt", "v2\n").unwrap();
+    f.commit_file(7, "file0.txt", "v2\n").unwrap();
+    f.git(&["update-index", "--assume-unchanged", "same.txt"])
+        .unwrap();
+    f.write_file("same.txt", "v1\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state.rollback_to(repo, "HEAD~2", &[]).unwrap();
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "file0.txt"), "v2\n");
+    assert_eq!(text(&f, "same.txt"), "v1\n");
+}
+
+// Status lists the staged side only; the stash of the path writes over the disk too.
+#[test]
+fn a_hidden_edit_over_a_staged_change_is_not_overwritten() {
+    for whole in [false, true] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(5, "file0.txt", "v2\n").unwrap();
+        f.write_file("file0.txt", "staged\n").unwrap();
+        f.git(&["add", "file0.txt"]).unwrap();
+        f.git(&["update-index", "--assume-unchanged", "file0.txt"])
+            .unwrap();
+        f.write_file("file0.txt", "hidden\n").unwrap();
+        let (state, repo) = open(&f);
+
+        let result = if whole {
+            state.rollback_to(repo, "HEAD~1", &[])
+        } else {
+            state.discard_paths(repo, &["file0.txt".to_owned()])
+        };
+        let undone = result.is_ok().then(|| state.undo_last(repo));
+
+        assert_eq!(text(&f, "file0.txt"), "hidden\n", "{result:?} {undone:?}");
+    }
+}

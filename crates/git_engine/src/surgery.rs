@@ -18,14 +18,15 @@ impl RepoHandle {
     }
 
     /// Refuses when a rollback of `paths` to `rev` would take edits that status does not
-    /// list. Git leaves a skip-worktree file alone unless `rev` has another version of it.
-    pub fn refuse_hidden_rollback(&self, rev: &str, paths: &[String]) -> Result<()> {
+    /// list; returns the ones it leaves. Git leaves a skip-worktree file alone unless `rev`
+    /// has another version of it.
+    pub fn refuse_hidden_rollback(&self, rev: &str, paths: &[String]) -> Result<Vec<String>> {
         let edits = self.hidden_edits(paths)?;
         if edits.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let tree = self.tree_of(self.resolve_commit(rev)?)?;
-        let mut lost = Vec::new();
+        let (mut lost, mut left) = (Vec::new(), Vec::new());
         for edit in edits {
             let there = tree
                 .lookup_entry_by_path(&edit.path)
@@ -37,9 +38,12 @@ impl RepoHandle {
             };
             if overwritten {
                 lost.push(edit);
+            } else {
+                left.push(edit.path);
             }
         }
-        refuse_losing(&lost)
+        refuse_losing(&lost)?;
+        Ok(left)
     }
 
     /// For what overwrites every file of `paths` (empty: all) with the version git knows.
