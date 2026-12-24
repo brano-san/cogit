@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entryOf, outputToShow, pushEntry, repoNameOf, startsDrag, titleOf, windowTitle, isNextStep, type ErrorEntry } from "./error-window";
+import { entryOf, outputToShow, pushEntry, startsDrag, titleOf, windowTitle, isNextStep, type ErrorEntry } from "./error-window";
 
 const run = (id: number, over: Partial<Parameters<typeof entryOf>[0]> = {}) => ({
   id,
@@ -88,7 +88,6 @@ describe("entryOf", () => {
     const entry = entryOf(run(4));
     expect(entry.repo).toBe("C:/repos/cogit");
     expect(entry.command).toBe("git push origin master");
-    expect(repoNameOf(entry.repo)).toBe("cogit");
   });
 });
 

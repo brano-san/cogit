@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   copiedText,
-  fileName,
   flagTurnsOn,
   runFileMenuCommand,
   type FileActions,
@@ -62,8 +61,8 @@ describe("copiedText", () => {
     expect(copiedText("path", ["src/a.ts"], LINUX)).toBe("/home/me/repo/src/a.ts");
   });
 
-  it("reads a file name the same at the root", () => {
-    expect(fileName("README.md")).toBe("README.md");
+  it("names a folder git lists as one row, such as a nested repository", () => {
+    expect(copiedText("name", ["vendor/lib/"], WINDOWS)).toBe("lib");
   });
 });
 

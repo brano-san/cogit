@@ -1,4 +1,4 @@
-import { repoNameOf } from "./notices";
+import { folderName } from "./repo-list";
 
 /** The lines of `commit.template` that are hints to the writer. `git commit` strips them
     after the editor, and so does Cogit's commit (commit_write.rs); a `#` line of the
@@ -60,7 +60,7 @@ export function afterCommit(
 export function commitFailureTitle(startedIn: string, shownNow: string | undefined): string {
   return shownNow === undefined || shownNow === startedIn
     ? "Could not commit"
-    : `Could not commit in ${repoNameOf(startedIn)}`;
+    : `Could not commit in ${folderName(startedIn)}`;
 }
 
 /** What to keep in storage for the next start; `null` keeps nothing. The untouched

@@ -1,4 +1,5 @@
 import type { RepoPhase } from "$stores/repository.svelte";
+import { folderName } from "./repo-list";
 
 /** What a panel puts on screen. One function so that five panels cannot each decide
     differently, which is how "Graph & History (348)" came to sit over a start screen. */
@@ -21,7 +22,7 @@ export function emptyStateVisible(phase: RepoPhase, ready: boolean): boolean {
 export function footerRepository(phase: RepoPhase): string {
   if (phase.kind !== "closed" && phase.repo !== null) return phase.repo.name;
   if (phase.kind === "opening") {
-    return phase.root.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || phase.root;
+    return folderName(phase.root);
   }
   return "No repository";
 }

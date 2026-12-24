@@ -1,6 +1,6 @@
 <script lang="ts">
   import EmptyState from "$components/common/EmptyState.svelte";
-  import { fileName } from "$lib/investigate/params";
+  import { fileName } from "$lib/files";
   import type { InvestigateSession } from "$lib/investigate/session.svelte";
 
   /** DeepGit's Origin view: the chosen candidate beside the block, with what differs

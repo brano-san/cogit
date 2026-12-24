@@ -1,5 +1,5 @@
 import type { OriginCandidate, OriginReport } from "$lib/ipc/investigate";
-import { fileName } from "./params";
+import { fileName } from "$lib/files";
 
 /** What the card and the candidate list call a candidate. `blockPath` is the file the
     block was in just before the commit, so a source in it reads "within the file". */

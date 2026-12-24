@@ -158,7 +158,8 @@
   import { serviceInput } from "$lib/ai-config";
   import { isChange } from "$lib/stage-all";
   import { commitFileMenu, menuRows, modeSelection, worktreeFileMenu } from "$lib/file-menu";
-  import { fileName, runFileMenuCommand, type FileActions, type FileScope } from "$lib/file-actions";
+  import { fileName } from "$lib/files";
+  import { runFileMenuCommand, type FileActions, type FileScope } from "$lib/file-actions";
   import { discardQuestion, listedMessage } from "$lib/file-dialogs";
   import * as fileMenus from "$lib/ipc/file-menus";
   import { desktop } from "$stores/desktop.svelte";
