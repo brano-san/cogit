@@ -723,19 +723,11 @@
   /** `paths` is `null` with every file ticked: a plain apply or pop. Otherwise only those
       files, and the stash stays (F-945). */
   async function applyPickedStash(drop: boolean, restoreIndex: boolean, paths: string[] | null) {
-    const id = repoId();
     const stash = refDialogs.applyStash;
-    refDialogs.applyStash = null;
-    if (!id || !stash) return;
-    if (paths) {
-      await attempt(id, "Could not apply the chosen files of the stash", () =>
-        stashes.applyPaths(id, stash.oid, paths, restoreIndex),
-      );
-      return;
-    }
-    // A conflicted apply still changed the working tree: `attempt` reads back either way.
-    await attempt(id, drop ? "Could not apply and drop the stash" : "Could not apply the stash", () =>
-      stashes.apply(id, stash.oid, drop, restoreIndex),
+    if (!stash) return;
+    const title = paths ? "Could not apply the chosen files of the stash" : drop ? "Could not apply and drop the stash" : "Could not apply the stash";
+    await saveChoice("applyStash", stash, title, (id) =>
+      paths ? stashes.applyPaths(id, stash.oid, paths, restoreIndex) : stashes.apply(id, stash.oid, drop, restoreIndex),
     );
   }
 
@@ -788,13 +780,13 @@
     await attempt(id, "Could not rebase", () => rebaseOnto(id, { onto: onto.trim(), upstream: oid, autostash: settings.current.rebaseAutoStash }));
   }
 
-  /** The dialog whose text is on its way to git. */
+  /** The dialog whose answer is on its way to git. */
   let saving = $state.raw<object | null>(null);
 
-  /** What was typed stays in its dialog when git refuses it: with any uncommitted change a
-      message cannot be rewritten, and that is an ordinary day. */
-  async function saveTyped(
-    kind: "message" | "author" | "note",
+  /** What was typed or ticked stays in its dialog when git refuses it: with any uncommitted
+      change a message cannot be rewritten, and that is an ordinary day. */
+  async function saveChoice(
+    kind: Parameters<typeof refDialogs.settle>[0],
     dialog: object,
     title: string,
     step: (id: RepoId) => Promise<unknown>,
@@ -815,7 +807,7 @@
     const dialog = refDialogs.message;
     if (!dialog) return;
     const base = baseBefore(dialog.oid, dialog.parents);
-    await saveTyped("message", dialog, "Could not edit the message", async (id) => {
+    await saveChoice("message", dialog, "Could not edit the message", async (id) => {
       const plan = rewordPlan(await rebaseTodo(id, base), dialog.oid, message);
       if (!plan) throw notOnBranch();
       await interactiveRebase(id, base, plan, false);
@@ -831,7 +823,7 @@
     const id = repoId();
     const dialog = refDialogs.note;
     if (!id || !dialog) return;
-    await saveTyped("note", dialog, "Could not save the note", () => setNote(id, dialog.oid, text));
+    await saveChoice("note", dialog, "Could not save the note", () => setNote(id, dialog.oid, text));
     await notedCommitsStore.refresh(id);
     if (commit.oid === dialog.oid) await commit.select(id, dialog.oid);
   }
@@ -839,7 +831,7 @@
   async function saveAuthor(name: string, email: string) {
     const dialog = refDialogs.author;
     if (!dialog) return;
-    await saveTyped("author", dialog, "Could not edit the author", (id) => editAuthor(id, dialog.oid, name, email));
+    await saveChoice("author", dialog, "Could not edit the author", (id) => editAuthor(id, dialog.oid, name, email));
   }
 
   async function addBranch(id: RepoId, at: Target) {
@@ -1215,6 +1207,7 @@
       index={refDialogs.applyStash.index}
       oid={refDialogs.applyStash.oid}
       message={refDialogs.applyStash.message}
+      busy={saving === refDialogs.applyStash}
       onapply={(drop, restoreIndex, paths) => void applyPickedStash(drop, restoreIndex, paths)}
       onclose={() => (refDialogs.applyStash = null)}
     />

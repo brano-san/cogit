@@ -16,11 +16,12 @@
     index: number;
     oid: string;
     message: string;
+    busy: boolean;
     onapply: (drop: boolean, restoreIndex: boolean, paths: string[] | null) => void;
     onclose: () => void;
   }
 
-  let { repo, index, oid, message, onapply, onclose }: Props = $props();
+  let { repo, index, oid, message, busy, onapply, onclose }: Props = $props();
 
   let restoreIndex = $state(false);
   let files = $state.raw<StashFile[] | null>(null);
@@ -79,11 +80,11 @@
   fill
   status={nothing ? "Choose at least one file." : null}
   actions={[
-    { label: "Apply", primary: partial, disabled: nothing, onclick: () => onapply(false, restoreIndex, paths) },
+    { label: "Apply", primary: partial, disabled: nothing || busy, onclick: () => onapply(false, restoreIndex, paths) },
     {
       label: "Apply & Drop",
       primary: !partial,
-      disabled: partial,
+      disabled: partial || busy,
       tip: partial
         ? "Only the whole stash can be dropped: the stash keeps the files not applied"
         : "Removes the stash if it applied without conflicts",

@@ -13,6 +13,11 @@ vi.mock("../components/menus/EditMessageDialog.svelte", () => ({
   default: (_: unknown, props: { onsave: (text: string) => void }) => void (shown.message = props),
 }));
 
+const stashShown = vi.hoisted(() => ({ dialog: null as null | { onapply: (drop: boolean, restoreIndex: boolean, paths: string[] | null) => void } }));
+vi.mock("../components/menus/ApplyStashDialog.svelte", () => ({
+  default: (_: unknown, props: NonNullable<typeof stashShown.dialog>) => void (stashShown.dialog = props),
+}));
+
 const { default: RefActions } = await import("../components/menus/RefActions.svelte");
 const { repository } = await import("$stores/repository.svelte");
 const { confirmation } = await import("$stores/confirm.svelte");
@@ -158,6 +163,45 @@ it("opens Create Tag only over the repository it was asked in", async () => {
   await opening;
 
   expect(refDialogs.tag).toBeNull();
+});
+
+describe("Apply Stash", () => {
+  const dialog = { index: 0, oid: "s1", message: "WIP" };
+  beforeEach(() => {
+    refDialogs.applyStash = dialog;
+    mounted();
+  });
+
+  // A change in the way of one file is enough for a refusal: the ticks were gone with the dialog.
+  it("keeps the ticked files when git refuses them", async () => {
+    answers.set("stashApplyPaths", () => {
+      throw { kind: "invalidState", data: "a.txt would be overwritten" };
+    });
+    stashShown.dialog!.onapply(false, false, ["a.txt"]);
+    await settled();
+
+    expect(called("stashApplyPaths")).toHaveLength(1);
+    expect(refDialogs.applyStash).toBe(dialog);
+  });
+
+  it("closes once the stash is applied", async () => {
+    stashShown.dialog!.onapply(true, false, null);
+    await settled();
+    expect(refDialogs.applyStash).toBeNull();
+  });
+
+  it("closes when it was applied with conflicts", async () => {
+    answers.set("stashApply", () => {
+      throw { kind: "invalidState", data: "conflicts" };
+    });
+    afterRefChange.mockImplementationOnce(async () => {
+      const now = summary(A, "A");
+      repository.adopt({ ...now, status: { ...now.status, conflicted: 1 } });
+    });
+    stashShown.dialog!.onapply(true, false, null);
+    await settled();
+    expect(refDialogs.applyStash).toBeNull();
+  });
 });
 
 describe("Edit Message", () => {
