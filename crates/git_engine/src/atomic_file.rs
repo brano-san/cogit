@@ -258,8 +258,9 @@ pub(crate) fn link_target(path: &Path) -> PathBuf {
     path
 }
 
-/// Writes all of `text` or nothing, but see `write_in_place`. `opened`: the file the dialog read and what it said then,
-/// empty for one that was not there; when it says something else now, nothing is written.
+/// Writes all of `text` or nothing, but see `write_in_place`. `opened`: the file the dialog
+/// read and what it said then, empty for one that was not there; when it says something else
+/// now, nothing is written.
 /// Follows a symbolic link, so a caller that must not refuses it first.
 pub(crate) fn save_text(path: &Path, text: &str, opened: Option<(&Path, &str)>) -> Result<()> {
     let unchanged = || match opened {

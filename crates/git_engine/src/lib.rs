@@ -155,7 +155,7 @@ pub use graph_walk::{CutParents, KnownCommits, Parents, Reuse, Topology, WalkedH
 pub use health::{HealthFinding, HealthIssue, case_sensitive};
 pub use history::{CommitRow, CommitText, Names};
 pub use hook_run::HookRun;
-pub use hooks::{Hook, HookOverview, HookSource, HookState, is_hook_name};
+pub use hooks::{Hook, HookOverview, HookSource, HookState};
 pub use host_key::{
     HOST_KEY_ASK_LIMIT, HostKeyAsker, HostKeyQuestion, RepositoryAskpass, SshPrompt, ask_host_keys,
     host_key_summary, read_prompt, repository_ssh,

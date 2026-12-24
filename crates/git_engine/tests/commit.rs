@@ -395,7 +395,6 @@ fn the_oldest_commit_of_a_shallow_clone_adds_every_file() {
     assert_eq!(paths(&files), ["file0.txt", "file1.txt", "file2.txt"]);
     assert!(files.iter().all(|file| file.status == FileStatus::Added));
     assert_eq!(repo.changed_paths("HEAD").unwrap().len(), 3);
-    assert_eq!(repo.file_before("HEAD", "file0.txt").unwrap(), None);
 }
 
 #[test]

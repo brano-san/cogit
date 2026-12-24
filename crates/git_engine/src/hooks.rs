@@ -140,12 +140,6 @@ pub struct HookOverview {
     pub hooks: Vec<Hook>,
 }
 
-/// Whether a name is one of Git's hooks; a preset target is checked against it.
-#[must_use]
-pub fn is_hook_name(name: &str) -> bool {
-    is_known(name)
-}
-
 fn is_known(name: &str) -> bool {
     HOOKS.iter().any(|(hook, _)| *hook == name)
 }

@@ -63,9 +63,11 @@ fn the_catalogue_ships_with_presets() {
 
 #[test]
 fn every_builtin_preset_targets_a_real_git_hook() {
+    let f = test_fixtures::linear(1).unwrap();
+    let known = open(&f).hooks().unwrap().hooks;
     for preset in builtin_presets() {
         assert!(
-            git_engine::is_hook_name(&preset.hook),
+            known.iter().any(|hook| hook.name == preset.hook),
             "{} targets {}",
             preset.id,
             preset.hook
