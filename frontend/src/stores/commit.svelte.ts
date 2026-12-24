@@ -20,7 +20,7 @@ class CommitStore {
   /** Clicking down the graph fires faster than the backend answers; stale replies lose. */
   #generation = 0;
 
-  /** `onfile` is called whenever the selected commit changes, so the Files panel and the
+  /** Called whenever the selected commit changes, so the Files panel and the
       Diff panel cannot disagree about which file is on screen (doc/12-risks.md, R-138). */
   onchange: (() => void) | null = null;
 
@@ -62,7 +62,7 @@ class CommitStore {
   }
 
   /** The graph's Working Tree row: Files and Diff go back to the working tree, whatever
-      they showed — a commit, or a stash picked in References, which no commit change ends. */
+      they showed — a commit, or a stash picked in Branches, which no commit change ends. */
   showWorkingTree(): void {
     this.onchange?.();
     this.clear();

@@ -694,7 +694,7 @@
   $effect(() => errors.report(compareView.error, "Could not compare the commits"));
   $effect(() => errors.report(stashView.error, "Could not open the stash"));
 
-  // Every change to the list — Drop in References, a pop, `git stash drop` in a terminal —
+  // Every change to the list — Drop in Branches, a pop, `git stash drop` in a terminal —
   // ends here, so the Files panel never lists a stash that is gone.
   $effect(() => {
     const entries = stashes.entries;
@@ -2902,7 +2902,7 @@ ${event.error}`,
     else repoList.closed(root);
   }
 
-  /** Returns true when the id belonged to the References tree and was handled here. */
+  /** Returns true when the id belonged to the Branches tree and was handled here. */
   function runRefCommand(id: string): boolean {
     const node = refMenuTarget.value;
     if (!node) return false;

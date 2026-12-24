@@ -686,7 +686,7 @@
       fight the user's own scrolling; a commit not on screen yet keeps the request open. */
   let revealed = $state(-1);
 
-  /** A commit reached from the References panel is centred, not merely brought on screen:
+  /** A commit reached from the Branches panel is centred, not merely brought on screen:
       arriving from elsewhere, the user needs the rows around it to know where they are. */
   $effect(() => {
     const wanted = graph.reveal;

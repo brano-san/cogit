@@ -95,8 +95,6 @@
   import { discardsWholeNewFile } from "$lib/diff-selection";
   import { investigateRev, openInvestigate } from "$lib/investigate/open";
   import type { FileDiff, Hunk } from "$lib/ipc";
-  // The panel above belongs to `master` and cannot grow props for the branch's own view
-  // preferences, so the view reads them from the branch's own store.
   import { diff as diffStore } from "$stores/diff.svelte";
 
   interface Props {
