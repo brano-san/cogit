@@ -84,15 +84,15 @@ describe("focusPanel", () => {
   }
 
   it("prefers the selected row to the first one", () => {
-    const files = region({ "aria-selected": {}, '.key-list [tabindex="0"]': {} });
+    const files = region({ "aria-selected": {}, "button.row": {} });
     focusPanel(files.element);
     expect(files.focused).toEqual(["aria-selected"]);
   });
 
   it("passes over a row that is folded away", () => {
-    const refs = region({ "aria-selected": { shown: false }, '.key-list [tabindex="0"]': {} });
+    const refs = region({ "aria-selected": { shown: false }, "button.row": {} });
     focusPanel(refs.element);
-    expect(refs.focused).toEqual(['.key-list [tabindex="0"]']);
+    expect(refs.focused).toEqual(["button.row"]);
   });
 
   it("takes the keyboard itself when nothing inside does", () => {

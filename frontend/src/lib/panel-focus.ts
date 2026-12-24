@@ -34,13 +34,13 @@ export function panelOf(target: EventTarget | null): PanelId | null {
   return PANELS.find((panel) => panel === name) ?? null;
 }
 
-/** What takes the keys of a panel, best first: the selected row, the list itself, its row in
-    the Tab order, any row, the text field. A toolbar button of the panel comes last. */
+/** What takes the keys of a panel, best first: a list that keeps the focus itself, the
+    selected row, the first row Tab reaches, any row, the text field. A toolbar button of the
+    panel comes last. Rows of Files are buttons, the others carry a `tabindex`. */
 const TAKES_KEYS = [
-  '.key-list [aria-selected="true"][tabindex]',
-  '.key-list.selected[tabindex], .key-list .selected[tabindex]',
   '.key-list[tabindex="0"]',
-  '.key-list [tabindex="0"]',
+  '.key-list :is([aria-selected="true"], .selected):is(button, [tabindex])',
+  '.key-list :is(button.row, [tabindex="0"])',
   '.key-list [tabindex]',
   'textarea:not(:disabled), [contenteditable="true"]',
   '.panel-body :is(button, input, select):not(:disabled), .panel-body [tabindex="0"]',
