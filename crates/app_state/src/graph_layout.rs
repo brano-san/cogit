@@ -340,6 +340,28 @@ fn direct_lookup_ignores_symbolic_branches() {
 }
 
 #[test]
+fn the_main_line_is_heads_then_masters_then_mains() {
+    let f = test_fixtures::linear(4).unwrap();
+    let [first, second, third] = ["HEAD~3", "HEAD~2", "HEAD~1"].map(|rev| f.oid(rev).unwrap());
+    let tip = |at: Option<&str>| {
+        let repo = git_engine::RepoHandle::open(f.path()).unwrap();
+        let head = at.map(|oid| git_engine::ObjectId::from_hex(oid.as_bytes()).unwrap());
+        mainline_of(&repo, head, &Default::default(), None).map(|oid| oid.to_string())
+    };
+    // HEAD is a commit here, so a detached one counts the same as a branch.
+    assert_eq!(tip(Some(&first)), Some(first.clone()));
+    f.git(&["checkout", "-q", "--detach"]).unwrap();
+    f.git(&["branch", "-D", "main"]).unwrap();
+    f.git(&["branch", "topic", &first]).unwrap();
+    assert_eq!(tip(None), None);
+    f.git(&["branch", "main", &second]).unwrap();
+    assert_eq!(tip(None), Some(second));
+    f.git(&["branch", "master", &third]).unwrap();
+    assert_eq!(tip(None), Some(third));
+    assert_eq!(tip(Some(&first)), Some(first));
+}
+
+#[test]
 fn mainline_respects_loose_branch_case_before_and_after_packing() {
     let f = test_fixtures::linear(2).unwrap();
     let main = f.oid("main").unwrap();

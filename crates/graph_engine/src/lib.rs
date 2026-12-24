@@ -200,17 +200,3 @@ impl<I> LayoutCursor<I> {
 }
 
 pub const MAINLINE_NAMES: [&str; 2] = ["master", "main"];
-
-/// HEAD's line, failing that `master`, then `main` (R-115).
-#[must_use]
-pub fn mainline_tip(local_branches: &[(&str, &str)], head_oid: Option<&str>) -> Option<String> {
-    if let Some(oid) = head_oid {
-        return Some(oid.to_owned());
-    }
-    for wanted in MAINLINE_NAMES {
-        if let Some((_, oid)) = local_branches.iter().find(|(name, _)| *name == wanted) {
-            return Some((*oid).to_owned());
-        }
-    }
-    None
-}
