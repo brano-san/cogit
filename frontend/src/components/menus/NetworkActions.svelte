@@ -47,7 +47,6 @@
     pushNeedsDialog: () => boolean;
     /** Push To for HEAD: a detached HEAD with nothing else to push asks where it goes. */
     pushHeadTo: () => void;
-    openedModule: (key: string) => Promise<{ repo: RepoId } | null>;
     announceHooks: (id: RepoId, stage: "push") => Promise<void>;
     hooksDone: () => void;
   }
@@ -56,7 +55,6 @@
     tracked,
     pushNeedsDialog,
     pushHeadTo,
-    openedModule,
     announceHooks,
     hooksDone,
   }: Props = $props();
@@ -396,7 +394,7 @@
     const id =
       target.kind === "repository"
         ? (target.overview?.repo ?? null)
-        : ((await openedModule(target.row.key))?.repo ?? null);
+        : ((await workbench.openedModule(target.row.key))?.repo ?? null);
     if (id === null) return;
     // As the toolbar does for the one on screen: pull from the tracked remote, push to
     // origin (a fork's upstream is rarely writable).

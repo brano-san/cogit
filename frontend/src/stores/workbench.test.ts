@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { answers, called, calls, summary } from "$lib/test-ipc";
-import type { RepoId } from "$lib/ipc";
+import type { RepoId, RepoOverview, WorktreeEntry } from "$lib/ipc";
+import type { ModuleRow } from "$lib/module-tree";
 
 vi.mock("$lib/ipc/bindings", async () => (await import("$lib/test-ipc")).bindings);
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
@@ -10,13 +11,21 @@ const { workbench } = await import("./workbench.svelte");
 const { repository } = await import("./repository.svelte");
 const { commit } = await import("./commit.svelte");
 const { diff } = await import("./diff.svelte");
+const { diffEdit } = await import("./diff-edit.svelte");
 const { errors } = await import("./errors.svelte");
 const { issueLinks } = await import("./issue-links.svelte");
 const { stashes } = await import("./stashes.svelte");
+const { submodules } = await import("./submodules.svelte");
+const { worktree } = await import("./worktree.svelte");
+const { worktrees } = await import("./worktrees.svelte");
 
 const A = 1 as RepoId;
 const B = 2 as RepoId;
-const root = (repo: RepoId) => (repo === A ? "/A" : "/B");
+/** A worktree and a submodule of A. */
+const TREE = 3 as RepoId;
+const MODULE = 4 as RepoId;
+const roots = new Map([[A, "/A"], [B, "/B"], [TREE, "/A-tree"], [MODULE, "/A/lib"]]);
+const root = (repo: RepoId) => roots.get(repo)!;
 
 const state = { status: summary(A, "/A").status, conflicted: [], indexLock: null };
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -190,5 +199,107 @@ describe("a repository's own settings", () => {
     await late;
 
     expect(issueLinks.rule?.url).toBe("https://tracker-of-2/%BUGID%");
+  });
+});
+
+describe("going to another repository", () => {
+  const listed = (repo: RepoId) => ({ repo, root: root(repo), name: root(repo) }) as RepoOverview;
+  const row = { key: "lib", path: "lib", parent: "", depth: 0, expanded: false, module: { path: "lib", state: "clean" } } as unknown as ModuleRow;
+  const tree = { path: "/A-tree", missing: false, isCurrent: false } as WorktreeEntry;
+  const rows = () => [...worktree.unstaged.map((file) => file.path), ...stashes.entries.map((entry) => entry.oid), ...worktrees.entries.map((entry) => entry.path)];
+
+  beforeEach(async () => {
+    repository.close();
+    submodules.clear();
+    worktrees.clear();
+    worktrees.ownerRoot = null;
+    for (const each of roots.values()) repository.forget(each);
+    let open = [listed(A), listed(B)];
+    answers.set("repositories", () => open);
+    answers.set("closeRepository", (repo) => (open = open.filter((entry) => entry.repo !== repo)));
+    answers.set("openRepository", (path) => summary([...roots].find(([, at]) => at === path)![0], path));
+    answers.set("openWorktree", () => summary(TREE, "/A-tree"));
+    answers.set("openSubmodule", () => summary(MODULE, "/A/lib"));
+    answers.set("worktrees", (repo) => [{ path: `worktree of ${repo}` }]);
+    answers.set("listSubmodules", (repo) => (repo === A ? [row.module] : []));
+    await workbench.activate("/A");
+    await commit.select(A, "a1");
+    diff.path = "a.txt";
+    await settled();
+    calls.length = 0;
+  });
+
+  it("leaves none of the last one's rows", async () => {
+    expect(rows()).toEqual(["file of 1", "stash of 1", "worktree of 1"]);
+    // B's own rows are still on their way: whatever shows now is left over.
+    const releases = ["worktreeFiles", "stashes", "worktrees"].map((command) => hold(command, B));
+    const opening = workbench.activate("/B");
+    await vi.waitFor(() => expect(called("worktrees")).toEqual([[B]]));
+    expect(rows()).toEqual([]);
+    expect([commit.oid, diff.path]).toEqual([null, null]);
+
+    for (const release of releases) release();
+    expect(await opening).toBe("/B");
+    await settled();
+    expect(rows()).toEqual(["file of 2", "stash of 2", "worktree of 2"]);
+  });
+
+  it("reads nothing when it is the one on screen", async () => {
+    expect(await workbench.selectRepository(listed(A))).toBe("/A");
+    expect(calls).toEqual([]);
+    expect(commit.oid).toBe("a1");
+  });
+
+  it("changes nothing when the edit in the diff keeps the user there", async () => {
+    const edit = [vi.spyOn(diffEdit, "active", "get").mockReturnValue(true), vi.spyOn(diffEdit, "leave").mockResolvedValue(false)];
+    try {
+      expect(await workbench.activate("/B")).toBeNull();
+      await workbench.openWorktreeRow(tree);
+      await workbench.openModule(row);
+      expect(await workbench.closeListed({ kind: "repository", root: "/A", overview: listed(A) })).toBe(false);
+    } finally {
+      for (const spy of edit) spy.mockRestore();
+    }
+    expect(repository.current?.root).toBe("/A");
+    expect([commit.oid, diff.path, submodules.open]).toEqual(["a1", "a.txt", null]);
+    expect(rows()).toEqual(["file of 1", "stash of 1", "worktree of 1"]);
+  });
+
+  it("wins over a submodule or a worktree asked for before it", async () => {
+    const releases = [hold("openSubmodule", A), hold("openWorktree", A)];
+    const module = workbench.openModule(row);
+    const other = workbench.openWorktreeRow(tree);
+    await workbench.activate("/B");
+    for (const release of releases) release();
+    await Promise.all([module, other]);
+
+    expect(repository.current?.root).toBe("/B");
+    expect([submodules.open, submodules.ownerRoot, worktrees.ownerRoot]).toEqual([null, "/B", null]);
+  });
+
+  it("shows a submodule without giving up the tree it was clicked in, and comes back", async () => {
+    await workbench.openModule(row);
+    expect(repository.current?.root).toBe("/A/lib");
+    expect([submodules.open, submodules.ownerRoot]).toEqual(["lib", "/A"]);
+    expect(workbench.activeTabRoot).toBe("/A");
+
+    calls.length = 0;
+    await workbench.closeCurrent();
+    expect(repository.current?.root).toBe("/A");
+    expect(submodules.open).toBeNull();
+    // Kept when it was left, so it is checked, not opened again.
+    expect(called("openRepository")).toEqual([]);
+  });
+
+  it("empties the panels when the repository of the worktree on screen is closed", async () => {
+    await workbench.openWorktreeRow(tree);
+    expect([repository.current?.root, worktrees.ownerRoot]).toEqual(["/A-tree", "/A"]);
+    answers.set("openRepository", () => Promise.reject({ kind: "internal", data: "gone" }));
+
+    expect(await workbench.closeListed({ kind: "repository", root: "/A", overview: listed(A) })).toBe(true);
+    expect(called("closeRepository")).toEqual([[A]]);
+    expect(repository.current).toBeNull();
+    expect([submodules.owner, worktrees.ownerRoot]).toEqual([null, null]);
+    expect(rows()).toEqual([]);
   });
 });

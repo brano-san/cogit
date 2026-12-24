@@ -25,7 +25,6 @@ function mounted(needsDialog = false) {
     tracked: repository.localBranches[0],
     pushNeedsDialog: () => needsDialog,
     pushHeadTo: vi.fn(),
-    openedModule: vi.fn(async () => null),
     announceHooks: vi.fn(async () => {}),
     hooksDone: vi.fn(),
   });

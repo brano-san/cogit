@@ -53,13 +53,13 @@
   import { suppressNativeMenu } from "$lib/native-menu";
   import { suppressBrowserFind } from "$lib/browser-find";
   import { suppressBrowserNavigation } from "$lib/browser-navigation";
-  import { findModuleRow, isModulePath, onOpenModule } from "$lib/module-open";
+  import { isModulePath, onOpenModule } from "$lib/module-open";
   import { commitRoute, editRoute, workingFileDoubleClick, type FileRoute } from "$lib/file-edit";
   import { onPushHead } from "$lib/push-head";
   import { onTreeChange } from "$lib/tree-sync";
   import { emptyStateVisible, footerRepository, panelView } from "$lib/repo-phase";
   import StartScreen from "$components/layout/StartScreen.svelte";
-  import { flushTrace, startTracing, timed, trace } from "$lib/trace";
+  import { flushTrace, startTracing, trace } from "$lib/trace";
   import OutputPanel from "$components/layout/OutputPanel.svelte";
   import StateBanner from "$components/layout/StateBanner.svelte";
   import Splitter from "$components/layout/Splitter.svelte";
@@ -193,11 +193,7 @@
   import { applyPreferences, preferencesOpener, type ApplyHost } from "$lib/preferences-apply";
   import { capFraction, commitHeightAfterDrag, floorFraction, PANELS, bottomPaneAfterDrag, type PanelId } from "$lib/perspectives";
   import { DIFF_PANEL_MIN_HEIGHT_PX, GRAPH_PANEL_MIN_HEIGHT, GRAPH_PANEL_MIN_HEIGHT_PX, graphPanelMinWidth } from "$lib/graph-panel";
-  import { closeStep, holdsPanels, reopenClick, repoClick } from "$lib/repo-click";
-  import { cycleTab, neighborAfterClose, tabsToClose } from "$lib/repository-tabs";
-  import { ModuleInitialiser, moduleClick } from "$lib/module-init";
   import { moduleRoot, shownRowRoot, updateModule } from "$lib/module-tree";
-  import { moduleForest } from "$stores/module-forest.svelte";
   import { answerMergeResolved } from "$lib/merge-save";
   import { browserSources, start as startMemoryProbe } from "$lib/mem-probe";
   import { liveListeners } from "$lib/listener-count";
@@ -243,10 +239,7 @@
     rereadRepository,
     terminalChoices,
     openRepository,
-    openSubmodule,
-    updateSubmodule,
     listSubmodules,
-    openWorktree,
     exitOperations,
     cancelNetwork,
     readGitConfig,
@@ -282,7 +275,6 @@
   import { ShownRepository } from "$lib/shown-repository";
   import { commit } from "$stores/commit.svelte";
   import { commitReach } from "$stores/commit-reach.svelte";
-  import { commitTree } from "$stores/commit-tree.svelte";
   import { conflicts } from "$stores/conflicts.svelte";
   import { worktree } from "$stores/worktree.svelte";
   import { worktrees } from "$stores/worktrees.svelte";
@@ -331,7 +323,7 @@
   import { refs } from "$stores/refs.svelte";
   import { stashView } from "$stores/stash-view.svelte";
   import type { RefNode } from "$lib/ref-nodes";
-  import { sameData, sameGraphRefs } from "$lib/same-data";
+  import { sameData } from "$lib/same-data";
   import { stashIndex } from "$lib/stash-target";
 
   const measure = measurer((label, ms, detail) => void reportTiming(label, ms, detail));
@@ -471,10 +463,7 @@
   let repoFilter = $state("");
   let repositoriesPanel: RepositoriesPanel | undefined = $state();
   const tabMenuTarget = new MenuTarget<string>();
-  const activeTabRoot = $derived(
-    worktrees.ownerRoot ?? (submodules.open !== null ? submodules.ownerRoot : null) ?? repository.current?.root ?? null,
-  );
-  const canCycleRepositoryTabs = $derived(session.repositories.length > (activeTabRoot ? 1 : 0));
+  const canCycleRepositoryTabs = $derived(session.repositories.length > (workbench.activeTabRoot ? 1 : 0));
   let dropping = $state(false);
   let fileMask = $state("");
 
@@ -850,7 +839,7 @@
     "split-off": () => void openSplit(),
     "split-commit": () => void openSplitCommit(),
     rollback: () => void rollbackFiles([]),
-    close: () => void closeCurrent(),
+    close: () => void workbench.closeCurrent(),
     refresh: () => {
       workbench.refreshAll();
       void health.recheck().catch(err => errors.report(err, "Could not check repository health"));
@@ -859,11 +848,11 @@
     "reset-layout": () => layout.reset(),
     windowLayout: setWindowLayout,
     "window-layout-reset": resetWindowLayout,
-    "tab-next": () => cycleRepositoryTab(1),
-    "tab-previous": () => cycleRepositoryTab(-1),
+    "tab-next": () => workbench.cycleRepositoryTab(1),
+    "tab-previous": () => workbench.cycleRepositoryTab(-1),
     selectRepositoryTab: (index) => {
       const root = session.repositories[index];
-      if (root) selectTab(root);
+      if (root) workbench.selectTab(root);
     },
     overlap: () => overlap.toggle(),
     avatars: () =>
@@ -1492,8 +1481,8 @@ ${event.error}`,
     // does; activating its folder made it a repository of its own in the list (R-184).
     const row = worktrees.entries.find((entry) => entry.path === elsewhere.path);
     if (go && repository.current?.repo === id) {
-      if (row || activeDesktopBlock) await openWorktreeRow(row ?? elsewhere, id);
-      else await activate(elsewhere.path);
+      if (row || activeDesktopBlock) await workbench.openWorktreeRow(row ?? elsewhere, id);
+      else await workbench.activate(elsewhere.path);
     }
     return true;
   }
@@ -1527,138 +1516,9 @@ ${event.error}`,
     await workbench.mutateIndex(() => diff.stageLines(keys, reverse), [path]);
   }
 
-  async function refreshSubmodule(row: import("$lib/module-tree").ModuleRow) {
-    const init = row.module.state === "notInitialised";
-    // A nested module is updated by the repository that owns it, which is the submodule
-    // above it in the tree, not the one at the top.
-    const owner =
-      row.parent === "" ? submodules.owner : ((await openedModule(row.parent))?.repo ?? null);
-    if (!owner) return;
-    await submodules.update(owner, row.path, init).catch((err) => errors.report(err, "Could not update the submodule"));
-    await workbench.afterWorkingTreeChange();
-  }
-
-  /** Opens a submodule in the panels without listing it as a repository of its own
-      (doc/12-risks.md, R-109). The tree keeps showing it where it is, and the tree is
-      the one thing not forgotten, because it is what the click came from. */
-  /** The submodule whose open is under way, by key: the clicks of a double-click. */
-  let moduleOpening: string | null = null;
-  /** The same for a submodule of a repository the panels do not own, by root and key. */
-  let foreignOpening: string | null = null;
-
-  async function openModule(row: import("$lib/module-tree").ModuleRow, foreign: import("$lib/ipc").RepoSummary | null = null) {
-    const epoch = repository.epoch;
-    const offer = async () => {
-      if (!foreign) return offerInitialise(row.key);
-      if (await askInitialize(row.key) && repository.epoch === epoch) await updateForeignModule(foreign.root, row, true);
-    };
-    const step = moduleClick(row.module.state, {
-      key: row.key,
-      // A worktree of the submodule opened from Worktrees leaves `open` as it was.
-      shown: !foreign && worktrees.ownerRoot === null ? submodules.open : null,
-      opening: foreign ? null : moduleOpening,
-    });
-    if (step === "offer") {
-      await offer();
-      return;
-    }
-    if (step === "stay") return;
-    moduleOpening = row.key;
-    try {
-      const opened = await openedModule(row.key, foreign?.repo ?? submodules.owner, offer);
-      // Clicked somewhere else meanwhile: taking the submodule now would overtake that.
-      if (!opened || repository.epoch !== epoch) return;
-      await submodules.enter(foreign, row.key, leaveEditors, async () => {
-        if (foreign) repository.keep(foreign);
-
-        // Everything except the tree: it belongs to the repository in the list, and the click
-        // came from it (doc/12-risks.md, R-129).
-        forgetPanelsKeepingTheTree();
-        worktrees.ownerRoot = null;
-        if (submodules.ownerRoot !== null) moduleMemory.openModule(moduleRoot(submodules.ownerRoot, row.key));
-        repository.keep();
-        repository.adopt(opened);
-        if (health.checkedRepo !== submodules.owner) {
-          const owner = repository.openRepos.find(entry => entry.repo === submodules.owner);
-          checkHealth(owner ?? opened);
-        }
-        refs.adopt(opened.root, workbench.refNodes());
-        void workbench.reloadGraph();
-        void refs.loadUrls(opened.repo);
-        void worktrees.refresh(opened.repo);
-        await workbench.afterMutation();
-      });
-    } finally {
-      if (moduleOpening === row.key) moduleOpening = null;
-    }
-  }
-
-  /** A submodule of a listed repository the panels do not own, open or closed (R-352): the
-      repository is opened without taking the panels, its tree becomes the full one, and
-      the submodule takes the panels. Clicking the repository afterwards comes back to it. */
-  async function openForeignModule(root: string, row: import("$lib/module-tree").ModuleRow) {
-    const target = `${root}\n${row.key}`;
-    if (foreignOpening === target) return;
-    foreignOpening = target;
-    try {
-      const epoch = repository.epoch;
-      let owner: import("$lib/ipc").RepoSummary;
-      try {
-        owner = await openRepository(root);
-      } catch (err) {
-        errors.report(err, "Could not open the repository");
-        return;
-      }
-      if (repository.epoch !== epoch) return;
-      await openModule(row, owner);
-      void repository.refreshList();
-    } finally {
-      if (foreignOpening === target) foreignOpening = null;
-    }
-  }
-
-  /** A closed row of Repositories: opened once, however many clicks arrive meanwhile. */
-  function reopen(root: string) {
-    const phase = repository.phase;
-    if (reopenClick(root, phase.kind === "opening" ? phase.root : null) === "open") void activate(root);
-  }
-
-  /** Update of a submodule in the light tree of a repository the panels do not own: its
-      repository opens into the list, the panels and the tree they own stay as they are. */
-  async function updateForeignModule(top: string, row: import("$lib/module-tree").ModuleRow, init: boolean) {
-    try {
-      const owner = await openRepository(top);
-      // A nested module is updated by the submodule above it.
-      const parent = row.parent === "" ? owner.repo : (await openSubmodule(owner.repo, row.parent)).repo;
-      await updateSubmodule(parent, row.path, init);
-    } catch (err) {
-      errors.report(err, "Could not update the submodule");
-    }
-    moduleForest.forget(top);
-    void repository.refreshList().catch((err) => errors.report(err, "Could not read the repository list"));
-  }
-
   /** From the Diff panel, where a submodule that was never checked out says so. */
   async function initSubmoduleAt(path: string) {
     await workbench.mutate((id) => submodules.update(id, path, true));
-  }
-
-  /** The repository behind a node of the submodule tree, opened but not listed. The key
-      is from the tree's owner, not from whichever submodule the panels show: that mix-up
-      is what made every submodule after the first one fail (R-149). */
-  async function openedModule(key: string, owner = submodules.owner, offer = () => offerInitialise(key)) {
-    if (!owner) return null;
-    try {
-      return await openSubmodule(owner, key);
-    } catch (err) {
-      const detail = (err as { detail?: import("$lib/ipc").GitError }).detail;
-      if (detail?.kind === "moduleUnavailable" && detail.data.reason === "notInitialised") {
-        await offer();
-        return null;
-      }
-      errors.report(err, "Could not open the submodule");
-      return null;
-    }
   }
 
   const healthActions = new HealthActions({
@@ -1679,27 +1539,6 @@ ${event.error}`,
     if (action.id !== FIX_GIT) return void healthActions.run(action);
     const problem = notices.current;
     if (problem) gitMissing.reopen(gitReasonOf(problem.body), () => notices.withdraw(problem.title, problem.body));
-  }
-
-  /** Never changes the repository unasked: the answer is a question (R-149). */
-  const askInitialize = (key: string) =>
-      confirmation.ask({
-        title: "Submodule is not initialized",
-        message: `Submodule ${key} is not initialized. Initialize and check it out now?`,
-        confirm: "Initialize",
-      });
-  const initialiser = new ModuleInitialiser({
-    owner: () => submodules.owner,
-    ask: askInitialize,
-    update: async (key) => {
-      const row = submodules.rows.find((entry) => entry.key === key);
-      if (row) await refreshSubmodule(row);
-    },
-  });
-
-  function offerInitialise(key: string) {
-    if (!submodules.rows.some((entry) => entry.key === key)) return Promise.resolve();
-    return initialiser.offer(key);
   }
 
   async function recoverCommit(lost: import("$lib/ipc").CommitRow) {
@@ -1916,7 +1755,7 @@ ${event.error}`,
       case "solver":
         return openSolverAt(path);
       case "module":
-        return void openModuleAt(path);
+        return void workbench.openModuleAt(path);
       case "refused":
         return;
     }
@@ -1944,7 +1783,7 @@ ${event.error}`,
     }
     if (!id || !spec) return;
     if (isModulePath(path, [worktree.unstaged, worktree.staged, commit.files, compareView.files])) {
-      void openModuleAt(path);
+      void workbench.openModuleAt(path);
       return;
     }
     void openComparison(id, path, spec);
@@ -1978,23 +1817,10 @@ ${event.error}`,
     );
   }
 
-  /** The submodule at `path` of the repository the panels show, opened in them. */
-  async function openModuleAt(path: string) {
-    const owner = submodules.owner;
-    if (owner === null) return;
-    const row = await findModuleRow(submodules.children, submodules.open, path, (parent) =>
-      listSubmodules(owner, parent),
-    ).catch((err) => {
-      errors.report(err, "Could not open the submodule");
-      return null;
-    });
-    if (row) await openModule(row);
-  }
-
   // A compare window that was asked for a submodule hands it over and closes (R-537).
   $effect(() =>
     onOpenModule((request) => {
-      if (repository.current?.repo.valueOf() === request.repo.valueOf()) void openModuleAt(request.path);
+      if (repository.current?.repo.valueOf() === request.repo.valueOf()) void workbench.openModuleAt(request.path);
     }),
   );
 
@@ -2040,7 +1866,7 @@ ${event.error}`,
     if (!id) return;
     // A conflicted file has three sides; a two-sided diff of it says nothing useful.
     if (conflicts.paths.includes(path)) {
-      if (conflicts.path === path || !(await leaveEditors())) return;
+      if (conflicts.path === path || !(await workbench.leaveEditors())) return;
       if (repository.current?.repo !== id) return;
       diff.clear();
       void conflicts.open(id, path);
@@ -2051,152 +1877,6 @@ ${event.error}`,
     if (!(await conflicts.leave()) || repository.current?.repo !== id) return;
     const watch = measure("open-diff");
     void diff.load(id, { kind: "workTreeVsIndex" }, path).then(() => watch.stop(path));
-  }
-
-  /** Clearing everything the old repository put on screen — except the submodule tree,
-      which belongs to the repository in the list and outlives the panels (R-129). */
-  function forgetPanelsKeepingTheTree(keepWorktrees = false) {
-    commit.clear();
-    commitTree.clear();
-    diff.clear();
-    worktree.clear();
-    stashes.clear();
-    network.clear();
-    recovery.clear();
-    conflicts.clear();
-    stashView.clear();
-    flow.clear();
-    if (!keepWorktrees) worktrees.clear();
-    refs.clear();
-    compareView.clear();
-    commitReach.forget();
-    // A path or author filter names the last repository's history, not the next one's.
-    graph.query = parseQuery("");
-  }
-
-  function forgetPanels() {
-    forgetPanelsKeepingTheTree();
-    submodules.clear();
-  }
-
-  /** The root of the repository now on screen, or null when this open lost to a newer
-      one or failed. */
-  async function activate(root: string): Promise<string | null> {
-    const existing = repository.openRepos.find((entry) => entry.root === root);
-    if (existing) return selectRepository(existing);
-    return openInPanels(root);
-  }
-
-  async function openInPanels(root: string): Promise<string | null> {
-    const story = `open:${root}`;
-    trace(story, "activate: panels cleared");
-    if (!(await leaveEditors())) return null;
-    const shownBefore = repository.current?.repo;
-    forgetPanels();
-    worktrees.ownerRoot = null;
-    const watch = measure("open-repository");
-    const wasOpen = new Set(repository.openRepos.map((entry) => entry.root));
-    if (!(await repository.open(root))) {
-      trace(story, "activate: overtaken by a newer open, leaving the panels to it");
-      return null;
-    }
-    const opened = repository.current;
-    trace(story, `activate: repository.current is ${opened ? opened.name : "null"}`);
-    if (opened) {
-      refs.adopt(opened.root, workbench.refNodes());
-      // One opened anew shows its submodules (R-546).
-      if (!wasOpen.has(opened.root)) moduleMemory.opened(opened.root);
-      const activation = submodules.own(opened.repo, opened.root);
-      checkHealth(opened);
-      session.setActive(opened.root);
-      session.opened(opened.root);
-      const graphShown = timed(story, "graph", () => workbench.reloadGraph());
-      void refs.loadUrls(opened.repo);
-      void worktrees.refresh(opened.repo);
-      await tick();
-      const files = worktree.load(opened.repo);
-      await Promise.all([
-        timed(story, "repository list", () => repository.refreshList()),
-        timed(story, "everything else", async () => workbench.afterMutation([], await files, true, graphShown, true, activation)),
-      ]);
-      trace(story, "activate: done");
-    } else {
-      trace(story, "activate: nothing opened, graph cleared");
-      graph.clear();
-    }
-    watch.stop(`${repository.current?.branches.length ?? 0} refs`);
-    const shownNow = repository.current?.repo;
-    if (shownNow !== undefined && shownNow === shownBefore && workbench.onWorkingTree) void worktree.load(shownNow, true);
-    // A failed open leaves the previous repository on screen.
-    return repository.error ? null : (repository.current?.root ?? null);
-  }
-
-  /** What the panels show, as a row of Repositories sees it. */
-  function panelsNow(): import("$lib/repo-click").RepoClickState {
-    const phase = repository.phase;
-    return {
-      shown: repository.current?.repo ?? null,
-      opening: phase.kind === "opening" ? phase.root : null,
-      moduleOwner: submodules.open !== null ? submodules.owner : null,
-      worktreeOwner: worktrees.ownerRoot,
-    };
-  }
-
-  /** A click in the Repositories list (#50): the one on screen reloads nothing, the owner
-      of the submodule or worktree on screen comes back from what was kept, keeping its
-      submodule tree, and only another repository goes through a full open. */
-  async function selectRepository(entry: import("$lib/ipc").RepoOverview): Promise<string | null> {
-    const step = repoClick(entry, { ...panelsNow(), kept: repository.kept(entry.root) });
-    trace(`open:${entry.root}`, `repository click: ${step}`);
-    if (step === "open") return openInPanels(entry.root);
-    else if (step === "return") await comeBack(entry.root);
-    return repository.current?.root === entry.root ? entry.root : null;
-  }
-
-  function checkHealth({ repo, root, name }: Pick<import("$lib/ipc").RepoSummary, "repo" | "root" | "name">) {
-    void health.check(repo, root, name).catch(err => errors.report(err, "Could not check repository health"));
-  }
-
-  async function comeBack(root: string) {
-    if (!(await leaveEditors())) return;
-    const story = `open:${root}`;
-    const ownTree = submodules.ownerRoot === root;
-    if (ownTree) forgetPanelsKeepingTheTree();
-    else forgetPanels();
-    worktrees.ownerRoot = null;
-    submodules.open = null;
-    const watch = measure("switch-repository");
-    if (!repository.switchTo(root)) {
-      trace(story, "switch: nothing kept, opening");
-      await openInPanels(root);
-      return;
-    }
-    const opened = repository.current;
-    if (!opened) return;
-    worktree.restore(opened.repo);
-    const epoch = repository.epoch;
-    trace(story, "switch: showing what was kept, checking it");
-    refs.adopt(opened.root, workbench.refNodes());
-    const activation = ownTree ? undefined : submodules.own(opened.repo, opened.root);
-    checkHealth(opened);
-    session.setActive(opened.root);
-    session.opened(opened.root);
-    void refs.loadUrls(opened.repo);
-    void worktrees.refresh(opened.repo);
-    await repository.check(async () => {
-      const graphShown = workbench.reloadGraph();
-      await tick();
-      const files = worktree.load(opened.repo);
-      await repository.refreshRefs();
-      if (repository.epoch !== epoch) return;
-      const now = repository.current;
-      if (now && !sameGraphRefs(opened, now)) void workbench.reloadGraph();
-      const state = await files;
-      if (repository.epoch !== epoch) return;
-      await workbench.afterMutation([], state, true, graphShown, true, activation);
-    });
-    watch.stop(`${repository.current?.branches.length ?? 0} refs`);
-    trace(story, "switch: done");
   }
 
   /** Restores a past version into the working tree; HEAD stays where it is. */
@@ -2964,36 +2644,6 @@ ${event.error}`,
     return false;
   }
 
-  /** Like a submodule: the panels switch to it, the Repositories tree stays (R-184). */
-  async function openWorktreeRow(entry: import("$lib/ipc").WorktreeEntry, owner = worktrees.repo) {
-    const listed = repository.current?.root ?? null;
-    if (!owner || entry.missing || entry.isCurrent) return;
-    const epoch = repository.epoch;
-    let opened;
-    try {
-      opened = await openWorktree(owner, entry.path);
-    } catch (err) {
-      errors.report(err, "Could not open the worktree");
-      return;
-    }
-    if (repository.epoch !== epoch) return;
-    const ownerRoot = worktrees.ownerRoot ?? listed;
-    const same = (a: string, b: string | null) =>
-      b !== null && a.replaceAll("\\", "/") === b.replaceAll("\\", "/");
-    if (!(await leaveEditors())) return;
-    forgetPanelsKeepingTheTree(true);
-    worktrees.ownerRoot = same(opened.root, ownerRoot) ? null : ownerRoot;
-    worktrees.selected = entry.path;
-    repository.keep();
-    repository.adopt(opened);
-    checkHealth(opened);
-    refs.adopt(opened.root, workbench.refNodes());
-    void workbench.reloadGraph();
-    void refs.loadUrls(opened.repo);
-    void worktrees.refresh(opened.repo);
-    await workbench.afterMutation();
-  }
-
   /** A row of the Repositories list, open or closed (#36). */
   function repoContext(row: ListedRepo, x: number, y: number) {
     return repoMenuRow.hold(row.root, () => showRepoMenu(row, x, y));
@@ -3102,12 +2752,12 @@ ${event.error}`,
       void step.catch((err) => errors.report(err, failure));
     switch (command.id) {
       case "repo-open":
-        if (target.kind === "submodule" && target.top) void openForeignModule(target.top, target.row);
-        else if (target.kind === "submodule") void openModule(target.row);
-        else if (target.overview) void selectRepository(target.overview);
-        // Like a click on the closed row: activate takes it off the closed list only once it
+        if (target.kind === "submodule" && target.top) void workbench.openForeignModule(target.top, target.row);
+        else if (target.kind === "submodule") void workbench.openModule(target.row);
+        else if (target.overview) void workbench.selectRepository(target.overview);
+        // Like a click on the closed row: `activate` takes it off the closed list only once it
         // opened, so a folder that moved keeps its row.
-        else reopen(root);
+        else workbench.reopen(root);
         return true;
       case "repo-open-folder":
         shell(fileMenus.openOnDesktop(root), "Could not open the folder");
@@ -3128,7 +2778,7 @@ ${event.error}`,
         shell(fileMenus.openGitShell(root), "Could not open Git Bash");
         return true;
       case "repo-close":
-        void closeListed(target);
+        void workbench.closeListed(target);
         return true;
       case "repo-edit-ignore":
         openIgnore(target.kind === "repository" ? (target.overview?.repo ?? null) : (repository.current?.repo ?? null), "");
@@ -3142,7 +2792,7 @@ ${event.error}`,
           const { row, top } = target;
           void updateModule(row.module, {
             ask: (request) => confirmation.ask(request),
-            update: (init) => (top ? updateForeignModule(top, row, init) : refreshSubmodule(row)),
+            update: (init) => (top ? workbench.updateForeignModule(top, row, init) : workbench.refreshSubmodule(row)),
           });
         }
         return true;
@@ -3157,114 +2807,6 @@ ${event.error}`,
         return true;
       default:
         return false;
-    }
-  }
-
-  function isActive(overview: import("$lib/ipc").RepoOverview | null): boolean {
-    return overview !== null && repo?.repo.valueOf() === overview.repo.valueOf();
-  }
-
-  async function backToModuleOwner() {
-    const owner = repository.openRepos.find((entry) => entry.root === submodules.ownerRoot);
-    if (owner) await selectRepository(owner);
-  }
-
-  /** The row stays in the list, closed; Remove is what takes it out. A submodule closes
-      back to the repository it belongs to. */
-  /** Its submodules close with it: their background reads stop until one is opened again. */
-  function closeModulesOf(root: string) {
-    for (const each of moduleMemory.openModules) if (each.startsWith(`${root}/`)) repoPulse.forget(each);
-    moduleMemory.closeModulesUnder(root);
-  }
-
-  async function leaveEditors(): Promise<boolean> {
-    const epoch = repository.epoch;
-    const id = repository.current?.repo;
-    const current = () => epoch === repository.epoch && id === repository.current?.repo;
-    if (diffEdit.active && (!(await diffEdit.leave()) || !current())) return false;
-    if (conflicts.path && !(await conflicts.leave())) return false;
-    return current() && !diffEdit.active && !conflicts.path;
-  }
-
-  async function closeListed(target: RepoMenuSubject): Promise<boolean> {
-    if (target.kind === "submodule") {
-      if (!(await leaveEditors())) return false;
-      moduleMemory.closeModule(target.root);
-      repoPulse.forget(target.root);
-      await backToModuleOwner();
-      return true;
-    }
-    const { overview } = target;
-    if (!overview) return false;
-    const wasActive = holdsPanels(overview, panelsNow());
-    if (wasActive && (!(await leaveEditors()) || !holdsPanels(overview, panelsNow()))) return false;
-    if (!repository.openRepos.some((item) => item.repo === overview.repo && item.root === overview.root)) return false;
-    repoList.closed(target.root);
-    moduleMemory.setOpen(target.root, false);
-    closeModulesOf(target.root);
-    const neighbor = neighborAfterClose(session.repositories, target.root);
-    const last = wasActive && repository.openRepos.every((entry) => entry.repo === overview.repo);
-    if (wasActive) {
-      commit.clear();
-      diff.clear();
-      health.clear();
-    }
-    // Its submodule or worktree on screen goes with it: left there, the panels and the
-    // submodule tree went on sending commands to the closed repository.
-    if (wasActive && !isActive(overview)) {
-      forgetPanels();
-      worktrees.ownerRoot = null;
-      repository.close();
-    }
-    // In the frame the other panels empty in, not a round trip after them.
-    if (last) graph.clear();
-    const failure = await repository.closeOne(overview.repo);
-    if (failure) {
-      errors.report(failure, "Could not close the repository");
-      if (wasActive && repository.phase.kind === "closed" && repository.openRepos.some((entry) => entry.root === target.root)) {
-        await activate(target.root);
-      }
-      return false;
-    }
-    if (!wasActive || repository.phase.kind !== "closed") return true;
-    const next = neighbor && session.repositories.includes(neighbor) ? neighbor : session.repositories[0];
-    if (next) await activate(next);
-    else if (!last) graph.clear();
-    return true;
-  }
-
-  function selectTab(root: string) {
-    const phase = repository.phase;
-    if (phase.kind !== "opening" || phase.root !== root) {
-      void activate(root).catch((err) => errors.report(err, "Could not switch repositories"));
-    }
-  }
-
-  function cycleRepositoryTab(direction: 1 | -1) {
-    const phase = repository.phase;
-    const current = phase.kind === "opening" ? phase.root : activeTabRoot;
-    const root = cycleTab(session.repositories, current, direction);
-    if (root) selectTab(root);
-  }
-
-  async function closeTabs(root: string, scope: "this" | "others" | "right") {
-    const targets = tabsToClose(session.repositories, root, scope);
-    const active = activeTabRoot;
-    const order = targets.filter((item) => item !== active);
-    if (active && targets.includes(active)) order.push(active);
-    try {
-      for (const item of order) {
-        if (!session.repositories.includes(item)) continue;
-        if (repository.current?.root === item && !repository.openRepos.some((entry) => entry.root === item)) {
-          await repository.refreshList();
-        }
-        const entry = repository.openRepos.find((candidate) => candidate.root === item);
-        if (entry) {
-          if (!(await closeListed({ kind: "repository", root: item, overview: entry }))) return;
-        } else if (!(repository.phase.kind === "opening" && repository.phase.root === item)) session.closeTab(item);
-      }
-    } catch (err) {
-      errors.report(err, "Could not close the repository");
     }
   }
 
@@ -3294,9 +2836,9 @@ ${event.error}`,
     const root = tabMenuTarget.value;
     if (!root || !id.startsWith("tab-")) return false;
     switch (id) {
-      case "tab-close": void closeTabs(root, "this"); break;
-      case "tab-close-others": void closeTabs(root, "others"); break;
-      case "tab-close-right": void closeTabs(root, "right"); break;
+      case "tab-close": void workbench.closeTabs(root, "this"); break;
+      case "tab-close-others": void workbench.closeTabs(root, "others"); break;
+      case "tab-close-right": void workbench.closeTabs(root, "right"); break;
       case "tab-copy-path": void copyText(root, "Could not copy the path"); break;
       case "tab-show-repository": void revealTab(root); break;
       default: return false;
@@ -3326,7 +2868,7 @@ ${event.error}`,
         confirm: "Remove",
       }));
     if (!yes) return;
-    if (target.overview && !(await closeListed(target))) return;
+    if (target.overview && !(await workbench.closeListed(target))) return;
     repoList.forget(target.root);
     session.closeTab(target.root);
     moduleMemory.forget(target.root);
@@ -3363,7 +2905,7 @@ ${event.error}`,
     });
     const target: RepoMenuSubject = { kind: "repository", root, overview };
     if (remove) await removeListed(target, true);
-    else if (overview) await closeListed(target);
+    else if (overview) await workbench.closeListed(target);
     else repoList.closed(root);
   }
 
@@ -3511,7 +3053,7 @@ ${event.error}`,
       }
       await repository.refreshList();
       const first = roots[0];
-      if (first) await activate(first);
+      if (first) await workbench.activate(first);
     } finally {
       openingScanned = false;
       scanOpen = false;
@@ -3580,7 +3122,7 @@ ${event.error}`,
     const picked = await requestLocation(remote, title);
     if (picked === null) return null;
     const root = remote ? picked : await repositoryAt(picked, title);
-    return root === null ? null : activate(root);
+    return root === null ? null : workbench.activate(root);
   }
 
   async function openCloneWizard() {
@@ -3668,7 +3210,7 @@ ${event.error}`,
 
   async function openFromWelcome(root: string) {
     welcome.close();
-    await activate(root);
+    await workbench.activate(root);
   }
 
   async function runWelcome(action: WelcomeAction) {
@@ -3700,7 +3242,7 @@ ${event.error}`,
       clone: (wanted, onLine, credential) => cloneRepository(wanted, onLine, credential ?? checked),
       open: async (root) => {
         try {
-          return (await activate(root)) === null ? null : repository.current;
+          return (await workbench.activate(root)) === null ? null : repository.current;
         } finally {
           arrived();
         }
@@ -3750,30 +3292,6 @@ ${event.error}`,
   $effect(() => {
     if (repository.current?.repo) untrack(() => void workbench.loadPrefixRule());
   });
-
-  /** Ctrl+W: Close Repository of the row the panels show, which its menu names with the
-      same chord (F-361). */
-  async function closeCurrent() {
-    const step = closeStep(panelsNow());
-    if (step.kind === "worktree") {
-      const owner = repository.openRepos.find((entry) => entry.root === step.owner);
-      await (owner ? selectRepository(owner) : comeBack(step.owner));
-    } else if (step.kind === "module") {
-      await backToModuleOwner();
-    } else if (step.kind === "repository") {
-      const listed = repository.openRepos.find((entry) => entry.repo === step.repo);
-      if (listed) {
-        await closeListed({ kind: "repository", root: listed.root, overview: listed });
-        return;
-      }
-      if (!(await leaveEditors()) || repository.current?.repo !== step.repo) return;
-      commit.clear();
-      diff.clear();
-      health.clear();
-      const failure = await repository.closeOne(step.repo);
-      if (failure) errors.report(failure, "Could not close the repository");
-    }
-  }
 
   /** Where the user was last: written as it changes, not only on the way out, because a
       crash is exactly the case this is meant to survive. */
@@ -3894,7 +3412,7 @@ ${event.error}`,
   /** The window is already in front: show the repository, and the Errors window on a failure. */
   async function onNotificationClicked(event: import("$lib/ipc").NotificationClicked) {
     const open = event.repo === null ? undefined : repository.openRepos.find((each) => each.repo.valueOf() === event.repo?.valueOf());
-    if (open && repository.current?.root !== open.root) await activate(open.root);
+    if (open && repository.current?.root !== open.root) await workbench.activate(open.root);
     if (event.failed) await openErrorsWindow().catch((err) => errors.report(err, "Could not open the Errors window"));
   }
 
@@ -3918,7 +3436,7 @@ ${event.error}`,
         await runLaunch(request, {
           repositoryKeys,
           openInList: openRepository,
-          activate,
+          activate: (root) => workbench.activate(root),
           refreshList: () => repository.refreshList(),
           report: (err, title) => errors.report(err, title),
           shown: () => repository.current?.repo ?? null,
@@ -3937,7 +3455,7 @@ ${event.error}`,
       dropping = false;
       void openDropped(droppedRepositories(event.paths), {
         openInList: openRepository,
-        activate,
+        activate: (root) => workbench.activate(root),
         refreshList: () => repository.refreshList(),
         report: (err, title) => errors.report(err, title),
       });
@@ -4256,7 +3774,7 @@ ${event.error}`,
   />
 
   {#if settings.current.showRepositoryTabs && session.repositories.length}
-    <RepositoryTabs active={activeTabRoot} onselect={selectTab} onclose={(root) => void closeTabs(root, "this")} oncontext={tabContext} />
+    <RepositoryTabs active={workbench.activeTabRoot} onselect={(root) => workbench.selectTab(root)} onclose={(root) => void workbench.closeTabs(root, "this")} oncontext={tabContext} />
   {/if}
 
   <StateBanner banner={shown.graph ? null : banner} busy={repository.busy || bannerAction.busy} onaction={runBannerAction} />
@@ -4309,13 +3827,13 @@ ${event.error}`,
             bind:this={repositoriesPanel}
             {disconnected}
             filter={repoFilter}
-            onselect={(entry) => void selectRepository(entry)}
+            onselect={(entry) => void workbench.selectRepository(entry)}
             oncontext={(row, x, y) => void repoContext(row, x, y)}
-            onreopen={reopen}
+            onreopen={(root) => workbench.reopen(root)}
             onmarked={(roots) => (markedRepos = roots)}
             ongroupcontext={(id, x, y) => void groupContext(id, x, y)}
-            onopenmodule={(row) => void openModule(row)}
-            onopenforeignmodule={(root, row) => void openForeignModule(root, row)}
+            onopenmodule={(row) => void workbench.openModule(row)}
+            onopenforeignmodule={(root, row) => void workbench.openForeignModule(root, row)}
             onmodulecontext={(row, x, y, root) => void moduleContext(row, x, y, root)}
           />
         </Panel>
@@ -4382,7 +3900,7 @@ ${event.error}`,
             {/if}
           {/snippet}
           <WorktreesPanel
-            onopen={(entry) => void openWorktreeRow(entry)}
+            onopen={(entry) => void workbench.openWorktreeRow(entry)}
             oncontext={(entry, x, y) => void worktreeActions?.context(entry, x, y)}
             onprune={(entry) => void worktreeActions?.prune(entry)}
             onrepair={(entry) => void worktreeActions?.repair(entry)}
@@ -4910,7 +4428,6 @@ ${event.error}`,
     {tracked}
     pushNeedsDialog={() => refActions?.pushNeedsDialog() ?? false}
     pushHeadTo={() => refActions?.pushToCurrent()}
-    {openedModule}
     {announceHooks}
     hooksDone={() => (runningHooks = undefined)}
   />
@@ -5003,7 +4520,6 @@ ${event.error}`,
 
   <WorktreeActions
     bind:this={worktreeActions}
-    openRow={openWorktreeRow}
     graphFocused={focused === "graph"}
   />
 
