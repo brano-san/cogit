@@ -253,7 +253,7 @@ class Workbench {
     if (id && refsMoved) {
       void before
         .catch(() => undefined)
-        .then(() => recovery.refresh(id))
+        .then(() => (repository.epoch === epoch ? recovery.refresh(id) : undefined))
         .catch((err) => errors.report(err, "Could not read the lost commits"));
     }
   }

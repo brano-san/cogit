@@ -14,6 +14,7 @@ const { diff } = await import("./diff.svelte");
 const { diffEdit } = await import("./diff-edit.svelte");
 const { errors } = await import("./errors.svelte");
 const { issueLinks } = await import("./issue-links.svelte");
+const { recovery } = await import("./recovery.svelte");
 const { stashes } = await import("./stashes.svelte");
 const { submodules } = await import("./submodules.svelte");
 const { worktree } = await import("./worktree.svelte");
@@ -275,6 +276,21 @@ describe("going to another repository", () => {
 
     expect(repository.current?.root).toBe("/B");
     expect([submodules.open, submodules.ownerRoot, worktrees.ownerRoot]).toEqual([null, "/B", null]);
+  });
+
+  it("does not look for the lost commits of one left before its history was walked", async () => {
+    answers.set("lostCommits", (repo, channel) => channel.onmessage([{ oid: `lost in ${repo}` }]));
+    await workbench.activate("/B");
+    const release = hold("loadCommits", A);
+    // Its open ends without waiting for the walk.
+    await workbench.activate("/A");
+    await workbench.activate("/B");
+    await settled();
+    release();
+    await settled();
+
+    expect(repository.current?.root).toBe("/B");
+    expect(recovery.lost.map((row) => row.oid)).toEqual(["lost in 2"]);
   });
 
   it("shows a submodule without giving up the tree it was clicked in, and comes back", async () => {
