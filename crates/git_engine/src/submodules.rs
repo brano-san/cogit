@@ -76,16 +76,6 @@ pub struct SubmodulePointer {
     pub in_index: bool,
 }
 
-/// What the submodule's own repository says about itself.
-struct Inside {
-    handle: RepoHandle,
-    oid: Option<String>,
-    branch: Option<String>,
-    branch_at: Option<String>,
-    subject: Option<String>,
-    state: Option<RepoState>,
-}
-
 impl RepoHandle {
     /// Where the checkout stands against the recorded commit. Asked only when the two
     /// differ, which in a healthy tree is one submodule in ten, so it is not deferred.
@@ -229,48 +219,38 @@ impl RepoHandle {
     }
 
     pub fn submodules(&self) -> Result<Vec<Submodule>> {
-        let modules = self.modules()?;
-        let mut out = Vec::with_capacity(modules.len());
-        for module in modules {
-            let Ok(path) = module.path() else {
-                continue;
-            };
-            let path = path.to_string();
-            let recorded = recorded(&module);
-            let mut inside = self.submodule_state(&path);
-            let checked_out = inside.as_mut().and_then(|found| found.oid.take());
-            // A file test, not a second repository open: this runs per row of the tree.
-            let nested =
-                checked_out.is_some() && self.root().join(&path).join(".gitmodules").is_file();
-
-            let (state, ahead, behind) = match (&checked_out, &inside) {
-                (None, _) | (_, None) => (SubmoduleState::NotInitialised, 0, 0),
-                _ if recorded.is_empty() => (SubmoduleState::Unrecorded, 0, 0),
-                (Some(actual), _) if *actual == recorded => (SubmoduleState::InSync, 0, 0),
-                (Some(actual), Some(found)) => found.handle.module_position(actual, &recorded),
-            };
-
-            let url = url(&module);
-            let resolved_url = resolved(&module, &url);
-            out.push(Submodule {
-                desktop_root: None,
-                name: module.name().to_string(),
-                path,
-                update: update_mode(&module),
-                resolved_url,
-                url,
-                recorded,
-                checked_out,
-                state,
-                branch: inside.as_mut().and_then(|found| found.branch.take()),
-                repo_state: inside.as_mut().and_then(|found| found.state.take()),
-                branch_at: inside.as_mut().and_then(|found| found.branch_at.take()),
-                subject: inside.and_then(|found| found.subject),
-                nested,
-                ahead,
-                behind,
-            });
-        }
+        use rayon::prelude::*;
+        let mut out: Vec<Submodule> = self
+            .modules()?
+            .into_iter()
+            .filter_map(|module| {
+                let path = module.path().ok()?.to_string();
+                let url = url(&module);
+                Some(Submodule {
+                    desktop_root: None,
+                    name: module.name().to_string(),
+                    path,
+                    update: update_mode(&module),
+                    resolved_url: resolved(&module, &url),
+                    url,
+                    recorded: recorded(&module),
+                    checked_out: None,
+                    state: SubmoduleState::NotInitialised,
+                    branch: None,
+                    repo_state: None,
+                    branch_at: None,
+                    subject: None,
+                    nested: false,
+                    ahead: 0,
+                    behind: 0,
+                })
+            })
+            .collect();
+        #[cfg(test)]
+        CHILDREN.set(CHILDREN.get() + out.len());
+        // Every row opens a repository of its own, and each Stage waits for the list.
+        let root = self.root();
+        out.par_iter_mut().for_each(|row| look_inside(row, root));
         out.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(out)
     }
@@ -287,32 +267,41 @@ impl RepoHandle {
         let flags: &[&str] = if init { &["--init"] } else { &[] };
         self.submodule_update(flags, &[path.to_owned()])
     }
+}
 
-    /// A deinitialised submodule leaves an empty directory; `open_exact` refuses it rather
-    /// than discovering its way up into the parent.
-    fn submodule_state(&self, path: &str) -> Option<Inside> {
-        #[cfg(test)]
-        CHILDREN.set(CHILDREN.get() + 1);
-        let inner = RepoHandle::open_exact(&self.root().join(path)).ok()?;
-        let (oid, branch) = match inner.head().ok()? {
-            crate::Head::Branch { oid, name } => (Some(oid), Some(name)),
-            crate::Head::Detached { oid } => (Some(oid), None),
-            crate::Head::Unborn { .. } => (None, None),
-        };
-        let subject = oid.as_deref().and_then(|oid| inner.submodule_subject(oid));
-        let branch_at = match (&branch, &oid) {
-            (None, Some(oid)) => inner.branch_at(oid),
-            _ => None,
-        };
-        Some(Inside {
-            state: inner.state().ok(),
-            handle: inner,
-            oid,
-            branch,
-            branch_at,
-            subject,
-        })
-    }
+/// A deinitialised submodule leaves an empty directory; `open_exact` refuses it rather
+/// than discovering its way up into the parent.
+fn look_inside(row: &mut Submodule, root: &std::path::Path) {
+    let folder = root.join(&row.path);
+    let Ok(inner) = RepoHandle::open_exact(&folder) else {
+        return;
+    };
+    let Ok(head) = inner.head() else {
+        return;
+    };
+    row.repo_state = inner.state().ok();
+    let oid = match head {
+        crate::Head::Branch { oid, name } => {
+            row.branch = Some(name);
+            oid
+        }
+        crate::Head::Detached { oid } => {
+            row.branch_at = inner.branch_at(&oid);
+            oid
+        }
+        crate::Head::Unborn { .. } => return,
+    };
+    row.subject = inner.submodule_subject(&oid);
+    // A file test, not a second repository open: this runs per row of the tree.
+    row.nested = folder.join(".gitmodules").is_file();
+    (row.state, row.ahead, row.behind) = if row.recorded.is_empty() {
+        (SubmoduleState::Unrecorded, 0, 0)
+    } else if oid == row.recorded {
+        (SubmoduleState::InSync, 0, 0)
+    } else {
+        inner.module_position(&oid, &row.recorded)
+    };
+    row.checked_out = Some(oid);
 }
 
 #[cfg(test)]
