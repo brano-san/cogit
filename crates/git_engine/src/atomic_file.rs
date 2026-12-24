@@ -100,18 +100,69 @@ pub(crate) struct Prepared {
     permissions: Option<std::fs::Permissions>,
 }
 
+/// Who may read a file that was not there before; Windows takes that from the folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readers {
+    Owner,
+    /// Whoever the umask lets, as for any new file.
+    Umask,
+}
+
+/// Replaces `path` with `bytes`: a crash leaves the old file or the new one, never a part.
+pub fn replace_file(path: &Path, bytes: &[u8], readers: Readers) -> std::io::Result<()> {
+    let mut file = stage_with(path, readers, |file| file.write_all(bytes))?;
+    let mut waits = WAITS_MS.into_iter();
+    loop {
+        let Err(error) = file.persist(path) else {
+            return Ok(());
+        };
+        match waits.next() {
+            Some(ms) if is_held(&error.error) => {
+                file = error.file;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            _ => return Err(error.error),
+        }
+    }
+}
+
+const WAITS_MS: [u64; 5] = [10, 20, 50, 100, 200];
+
+/// Another program has the file open without `FILE_SHARE_DELETE`, as a `git.exe` or a virus
+/// scanner reading it: Windows lets nobody replace it until it is closed.
+pub(crate) fn is_held(err: &std::io::Error) -> bool {
+    // 32: ERROR_SHARING_VIOLATION, which has no `ErrorKind` of its own.
+    err.kind() == std::io::ErrorKind::PermissionDenied
+        || (cfg!(windows) && err.raw_os_error() == Some(32))
+}
+
 pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
-    stage_with(path, |file| file.write_all(bytes))
+    Ok(stage_with(path, Readers::Owner, |file| {
+        file.write_all(bytes)
+    })?)
 }
 
 fn stage_with(
     path: &Path,
+    readers: Readers,
     write: impl FnOnce(&mut NamedTempFile) -> std::io::Result<()>,
-) -> Result<NamedTempFile> {
+) -> std::io::Result<NamedTempFile> {
     let parent = path
         .parent()
-        .ok_or_else(|| GitError::InvalidState("Missing destination folder".into()))?;
-    let mut file = NamedTempFile::new_in(parent)?;
+        .ok_or_else(|| std::io::Error::other("Missing destination folder"))?;
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = match readers {
+            Readers::Owner => 0o600,
+            Readers::Umask => 0o666,
+        };
+        tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(mode))
+            .tempfile_in(parent)?
+    };
+    #[cfg(not(unix))]
+    let (mut file, _) = (NamedTempFile::new_in(parent)?, readers);
     write(&mut file)?;
     file.flush()?;
     file.as_file().sync_all()?;
@@ -138,7 +189,7 @@ impl Prepared {
         path: &Path,
         verify: impl Fn() -> Result<bool>,
     ) -> Result<bool> {
-        let mut waits = [10, 20, 50, 100, 200].into_iter();
+        let mut waits = WAITS_MS.into_iter();
         loop {
             if self.permissions != permissions(&self.target)?
                 || !verify()?
@@ -160,9 +211,9 @@ impl Prepared {
             let Err(error) = error else {
                 return Ok(true);
             };
-            let busy = error.error.kind() == std::io::ErrorKind::PermissionDenied
-                || (cfg!(windows) && error.error.raw_os_error() == Some(32));
-            if busy && let Some(ms) = waits.next() {
+            if is_held(&error.error)
+                && let Some(ms) = waits.next()
+            {
                 self.file = error.file;
                 std::thread::sleep(std::time::Duration::from_millis(ms));
             } else {
@@ -190,7 +241,24 @@ pub(crate) fn read_text(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Writes all of `text` or nothing. `opened`: the file the dialog read and what it said then,
+/// What git locks and replaces: the end of a chain of links (it follows five), there or not.
+/// Not `canonicalize`, whose `\\?\` path on Windows would go on into `git config --file`.
+pub(crate) fn link_target(path: &Path) -> PathBuf {
+    let mut path = path.to_path_buf();
+    for _ in 0..5 {
+        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink());
+        let Some(target) = is_link.then(|| std::fs::read_link(&path).ok()).flatten() else {
+            break;
+        };
+        path = match path.parent() {
+            Some(parent) => parent.join(target),
+            None => target,
+        };
+    }
+    path
+}
+
+/// Writes all of `text` or nothing, but see `write_in_place`. `opened`: the file the dialog read and what it said then,
 /// empty for one that was not there; when it says something else now, nothing is written.
 /// Follows a symbolic link, so a caller that must not refuses it first.
 pub(crate) fn save_text(path: &Path, text: &str, opened: Option<(&Path, &str)>) -> Result<()> {
@@ -200,16 +268,12 @@ pub(crate) fn save_text(path: &Path, text: &str, opened: Option<(&Path, &str)>) 
             Ok(read_text(source)?.unwrap_or_default() == before.replace("\r\n", "\n"))
         }
     };
+    let target = link_target(path);
     let saved = unchanged()?
-        && if path.try_exists()? {
-            let target = if path.is_symlink() {
-                path.canonicalize()?
-            } else {
-                path.to_owned()
-            };
-            Prepared::new(&target, text.as_bytes())?.publish(&target, unchanged)?
+        && if target.try_exists()? {
+            overwrite_text(&target, text, unchanged)?
         } else {
-            create_text(path, text)?
+            create_text(&target, text)?
         };
     if saved {
         return Ok(());
@@ -220,10 +284,51 @@ pub(crate) fn save_text(path: &Path, text: &str, opened: Option<(&Path, &str)>) 
     )))
 }
 
-/// Not through a temporary file: that one is private to the user, which a new file must not be.
+fn overwrite_text(path: &Path, text: &str, unchanged: impl Fn() -> Result<bool>) -> Result<bool> {
+    let meta = path.metadata()?;
+    if !meta.is_file() || meta.permissions().readonly() {
+        let what = if meta.is_file() {
+            "is read-only, so it was not saved. Copy your text, make the file writable and open it again."
+        } else {
+            "is not a regular file, so it was not saved."
+        };
+        return Err(GitError::InvalidState(format!(
+            "{} {what}",
+            crate::slash_path(path)
+        )));
+    }
+    if unique(&std::fs::File::open(path)?)? {
+        let prepared = Prepared::new(path, text.as_bytes())?;
+        if compatible(path, prepared.file.as_file())? {
+            return prepared.publish(path, unchanged);
+        }
+    }
+    write_in_place(path, text, unchanged)
+}
+
+/// For a file a new one cannot stand in for: hidden, compressed, hard-linked, another's. Here
+/// a crash in the middle leaves a part of the text.
+fn write_in_place(path: &Path, text: &str, unchanged: impl Fn() -> Result<bool>) -> Result<bool> {
+    let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+    if !unchanged()? {
+        return Ok(false);
+    }
+    file.write_all(text.as_bytes())?;
+    file.set_len(text.len() as u64)?;
+    file.sync_all()?;
+    Ok(true)
+}
+
 fn create_text(path: &Path, text: &str) -> Result<bool> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
+    }
+    let staged = stage_with(path, Readers::Umask, |file| file.write_all(text.as_bytes()))?;
+    match staged.persist_noclobber(path) {
+        Ok(_) => return Ok(true),
+        Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        // A file system without hard links, exFAT on macOS: only a plain create is left.
+        Err(err) => tracing::warn!(error = ?err.error, "creating the file in place"),
     }
     match std::fs::File::create_new(path) {
         Ok(mut file) => {
@@ -256,7 +361,7 @@ fn short_write_then_full_disk_preserves_the_original() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("draft");
     std::fs::write(&file, "original").unwrap();
-    let result = stage_with(&file, |staged| {
+    let result = stage_with(&file, Readers::Owner, |staged| {
         staged.write_all(b"prefix")?;
         Err(std::io::ErrorKind::StorageFull.into())
     });
@@ -334,4 +439,23 @@ fn saves_refuse_to_drop_extended_attributes() {
     let prepared = Prepared::new(&path, b"edit").unwrap();
     assert!(prepared.publish(&path, || Ok(true)).is_err());
     assert_eq!(std::fs::read(path).unwrap(), b"original");
+}
+
+#[test]
+fn a_new_file_appears_with_all_of_its_text() {
+    let dir = test_fixtures::tempdir().unwrap();
+    let file = dir.path().join("new.txt");
+    let text = "x".repeat(16 << 20);
+    std::thread::scope(|scope| {
+        let saving = scope.spawn(|| save_text(&file, &text, None));
+        while !saving.is_finished() {
+            if let Ok(meta) = file.metadata() {
+                assert_eq!(meta.len(), text.len() as u64);
+            }
+        }
+        saving.join().unwrap().unwrap();
+    });
+
+    assert!(!create_text(&file, "other").unwrap());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

@@ -112,7 +112,7 @@ pub fn read_config(path: &Path) -> Result<ConfigFile> {
 /// the file, so a relative `[include]` resolves as it will for real. Like git, it writes
 /// through a symbolic link (the lock lies beside the target) and keeps the file's mode.
 pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
-    let path = &link_target(path);
+    let path = &crate::atomic_file::link_target(path);
     crate::runner::native_operand(path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -174,23 +174,6 @@ pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
     })
 }
 
-/// What git locks and replaces: the end of a chain of links (it follows five). Not
-/// `canonicalize`, whose `\\?\` path on Windows would go on into `git config --file`.
-fn link_target(path: &Path) -> PathBuf {
-    let mut path = path.to_path_buf();
-    for _ in 0..5 {
-        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink());
-        let Some(target) = is_link.then(|| std::fs::read_link(&path).ok()).flatten() else {
-            break;
-        };
-        path = match path.parent() {
-            Some(parent) => parent.join(target),
-            None => target,
-        };
-    }
-    path
-}
-
 /// A `git.exe` reading the file holds it without `FILE_SHARE_DELETE`, and Windows refuses
 /// to replace it until it lets go; git's own `mingw_rename` waits that out too.
 fn rename_when_let_go(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -201,11 +184,10 @@ fn rename_when_let_go(from: &Path, to: &Path) -> std::io::Result<()> {
             Ok(()) => return Ok(()),
             Err(err) => err,
         };
-        // 32: ERROR_SHARING_VIOLATION, which has no `ErrorKind` of its own.
-        let busy = err.kind() == std::io::ErrorKind::PermissionDenied
-            || (cfg!(windows) && err.raw_os_error() == Some(32));
         match waits.next() {
-            Some(ms) if busy => std::thread::sleep(std::time::Duration::from_millis(*ms)),
+            Some(ms) if crate::atomic_file::is_held(&err) => {
+                std::thread::sleep(std::time::Duration::from_millis(*ms))
+            }
             _ => return Err(err),
         }
     }

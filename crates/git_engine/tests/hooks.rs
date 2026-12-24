@@ -455,3 +455,41 @@ fn saving_a_disabled_hook_checks_the_script_the_editor_opened() {
     assert!(!disabled.exists());
     assert_eq!(repo.read_hook("pre-commit").unwrap(), "mine\n");
 }
+
+#[cfg(windows)]
+#[test]
+fn a_hidden_hook_is_saved_and_stays_hidden() {
+    use std::os::windows::fs::MetadataExt as _;
+    const HIDDEN: u32 = 0x2;
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = open(&f);
+    repo.save_hook("pre-commit", "one, and longer\n", Some(""))
+        .unwrap();
+    let hook = f.path().join(".git/hooks/pre-commit");
+    let hidden = std::process::Command::new("attrib")
+        .arg("+H")
+        .arg(&hook)
+        .status()
+        .unwrap();
+    assert!(hidden.success());
+
+    repo.save_hook("pre-commit", "two\n", Some("one, and longer\n"))
+        .unwrap();
+
+    assert_eq!(std::fs::read(&hook).unwrap(), b"two\n");
+    assert_ne!(hook.metadata().unwrap().file_attributes() & HIDDEN, 0);
+}
+
+#[test]
+fn a_hook_linked_under_another_name_is_saved_there_too() {
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = open(&f);
+    repo.save_hook("pre-commit", "one\n", Some("")).unwrap();
+    let shared = f.path().join("shared-hook");
+    std::fs::hard_link(f.path().join(".git/hooks/pre-commit"), &shared).unwrap();
+
+    repo.save_hook("pre-commit", "two\n", Some("one\n"))
+        .unwrap();
+
+    assert_eq!(std::fs::read(&shared).unwrap(), b"two\n");
+}

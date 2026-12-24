@@ -104,6 +104,7 @@ mod worktree;
 mod worktree_scan;
 mod worktrees;
 
+pub use atomic_file::{Readers, replace_file};
 pub use backup::ResetBackup;
 pub use bisect::{BisectMark, BisectState, BisectTerms};
 pub use blame::BlameLine;
