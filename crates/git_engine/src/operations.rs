@@ -79,8 +79,40 @@ impl RepoHandle {
             "bisect" => Err(GitError::InvalidState(
                 "a bisect goes on with good, bad or skip, not continue".to_owned(),
             )),
-            operation => self.write_git(&[operation, "--continue"]),
+            operation => {
+                let encoding = self.encoding_of_a_terminal()?;
+                let mut args = Vec::new();
+                if let Some(encoding) = &encoding {
+                    args.extend(["-c", encoding]);
+                }
+                args.extend([operation, "--continue"]);
+                self.write_git(&args)
+            }
         }
+    }
+
+    /// The setting git wrote the waiting message with, when that was not ours (UTF-8): it has
+    /// to read the message back with the same one.
+    fn encoding_of_a_terminal(&self) -> Result<Option<String>> {
+        let files = [
+            "rebase-merge/message",
+            "rebase-apply/final-commit",
+            "MERGE_MSG",
+        ];
+        for name in files {
+            match std::fs::read(self.git_dir().join(name)) {
+                Ok(message) if std::str::from_utf8(&message).is_err() => {
+                    let config = self.repo.config_snapshot();
+                    return Ok(config
+                        .string("i18n.commitEncoding")
+                        .map(|encoding| format!("i18n.commitEncoding={encoding}")));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(None)
     }
 
     /// The wrong command leaves the repository half-resolved.
