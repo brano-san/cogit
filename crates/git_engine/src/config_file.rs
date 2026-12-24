@@ -111,7 +111,9 @@ pub fn read_config(path: &Path) -> Result<ConfigFile> {
 /// the save fails, instead of one of the two changes being lost. Checked in the lock, beside
 /// the file, so a relative `[include]` resolves as it will for real. Like git, it writes
 /// through a symbolic link (the lock lies beside the target) and keeps the file's mode.
-pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
+/// `opened`: what `read_config` gave the editor; a file that says something else by now is
+/// left alone.
+pub fn save_config(path: &Path, text: &str, crlf: bool, opened: Option<&str>) -> Result<()> {
     let path = &crate::atomic_file::link_target(path);
     crate::runner::native_operand(path)?;
     if let Some(parent) = path.parent() {
@@ -126,52 +128,58 @@ pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
     candidate.push(".lock");
     let candidate = PathBuf::from(candidate);
     let operand = crate::runner::native_operand(&candidate)?;
-    let mut lock = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&candidate)
-        .map_err(|err| {
-            GitError::Io(format!(
-                "could not lock config file {}: {err}",
-                path.display()
-            ))
-        })?;
-    let written = std::io::Write::write_all(&mut lock, body.as_bytes());
-    drop(lock);
-    if let Err(err) = written {
-        let _ = std::fs::remove_file(&candidate);
-        return Err(err.into());
-    }
-    // A chmod after creating: the mode given to `open` is cut by the umask.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Nobody else's to read until it has the mode of the file: a token may be in it.
     #[cfg(unix)]
-    if let Ok(meta) = std::fs::metadata(path) {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::Permissions::from_mode(meta.permissions().mode() & 0o7777);
-        if let Err(err) = std::fs::set_permissions(&candidate, mode) {
-            let _ = std::fs::remove_file(&candidate);
-            return Err(err.into());
+    let mode = {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let mode = std::fs::metadata(path).map(|meta| meta.permissions().mode() & 0o7777);
+        if mode.is_ok() {
+            options.mode(0o600);
         }
-    }
-
-    let checked = bare_git(&["config", "--file", operand, "--list"]);
-    let refusal = match checked {
-        Ok(output) if output.exit_code == Some(0) => None,
-        Ok(output) => Some(output.stderr),
-        Err(err) => Some(err.to_string()),
+        mode.ok()
     };
-    if let Some(stderr) = refusal {
+    let lock = options.open(&candidate).map_err(|err| {
+        GitError::Io(format!(
+            "could not lock config file {}: {err}",
+            path.display()
+        ))
+    })?;
+    let write = |mut lock: std::fs::File| {
+        if let Some(opened) = opened
+            && read_config(path)?.text != opened.replace("\r\n", "\n")
+        {
+            return Err(crate::atomic_file::changed_on_disk(path));
+        }
+        std::io::Write::write_all(&mut lock, body.as_bytes())?;
+        // A chmod after creating: the mode given to `open` is cut by the umask.
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::PermissionsExt as _;
+            lock.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        drop(lock);
+        let refusal = match bare_git(&["config", "--file", operand, "--list"]) {
+            Ok(output) if output.exit_code == Some(0) => None,
+            Ok(output) => Some(output.stderr),
+            Err(err) => Some(err.to_string()),
+        };
+        if let Some(stderr) = refusal {
+            return Err(GitError::ConfigInvalid(ConfigProblem {
+                line: bad_line(&stderr),
+                message: stderr
+                    .trim()
+                    .replace(&*candidate.to_string_lossy(), &path.to_string_lossy()),
+            }));
+        }
+        Ok(rename_when_let_go(&candidate, path)?)
+    };
+    let saved = write(lock);
+    if saved.is_err() {
         let _ = std::fs::remove_file(&candidate);
-        return Err(GitError::ConfigInvalid(ConfigProblem {
-            line: bad_line(&stderr),
-            message: stderr
-                .trim()
-                .replace(&*candidate.to_string_lossy(), &path.to_string_lossy()),
-        }));
     }
-    rename_when_let_go(&candidate, path).map_err(|err| {
-        let _ = std::fs::remove_file(&candidate);
-        GitError::from(err)
-    })
+    saved
 }
 
 /// A `git.exe` reading the file holds it without `FILE_SHARE_DELETE`, and Windows refuses

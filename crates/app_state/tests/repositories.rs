@@ -493,6 +493,7 @@ fn a_repositorys_config_is_read_and_written_through_the_state() {
             git_engine::ConfigScope::Repository,
             &edited,
             file.crlf,
+            Some(&file.text),
         )
         .unwrap();
     assert!(

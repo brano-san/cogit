@@ -42,6 +42,7 @@ impl AppState {
         scope: git_engine::ConfigScope,
         text: &str,
         crlf: bool,
+        opened: Option<&str>,
     ) -> Result<(), git_engine::GitError> {
         if let Some(remote) = repo.and_then(|repo| self.remote(repo)) {
             let request = crate::backend::Request::SaveConfigFile {
@@ -49,10 +50,11 @@ impl AppState {
                 scope,
                 text: text.to_owned(),
                 crlf,
+                opened: opened.map(str::to_owned),
             };
             return remote.ask(&request, None);
         }
-        git_engine::save_config(&self.config_target(repo, scope)?, text, crlf)?;
+        git_engine::save_config(&self.config_target(repo, scope)?, text, crlf, opened)?;
         if matches!(scope, git_engine::ConfigScope::User) {
             self.handles.forget_all();
         }
@@ -147,7 +149,7 @@ fn user_config_rejects_non_unicode_discovery() {
         assert!(state.config_file(None, scope).is_err());
         assert!(
             state
-                .save_config_file(None, scope, "[new]\n", false)
+                .save_config_file(None, scope, "[new]\n", false, None)
                 .is_err()
         );
         return;

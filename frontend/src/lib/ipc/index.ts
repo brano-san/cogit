@@ -841,9 +841,10 @@ export async function writeGitConfig(
   scope: ConfigScope,
   text: string,
   crlf: boolean,
+  opened: string,
 ) {
   return unwrap(
-    await commands.writeGitConfig(repo === null ? null : repo.valueOf(), scope, text, crlf),
+    await commands.writeGitConfig(repo === null ? null : repo.valueOf(), scope, text, crlf, opened),
   );
 }
 

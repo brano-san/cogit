@@ -260,11 +260,12 @@ pub async fn write_git_config(
     scope: git_engine::ConfigScope,
     text: String,
     crlf: bool,
+    opened: String,
 ) -> Result<(), GitError> {
     let app_state = state.state.clone();
     let save = {
         let app_state = app_state.clone();
-        move || app_state.save_config_file(repo, scope, &text, crlf)
+        move || app_state.save_config_file(repo, scope, &text, crlf, Some(&opened))
     };
     match repo {
         Some(id) => {
