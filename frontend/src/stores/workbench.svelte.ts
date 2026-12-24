@@ -171,6 +171,7 @@ class Workbench {
     diff.useMutation(this.#mutation);
     repository.onLeave(() => {
       this.stale = new Set();
+      this.progress = null;
       // The Commit box seeds an empty draft from it, under the next repository's key.
       this.template = null;
       this.prefixOverride = NO_RULE;
@@ -309,9 +310,15 @@ class Workbench {
   /** `state` from `worktree.commit`, which read the file list back. Without it the Commit
       window committed, and the list here still holds the staged files. */
   async afterCommit(id: RepoId, state?: WorkingState | null): Promise<void> {
+    const epoch = repository.epoch;
     diff.clear();
-    await repository.refreshRefs();
-    await (state === undefined ? this.afterWorkingTreeChange() : this.afterMutation([], state));
+    // Side by side: after the refs, the counters the commit answered with would replace newer
+    // ones, or those of another repository.
+    await Promise.all([
+      repository.refreshRefs(),
+      state === undefined ? this.afterWorkingTreeChange() : this.afterMutation([], state),
+    ]);
+    if (repository.epoch !== epoch) return;
     void graph.load(id, graph.query);
   }
 

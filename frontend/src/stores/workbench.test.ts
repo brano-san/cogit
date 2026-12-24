@@ -149,6 +149,40 @@ describe("after a commit", () => {
   });
 });
 
+describe("the counters a commit answered with", () => {
+  const counted = (staged: number) => ({ ...state, status: { ...state.status, staged } });
+
+  it("do not go to the repository opened while the refs are read", async () => {
+    const release = hold("repoRefs", A);
+    const refreshed = workbench.afterCommit(A, counted(0) as never);
+    const next = summary(B, "/B");
+    repository.adopt({ ...next, status: { ...next.status, staged: 7 } });
+    calls.length = 0;
+    release();
+    await refreshed;
+    await settled();
+
+    expect(repository.current?.status.staged).toBe(7);
+    expect(calls).toEqual([]);
+  });
+
+  it("do not undo those of a file staged while the refs are read", async () => {
+    const release = hold("repoRefs", A);
+    const refreshed = workbench.afterCommit(A, counted(0) as never);
+    repository.applyState(A, counted(3) as never);
+    release();
+    await refreshed;
+
+    expect(repository.current?.status.staged).toBe(3);
+  });
+});
+
+it("does not draw the rebase steps of one repository over the next", () => {
+  workbench.progress = { done: [], todo: [] } as never;
+  repository.adopt(summary(B, "/B"));
+  expect(workbench.progress).toBeNull();
+});
+
 it("reports a panel that cannot be read once and still reads the others", async () => {
   answers.set("remotes", () => Promise.reject({ kind: "internal", data: "no remotes" }));
   await workbench.afterMutation();
