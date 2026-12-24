@@ -609,3 +609,28 @@ fn undoing_a_delete_keeps_the_executable_bit_and_the_links() {
     assert_eq!(target("dangling"), std::path::Path::new("nowhere"));
     assert_eq!(text(&f, "real.txt"), "real\n");
 }
+
+// The stash held nothing of `x`: Undo of the rollback then deleted the file.
+#[test]
+fn a_rollback_of_the_tree_keeps_a_resolution_of_a_file_head_deleted() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "x.txt", "v1\n").unwrap();
+    f.git(&["switch", "-qc", "topic"]).unwrap();
+    f.commit_file(6, "x.txt", "theirs\n").unwrap();
+    f.git(&["switch", "-q", "-"]).unwrap();
+    f.git(&["rm", "-q", "x.txt"]).unwrap();
+    f.commit_staged(7, "delete x").unwrap();
+    assert!(f.git(&["merge", "topic"]).is_err());
+    assert_eq!(status(&f), "DU x.txt\n");
+    f.write_file("x.txt", "by hand\n").unwrap();
+    let (state, repo) = open(&f);
+
+    let err = state
+        .rollback_to(repo, "HEAD~1", &[])
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("x.txt"), "{err}");
+    assert_eq!(text(&f, "x.txt"), "by hand\n");
+    assert_eq!(status(&f), "DU x.txt\n");
+}

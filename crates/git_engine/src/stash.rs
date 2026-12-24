@@ -73,13 +73,7 @@ impl RepoHandle {
 
     pub(crate) fn snapshot_reset(&self, message: &str) -> Result<Option<String>> {
         let unmerged = self.unmerged_paths()?;
-        for path in &unmerged {
-            if self.blob_at("HEAD", path)?.is_none() {
-                return Err(GitError::InvalidState(format!(
-                    "Save {path} outside the repository or stage its resolution before resetting. The conflict has no version in HEAD."
-                )));
-            }
-        }
+        self.refuse_conflicts_without_head(&unmerged)?;
         let args = ["stash", "create", message];
         let output = if unmerged.is_empty() {
             self.run_git_reading(&args)?
@@ -93,6 +87,18 @@ impl RepoHandle {
         }
         self.pin_for_undo(oid)?;
         Ok(Some(oid.to_owned()))
+    }
+
+    /// The stash takes a conflicted file as a change to HEAD, and misses one HEAD lacks.
+    fn refuse_conflicts_without_head(&self, unmerged: &[String]) -> Result<()> {
+        for path in unmerged {
+            if self.blob_at("HEAD", path)?.is_none() {
+                return Err(GitError::InvalidState(format!(
+                    "Save {path} outside the repository or stage its resolution first. The conflict has no version in HEAD."
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// `stash_before_reset`, kept as a backup for Undo instead of listed.
@@ -177,6 +183,9 @@ impl RepoHandle {
         }
         let scratch = crate::commit_write::Scratch::beside_index(self, "private");
         let unmerged = self.unmerged_paths()?;
+        if paths.is_empty() && !untracked {
+            self.refuse_conflicts_without_head(&unmerged)?;
+        }
         let mut index = self.repo.index_path();
         if !unmerged.is_empty() {
             std::fs::copy(&index, &scratch.0)?;
