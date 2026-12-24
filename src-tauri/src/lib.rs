@@ -558,7 +558,12 @@ pub unsafe fn run() -> anyhow::Result<()> {
         builder = builder.plugin(tauri_plugin_single_instance::init(launch::second_instance));
     }
     builder = builder
-        .plugin(tauri_plugin_opener::init())
+        // Links go through `open_url`: the page has no permission for the plugin's own.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init());
     // The X11 WM_CLASS follows the program class, which GTK's start sets to the program name

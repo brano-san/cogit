@@ -6,7 +6,9 @@
   import { aboutGroups, diagnosticsText, type AboutRow, type Context } from "$lib/diagnostics";
   import { fitPath } from "$lib/truncate";
   import type { AppInfo } from "$lib/ipc";
+  import { openExternal } from "$lib/ipc/file-menus";
   import type { UpdateOutcome } from "$lib/updates";
+  import { errors } from "$stores/errors.svelte";
   import icon from "../../../../src-tauri/icons/128x128.png";
 
   /** Every number anyone asks for in a bug report, and a button that copies the lot. */
@@ -53,6 +55,11 @@
     onreveal(target(row));
   }
 
+  async function openLink(event: MouseEvent, href: string) {
+    event.preventDefault();
+    await openExternal(href).catch((err) => errors.report(err, "Could not open the link"));
+  }
+
   /** The row shows a shortened path; copying all of it copies the real one. */
   function copyWhole(event: ClipboardEvent, row: AboutRow) {
     const shown = (event.currentTarget as HTMLElement).textContent;
@@ -71,7 +78,7 @@
         <p class="muted">A Git client that says what it is doing.</p>
         <p class="muted">
           MIT license ·
-          <a href={info.repository} target="_blank" rel="noreferrer">{site}</a>
+          <a href={info.repository} onclick={(event) => void openLink(event, info.repository)}>{site}</a>
           ·
           <button type="button" class="link" onclick={onlicences}>Third-party licenses</button>
         </p>
@@ -108,7 +115,7 @@
               {:else}
                 <span class="value" title={row.title}>
                   {#if row.href}
-                    <a href={row.href} target="_blank" rel="noreferrer">{row.value}</a>
+                    <a href={row.href} onclick={(event) => void openLink(event, row.href ?? "")}>{row.value}</a>
                   {:else}
                     {row.value}
                   {/if}

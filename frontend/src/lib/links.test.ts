@@ -40,3 +40,12 @@ describe("splitLinks", () => {
     expect(splitLinks("")).toEqual([]);
   });
 })
+
+// Every link goes through `open_url` (doc/12-risks.md, R-719). One left to the webview opened
+// through a click handler of the opener plugin, with the environment of a portable build.
+it("has a handler on every link of the interface", () => {
+  const sources = import.meta.glob<string>("/src/**/*.svelte", { query: "?raw", import: "default", eager: true });
+  const links = Object.entries(sources).flatMap(([file, text]) => [...text.matchAll(/<a\s[^]*?<\/a>/g)].map(([link]) => ({ file, link })));
+  expect(links.length).toBeGreaterThan(3);
+  expect(links.filter(({ link }) => !link.includes("onclick=") || link.includes("target="))).toEqual([]);
+});

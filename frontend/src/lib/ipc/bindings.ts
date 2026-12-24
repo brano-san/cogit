@@ -12,7 +12,13 @@ export const commands = {
 	 *  the main thread that a plain command runs on.
 	 */
 	appInfo: () => typedError<AppInfo, GitError>(__TAURI_INVOKE("app_info")),
-	checkUpdate: () => typedError<[number, string, string, string | null] | null, GitError>(__TAURI_INVOKE("check_update")),
+	checkUpdate: () => typedError<{
+	/**  The update's entry in the webview's resource table. */
+	rid: number,
+	version: string,
+	currentVersion: string,
+	body: string | null,
+} | null, GitError>(__TAURI_INVOKE("check_update")),
 	/**  Preferences ▸ Git executable: runs `<path> --version` with a timeout, off the main thread. */
 	probeGit: (path: string) => typedError<GitProbe, GitError>(__TAURI_INVOKE("probe_git", { path })),
 	/**  The usual places git lives that are not on PATH, each one that runs. */
@@ -1963,6 +1969,15 @@ export type Found = {
 };
 
 export type FoundKind = "branch" | "tag" | "commit" | "file";
+
+/**  What the updater plugin's `Update` is built from in the page. */
+export type FoundUpdate = {
+	/**  The update's entry in the webview's resource table. */
+	rid: number,
+	version: string,
+	currentVersion: string,
+	body: string | null,
+};
 
 export type GcOptions = GcOptions_Serialize | GcOptions_Deserialize;
 
