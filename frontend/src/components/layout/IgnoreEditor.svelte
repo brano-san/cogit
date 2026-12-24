@@ -17,6 +17,7 @@
     type LineEdit,
     type LineNote,
   } from "$lib/ignore-editor";
+  import { copyText } from "$lib/clipboard";
   import { tokenizeIgnoreLine } from "$lib/ignore-syntax";
   import {
     ignoreFiles,
@@ -154,9 +155,7 @@
     } else if (id === "ignore-remove") {
       if (stillThere(group)) edit(group, "remove");
     } else if (id === "ignore-copy" && hit) {
-      void import("@tauri-apps/plugin-clipboard-manager")
-        .then(({ writeText }) => writeText(hit.path))
-        .catch((err: unknown) => errors.report(err, "Could not copy the path"));
+      void copyText(hit.path, "Could not copy the path");
     }
   }
 
