@@ -55,12 +55,7 @@ pub fn user_config_path() -> Result<PathBuf> {
     Ok(path)
 }
 
-#[must_use]
 /// From a `--show-origin -z --list`: the origin, NUL, the entry, NUL, and so on.
-pub fn origin_file(listing: &str) -> Option<PathBuf> {
-    origin_bytes(listing.as_bytes()).ok().flatten()
-}
-
 fn origin_bytes(listing: &[u8]) -> Result<Option<PathBuf>> {
     listing
         .split(|b| *b == 0)
@@ -221,6 +216,27 @@ fn bad_line(stderr: &str) -> Option<u32> {
     let rest = &stderr[stderr.find("line ")? + "line ".len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+#[test]
+fn the_origin_of_the_first_entry_is_the_file_git_reads() {
+    let listing = b"file:C:/Users/ada/.gitconfig\0user.name\nAda\0file:C:/Users/ada/.gitconfig\0user.email\na@b\0";
+    assert_eq!(
+        origin_bytes(listing).ok().flatten(),
+        Some(PathBuf::from("C:/Users/ada/.gitconfig"))
+    );
+    assert!(matches!(origin_bytes(b""), Ok(None)));
+}
+
+// Without -z git C-quotes the name: a Cyrillic user folder came back as
+// "C:/Users/\320\230..." in quotes, and the User config editor opened no file at all.
+#[test]
+fn the_origin_is_taken_as_git_wrote_it_not_quoted() {
+    let listing = "file:C:/Users/Иван/.gitconfig\0user.name\nИван\0";
+    assert_eq!(
+        origin_bytes(listing.as_bytes()).ok().flatten(),
+        Some(PathBuf::from("C:/Users/Иван/.gitconfig"))
+    );
 }
 
 #[test]

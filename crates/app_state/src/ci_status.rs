@@ -360,10 +360,6 @@ impl AppState {
             retry_ms: next.map(retry_ms),
         })
     }
-
-    pub fn clear_ci_statuses(&self) {
-        self.ci.lock().clear();
-    }
 }
 
 fn epoch_now() -> u64 {

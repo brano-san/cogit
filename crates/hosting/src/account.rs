@@ -68,11 +68,6 @@ impl HostingAccount {
     }
 
     #[must_use]
-    pub fn path_prefix(&self) -> String {
-        split_server(self.server()).map_or_else(String::new, |(_, prefix)| prefix.to_owned())
-    }
-
-    #[must_use]
     pub fn git_username(&self) -> String {
         match self.provider {
             HostingProvider::Bitbucket => "x-bitbucket-api-token-auth".to_owned(),
@@ -229,10 +224,6 @@ mod tests {
         assert_eq!(
             account(HostingProvider::Gitlab, Some("https://corp:8443/gitlab")).host(),
             "corp"
-        );
-        assert_eq!(
-            account(HostingProvider::Gitlab, Some("https://corp:8443/gitlab")).path_prefix(),
-            "gitlab"
         );
     }
 }

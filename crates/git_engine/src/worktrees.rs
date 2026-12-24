@@ -87,11 +87,6 @@ impl RepoHandle {
         self.listed(true, &|_| None)
     }
 
-    pub fn worktrees_knowing(&self, here: (u32, u32)) -> Result<Vec<WorktreeEntry>> {
-        let root = normalise(self.root());
-        self.listed(true, &|path| (path == root).then_some(here))
-    }
-
     /// `known` answers by the worktree's path as `WorktreeEntry::path` has it; `None` walks it.
     pub fn worktrees_known(
         &self,
@@ -336,17 +331,6 @@ impl RepoHandle {
         }
         tracing::info!(elapsed = ?started.elapsed(), "worktree indexes refreshed after repair");
         Ok(())
-    }
-
-    pub fn worktree_changes(&self, path: &str) -> Result<Vec<crate::FileEntry>> {
-        let files = self.linked_handle(path)?.worktree_files()?;
-        let mut seen = std::collections::BTreeSet::new();
-        Ok(files
-            .staged
-            .into_iter()
-            .chain(files.unstaged)
-            .filter(|file| seen.insert(file.path.clone()))
-            .collect())
     }
 
     /// Uncommitted work, untracked included, into a backup that outlives the worktree: its

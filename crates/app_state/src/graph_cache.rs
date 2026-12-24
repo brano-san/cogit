@@ -25,18 +25,10 @@ const GRAPH_CACHE_BYTES: usize = 96 << 20;
 
 /// Between two progress reports after the first: often enough for the scrollbar, rare
 /// enough that fifty thousand commits are a handful of messages, not 250.
-pub const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+pub(crate) const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// `send` for the first report, the last and one per `every` between them; the rest wait
-/// here, not in the IPC layer (INV-09, R-16). `false` from `send` stops the walk.
-pub fn throttled(
-    every: std::time::Duration,
-    mut send: impl FnMut(GraphProgress) -> bool,
-) -> impl FnMut(GraphProgress) -> bool {
-    let mut due = progress_due(every);
-    move |progress| !due(progress.is_last) || send(progress)
-}
-
+/// Whether to send a report: the first, the last and one per `every` between them; the rest
+/// wait here, not in the IPC layer (INV-09, R-16).
 pub(crate) fn progress_due(every: std::time::Duration) -> impl FnMut(bool) -> bool {
     let mut last: Option<std::time::Instant> = None;
     move |is_last| {
@@ -1477,11 +1469,25 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::evicted;
+    use super::{evicted, progress_due};
     use crate::AppState;
     use git_engine::CommitQuery;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_first_and_the_last_report_go_and_those_between_wait_their_turn() {
+        let mut due = progress_due(Duration::from_secs(3600));
+        assert_eq!(
+            [false, false, false, true].map(&mut due),
+            [true, false, false, true]
+        );
+    }
+
+    #[test]
+    fn with_no_wait_every_report_goes() {
+        assert_eq!([false; 3].map(progress_due(Duration::ZERO)), [true; 3]);
+    }
 
     #[test]
     fn a_superseded_no_match_search_stops_within_one_batch() {

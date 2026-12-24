@@ -24,6 +24,13 @@ fn status_of(repo: &RepoHandle, path: &str, view: WorktreeView) -> Option<(bool,
         .map(|(staged, file)| (staged, file.status))
 }
 
+/// Save of the Index Editor, opened just before.
+fn save_editor(repo: &RepoHandle, index: Option<&str>, worktree: Option<&str>) {
+    let sides = repo.index_editor_sides("file0.txt").unwrap();
+    repo.save_editor_pair("file0.txt", index, worktree, &sides)
+        .unwrap();
+}
+
 fn read(fixture: &test_fixtures::Fixture, path: &str) -> String {
     std::fs::read_to_string(fixture.path().join(path)).unwrap()
 }
@@ -206,8 +213,7 @@ fn writing_the_index_side_stages_exactly_that_text_and_leaves_the_disk_alone() {
     f.write_file("file0.txt", "on disk\n").unwrap();
     let repo = open(&f);
 
-    repo.write_index_text("file0.txt", "only in the index\n")
-        .unwrap();
+    save_editor(&repo, Some("only in the index\n"), None);
 
     let sides = repo.index_editor_sides("file0.txt").unwrap();
     assert_eq!(sides.index.as_deref(), Some("only in the index\n"));
@@ -221,7 +227,7 @@ fn writing_the_index_side_keeps_the_executable_bit() {
         .unwrap();
     let repo = open(&f);
 
-    repo.write_index_text("file0.txt", "changed\n").unwrap();
+    save_editor(&repo, Some("changed\n"), None);
 
     let staged = f.git(&["ls-files", "--stage", "--", "file0.txt"]).unwrap();
     assert!(staged.starts_with("100755 "), "{staged}");
@@ -232,8 +238,7 @@ fn writing_the_working_tree_side_changes_only_the_file() {
     let f = test_fixtures::linear(1).unwrap();
     let repo = open(&f);
 
-    repo.write_worktree_text("file0.txt", "typed in\r\n")
-        .unwrap();
+    save_editor(&repo, None, Some("typed in\r\n"));
 
     assert_eq!(read(&f, "file0.txt"), "typed in\r\n");
     let sides = repo.index_editor_sides("file0.txt").unwrap();
@@ -400,10 +405,17 @@ fn symlink_saves_refuse_the_link_and_preserve_the_final_file() {
             .unwrap(),
         EditableFile::Refused { .. }
     ));
-    assert!(repo.write_worktree_text("link", "legacy").is_err());
+    // What a read through the link would have given, so only the link itself is refused.
+    let opened = |worktree: Option<&str>| git_engine::IndexEditorSides {
+        worktree: worktree.map(str::to_owned),
+        index_identity: Some("link\0".to_owned()),
+        ..Default::default()
+    };
+    let save = |sides| repo.save_editor_pair("link", None, Some("draft"), &sides);
+    assert!(save(opened(Some("before"))).is_err());
     assert_eq!(std::fs::read(&file).unwrap(), b"before");
     std::fs::remove_file(&file).unwrap();
-    assert!(repo.write_worktree_text("link", "dangling").is_err());
+    assert!(save(opened(None)).is_err());
     assert!(!file.exists());
     assert!(hop.is_symlink() && link.is_symlink());
 }
@@ -631,7 +643,9 @@ fn cr2_hidden_file_stays_hidden() {
             .unwrap()
             .success()
     );
-    let result = open(&f).write_worktree_text("file0.txt", "saved");
+    let repo = open(&f);
+    let sides = repo.index_editor_sides("file0.txt").unwrap();
+    let result = repo.save_editor_pair("file0.txt", None, Some("saved"), &sides);
     assert_ne!(path.metadata().unwrap().file_attributes() & 2, 0);
     if result.is_err() {
         assert_eq!(read(&f, "file0.txt"), "content 0\n");

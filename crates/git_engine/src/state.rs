@@ -36,11 +36,6 @@ impl RepoState {
                 | Self::ApplyingPatches
         )
     }
-
-    #[must_use]
-    pub fn allows_commit(&self) -> bool {
-        !matches!(self, Self::Bare | Self::Bisecting { .. })
-    }
 }
 
 impl RepoHandle {
@@ -130,16 +125,10 @@ mod tests {
     }
 
     #[test]
-    fn detached_head_still_allows_committing() {
+    fn a_detached_head_is_no_interrupted_operation() {
         let state = RepoState::DetachedHead {
             oid: "4ec4813".to_owned(),
         };
-        assert!(state.allows_commit());
         assert!(!state.is_interrupted_operation());
-    }
-
-    #[test]
-    fn bare_repositories_cannot_be_committed_to() {
-        assert!(!RepoState::Bare.allows_commit());
     }
 }

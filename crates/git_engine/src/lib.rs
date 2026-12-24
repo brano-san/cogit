@@ -127,8 +127,8 @@ pub use commit::{
 };
 pub use commit_write::CommitRequest;
 pub use config_file::{
-    ConfigFile, ConfigProblem, ConfigScope, origin_file, read_config, save_config,
-    user_config_by_rules, user_config_path,
+    ConfigFile, ConfigProblem, ConfigScope, read_config, save_config, user_config_by_rules,
+    user_config_path,
 };
 pub use conflicts::{ConflictSide, ConflictSides, ConflictStages, ConflictText, EntryKind};
 pub use credentials::{
@@ -188,7 +188,7 @@ pub use origin_search::{
     OriginText,
 };
 pub use outcome::{Expected, Severity};
-pub use overlap::{Overlap, OverlapRow, overlap_of, shared_paths};
+pub use overlap::{Overlap, OverlapRow};
 pub use patches::{
     PatchFile, PatchMode, PatchPreview, PatchStat, looks_like_patch, parse_numstat, pasted_patch,
 };
@@ -224,7 +224,7 @@ pub use stash::{AutostashOutcome, StashContents, StashEntry, StashOptions};
 pub use stash_paths::StashPick;
 pub use state::RepoState;
 pub use status::{RepoStatus, WorkingState};
-pub use submodules::{Submodule, SubmodulePointer, SubmoduleState, resolve_relative_url};
+pub use submodules::{Submodule, SubmodulePointer, SubmoduleState};
 pub use subtrees::SubtreeOp;
 pub use tags::TagRequest;
 pub use text_search::TextFields;

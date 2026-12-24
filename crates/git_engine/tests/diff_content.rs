@@ -47,7 +47,8 @@ fn each_side_of_a_commit_is_named_by_its_blob() {
         oid: f.oid("HEAD").unwrap(),
     };
 
-    let ids = repo.side_ids_from(&spec, "file0.txt", "file0.txt").unwrap();
+    let snapshot = repo.diff_snapshot(&spec).unwrap();
+    let ids = snapshot.ids("file0.txt", "file0.txt").unwrap();
 
     assert_eq!(
         ids,
@@ -76,12 +77,9 @@ fn a_working_file_is_named_as_hash_object_names_it() {
             .to_owned()
     };
 
-    let changed = repo
-        .side_ids_from(&DiffSpec::WorkTreeVsIndex, "file0.txt", "file0.txt")
-        .unwrap();
-    let added = repo
-        .side_ids_from(&DiffSpec::WorkTreeVsIndex, "added.txt", "added.txt")
-        .unwrap();
+    let snapshot = repo.diff_snapshot(&DiffSpec::WorkTreeVsIndex).unwrap();
+    let changed = snapshot.ids("file0.txt", "file0.txt").unwrap();
+    let added = snapshot.ids("added.txt", "added.txt").unwrap();
 
     assert_eq!(
         changed,
@@ -99,9 +97,8 @@ fn a_working_file_too_large_to_read_goes_unnamed() {
         .unwrap();
     let repo = open(&f);
 
-    let ids = repo
-        .side_ids_from(&DiffSpec::WorkTreeVsIndex, "dump.bin", "dump.bin")
-        .unwrap();
+    let snapshot = repo.diff_snapshot(&DiffSpec::WorkTreeVsIndex).unwrap();
+    let ids = snapshot.ids("dump.bin", "dump.bin").unwrap();
 
     assert_eq!(ids, (None, None));
 }
