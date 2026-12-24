@@ -15,7 +15,7 @@
         if (!opened) return true;
         const choice = await unsavedPrompt.ask("Unsaved Edits", opened.path);
         if (choice === "cancel") return false;
-        if (choice === "save") return diffEdit.save(diffEdit.currentText());
+        if (choice === "save") return diffEdit.saveAll();
         return true;
       },
     );
