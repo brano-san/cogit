@@ -135,6 +135,20 @@ describe("after a ref changed", () => {
   });
 });
 
+describe("after a commit", () => {
+  const order = () => calls.map(([name]) => name).filter((name) => ["repoRefs", "worktreeFiles", "stashes", "loadCommits"].includes(name as string));
+
+  it("made here, does not read the file list a second time", async () => {
+    await workbench.afterCommit(A, state as never);
+    expect(order()).toEqual(["repoRefs", "stashes", "loadCommits"]);
+  });
+
+  it("made in the Commit window, reads the list that still holds the staged files", async () => {
+    await workbench.afterCommit(A);
+    expect(order()).toEqual(["repoRefs", "worktreeFiles", "stashes", "loadCommits"]);
+  });
+});
+
 it("reports a panel that cannot be read once and still reads the others", async () => {
   answers.set("remotes", () => Promise.reject({ kind: "internal", data: "no remotes" }));
   await workbench.afterMutation();
@@ -156,7 +170,7 @@ describe("what the palette knows of the selected commit", () => {
 
   it.each([
     ["a checkout", () => workbench.afterRefChange(A)],
-    ["a commit in the Commit window", () => workbench.afterCommitElsewhere(A)],
+    ["a commit in the Commit window", () => workbench.afterCommit(A)],
     ["a checkout in a terminal", async () => {
       workbench.onDiskChange({ repo: A, kind: "head" });
       await vi.waitFor(() => expect(workbench.stale.size).toBe(0), 2_000);

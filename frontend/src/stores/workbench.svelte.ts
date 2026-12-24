@@ -305,12 +305,12 @@ class Workbench {
     );
   }
 
-  /** The Commit window committed: what this window's own commit reloads, but the message.
-      The file list too: here no `worktree.commit` read it back, so it kept the staged files. */
-  async afterCommitElsewhere(id: RepoId): Promise<void> {
+  /** `state` from `worktree.commit`, which read the file list back. Without it the Commit
+      window committed, and the list here still holds the staged files. */
+  async afterCommit(id: RepoId, state?: WorkingState | null): Promise<void> {
     diff.clear();
     await repository.refreshRefs();
-    await this.afterWorkingTreeChange();
+    await (state === undefined ? this.afterWorkingTreeChange() : this.afterMutation([], state));
     void graph.load(id, graph.query);
   }
 

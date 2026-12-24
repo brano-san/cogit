@@ -1341,10 +1341,7 @@ ${event.error}`,
       runningHooks = undefined;
     }
     if (repository.epoch !== epoch) return true;
-    diff.clear();
-    await repository.refreshRefs();
-    await workbench.afterMutation([], state);
-    void graph.load(id, graph.query);
+    await workbench.afterCommit(id, state);
     return true;
   }
 
@@ -3553,7 +3550,7 @@ ${event.error}`,
         }),
       repoWritten: (event) => {
         const id = repository.current?.repo;
-        if (id?.valueOf() === event.repo.valueOf()) void workbench.afterCommitElsewhere(id);
+        if (id?.valueOf() === event.repo.valueOf()) void workbench.afterCommit(id);
       },
       revealCommit: (event) => {
         if (repository.current?.repo.valueOf() !== event.repo.valueOf()) return;
