@@ -19,6 +19,7 @@ const { confirmation } = await import("$stores/confirm.svelte");
 const { refDialogs } = await import("$stores/ref-dialogs.svelte");
 const { stashes } = await import("$stores/stashes.svelte");
 const { workbench } = await import("$stores/workbench.svelte");
+const { worktree } = await import("$stores/worktree.svelte");
 
 const A = 1 as RepoId;
 const B = 2 as RepoId;
@@ -29,7 +30,7 @@ const stash = { id: "stash:s1", kind: "stash", label: "WIP", depth: 1, rev: "sta
 const afterRefChange = vi.spyOn(workbench, "afterRefChange").mockResolvedValue();
 
 function mounted() {
-  return exportsOf(RefActions, ["run", "branchesContext", "addTag"], {
+  return exportsOf(RefActions, ["run", "branchesContext", "worktreeContext", "addTag"], {
     checkOut: vi.fn(async () => {}),
     openSplit: vi.fn(async () => {}),
     openSplitCommit: vi.fn(async () => {}),
@@ -82,6 +83,42 @@ describe("what a change made from the menus refreshes", () => {
 
     expect(called("stashDrop")).toHaveLength(1);
     expect(afterRefChange).toHaveBeenCalledWith(A);
+  });
+});
+
+describe("the menu of the Working Tree row", () => {
+  const state = { status: summary(A, "A").status, conflicted: [], indexLock: null };
+  const row = (path: string, mode = "plain") => ({ path, status: "modified", mode, oldPath: null });
+
+  async function choose(name: string) {
+    const menus = mounted();
+    await menus.worktreeContext(0, 0);
+    menus.run(`ref:${name}`);
+    await settled();
+  }
+
+  beforeEach(async () => {
+    answers.set("worktreeFiles", () => ({ staged: [row("s.txt")], unstaged: [row("a.txt"), row("lib", "submodule")], state }));
+    await worktree.load(A);
+    calls.length = 0;
+  });
+
+  // The same Stage in Files reads none of these; here it listed every object again.
+  it.each(["wt-stage", "wt-unstage"])("reads no refs, stashes or lost commits after %s, nor the status twice", async (name) => {
+    await choose(name);
+
+    expect(called(name === "wt-stage" ? "stageSnapshot" : "unstagePaths")).toHaveLength(1);
+    for (const read of ["stashes", "remotes", "flowStatus", "lostCommits", "workingState"]) expect(called(read), read).toEqual([]);
+  });
+
+  // It promised that Undo brings a submodule back.
+  it("asks before Discard what the Files list asks", async () => {
+    await choose("wt-discard");
+
+    const asked = confirmation.open;
+    confirmation.answer(false);
+    expect(asked?.title).toBe("Discard Changes");
+    expect(asked?.message).toContain("Submodule lib will be reset to the commit this repository records; Undo cannot move it back.");
   });
 });
 

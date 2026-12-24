@@ -53,6 +53,7 @@
     tagNameProblem,
     type ResetMode,
   } from "$lib/ipc/ref-ops";
+  import { discardQuestion } from "$lib/file-dialogs";
   import { shortOid, type RefLabel } from "$lib/format";
   import type { RefNode } from "$lib/ref-nodes";
   import { choosesRemote, menuPush, pushUpTo, remoteCopy, remoteOf, type PushSource } from "$lib/push-to";
@@ -110,6 +111,7 @@
   import { refs } from "$stores/refs.svelte";
   import { repository } from "$stores/repository.svelte";
   import { MenuTarget } from "$lib/menu-target";
+  import { isModulePath } from "$lib/module-open";
   import { stoppedHalfWay } from "$lib/repo-state";
   import { askMerge, squashQuestion } from "$lib/merge-choice";
   import { settings } from "$stores/settings.svelte";
@@ -1139,16 +1141,15 @@
     const current = () => repoId() === id && repository.epoch === epoch;
     if (name === "wt-commit") commit.clear();
     await runWorkingTreeAction(name, worktree, {
-      stage: async (repo, paths) => void (await worktree.stage(repo, paths)),
-      unstage: async (repo, paths) => void (await worktree.unstage(repo, paths)),
-      discard: async (repo, paths) => void (await worktree.discard(repo, paths)),
+      stage: (repo, paths) => worktree.stage(repo, paths),
+      unstage: (repo, paths) => worktree.unstage(repo, paths),
+      discard: (repo, paths) => worktree.discard(repo, paths),
       mutate: (step, paths, readsBack) => workbench.mutate(step, paths, readsBack, id),
+      mutateIndex: (step, paths, readsBack) => workbench.mutateIndex(step, paths, readsBack),
       confirmDiscard: (paths) =>
         confirmation.ask({
-          title: "Discard",
-          message:
-            `Discard the changes in ${paths.length === 1 ? paths[0] : `${paths.length} files`}? ` +
-            "Staged changes and untracked files are kept. Undo can bring the changes back.",
+          title: "Discard Changes",
+          message: `${discardQuestion(paths, paths.filter((path) => isModulePath(path, [worktree.unstaged])))}\n\nStaged changes and untracked files are kept.`,
           confirm: "Discard",
           warning: true,
         }),
