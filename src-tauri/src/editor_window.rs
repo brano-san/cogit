@@ -3,7 +3,7 @@
 
 use git_engine::GitError;
 
-use crate::child_window::{self, Shape};
+use crate::child_window::{self, Shape, encode};
 
 pub const SHAPE: Shape = Shape {
     width: 1100.0,
@@ -26,38 +26,6 @@ pub fn url(repo: u32, path: &str) -> String {
     format!("editor.html?repo={repo}&path={}", encode(path))
 }
 
-/// Everything but the unreserved characters and `/` is percent-encoded, `+` included:
-/// `URLSearchParams` would read a bare one as a space.
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-/// Whether an open window edits this file, read from its address as the webview reports it.
-#[must_use]
-pub fn is_window_for(open: &tauri::Url, repo: u32, path: &str) -> bool {
-    if !open.path().ends_with("/editor.html") {
-        return false;
-    }
-    let mut same_repo = false;
-    let mut same_path = false;
-    for (key, value) in open.query_pairs() {
-        match key.as_ref() {
-            "repo" => same_repo = value == repo.to_string(),
-            "path" => same_path = value == path,
-            _ => {}
-        }
-    }
-    same_repo && same_path
-}
-
 /// Brings forward the window already editing this file, or opens one on the main
 /// window's monitor. Blocks while the window is built, so never call it on the main thread.
 pub fn reveal_or_open(app: &tauri::AppHandle, repo: u32, path: &str) -> Result<(), GitError> {
@@ -65,7 +33,7 @@ pub fn reveal_or_open(app: &tauri::AppHandle, repo: u32, path: &str) -> Result<(
         app,
         "editor",
         (repo, path),
-        |open| is_window_for(open, repo, path),
+        |open| child_window::shows(open, "editor", repo, path),
         || child_window::open(app, "editor", url(repo, path), title(path), SHAPE),
     )
     .map_err(|err| GitError::Internal(format!("cannot open the editor: {err}")))?;
@@ -92,10 +60,11 @@ mod tests {
         let open = |address: &str| tauri::Url::parse(address).unwrap();
         let here = "src/a b.rs";
         let address = format!("http://tauri.localhost/{}", url(1, here));
-        assert!(is_window_for(&open(&address), 1, here));
-        assert!(!is_window_for(&open(&address), 2, here));
-        assert!(!is_window_for(
+        assert!(child_window::shows(&open(&address), "editor", 1, here));
+        assert!(!child_window::shows(&open(&address), "editor", 2, here));
+        assert!(!child_window::shows(
             &open("http://tauri.localhost/solver.html?repo=1&path=src/a%20b.rs"),
+            "editor",
             1,
             here
         ));

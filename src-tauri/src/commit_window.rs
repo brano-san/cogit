@@ -1,6 +1,6 @@
 //! The Commit window: the files to commit and the message, in a window of its own.
 
-use crate::child_window::Shape;
+use crate::child_window::{Shape, encode};
 
 /// The dialog title.
 pub const TITLE: &str = "Commit";
@@ -22,20 +22,6 @@ pub fn url(repo: u32, root: &str, paths: &[String]) -> String {
         url.push_str(&encode(path));
     }
     url
-}
-
-/// Everything but the unreserved characters and `/` is percent-encoded, `+` included:
-/// `URLSearchParams` would read a bare one as a space.
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
 
 #[cfg(test)]
