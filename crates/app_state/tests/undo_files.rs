@@ -661,3 +661,54 @@ fn a_crlf_file_behind_assume_unchanged_is_no_hidden_edit() {
             .is_err()
     );
 }
+
+/// The index entry `caf\xe9.txt`, which is not UTF-8, with `contents`.
+fn stage_latin1(f: &Fixture, contents: &str) {
+    use std::io::Write as _;
+    f.write_file("scratch", contents).unwrap();
+    let oid = f.git(&["hash-object", "-w", "scratch"]).unwrap();
+    std::fs::remove_file(f.path().join("scratch")).unwrap();
+    let mut line = format!("100644 {}\tdir/caf", oid.trim()).into_bytes();
+    line.extend(b"\xe9.txt\0");
+    let mut child = test_fixtures::git_command_in(f.path())
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&line).unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn a_rollback_of_one_file_ignores_an_unreadable_name_elsewhere() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "a.txt", "v1\n").unwrap();
+    stage_latin1(&f, "one\n");
+    f.commit_staged(6, "latin").unwrap();
+    f.write_file("a.txt", "v2\n").unwrap();
+    f.git(&["add", "a.txt"]).unwrap();
+    stage_latin1(&f, "two\n");
+    f.commit_staged(7, "second").unwrap();
+    let (state, repo) = open(&f);
+    let one = ["a.txt".to_owned()];
+
+    for flag in ["--no-assume-unchanged", "--assume-unchanged"] {
+        let mut names = test_fixtures::git_command_in(f.path());
+        names.args(["update-index", flag, "-z", "--stdin"]);
+        names.stdin(std::process::Stdio::piped());
+        let mut child = names.spawn().unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"dir/caf\xe9.txt\0").unwrap();
+        assert!(child.wait().unwrap().success());
+        f.write_file("a.txt", "work\n").unwrap();
+
+        state.rollback_to(repo, "HEAD~1", &one).unwrap();
+        assert_eq!(text(&f, "a.txt"), "v1\n");
+        state.undo_last(repo).unwrap();
+        assert_eq!(text(&f, "a.txt"), "work\n");
+    }
+    assert!(
+        state
+            .rollback_to(repo, "HEAD~1", &["dir".to_owned()])
+            .is_err()
+    );
+}

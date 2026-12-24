@@ -64,10 +64,13 @@ impl RepoHandle {
             if !skipped && !entry.flags.contains(Flags::ASSUME_VALID) {
                 continue;
             }
+            if !within(entry.path(&index)) {
+                continue;
+            }
             let path = std::str::from_utf8(entry.path(&index))
                 .map_err(|_| crate::worktree::unsupported_path())?;
             let on_disk = self.root().join(path).symlink_metadata();
-            if within(path) && on_disk.is_ok_and(|meta| meta.is_file()) {
+            if on_disk.is_ok_and(|meta| meta.is_file()) {
                 edits.push(HiddenEdit {
                     path: path.to_owned(),
                     skipped,
