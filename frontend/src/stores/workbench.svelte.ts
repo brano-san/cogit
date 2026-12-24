@@ -317,10 +317,9 @@ class Workbench {
     if (!id) return;
     const epoch = repository.epoch;
     const read = await repoSettings(id).catch(() => null);
-    if (repository.epoch === epoch) {
-      this.prefixOverride = repoRule(read ?? []);
-      this.hostingOverride = forgeSetting(read ?? []);
-    }
+    if (repository.epoch !== epoch) return;
+    this.prefixOverride = repoRule(read ?? []);
+    this.hostingOverride = forgeSetting(read ?? []);
     await issueLinks.load(id);
   }
 

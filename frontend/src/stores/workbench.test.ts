@@ -162,14 +162,33 @@ describe("a change on disk", () => {
   });
 });
 
-it("takes none of a repository's own settings to the next one", async () => {
-  answers.set("commitTemplate", () => "Template of A");
-  answers.set("issueTrackers", () => [{ name: "a", regex: "#(\\d+)", logRegex: null, url: "https://a/%BUGID%" }]);
-  await workbench.afterMutation();
-  await workbench.loadPrefixRule();
-  expect(workbench.template).toBe("Template of A");
+describe("a repository's own settings", () => {
+  const tracker = (repo: RepoId) => ({
+    origin: "config", url: `https://tracker-of-${repo}/%BUGID%`, logRegex: "#(\\d+)", message: null,
+  });
 
-  repository.adopt(summary(B, "/B"));
-  expect(workbench.template).toBeNull();
-  expect(issueLinks.rule).toBeNull();
+  it("do not stay for the next one", async () => {
+    answers.set("commitTemplate", () => "Template of A");
+    answers.set("issueTrackers", (repo) => [tracker(repo)]);
+    await workbench.afterMutation();
+    await workbench.loadPrefixRule();
+    expect(workbench.template).toBe("Template of A");
+    expect(issueLinks.rule?.url).toBe("https://tracker-of-1/%BUGID%");
+
+    repository.adopt(summary(B, "/B"));
+    expect(workbench.template).toBeNull();
+    expect(issueLinks.rule).toBeNull();
+  });
+
+  it("read too late do not turn the next one's issue links into its own", async () => {
+    answers.set("issueTrackers", (repo) => [tracker(repo)]);
+    const release = hold("repoSettings", A);
+    const late = workbench.loadPrefixRule();
+    repository.adopt(summary(B, "/B"));
+    await workbench.loadPrefixRule();
+    release();
+    await late;
+
+    expect(issueLinks.rule?.url).toBe("https://tracker-of-2/%BUGID%");
+  });
 });
