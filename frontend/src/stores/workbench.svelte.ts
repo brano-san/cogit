@@ -279,13 +279,13 @@ class Workbench {
   }
 
   async #applyDiskChanges(kinds: ReadonlySet<ChangeKind>, arrived: () => ReadonlySet<ChangeKind>): Promise<void> {
+    if (kinds.has("config")) commitReach.forget();
     await runDiskPass(
       {
         repo: () => repository.current?.repo ?? null,
         epoch: () => repository.epoch,
         workingFiles: () => this.onWorkingTree,
         refreshRefs: () => repository.refreshRefs(),
-        resetProtection: () => commitReach.forget(),
         hooksOpen: () => hooks.open,
         refreshHooks: (id) => void hooks.refresh(id),
         loadWorktree: (id) => worktree.load(id, true),
@@ -308,7 +308,6 @@ class Workbench {
   /** The Commit window committed: what this window's own commit reloads, but the message.
       The file list too: here no `worktree.commit` read it back, so it kept the staged files. */
   async afterCommitElsewhere(id: RepoId): Promise<void> {
-    commitReach.forget();
     diff.clear();
     await repository.refreshRefs();
     await this.afterWorkingTreeChange();
@@ -321,7 +320,6 @@ class Workbench {
     const id = repository.current?.repo;
     if (!id || worked !== id) return;
     const epoch = repository.epoch;
-    commitReach.forget();
     await repository.refreshRefs();
     if (repository.epoch !== epoch) return;
     await this.afterMutation();
@@ -335,7 +333,6 @@ class Workbench {
     const id = repository.current?.repo;
     if (!id || worked !== id) return;
     const epoch = repository.epoch;
-    commitReach.forget();
     commit.clear();
     diff.clear();
     await repository.refreshRefs();
@@ -416,7 +413,6 @@ class Workbench {
     if (!keepWorktrees) worktrees.clear();
     refs.clear();
     compareView.clear();
-    commitReach.forget();
     // A path or author filter names the last repository's history, not the next one's.
     graph.query = parseQuery("");
   }

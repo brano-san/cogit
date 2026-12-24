@@ -1341,7 +1341,6 @@ ${event.error}`,
       runningHooks = undefined;
     }
     if (repository.epoch !== epoch) return true;
-    commitReach.forget();
     diff.clear();
     await repository.refreshRefs();
     await workbench.afterMutation([], state);

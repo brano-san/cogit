@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "ma
 const { workbench } = await import("./workbench.svelte");
 const { repository } = await import("./repository.svelte");
 const { commit } = await import("./commit.svelte");
+const { commitReach } = await import("./commit-reach.svelte");
 const { diff } = await import("./diff.svelte");
 const { diffEdit } = await import("./diff-edit.svelte");
 const { errors } = await import("./errors.svelte");
@@ -141,6 +142,50 @@ it("reports a panel that cannot be read once and still reads the others", async 
   expect(report).toHaveBeenCalledTimes(1);
   expect(stashes.entries.map((entry) => entry.oid)).toEqual(["stash of 1"]);
   expect(called("commitTemplate")).toHaveLength(1);
+});
+
+describe("what the palette knows of the selected commit", () => {
+  const refsNow = (change: object) => answers.set("repoRefs", () => ({ ...summary(A, "/A"), ...change }));
+
+  beforeEach(async () => {
+    answers.set("isAncestor", () => false);
+    answers.set("protectingRefs", () => ["origin/main"]);
+    await commitReach.learn(A, "a1");
+    expect([commitReach.onHead("a1"), commitReach.protectedBy("a1")]).toEqual([false, ["origin/main"]]);
+  });
+
+  it.each([
+    ["a checkout", () => workbench.afterRefChange(A)],
+    ["a commit in the Commit window", () => workbench.afterCommitElsewhere(A)],
+    ["a checkout in a terminal", async () => {
+      workbench.onDiskChange({ repo: A, kind: "head" });
+      await vi.waitFor(() => expect(workbench.stale.size).toBe(0), 2_000);
+    }],
+  ])("is asked again after %s", async (_what, change) => {
+    refsNow({ head: { kind: "branch", name: "feature", oid: "b1" } });
+    await change();
+    expect([commitReach.onHead("a1"), commitReach.protectedBy("a1")]).toEqual([true, []]);
+  });
+
+  it("is asked again after a fetch moved a remote branch", async () => {
+    refsNow({ branches: [{ ...summary(A, "/A").branches[0], name: "origin/main", kind: "remote", oid: "b1" }] });
+    await workbench.afterFetch(A);
+    expect(commitReach.protectedBy("a1")).toEqual([]);
+  });
+
+  // `cogit.protectedBranches` is a key of it.
+  it("is asked again after the config changed on disk", async () => {
+    workbench.onDiskChange({ repo: A, kind: "config" });
+    await vi.waitFor(() => expect(commitReach.protectedBy("a1")).toEqual([]), 2_000);
+  });
+
+  it("does not go to the next repository, nor come back with this one", () => {
+    repository.keep();
+    repository.adopt(summary(B, "/B"));
+    expect(commitReach.protectedBy("a1")).toEqual([]);
+    repository.switchTo("/A");
+    expect(commitReach.protectedBy("a1")).toEqual([]);
+  });
 });
 
 describe("a change on disk", () => {

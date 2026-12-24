@@ -9,7 +9,6 @@ export interface DiskPassContext {
   workingFiles: () => boolean;
   /** The refs and the state, read without going through `opening` (R-316). */
   refreshRefs: () => Promise<void>;
-  resetProtection: () => void;
   hooksOpen: () => boolean;
   refreshHooks: (repo: RepoId) => void;
   loadWorktree: (repo: RepoId) => Promise<WorkingState | null>;
@@ -85,7 +84,6 @@ async function cascade(
 
   let graphLoad: Promise<void> | undefined;
   if (plan.refs) {
-    context.resetProtection();
     await context.refreshRefs();
     steps.end("refs");
     if (left()) return false;
