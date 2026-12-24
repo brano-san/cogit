@@ -689,18 +689,19 @@ fn an_ignored_file_in_a_long_list_is_still_refused_by_name() {
 }
 
 // Git clears the mark of a file present in a sparse checkout, and `add --all` takes its edit.
+// The panel lists it as git does; the selection is without it.
 #[test]
-fn a_long_stage_leaves_an_edit_the_sparse_checkout_hides() {
+fn a_long_stage_leaves_an_unasked_edit_in_a_sparse_checkout() {
     let f = test_fixtures::linear(2).unwrap();
     f.git(&["config", "core.sparseCheckout", "true"]).unwrap();
     std::fs::create_dir_all(f.git_dir().join("info")).unwrap();
     std::fs::write(f.git_dir().join("info/sparse-checkout"), "/*\n").unwrap();
     f.git(&["update-index", "--skip-worktree", "file0.txt"])
         .unwrap();
-    std::fs::write(f.path().join("file0.txt"), "hidden edit\n").unwrap();
+    std::fs::write(f.path().join("file0.txt"), "marked edit\n").unwrap();
     let paths = long_list(&f);
     let repo = open(&f);
-    assert_eq!(unstaged(&repo).len(), paths.len(), "the panel hides it");
+    assert_eq!(unstaged(&repo).len(), paths.len() + 1);
 
     repo.stage_snapshot(&paths).unwrap();
 

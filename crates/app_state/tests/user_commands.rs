@@ -439,7 +439,7 @@ fn tool_warning_keeps_large_streams() {
     );
     std::fs::write(f.path().join("large"), &data).unwrap();
     let mut asked = request("git", r#"-c "alias.large=!cat large; cat large >&2" large"#);
-    git_engine::children::fail_pipe_for(&["-c"], true);
+    git_engine::children::fail_pipe_for(&["large"], true);
     let run = state
         .run_user_command(repo, &asked, &git_engine::NetworkStop::default(), f.path())
         .unwrap();
