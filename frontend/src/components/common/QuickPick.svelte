@@ -99,9 +99,9 @@
     {placeholder}
   />
 
-  {#if rows.length === 0}
-    <p class="note" role="status">{note}</p>
-  {:else}
+  <!-- Always there: a live region added together with its text is not read out. -->
+  <p class="note" role="status">{rows.length === 0 ? note : ""}</p>
+  {#if rows.length > 0}
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div class="list" id="{id}-list" role="listbox" aria-label={title} bind:this={list} onmousedown={(event) => event.preventDefault()}>
       {#each rows as item, index (key(item))}
@@ -200,5 +200,9 @@
     padding: var(--sp-5);
     color: var(--text-secondary);
     font-size: var(--fs-dense);
+  }
+
+  .note:empty {
+    padding: 0;
   }
 </style>
