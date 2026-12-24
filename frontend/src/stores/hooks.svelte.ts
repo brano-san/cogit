@@ -51,6 +51,8 @@ class HooksStore {
     await this.refresh(repo);
   }
 
+  /** The script as read, empty for a hook that is not there: Save refuses to replace another. */
+  #opened = "";
   /** The hook whose script is still on its way; Save waits for it. */
   #reading: string | null = null;
 
@@ -62,9 +64,10 @@ class HooksStore {
     this.saved = "";
     const present = this.overview?.hooks.find((hook) => hook.name === name);
     let body = "#!/bin/sh\nset -e\n\n";
+    let opened = "";
     if (present && present.state !== "missing") {
       try {
-        body = await readHook(repo, name);
+        body = opened = await readHook(repo, name);
       } catch (err) {
         // Opened empty, Save would replace the real hook with whatever was typed.
         if (this.editing !== name) return;
@@ -77,6 +80,7 @@ class HooksStore {
     if (this.editing !== name) return;
     this.body = body;
     this.saved = body;
+    this.#opened = opened;
     this.#reading = null;
   }
 
@@ -88,7 +92,7 @@ class HooksStore {
     this.#clear();
     if (this.editing === null || this.#reading === this.editing) return;
     try {
-      await writeHook(repo, this.editing, this.body);
+      await writeHook(repo, this.editing, this.body, this.#opened);
       this.editing = null;
       await this.refresh(repo);
     } catch (err) {

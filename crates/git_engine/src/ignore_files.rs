@@ -24,6 +24,9 @@ pub struct IgnoreFile {
     pub path: String,
     pub text: String,
     pub exists: bool,
+    /// Why the file cannot be edited here; `text` is then only for reading.
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -32,6 +35,10 @@ pub struct IgnoreDraft {
     pub scope: IgnoreScope,
     pub dir: String,
     pub text: String,
+    /// `IgnoreFile::text` as it was read: a save over anything else is refused. `None` from
+    /// an app that does not send it.
+    #[serde(default)]
+    pub expected: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -64,9 +71,9 @@ fn shown(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn read_text(path: &Path) -> Result<Option<String>> {
+fn read_rules(path: &Path) -> Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).replace("\r\n", "\n"))),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.into()),
     }
@@ -123,6 +130,16 @@ impl RepoHandle {
         }
     }
 
+    /// git does not read a `.gitignore` that is a link, and saving through one would write
+    /// outside the repository. The other two files may be links: git follows those.
+    fn refuse_link(&self, scope: IgnoreScope, dir: &str) -> Result<()> {
+        if scope == IgnoreScope::Folder {
+            let file = Path::new(folder_dir(dir)).join(".gitignore");
+            crate::atomic_file::editor_path(self.root(), &file.to_string_lossy())?;
+        }
+        Ok(())
+    }
+
     pub fn ignore_files(&self, dir: &str) -> Result<Vec<IgnoreFile>> {
         [
             IgnoreScope::Folder,
@@ -132,7 +149,15 @@ impl RepoHandle {
         .into_iter()
         .map(|scope| {
             let path = self.ignore_file_path(scope, dir)?;
-            let text = read_text(&path)?;
+            let bytes = read_rules(&path)?;
+            let problem = match self.refuse_link(scope, dir) {
+                Ok(()) => bytes
+                    .as_deref()
+                    .filter(|bytes| std::str::from_utf8(bytes).is_err())
+                    .map(|_| crate::atomic_file::not_utf8(&path)),
+                Err(GitError::InvalidState(reason)) => Some(reason),
+                Err(err) => return Err(err),
+            };
             Ok(IgnoreFile {
                 scope,
                 dir: if scope == IgnoreScope::Folder {
@@ -141,8 +166,9 @@ impl RepoHandle {
                     String::new()
                 },
                 path: shown(&path),
-                exists: text.is_some(),
-                text: text.unwrap_or_default(),
+                exists: bytes.is_some(),
+                text: String::from_utf8_lossy(&bytes.unwrap_or_default()).replace("\r\n", "\n"),
+                problem,
             })
         })
         .collect()
@@ -150,7 +176,12 @@ impl RepoHandle {
 
     pub fn save_ignore_file(&self, draft: &IgnoreDraft) -> Result<()> {
         let path = self.ignore_file_path(draft.scope, &draft.dir)?;
-        let crlf = std::fs::read(&path).is_ok_and(|bytes| bytes.find(b"\r\n").is_some());
+        self.refuse_link(draft.scope, &draft.dir)?;
+        let before = read_rules(&path)?.unwrap_or_default();
+        if std::str::from_utf8(&before).is_err() {
+            return Err(GitError::InvalidState(crate::atomic_file::not_utf8(&path)));
+        }
+        let crlf = before.find(b"\r\n").is_some();
         let mut text = draft.text.replace("\r\n", "\n");
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -158,11 +189,8 @@ impl RepoHandle {
         if crlf {
             text = text.replace('\n', "\r\n");
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&path, text)?;
-        Ok(())
+        let opened = draft.expected.as_deref().map(|text| (&*path, text));
+        crate::atomic_file::save_text(&path, &text, opened)
     }
 
     fn ignore_search(
@@ -179,19 +207,19 @@ impl RepoHandle {
                         && (scope != IgnoreScope::Folder
                             || folder_dir(&draft.dir) == folder_dir(dir))
                 })
-                .map(|draft| draft.text.clone())
+                .map(|draft| draft.text.clone().into_bytes())
         };
-        let text_of = |scope: IgnoreScope, dir: &str| -> Result<String> {
+        let rules_of = |scope: IgnoreScope, dir: &str| -> Result<Vec<u8>> {
             match drafted(scope, dir) {
-                Some(text) => Ok(text),
-                None => Ok(read_text(&self.ignore_file_path(scope, dir)?)?.unwrap_or_default()),
+                Some(rules) => Ok(rules),
+                None => Ok(read_rules(&self.ignore_file_path(scope, dir)?)?.unwrap_or_default()),
             }
         };
 
         let mut search = gix::ignore::Search::default();
         search
             .add_patterns_buffer(
-                text_of(IgnoreScope::Global, "")?.as_bytes(),
+                &rules_of(IgnoreScope::Global, "")?,
                 GLOBAL_SOURCE,
                 None,
                 parse,
@@ -199,7 +227,7 @@ impl RepoHandle {
             .map_err(unreadable_patterns)?;
         search
             .add_patterns_buffer(
-                text_of(IgnoreScope::Exclude, "")?.as_bytes(),
+                &rules_of(IgnoreScope::Exclude, "")?,
                 EXCLUDE_SOURCE,
                 None,
                 parse,
@@ -223,14 +251,9 @@ impl RepoHandle {
         });
         folders.dedup();
         for dir in folders {
-            let text = text_of(IgnoreScope::Folder, &dir)?;
+            let rules = rules_of(IgnoreScope::Folder, &dir)?;
             search
-                .add_patterns_buffer(
-                    text.as_bytes(),
-                    self.folder_file(&dir),
-                    Some(self.root()),
-                    parse,
-                )
+                .add_patterns_buffer(&rules, self.folder_file(&dir), Some(self.root()), parse)
                 .map_err(unreadable_patterns)?;
         }
         Ok(search)

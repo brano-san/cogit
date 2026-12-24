@@ -127,3 +127,32 @@ describe("a preset name that makes no id", () => {
     expect(String(hooks.error)).toContain("Latin letters or digits");
   });
 });
+
+// A script changed in a terminal while the editor was open was overwritten without a word.
+describe("saving a hook", () => {
+  it("sends what the editor opened, and nothing for a new hook", async () => {
+    const ipc = await import("$lib/ipc");
+    vi.mocked(ipc.writeHook).mockReset().mockResolvedValue(undefined as never);
+    vi.mocked(ipc.listHooks).mockResolvedValue({ hooks: [] } as never);
+    const listed = {
+      hooks: [
+        { name: "pre-commit", state: "enabled" },
+        { name: "pre-push", state: "missing" },
+      ],
+    } as never;
+
+    hooks.overview = listed;
+    const opening = hooks.edit(1 as never, "pre-commit");
+    reads.get("pre-commit")?.("old script");
+    await opening;
+    hooks.body = "new script";
+    await hooks.save(1 as never);
+    expect(ipc.writeHook).toHaveBeenLastCalledWith(1, "pre-commit", "new script", "old script");
+
+    hooks.overview = listed;
+    await hooks.edit(1 as never, "pre-push");
+    hooks.body = "push script";
+    await hooks.save(1 as never);
+    expect(ipc.writeHook).toHaveBeenLastCalledWith(1, "pre-push", "push script", "");
+  });
+});

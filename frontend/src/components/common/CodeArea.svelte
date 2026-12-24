@@ -12,9 +12,10 @@
     tokenize: (line: string) => ConfigToken[];
     markOf?: (line: number) => LineMark | null;
     field?: HTMLTextAreaElement;
+    readonly?: boolean;
   }
 
-  let { text = $bindable(), label, tokenize, markOf = () => null, field = $bindable() }: Props = $props();
+  let { text = $bindable(), label, tokenize, markOf = () => null, field = $bindable(), readonly = false }: Props = $props();
 
   let top = $state(0);
   let left = $state(0);
@@ -42,6 +43,7 @@
       spellcheck="false"
       wrap="off"
       aria-label={label}
+      {readonly}
       bind:value={text}
       onscroll={(event) => {
         top = event.currentTarget.scrollTop;

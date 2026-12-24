@@ -88,6 +88,7 @@ impl AppState {
         repo: RepoId,
         draft: &git_engine::IgnoreDraft,
     ) -> Result<(), GitError> {
+        let _quiet = self.quiet(repo);
         self.handle(repo)?.save_ignore_file(draft)
     }
 

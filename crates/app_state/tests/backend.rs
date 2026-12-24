@@ -773,6 +773,7 @@ fn a_repository_in_wsl_opens_through_its_agent() {
             summary.repo,
             "pre-commit",
             "#!/bin/sh\nread -r parent < \"/proc/$PPID/comm\" && [ \"$parent\" = cogit-agent ] && kill -KILL \"$PPID\"\n",
+            None,
         )
         .unwrap();
     let stopped = state.run_hook(
@@ -818,6 +819,7 @@ fn a_repository_in_wsl_opens_through_its_agent() {
             summary.repo,
             "pre-commit",
             "#!/bin/sh\nuname -s > \"$(git rev-parse --git-dir)/hook-ran\"\n",
+            None,
         )
         .unwrap();
     state
