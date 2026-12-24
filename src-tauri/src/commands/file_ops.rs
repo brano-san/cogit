@@ -119,26 +119,6 @@ pub async fn save_editable(
 /// A side sent as `null` was not edited and stays as it is.
 #[tauri::command]
 #[specta::specta]
-pub async fn write_index_editor(
-    state: tauri::State<'_, crate::AppContext>,
-    repo: RepoId,
-    path: String,
-    index: Option<String>,
-    worktree: Option<String>,
-) -> Result<(), GitError> {
-    let app_state = state.state.clone();
-    mutating(
-        &state.state,
-        repo,
-        OperationKind::Stage,
-        "write_index_editor",
-        move || app_state.write_index_editor(repo, &path, index.as_deref(), worktree.as_deref()),
-    )
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn save_index_editor(
     state: tauri::State<'_, crate::AppContext>,
     repo: RepoId,
@@ -224,20 +204,6 @@ pub async fn apply_commit_file(
         "apply_commit_file",
         move || app_state.apply_commit_file(repo, &rev, &path, old_path.as_deref(), reverse),
     )
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn present_on_disk(
-    state: tauri::State<'_, crate::AppContext>,
-    repo: RepoId,
-    paths: Vec<String>,
-) -> Result<Vec<String>, GitError> {
-    let app_state = state.state.clone();
-    blocking("present_on_disk", move || {
-        app_state.present_on_disk(repo, &paths)
-    })
     .await
 }
 

@@ -524,10 +524,6 @@ export async function stageSnapshot(repo: RepoId, paths: string[]) {
   return unwrap(await commands.stageSnapshot(repo, paths));
 }
 
-export async function stagePaths(repo: RepoId, paths: string[]) {
-  return unwrap(await commands.stagePaths(repo, paths));
-}
-
 export async function unstagePaths(repo: RepoId, paths: string[]) {
   return unwrap(await commands.unstagePaths(repo, paths));
 }
@@ -872,10 +868,6 @@ export async function repositoryHealth(repo: RepoId) {
 
 export async function exitOperations(active: boolean, update: boolean) {
   return unwrap(await commands.exitOperations(active, update));
-}
-
-export async function listOperations() {
-  return unwrap(await commands.listOperations());
 }
 
 /** `key` is the node path from `owner`, the repository whose tree it is (R-149). */

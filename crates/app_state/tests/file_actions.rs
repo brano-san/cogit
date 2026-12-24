@@ -12,8 +12,9 @@ fn the_index_editor_writes_only_the_sides_it_was_given() {
     let state = AppState::new();
     let repo = state.open_repository(f.path()).unwrap().repo;
 
+    let opened = state.index_editor_sides(repo, "file0.txt").unwrap();
     state
-        .write_index_editor(repo, "file0.txt", Some("staged by hand\n"), None)
+        .save_index_editor(repo, "file0.txt", Some("staged by hand\n"), None, &opened)
         .unwrap();
 
     let sides = state.index_editor_sides(repo, "file0.txt").unwrap();
@@ -21,7 +22,7 @@ fn the_index_editor_writes_only_the_sides_it_was_given() {
     assert_eq!(sides.worktree.as_deref(), Some("on disk\n"));
 
     state
-        .write_index_editor(repo, "file0.txt", None, Some("typed\n"))
+        .save_index_editor(repo, "file0.txt", None, Some("typed\n"), &sides)
         .unwrap();
     let sides = state.index_editor_sides(repo, "file0.txt").unwrap();
     assert_eq!(sides.index.as_deref(), Some("staged by hand\n"));

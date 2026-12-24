@@ -41,7 +41,6 @@ macro_rules! path_command {
     };
 }
 
-path_command!(stage_paths, stage_paths, Stage);
 path_command!(stage_snapshot, stage_snapshot, Stage);
 
 path_command!(unstage_paths, unstage_paths, Stage);

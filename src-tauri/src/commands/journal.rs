@@ -4,15 +4,6 @@ use super::{blocking_or_default, mutating};
 use app_state::{CommandRow, OperationKind, RepoId, SafetyEntry};
 use git_engine::{GitError, GitOutput};
 
-/// Everything queued or running, for a panel that has just been opened again (P1.5).
-#[tauri::command]
-#[specta::specta]
-pub async fn list_operations(
-    state: tauri::State<'_, crate::AppContext>,
-) -> Result<Vec<app_state::Operation>, GitError> {
-    Ok(state.state.operations())
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn exit_operations(

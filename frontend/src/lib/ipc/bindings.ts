@@ -108,7 +108,6 @@ export const commands = {
 	fetchTarget: (repo: RepoId) => typedError<[string[], string | null], GitError>(__TAURI_INVOKE("fetch_target", { repo })),
 	/**  Refs and state without reopening the repository, for the refresh after a commit. */
 	repoRefs: (repo: RepoId) => typedError<RepoRefs_Serialize, GitError>(__TAURI_INVOKE("repo_refs", { repo })),
-	stagePaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_paths", { repo, paths })),
 	stageSnapshot: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_snapshot", { repo, paths })),
 	unstagePaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("unstage_paths", { repo, paths })),
 	discardPaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("discard_paths", { repo, paths })),
@@ -656,8 +655,9 @@ export const commands = {
 	openGitShell: (path: string) => typedError<null, GitError>(__TAURI_INVOKE("open_git_shell", { path })),
 	moveToTrash: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("move_to_trash", { repo, paths })),
 	/**
-	 *  Open in External Editor: the editor from Preferences on `path` (absolute, `/`), or the
-	 *  program the desktop pairs with the file when `program` is empty.
+	 *  Open in External Editor: the editor from Preferences on `path` (absolute, `/`). When
+	 *  `program` is empty, the one Windows edits such files with, elsewhere the program the
+	 *  desktop pairs with the file.
 	 */
 	openInEditor: (path: string, line: number | null, program: string, args: string) => typedError<null, GitError>(__TAURI_INVOKE("open_in_editor", { path, line, program, args })),
 	/**  `git rm --cached` or, with `delete_local`, `git rm`. */
@@ -666,7 +666,6 @@ export const commands = {
 	setIndexFlag: (repo: RepoId, paths: string[], flag: IndexFlag, on: boolean) => typedError<null, GitError>(__TAURI_INVOKE("set_index_flag", { repo, paths, flag, on })),
 	indexEditorSides: (repo: RepoId, path: string) => typedError<IndexEditorSides, GitError>(__TAURI_INVOKE("index_editor_sides", { repo, path })),
 	/**  A side sent as `null` was not edited and stays as it is. */
-	writeIndexEditor: (repo: RepoId, path: string, index: string | null, worktree: string | null) => typedError<null, GitError>(__TAURI_INVOKE("write_index_editor", { repo, path, index, worktree })),
 	saveIndexEditor: (repo: RepoId, path: string, index: string | null, worktree: string | null, expected: IndexEditorSides) => typedError<null, GitError>(__TAURI_INVOKE("save_index_editor", { repo, path, index, worktree, expected })),
 	readEditable: (repo: RepoId, spec: DiffSpec, path: string) => typedError<EditableFile, GitError>(__TAURI_INVOKE("read_editable", { repo, spec, path })),
 	/**  `stamp`: what `read_editable` gave; `force` writes over a file changed since. */
@@ -677,7 +676,6 @@ export const commands = {
 	openReadOnly: (repo: RepoId, rev: string, path: string) => typedError<string, GitError>(__TAURI_INVOKE("open_read_only", { repo, rev, path })),
 	/**  One file's change from `rev`, applied forward (Cherry-Pick) or backward (Revert). */
 	applyCommitFile: (repo: RepoId, rev: string, path: string, oldPath: string | null, reverse: boolean) => typedError<null, GitError>(__TAURI_INVOKE("apply_commit_file", { repo, rev, path, oldPath, reverse })),
-	presentOnDisk: (repo: RepoId, paths: string[]) => typedError<string[], GitError>(__TAURI_INVOKE("present_on_disk", { repo, paths })),
 	/**
 	 *  Open in External Diff Tool: `git difftool` on the side of `path` the Files pane shows,
 	 *  left running. An empty `program` is git's `diff.tool`.
@@ -747,8 +745,6 @@ export const commands = {
 	setGlobalNetworkSetting: (key: string, value: string | null) => typedError<null, GitError>(__TAURI_INVOKE("set_global_network_setting", { key, value })),
 	/**  Stops a running read. `false` when it had already finished. */
 	cancelOperation: (id: number) => __TAURI_INVOKE<boolean>("cancel_operation", { id }),
-	/**  Everything queued or running, for a panel that has just been opened again (P1.5). */
-	listOperations: () => typedError<Operation[], GitError>(__TAURI_INVOKE("list_operations")),
 	exitOperations: (active: boolean, update: boolean) => typedError<Operation[], GitError>(__TAURI_INVOKE("exit_operations", { active, update })),
 	/**
 	 *  The settings document as JSON text. Rust owns the file because the menu and the
