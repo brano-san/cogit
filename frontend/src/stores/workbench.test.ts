@@ -278,6 +278,35 @@ describe("going to another repository", () => {
     expect([submodules.open, submodules.ownerRoot, worktrees.ownerRoot]).toEqual([null, "/B", null]);
   });
 
+  it.each([
+    ["a repository", B, () => workbench.activate("/B")],
+    ["a submodule", MODULE, () => workbench.openModule(row)],
+    ["a worktree", TREE, () => workbench.openWorktreeRow(tree)],
+  ])("looks for the lost commits of %s only once its history is walked", async (_what, repo, open) => {
+    const release = hold("loadCommits", repo);
+    await open();
+    await settled();
+    expect(called("loadCommits").at(-1)?.[0]).toBe(repo);
+    expect(called("lostCommits")).toEqual([]);
+
+    release();
+    await vi.waitFor(() => expect(called("lostCommits").map(([asked]) => asked)).toEqual([repo]));
+  });
+
+  it("waits for the history of one it comes back to as well", async () => {
+    await workbench.activate("/B");
+    await settled();
+    calls.length = 0;
+    const release = hold("loadCommits", A);
+    await workbench.activate("/A");
+    await settled();
+    expect(called("openRepository")).toEqual([]);
+    expect(called("lostCommits")).toEqual([]);
+
+    release();
+    await vi.waitFor(() => expect(called("lostCommits").map(([asked]) => asked)).toEqual([A]));
+  });
+
   it("does not look for the lost commits of one left before its history was walked", async () => {
     answers.set("lostCommits", (repo, channel) => channel.onmessage([{ oid: `lost in ${repo}` }]));
     await workbench.activate("/B");

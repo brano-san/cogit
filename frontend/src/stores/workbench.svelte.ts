@@ -426,6 +426,17 @@ class Workbench {
     submodules.clear();
   }
 
+  /** What every open starts once `opened` has the panels, whichever way it came. Returns its
+      first walk, for `afterMutation`: the lost commits wait for it (R-731). */
+  #arrive(opened: RepoSummary): Promise<void> {
+    // Before the walk, which starts from the branches ticked in this repository.
+    refs.adopt(opened.root, this.refNodes());
+    const graphShown = this.reloadGraph();
+    void refs.loadUrls(opened.repo);
+    void worktrees.refresh(opened.repo);
+    return graphShown;
+  }
+
   /** The root of the repository now on screen, or null when this open lost to a newer
       one or failed. */
   async activate(root: string): Promise<string | null> {
@@ -450,16 +461,13 @@ class Workbench {
     const opened = repository.current;
     trace(story, `activate: repository.current is ${opened ? opened.name : "null"}`);
     if (opened) {
-      refs.adopt(opened.root, this.refNodes());
       // One opened anew shows its submodules (R-546).
       if (!wasOpen.has(opened.root)) moduleMemory.opened(opened.root);
       const activation = submodules.own(opened.repo, opened.root);
       this.#checkHealth(opened);
       session.setActive(opened.root);
       session.opened(opened.root);
-      const graphShown = timed(story, "graph", () => this.reloadGraph());
-      void refs.loadUrls(opened.repo);
-      void worktrees.refresh(opened.repo);
+      const graphShown = timed(story, "graph", () => this.#arrive(opened));
       await tick();
       const files = worktree.load(opened.repo);
       await Promise.all([
@@ -529,15 +537,12 @@ class Workbench {
     worktree.restore(opened.repo);
     const epoch = repository.epoch;
     trace(story, "switch: showing what was kept, checking it");
-    refs.adopt(opened.root, this.refNodes());
     const activation = ownTree ? undefined : submodules.own(opened.repo, opened.root);
     this.#checkHealth(opened);
     session.setActive(opened.root);
     session.opened(opened.root);
-    void refs.loadUrls(opened.repo);
-    void worktrees.refresh(opened.repo);
     await repository.check(async () => {
-      const graphShown = this.reloadGraph();
+      const graphShown = this.#arrive(opened);
       await tick();
       const files = worktree.load(opened.repo);
       await repository.refreshRefs();
@@ -575,11 +580,7 @@ class Workbench {
     repository.keep();
     repository.adopt(opened);
     this.#checkHealth(opened);
-    refs.adopt(opened.root, this.refNodes());
-    void this.reloadGraph();
-    void refs.loadUrls(opened.repo);
-    void worktrees.refresh(opened.repo);
-    await this.afterMutation();
+    await this.afterMutation([], null, true, this.#arrive(opened));
   }
 
   /** Opens a submodule in the panels without listing it as a repository of its own
@@ -621,11 +622,7 @@ class Workbench {
           const owner = repository.openRepos.find(entry => entry.repo === submodules.owner);
           this.#checkHealth(owner ?? opened);
         }
-        refs.adopt(opened.root, this.refNodes());
-        void this.reloadGraph();
-        void refs.loadUrls(opened.repo);
-        void worktrees.refresh(opened.repo);
-        await this.afterMutation();
+        await this.afterMutation([], null, true, this.#arrive(opened));
       });
     } finally {
       if (this.#moduleOpening === row.key) this.#moduleOpening = null;
