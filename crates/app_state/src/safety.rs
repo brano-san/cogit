@@ -706,9 +706,17 @@ impl AppState {
                 checkout,
                 stash,
             } => {
-                handle.add_worktree(path, checkout, false)?;
-                git_engine::RepoHandle::open_exact(std::path::Path::new(path))?
-                    .stash_apply(stash)?;
+                let root = std::path::Path::new(path);
+                let wanted = git_engine::native_path(root);
+                let heads = handle.worktree_heads()?;
+                // An Undo that stopped at the stash has added it.
+                if !heads
+                    .iter()
+                    .any(|each| each.path == wanted && !each.missing)
+                {
+                    handle.add_worktree(path, checkout, false)?;
+                }
+                git_engine::RepoHandle::open_exact(root)?.stash_apply(stash)?;
             }
             Recovery::Sparse { before } => {
                 handle.sparse_apply(&git_engine::SparseChange::restoring(before))?;

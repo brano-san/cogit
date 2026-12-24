@@ -941,3 +941,27 @@ fn a_repeated_undo_still_refuses_over_a_later_edit() {
         assert_eq!(text(&f, "b.txt"), "staged\n");
     }
 }
+
+// The worktree was back, its changes were not, and the next Undo found the folder taken.
+#[test]
+fn an_undo_of_a_removed_worktree_that_fails_halfway_can_be_repeated() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["branch", "side"]).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().join("linked");
+    let path = dir.to_str().unwrap();
+    f.git(&["worktree", "add", "-q", path, "side"]).unwrap();
+    std::fs::write(dir.join("file0.txt"), "work\n").unwrap();
+    let (state, repo) = open(&f);
+    state.remove_worktree(repo, path, true).unwrap();
+    f.commit_file(5, "file0.txt", "conflicting\n").unwrap();
+    f.git(&["branch", "--force", "side"]).unwrap();
+
+    assert!(state.undo_last(repo).is_err());
+    f.git_in(&dir, &["reset", "-q", "--hard", "HEAD~1"])
+        .unwrap();
+    state.undo_last(repo).unwrap();
+
+    let back = std::fs::read_to_string(dir.join("file0.txt")).unwrap();
+    assert_eq!(back, "work\n");
+}
