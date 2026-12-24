@@ -84,6 +84,11 @@ impl RepoHandle {
                 .map_err(|err| GitError::Internal(format!("git gave an id {hash}: {err}")))?;
         }
         edits.retain(|edit| edit.now != edit.staged);
+        // The filters make LF of a CRLF the index has too, which status leaves alone.
+        let names: Vec<String> = edits.iter().map(|edit| edit.path.clone()).collect();
+        let raw = self.hash_files(&["hash-object", "--no-filters", "--"], &names)?;
+        let mut raw = raw.into_iter();
+        edits.retain(|edit| raw.next() != Some(edit.staged.to_string()));
         Ok(edits)
     }
 

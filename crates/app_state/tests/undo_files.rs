@@ -634,3 +634,30 @@ fn a_rollback_of_the_tree_keeps_a_resolution_of_a_file_head_deleted() {
     assert_eq!(text(&f, "x.txt"), "by hand\n");
     assert_eq!(status(&f), "DU x.txt\n");
 }
+
+// `hash-object` turns CRLF into LF even where the index has CRLF, which status leaves alone.
+#[test]
+fn a_crlf_file_behind_assume_unchanged_is_no_hidden_edit() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "crlf.txt", "a\r\nb\r\n").unwrap();
+    f.commit_file(6, "file0.txt", "second\n").unwrap();
+    f.git(&["config", "core.autocrlf", "true"]).unwrap();
+    f.git(&["update-index", "--assume-unchanged", "crlf.txt"])
+        .unwrap();
+    f.write_file("file0.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state.rollback_to(repo, "HEAD~1", &[]).unwrap();
+    state.undo_last(repo).unwrap();
+    state
+        .reset_to(repo, "HEAD", git_engine::ResetMode::Hard)
+        .unwrap();
+
+    assert_eq!(text(&f, "crlf.txt"), "a\r\nb\r\n");
+    f.write_file("crlf.txt", "a\r\nedited\r\n").unwrap();
+    assert!(
+        state
+            .reset_to(repo, "HEAD", git_engine::ResetMode::Hard)
+            .is_err()
+    );
+}
