@@ -11,6 +11,11 @@ const { default: NetworkActions } = await import("../components/menus/NetworkAct
 const { repository } = await import("$stores/repository.svelte");
 const { network } = await import("$stores/network.svelte");
 const { networkDialog } = await import("$stores/network-dialog.svelte");
+const { workbench } = await import("$stores/workbench.svelte");
+
+for (const refresh of ["afterMutation", "afterFetch", "afterRefChange"] as const) {
+  vi.spyOn(workbench, refresh).mockResolvedValue();
+}
 
 const A = 1 as RepoId;
 const B = 2 as RepoId;
@@ -18,12 +23,8 @@ const B = 2 as RepoId;
 function mounted(needsDialog = false) {
   return exportsOf(NetworkActions, ["run", "openPull", "openPush"], {
     tracked: repository.localBranches[0],
-    afterMutation: vi.fn(async () => {}),
-    afterFetch: vi.fn(async () => {}),
-    afterRefChange: vi.fn(async () => {}),
     pushNeedsDialog: () => needsDialog,
     pushHeadTo: vi.fn(),
-    openedModule: vi.fn(async () => null),
     announceHooks: vi.fn(async () => {}),
     hooksDone: vi.fn(),
   });
