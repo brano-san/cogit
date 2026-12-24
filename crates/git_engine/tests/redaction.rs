@@ -129,6 +129,7 @@ fn an_ssh_url_with_a_colon_is_left_alone() {
 #[test]
 fn only_an_https_remote_gets_a_token() {
     assert!(git_engine::wants_auth("https://github.com/o/r.git"));
+    assert!(git_engine::wants_auth("HTTPS://github.com/o/r.git"));
     assert!(!git_engine::wants_auth("git@github.com:o/r.git"));
     assert!(!git_engine::wants_auth("ssh://git@github.com/o/r.git"));
     assert!(!git_engine::wants_auth("/srv/git/r.git"));

@@ -97,7 +97,9 @@ pub fn refused_url(output: &str) -> Option<String> {
 /// SSH carries its own credentials through the agent or a key, never an HTTP sign-in.
 #[must_use]
 pub fn wants_auth(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
+    url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    })
 }
 
 /// The first argument that makes Cogit's executable git's credential helper:

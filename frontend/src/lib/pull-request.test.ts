@@ -33,8 +33,17 @@ describe("parseRemote", () => {
     expect(parseRemote("ssh://git@github.com:22/o/r.git")).toEqual({ host: "github", base: "https://github.com/o/r" });
   });
 
+  it("reads the forms git accepts without a user", () => {
+    const base = { host: "github", base: "https://github.com/o/r" };
+    expect(parseRemote("github.com:o/r.git")).toEqual(base);
+    expect(parseRemote("git://github.com/o/r.git")).toEqual(base);
+    expect(parseRemote("HTTPS://GitHub.com/o/r.git")).toEqual(base);
+  });
+
   it("returns nothing for a local path", () => {
     expect(parseRemote("C:/repos/origin.git")).toBeNull();
+    expect(parseRemote("C:/dev.azure.com/o/_git/r")).toBeNull();
+    expect(parseRemote("file:///srv/_git/r")).toBeNull();
   });
 
   it("works without the .git suffix", () => {

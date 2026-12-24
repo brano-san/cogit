@@ -91,7 +91,8 @@ pub async fn clone_repository(
     let permit = state.state.enqueue_clone(&request.target).await;
     let run = state.state.network_stop(permit.id());
     let stop = run.token();
-    let host = app_state::host_of(&request.source).unwrap_or_else(|| "local".to_owned());
+    let host = app_state::credential_target(&request.source)
+        .map_or_else(|| "local".to_owned(), |(host, _)| host);
     super::blocking_write("clone_repository", permit, Some(run), move || {
         super::network::with_progress("clone", &host, &on_progress, |on_line| {
             app_state.clone_repository(&request, credential.as_ref(), &stop, on_line)

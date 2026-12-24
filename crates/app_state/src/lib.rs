@@ -84,7 +84,7 @@ pub use backend::{BackendState, Host, provide_agent_binary, serve_agent};
 pub use ci_status::{CiBatch, CiTarget};
 pub use credentials::{
     CredentialStore, KnownCredential, SecretError, SignIn, SshKeys, SshRepositoryKey,
-    credential_host, credential_target, host_input, host_of, private_keys, ssh_host, ssh_keys,
+    credential_host, credential_target, host_input, private_keys, ssh_host, ssh_keys,
 };
 pub use diffing::{DiffPreview, FileContent, ImageSides};
 pub use graph_cache::{GraphProgress, GraphReport, GraphWindow, PROGRESS_EVERY, throttled};
