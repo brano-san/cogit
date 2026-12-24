@@ -89,11 +89,20 @@ pub async fn app_info(
     .await
 }
 
+/// What the updater plugin's `Update` is built from in the page.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundUpdate {
+    /// The update's entry in the webview's resource table.
+    pub rid: u32,
+    pub version: String,
+    pub current_version: String,
+    pub body: Option<String>,
+}
+
 #[tauri::command]
 #[specta::specta]
-pub async fn check_update(
-    webview: tauri::Webview,
-) -> Result<Option<(u32, String, String, Option<String>)>, GitError> {
+pub async fn check_update(webview: tauri::Webview) -> Result<Option<FoundUpdate>, GitError> {
     if !self_updates(portable::layout().is_some()) {
         return Ok(None);
     }
@@ -107,7 +116,7 @@ pub async fn check_update(
 async fn check_with_proxy(
     webview: tauri::Webview,
     proxy: Option<&str>,
-) -> Result<Option<(u32, String, String, Option<String>)>, GitError> {
+) -> Result<Option<FoundUpdate>, GitError> {
     use tauri::Manager as _;
     use tauri_plugin_updater::UpdaterExt as _;
     let builder = webview.updater_builder();
@@ -132,17 +141,12 @@ async fn check_with_proxy(
     else {
         return Ok(None);
     };
-    let (version, current, body) = (
-        update.version.clone(),
-        update.current_version.clone(),
-        update.body.clone(),
-    );
-    Ok(Some((
-        webview.resources_table().add(update),
-        version,
-        current,
-        body,
-    )))
+    Ok(Some(FoundUpdate {
+        version: update.version.clone(),
+        current_version: update.current_version.clone(),
+        body: update.body.clone(),
+        rid: webview.resources_table().add(update),
+    }))
 }
 
 pub(crate) fn self_updates(portable: bool) -> bool {

@@ -1098,9 +1098,8 @@ export async function credentialStore() {
 export async function checkUpdate() {
   const found = unwrap(await commands.checkUpdate());
   if (!found) return null;
-  const [rid, version, currentVersion, body] = found;
   const { Update } = await import("@tauri-apps/plugin-updater");
-  return new Update({ rid, version, currentVersion, body: body ?? undefined, rawJson: {} });
+  return new Update({ ...found, body: found.body ?? undefined, rawJson: {} });
 }
 
 export async function revealCredential(entry: import("./bindings").KnownCredential, password: string) {

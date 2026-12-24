@@ -17,7 +17,7 @@
   const valid = Number.isInteger(repo) && repo > 0 && path !== "";
 
   $effect(() => {
-    if (valid) untrack(() => void diffEdit.start(repo as never, { kind: "workTreeVsIndex" }, path));
+    if (valid) untrack(() => void diffEdit.start(repo, { kind: "workTreeVsIndex" }, path));
   });
 
   // Changed on disk: a clean editor follows, a dirty one offers Reload / Keep Mine.
