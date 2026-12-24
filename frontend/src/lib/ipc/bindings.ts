@@ -110,11 +110,6 @@ export const commands = {
 	repoRefs: (repo: RepoId) => typedError<RepoRefs_Serialize, GitError>(__TAURI_INVOKE("repo_refs", { repo })),
 	stagePaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_paths", { repo, paths })),
 	stageSnapshot: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("stage_snapshot", { repo, paths })),
-	/**
-	 *  Stage all: every change git sees, not a path list (doc/12-risks.md, R-311). `files` is
-	 *  how many rows the list showed, which decides how the blobs are written (R-312).
-	 */
-	stageAll: (repo: RepoId, files: number) => typedError<null, GitError>(__TAURI_INVOKE("stage_all", { repo, files })),
 	unstagePaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("unstage_paths", { repo, paths })),
 	discardPaths: (repo: RepoId, paths: string[]) => typedError<null, GitError>(__TAURI_INVOKE("discard_paths", { repo, paths })),
 	commit: (repo: RepoId, request: CommitRequest) => typedError<string, GitError>(__TAURI_INVOKE("commit", { repo, request })),

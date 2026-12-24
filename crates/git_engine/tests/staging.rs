@@ -498,3 +498,211 @@ fn a_large_stage_still_converts_line_endings() {
     );
     assert_same_blobs_as_git(&f, &paths);
 }
+
+/// The commands git was given while `act` ran.
+fn commands_of(f: &test_fixtures::Fixture, act: impl FnOnce(&RepoHandle)) -> Vec<String> {
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = log.clone();
+    let repo = open(f).with_journal(std::sync::Arc::new(move |out: git_engine::GitOutput| {
+        sink.lock().unwrap().push(out.command);
+    }));
+    act(&repo);
+    let log = log.lock().unwrap();
+    log.clone()
+}
+
+/// A list long enough to be compared with the status before git gets it.
+fn long_list(f: &test_fixtures::Fixture) -> Vec<String> {
+    bulk_files(f, 1200)
+}
+
+fn indexed(f: &test_fixtures::Fixture) -> String {
+    let cached = ["diff", "--cached", "--name-only", "--no-renames"];
+    f.git(&[&cached[..], &["--ignore-submodules=none"]].concat())
+        .unwrap()
+}
+
+// Git matches every entry against every path: 32 000 files took half a minute (R-311).
+#[test]
+fn a_whole_long_list_is_staged_and_unstaged_without_naming_its_files() {
+    let f = test_fixtures::linear(2).unwrap();
+    let mut paths = long_list(&f);
+    std::fs::write(f.path().join("file0.txt"), "edited\n").unwrap();
+    std::fs::remove_file(f.path().join("file1.txt")).unwrap();
+    paths.extend(["file0.txt".to_owned(), "file1.txt".to_owned()]);
+
+    let commands = commands_of(&f, |repo| {
+        repo.stage_snapshot(&paths).unwrap();
+        assert_eq!(staged(repo).len(), paths.len());
+        repo.unstage(&paths).unwrap();
+        assert!(staged(repo).is_empty());
+    });
+
+    assert_eq!(
+        commands,
+        [
+            "git -c core.bigFileThreshold=1 add --all",
+            "git restore --staged -- ."
+        ]
+    );
+    assert_eq!(unstaged(&open(&f)).len(), paths.len());
+}
+
+#[test]
+fn a_whole_long_list_is_unstaged_before_the_first_commit() {
+    let f = test_fixtures::empty().unwrap();
+    let paths = long_list(&f);
+
+    let commands = commands_of(&f, |repo| {
+        repo.stage_snapshot(&paths).unwrap();
+        repo.unstage(&paths).unwrap();
+    });
+
+    assert_eq!(commands[1], "git rm --cached -r -f -- .");
+    assert_eq!(f.git(&["ls-files"]).unwrap(), "");
+    assert_eq!(unstaged(&open(&f)).len(), paths.len());
+}
+
+// R-1042: the list was read before this file was written.
+#[test]
+fn a_file_that_appears_after_a_long_list_was_read_is_not_staged() {
+    let f = test_fixtures::linear(1).unwrap();
+    let paths = long_list(&f);
+    std::fs::write(f.path().join("later.txt"), "later\n").unwrap();
+    let repo = open(&f);
+
+    repo.stage_snapshot(&paths).unwrap();
+
+    assert_eq!(staged(&repo).len(), paths.len());
+    assert_eq!(unstaged(&repo), ["later.txt"]);
+}
+
+#[test]
+fn a_file_staged_after_a_long_list_was_read_stays_staged() {
+    let f = test_fixtures::linear(1).unwrap();
+    let paths = long_list(&f);
+    std::fs::write(f.path().join("later.txt"), "later\n").unwrap();
+    f.git(&["add", "--all"]).unwrap();
+    let repo = open(&f);
+
+    repo.unstage(&paths).unwrap();
+
+    assert_eq!(staged(&repo), ["later.txt"]);
+}
+
+// The panel lists none of these, and `git add --all` would take every one.
+#[test]
+fn a_long_stage_leaves_what_the_list_does_not_show() {
+    let f = test_fixtures::linear(1).unwrap();
+    let module = test_fixtures::linear(2).unwrap();
+    let url = module.path().to_string_lossy().into_owned();
+    f.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        &url,
+        "sub",
+    ])
+    .unwrap();
+    f.git(&["commit", "-q", "-m", "submodule"]).unwrap();
+    f.git(&["config", "submodule.sub.ignore", "all"]).unwrap();
+    f.git(&["-C", "sub", "checkout", "-q", "HEAD~1"]).unwrap();
+    let paths = long_list(&f);
+    let repo = open(&f);
+    assert_eq!(
+        unstaged(&repo).len(),
+        paths.len(),
+        "the submodule is hidden"
+    );
+
+    repo.stage_snapshot(&paths).unwrap();
+
+    assert_eq!(indexed(&f).lines().count(), paths.len());
+}
+
+#[test]
+fn a_long_stage_leaves_a_nested_repository() {
+    let f = test_fixtures::linear(1).unwrap();
+    let nested = f.path().join("nested").to_string_lossy().into_owned();
+    f.git(&["clone", "-q", ".", &nested]).unwrap();
+    let paths = long_list(&f);
+    let repo = open(&f);
+    assert_eq!(unstaged(&repo).len(), paths.len(), "the panel hides it");
+
+    repo.stage_snapshot(&paths).unwrap();
+
+    assert_eq!(indexed(&f).lines().count(), paths.len());
+}
+
+#[test]
+fn a_long_unstage_keeps_a_conflict_and_a_file_added_by_name_only() {
+    let f = test_fixtures::conflicted().unwrap();
+    let conflicts = f.git(&["ls-files", "--unmerged"]).unwrap();
+    assert!(!conflicts.is_empty());
+    let paths = long_list(&f);
+    f.git(&["add", "--", "bulk"]).unwrap();
+    std::fs::write(f.path().join("planned.txt"), "planned\n").unwrap();
+    f.git(&["add", "-N", "--", "planned.txt"]).unwrap();
+
+    open(&f).unstage(&paths).unwrap();
+
+    assert_eq!(f.git(&["ls-files", "--unmerged"]).unwrap(), conflicts);
+    assert_eq!(f.git(&["ls-files", "bulk"]).unwrap(), "");
+    assert_eq!(
+        f.git(&["ls-files", "planned.txt"]).unwrap().trim(),
+        "planned.txt"
+    );
+}
+
+// Rows of the list are only the new names; the source comes from the desktop's snapshot.
+#[test]
+fn a_long_stage_takes_a_rename_only_with_the_source_it_was_shown_with() {
+    let f = test_fixtures::linear(2).unwrap();
+    std::fs::rename(f.path().join("file0.txt"), f.path().join("moved.txt")).unwrap();
+    let mut paths = long_list(&f);
+    paths.push("moved.txt".to_owned());
+    let repo = open(&f);
+
+    repo.stage_snapshot(&paths).unwrap();
+    assert!(indexed(&f).lines().all(|line| line != "file0.txt"));
+
+    f.git(&["reset", "-q"]).unwrap();
+    paths.push("file0.txt".to_owned());
+    let commands = commands_of(&f, |repo| repo.stage_snapshot(&paths).unwrap());
+    assert_eq!(commands, ["git -c core.bigFileThreshold=1 add --all"]);
+    assert_eq!(indexed(&f).lines().count(), paths.len());
+}
+
+#[test]
+fn an_ignored_file_in_a_long_list_is_still_refused_by_name() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(2, ".gitignore", "*.log\n").unwrap();
+    std::fs::write(f.path().join("build.log"), "noise\n").unwrap();
+    let mut paths = long_list(&f);
+    paths.push("build.log".to_owned());
+
+    let err = open(&f).stage_snapshot(&paths).unwrap_err();
+
+    assert!(matches!(err, git_engine::GitError::Command(_)), "{err:?}");
+}
+
+// Git clears the mark of a file present in a sparse checkout, and `add --all` takes its edit.
+#[test]
+fn a_long_stage_leaves_an_edit_the_sparse_checkout_hides() {
+    let f = test_fixtures::linear(2).unwrap();
+    f.git(&["config", "core.sparseCheckout", "true"]).unwrap();
+    std::fs::create_dir_all(f.git_dir().join("info")).unwrap();
+    std::fs::write(f.git_dir().join("info/sparse-checkout"), "/*\n").unwrap();
+    f.git(&["update-index", "--skip-worktree", "file0.txt"])
+        .unwrap();
+    std::fs::write(f.path().join("file0.txt"), "hidden edit\n").unwrap();
+    let paths = long_list(&f);
+    let repo = open(&f);
+    assert_eq!(unstaged(&repo).len(), paths.len(), "the panel hides it");
+
+    repo.stage_snapshot(&paths).unwrap();
+
+    assert_eq!(indexed(&f).lines().count(), paths.len());
+}

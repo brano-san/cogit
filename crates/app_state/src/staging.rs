@@ -55,6 +55,7 @@ impl AppState {
         self.handle(repo)?.stage_snapshot(paths)
     }
 
+    /// Desktops before 0.15.3 ask their agent for this.
     pub(crate) fn local_stage_all(
         &self,
         repo: RepoId,

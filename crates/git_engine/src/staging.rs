@@ -1,4 +1,5 @@
 use crate::{FileStatus, GitError, Head, RepoHandle, Result};
+use gix::bstr::{BStr, BString};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -9,12 +10,15 @@ impl RepoHandle {
         self.stage_snapshot(&paths)
     }
 
+    /// Only `paths`, whatever else has changed since they were picked (R-1042).
     pub fn stage_snapshot(&self, paths: &[String]) -> Result<()> {
+        if self.is_whole_list(paths, Half::Unstaged) {
+            return self.stage_all(paths.len());
+        }
         self.run_paths(add_command(paths.len()), paths)
     }
 
-    /// What git sees as changed, the whole tree: without a path list git matches nothing
-    /// against its entries, which on two thousand files is a tenth of the time (R-311).
+    /// What git sees as changed, the whole tree, with no path list to match (R-311).
     /// `files` is how many the list showed; it only picks how the blobs are written.
     pub fn stage_all(&self, files: usize) -> Result<()> {
         self.write_git(add_command(files))
@@ -24,10 +28,104 @@ impl RepoHandle {
         require_paths(paths)?;
         // `restore --staged` resolves HEAD, which does not exist before the first commit.
         // `-f` passes a file edited since `add`; with `--cached` the disk is never touched.
-        if matches!(self.head()?, Head::Unborn { .. }) {
-            return self.run_paths(&["rm", "--cached", "-r", "-f"], paths);
+        let (command, paths): (&[&str], _) = if matches!(self.head()?, Head::Unborn { .. }) {
+            (&["rm", "--cached", "-r", "-f"], Cow::Borrowed(paths))
+        } else {
+            (&["restore", "--staged"], self.with_rename_sources(paths)?)
+        };
+        if self.is_whole_list(&paths, Half::Staged) {
+            return self.run_paths(command, &[".".to_owned()]);
         }
-        self.run_paths(&["restore", "--staged"], &self.with_rename_sources(paths)?)
+        self.run_paths(command, &paths)
+    }
+
+    /// Whether a command for the whole tree does to this half what one naming `paths` would.
+    fn is_whole_list(&self, paths: &[String], half: Half) -> bool {
+        paths.len() >= WHOLE_FROM
+            && self.covers(paths, half).unwrap_or_else(|err| {
+                tracing::error!(error = ?err, context = "comparing a selection with the status, git gets its paths");
+                false
+            })
+    }
+
+    /// Compared with a status read now, not the list the user saw: a file that appeared since
+    /// makes the two differ. So does what git would take and no list shows, such as a nested
+    /// repository or a submodule its configuration hides.
+    fn covers(&self, paths: &[String], half: Half) -> Result<bool> {
+        use gix::index::entry::{Flags, Mode};
+        let asked: HashSet<&BStr> = paths.iter().map(|path| path.as_str().into()).collect();
+        let index = self.current_index()?;
+        let hidden = index.entries().iter().any(|entry| {
+            entry.flags.contains(Flags::SKIP_WORKTREE)
+                || match half {
+                    Half::Unstaged => {
+                        entry.mode == Mode::COMMIT && !asked.contains(entry.path(&index))
+                    }
+                    Half::Staged => {
+                        entry.stage() as u8 != 0 || entry.flags.contains(Flags::INTENT_TO_ADD)
+                    }
+                }
+        });
+        if hidden {
+            return Ok(false);
+        }
+        let changed = match half {
+            Half::Unstaged => self.unstaged_paths()?,
+            Half::Staged => self.staged_paths(&index)?,
+        };
+        Ok(changed.len() == asked.len()
+            && changed.iter().all(|path| asked.contains(BStr::new(path))))
+    }
+
+    /// Both sides of a rename are here, each on its own, as in `staged_paths`.
+    fn unstaged_paths(&self) -> Result<HashSet<BString>> {
+        use gix::status::index_worktree::Item;
+        let items = self
+            .status_platform()?
+            .untracked_files(gix::status::UntrackedFiles::Files)
+            .index_worktree_rewrites(None)
+            .into_index_worktree_iter(Vec::<BString>::new())
+            .map_err(|err| GitError::Internal(format!("cannot read status: {err}")))?;
+        let mut paths = HashSet::new();
+        for item in items {
+            let item = item.map_err(|err| GitError::Internal(format!("status failed: {err}")))?;
+            let changed = match &item {
+                Item::Modification { status, .. } => {
+                    crate::worktree::worktree_status(status).is_some()
+                }
+                Item::DirectoryContents { entry, .. } => {
+                    entry.status == gix::dir::entry::Status::Untracked
+                }
+                Item::Rewrite { .. } => true,
+            };
+            if changed {
+                paths.insert(item.rela_path().to_owned());
+            }
+        }
+        Ok(paths)
+    }
+
+    fn staged_paths(&self, index: &gix::index::State) -> Result<HashSet<BString>> {
+        let tree = self
+            .repo
+            .head_tree_id_or_empty()
+            .map_err(|err| GitError::Internal(format!("cannot read HEAD: {err}")))?;
+        let mut paths = HashSet::new();
+        self.repo
+            .tree_index_status(
+                &tree,
+                index,
+                None,
+                gix::status::tree_index::TrackRenames::Disabled,
+                |change, _, _| {
+                    paths.insert(change.location().to_owned());
+                    Ok::<_, gix::Error>(std::ops::ControlFlow::Continue(()))
+                },
+            )
+            .map_err(|err| {
+                GitError::Internal(format!("cannot compare the index with HEAD: {err}"))
+            })?;
+        Ok(paths)
     }
 
     /// `paths` plus the old name of each staged rename among them. The Staged list shows a
@@ -150,6 +248,17 @@ impl RepoHandle {
         self.write_git_paths(prefix, paths)
     }
 }
+
+/// The two lists of the Files panel.
+#[derive(Clone, Copy)]
+enum Half {
+    Unstaged,
+    Staged,
+}
+
+/// From here on a selection is first compared with the status: git matches every entry
+/// against every path it is given, so naming N files costs N² (R-311).
+const WHOLE_FROM: usize = 1000;
 
 /// From here on the blobs go into one pack rather than a loose file each: git streams a
 /// blob larger than `core.bigFileThreshold` straight into a pack, one per command, unless

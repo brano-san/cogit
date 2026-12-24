@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ipc = vi.hoisted(() => ({
-  stageAll: vi.fn(async () => {}),
   stageSnapshot: vi.fn(async () => {}),
   worktreeFiles: vi.fn(async () => ({
     staged: [],
@@ -30,18 +29,12 @@ beforeEach(async () => {
 });
 
 describe("staging from the Unstaged list", () => {
-  it("stages every row with one git add --all, no path list", async () => {
-    await worktree.stage(REPO, ["b.txt", "a.txt"], false);
+  it("names the files it stages, all of them or a part", async () => {
+    await worktree.stage(REPO, ["b.txt", "a.txt"]);
+    expect(ipc.stageSnapshot).toHaveBeenLastCalledWith(REPO, ["b.txt", "a.txt"]);
 
-    expect(ipc.stageAll).toHaveBeenCalledWith(REPO, 2);
-    expect(ipc.stageSnapshot).not.toHaveBeenCalled();
-  });
-
-  it("stages a part by its paths", async () => {
     await worktree.stage(REPO, ["a.txt"]);
-
-    expect(ipc.stageSnapshot).toHaveBeenCalledWith(REPO, ["a.txt"]);
-    expect(ipc.stageAll).not.toHaveBeenCalled();
+    expect(ipc.stageSnapshot).toHaveBeenLastCalledWith(REPO, ["a.txt"]);
   });
 
   it("reads the list back either way", async () => {
@@ -130,13 +123,6 @@ describe("the file list of a repository left", () => {
     await Promise.resolve();
     expect(worktree.unstaged.map((file) => file.path)).toEqual(["a.txt", "b.txt"]);
   });
-});
-
-it("keeps a single selected row explicit even when it is the entire list", async () => {
-  worktree.unstaged = worktree.unstaged.slice(0, 1);
-  await worktree.stage(REPO, ["a.txt"]);
-  expect(ipc.stageSnapshot).toHaveBeenCalledWith(REPO, ["a.txt"]);
-  expect(ipc.stageAll).not.toHaveBeenCalled();
 });
 
 it("rejects an unverified legacy rename source", async () => {

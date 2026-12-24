@@ -1,13 +1,11 @@
 import { untrack } from "svelte";
 import { backendView, keepFileList, searchFiles, verifiedNames } from "$lib/file-view";
-import { stagesEverything } from "$lib/stage-all";
 import { settings } from "$stores/settings.svelte";
 import { filesView } from "$stores/files-view.svelte";
 import {
   type CogitError,
   createCommit,
   discardPaths,
-  stageAll,
   stageSnapshot,
   unstagePaths,
   worktreeFiles,
@@ -110,9 +108,7 @@ class WorktreeStore {
     }
   }
 
-  async stage(repo: RepoId, paths: string[], exact = true): Promise<WorkingState | null> {
-    const everything = !exact && stagesEverything(paths, this.unstaged);
-    if (everything) return this.mutate(repo, () => stageAll(repo, paths.length));
+  async stage(repo: RepoId, paths: string[]): Promise<WorkingState | null> {
     const selected = new Set(paths);
     for (const row of this.unstaged) {
       if (row.oldPath && selected.has(row.path)) selected.add(row.oldPath);

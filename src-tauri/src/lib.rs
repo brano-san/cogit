@@ -180,7 +180,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::repo_refs,
             commands::stage_paths,
             commands::stage_snapshot,
-            commands::stage_all,
             commands::unstage_paths,
             commands::discard_paths,
             commands::commit,
