@@ -1,7 +1,6 @@
 import type { ErrorEntry, ErrorOffer, GitOutput } from "$lib/ipc";
 
 export type { ErrorEntry };
-export { repoNameOf } from "$lib/notices";
 
 /** What a finished command tells: enough to title it and to find its record again. */
 type Run = Pick<

@@ -17,7 +17,6 @@ function context(over: Partial<DiskPassContext> = {}) {
     epoch: () => 1,
     workingFiles: () => true,
     refreshRefs: note("refreshRefs"),
-    resetProtection: () => log.push("resetProtection"),
     hooksOpen: () => false,
     refreshHooks: () => log.push("refreshHooks"),
     loadWorktree: () => {

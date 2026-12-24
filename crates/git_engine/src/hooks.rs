@@ -289,19 +289,28 @@ impl RepoHandle {
         } else {
             self.hook_path(name, false)?
         };
-        let bytes = std::fs::read(&path)?;
-        Ok(String::from_utf8_lossy_owned(bytes))
+        String::from_utf8(std::fs::read(&path)?)
+            .map_err(|_| GitError::InvalidState(crate::atomic_file::not_utf8(&path)))
+    }
+
+    pub fn write_hook(&self, name: &str, body: &str) -> Result<()> {
+        self.save_hook(name, body, None)
     }
 
     /// Always LF: a CRLF shebang makes the kernel look for an interpreter named `sh\r`.
-    pub fn write_hook(&self, name: &str, body: &str) -> Result<()> {
+    /// `expected`: what `read_hook` gave the editor, empty for a hook that was not there; a
+    /// hook that says something else by now is left alone.
+    pub fn save_hook(&self, name: &str, body: &str, expected: Option<&str>) -> Result<()> {
         let path = self.hook_path(name, true)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&path, body.replace("\r\n", "\n"))?;
+        let disabled = self.hook_path(name, false)?;
+        let opened = if path.is_file() { &path } else { &disabled };
+        crate::atomic_file::save_text(
+            &path,
+            &body.replace("\r\n", "\n"),
+            expected.map(|text| (opened.as_path(), text)),
+        )?;
         make_executable(&path)?;
-        let _ = std::fs::remove_file(self.hook_path(name, false)?);
+        let _ = std::fs::remove_file(&disabled);
         Ok(())
     }
 

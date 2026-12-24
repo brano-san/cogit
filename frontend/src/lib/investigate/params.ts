@@ -1,3 +1,4 @@
+import { fileName } from "$lib/files";
 import type { RepoId } from "$lib/ipc";
 
 /** A file at a commit (`rev: null` is the working tree), optionally at a 1-based line. */
@@ -40,10 +41,6 @@ export function parseInvestigate(search: string): InvestigateRequest | null {
       line: Number.isInteger(line) && line > 0 ? line : null,
     },
   };
-}
-
-export function fileName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 export function investigateTitle(path: string, repoName: string): string {

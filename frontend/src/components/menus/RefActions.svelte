@@ -53,6 +53,7 @@
     tagNameProblem,
     type ResetMode,
   } from "$lib/ipc/ref-ops";
+  import { discardQuestion } from "$lib/file-dialogs";
   import { shortOid, type RefLabel } from "$lib/format";
   import type { RefNode } from "$lib/ref-nodes";
   import { choosesRemote, menuPush, pushUpTo, remoteCopy, remoteOf, type PushSource } from "$lib/push-to";
@@ -110,6 +111,7 @@
   import { refs } from "$stores/refs.svelte";
   import { repository } from "$stores/repository.svelte";
   import { MenuTarget } from "$lib/menu-target";
+  import { isModulePath } from "$lib/module-open";
   import { stoppedHalfWay } from "$lib/repo-state";
   import { askMerge, squashQuestion } from "$lib/merge-choice";
   import { settings } from "$stores/settings.svelte";
@@ -119,16 +121,12 @@
   import { stashes } from "$stores/stashes.svelte";
   import { worktree } from "$stores/worktree.svelte";
   import { worktrees } from "$stores/worktrees.svelte";
+  import { workbench } from "$stores/workbench.svelte";
 
   /** The graph and Branches context menus (#33–#35, #37–#39) and their dialogs (#6,
       #28, Reset Advanced…). App keeps only the wiring: it hands over the right-click and
       the chosen item id, and lends the flows it already owns. */
   interface Props {
-    afterRefChange: (worked: RepoId) => Promise<void>;
-    afterMutation: () => Promise<void>;
-    /** App's write to the working tree: it names the paths, so the open diff is read again. */
-    mutate: (step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack: boolean, repo?: RepoId) => Promise<boolean>;
-    reloadGraph: () => Promise<void>;
     /** App's checkout: it knows about worktrees holding the branch and about autostash. */
     checkOut: (request: CheckoutRequest) => Promise<void>;
     /** Open App's dialogs for the selected commit. */
@@ -142,10 +140,6 @@
   }
 
   let {
-    afterRefChange,
-    afterMutation,
-    mutate,
-    reloadGraph,
     checkOut,
     openSplit,
     openSplitCommit,
@@ -245,7 +239,7 @@
       branches: summary?.branches ?? [],
       onHead,
       published,
-      hasRemote: network.remotes.length > 0,
+      remotes: network.remotes,
       protectedBy,
     });
     const busy = summary?.state.kind;
@@ -439,7 +433,7 @@
     id: RepoId,
     title: string,
     step: () => Promise<unknown>,
-    after: () => Promise<void> = () => afterRefChange(id),
+    after: () => Promise<void> = () => workbench.afterRefChange(id),
   ): Promise<boolean> {
     let done = true;
     try {
@@ -729,19 +723,11 @@
   /** `paths` is `null` with every file ticked: a plain apply or pop. Otherwise only those
       files, and the stash stays (F-945). */
   async function applyPickedStash(drop: boolean, restoreIndex: boolean, paths: string[] | null) {
-    const id = repoId();
     const stash = refDialogs.applyStash;
-    refDialogs.applyStash = null;
-    if (!id || !stash) return;
-    if (paths) {
-      await attempt(id, "Could not apply the chosen files of the stash", () =>
-        stashes.applyPaths(id, stash.oid, paths, restoreIndex),
-      );
-      return;
-    }
-    // A conflicted apply still changed the working tree: `attempt` reads back either way.
-    await attempt(id, drop ? "Could not apply and drop the stash" : "Could not apply the stash", () =>
-      stashes.apply(id, stash.oid, drop, restoreIndex),
+    if (!stash) return;
+    const title = paths ? "Could not apply the chosen files of the stash" : drop ? "Could not apply and drop the stash" : "Could not apply the stash";
+    await saveChoice("applyStash", stash, title, (id) =>
+      paths ? stashes.applyPaths(id, stash.oid, paths, restoreIndex) : stashes.apply(id, stash.oid, drop, restoreIndex),
     );
   }
 
@@ -794,13 +780,13 @@
     await attempt(id, "Could not rebase", () => rebaseOnto(id, { onto: onto.trim(), upstream: oid, autostash: settings.current.rebaseAutoStash }));
   }
 
-  /** The dialog whose text is on its way to git. */
+  /** The dialog whose answer is on its way to git. */
   let saving = $state.raw<object | null>(null);
 
-  /** What was typed stays in its dialog when git refuses it: with any uncommitted change a
-      message cannot be rewritten, and that is an ordinary day. */
-  async function saveTyped(
-    kind: "message" | "author" | "note",
+  /** What was typed or ticked stays in its dialog when git refuses it: with any uncommitted
+      change a message cannot be rewritten, and that is an ordinary day. */
+  async function saveChoice(
+    kind: Parameters<typeof refDialogs.settle>[0],
     dialog: object,
     title: string,
     step: (id: RepoId) => Promise<unknown>,
@@ -821,7 +807,7 @@
     const dialog = refDialogs.message;
     if (!dialog) return;
     const base = baseBefore(dialog.oid, dialog.parents);
-    await saveTyped("message", dialog, "Could not edit the message", async (id) => {
+    await saveChoice("message", dialog, "Could not edit the message", async (id) => {
       const plan = rewordPlan(await rebaseTodo(id, base), dialog.oid, message);
       if (!plan) throw notOnBranch();
       await interactiveRebase(id, base, plan, false);
@@ -837,7 +823,7 @@
     const id = repoId();
     const dialog = refDialogs.note;
     if (!id || !dialog) return;
-    await saveTyped("note", dialog, "Could not save the note", () => setNote(id, dialog.oid, text));
+    await saveChoice("note", dialog, "Could not save the note", () => setNote(id, dialog.oid, text));
     await notedCommitsStore.refresh(id);
     if (commit.oid === dialog.oid) await commit.select(id, dialog.oid);
   }
@@ -845,7 +831,7 @@
   async function saveAuthor(name: string, email: string) {
     const dialog = refDialogs.author;
     if (!dialog) return;
-    await saveTyped("author", dialog, "Could not edit the author", (id) => editAuthor(id, dialog.oid, name, email));
+    await saveChoice("author", dialog, "Could not edit the author", (id) => editAuthor(id, dialog.oid, name, email));
   }
 
   async function addBranch(id: RepoId, at: Target) {
@@ -875,7 +861,7 @@
     }
     refDialogs.tag = null;
     if (remote === null) {
-      await afterRefChange(id);
+      await workbench.afterRefChange(id);
       return;
     }
     // A refused push keeps the local tag: it was made, only publishing it failed.
@@ -1097,7 +1083,7 @@
       validate: textProblem,
     });
     if (message === null || message === stash.message) return;
-    await attempt(id, "Could not rename the stash", () => renameStash(id, stash.oid, message), afterMutation);
+    await attempt(id, "Could not rename the stash", () => renameStash(id, stash.oid, message), () => workbench.afterMutation());
   }
 
   async function dropStashTarget(id: RepoId, at: Target) {
@@ -1115,7 +1101,7 @@
   async function tickNode(node: RefNode) {
     if (refs.visible.has(node.id)) return;
     refs.set(new Set([...refs.visible, node.id]));
-    await reloadGraph();
+    await workbench.reloadGraph();
   }
 
   /** Ticks the row, then selects its commit and centres the graph on it. */
@@ -1139,7 +1125,7 @@
     const next = new Set(refs.visible);
     if (!next.delete(node.id)) next.add(node.id);
     refs.set(next);
-    await reloadGraph();
+    await workbench.reloadGraph();
   }
 
   async function worktreeAction(id: RepoId, name: string) {
@@ -1147,16 +1133,15 @@
     const current = () => repoId() === id && repository.epoch === epoch;
     if (name === "wt-commit") commit.clear();
     await runWorkingTreeAction(name, worktree, {
-      stage: async (repo, paths) => void (await worktree.stage(repo, paths)),
-      unstage: async (repo, paths) => void (await worktree.unstage(repo, paths)),
-      discard: async (repo, paths) => void (await worktree.discard(repo, paths)),
-      mutate: (step, paths, readsBack) => mutate(step, paths, readsBack, id),
+      stage: (repo, paths) => worktree.stage(repo, paths),
+      unstage: (repo, paths) => worktree.unstage(repo, paths),
+      discard: (repo, paths) => worktree.discard(repo, paths),
+      mutate: (step, paths, readsBack) => workbench.mutate(step, paths, readsBack, id),
+      mutateIndex: (step, paths, readsBack) => workbench.mutateIndex(step, paths, readsBack, id),
       confirmDiscard: (paths) =>
         confirmation.ask({
-          title: "Discard",
-          message:
-            `Discard the changes in ${paths.length === 1 ? paths[0] : `${paths.length} files`}? ` +
-            "Staged changes and untracked files are kept. Undo can bring the changes back.",
+          title: "Discard Changes",
+          message: `${discardQuestion(paths, paths.filter((path) => isModulePath(path, [worktree.unstaged])))}\n\nStaged changes and untracked files are kept.`,
           confirm: "Discard",
           warning: true,
         }),
@@ -1222,6 +1207,7 @@
       index={refDialogs.applyStash.index}
       oid={refDialogs.applyStash.oid}
       message={refDialogs.applyStash.message}
+      busy={saving === refDialogs.applyStash}
       onapply={(drop, restoreIndex, paths) => void applyPickedStash(drop, restoreIndex, paths)}
       onclose={() => (refDialogs.applyStash = null)}
     />

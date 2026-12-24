@@ -40,6 +40,14 @@ describe("readRepoList", () => {
   });
 });
 
+describe("folderName", () => {
+  it("is the last folder of a root, and the root itself where there is none", () => {
+    expect(folderName("C:/repos/cogit")).toBe("cogit");
+    expect(folderName("C:\\repos\\cogit\\")).toBe("cogit");
+    expect(folderName("/")).toBe("/");
+  });
+});
+
 describe("closing and opening", () => {
   it("remembers a closed root once, and forgets it on opening", () => {
     const closed = markClosed(EMPTY_LIST, "/a");

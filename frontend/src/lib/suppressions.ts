@@ -1,3 +1,5 @@
+import { folderName } from "./repo-list";
+
 /** Every "Don't show again" in one list, so each can be taken back (requirement 1.6). */
 export interface SuppressedChoice {
   id: string;
@@ -31,10 +33,6 @@ export function parseChoice(id: string): ParsedChoice {
   return { kind: "unknown" };
 }
 
-function nameOf(root: string): string {
-  return root.split("/").filter(Boolean).at(-1) ?? root;
-}
-
 export function suppressedChoices(
   confirmExit: boolean,
   ignored: IgnoredWarnings,
@@ -47,7 +45,7 @@ export function suppressedChoices(
   }
   for (const root of Object.keys(ignored).sort()) {
     for (const [warning, title] of Object.entries(ignored[root] ?? {})) {
-      choices.push({ id: healthChoiceId(root, warning), label: title, scope: nameOf(root) });
+      choices.push({ id: healthChoiceId(root, warning), label: title, scope: folderName(root) });
     }
   }
   return choices;

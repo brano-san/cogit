@@ -1,4 +1,5 @@
 import type { DiffSpec, FileContent, FileEntry, FileStatus } from "$lib/ipc";
+import { byteCount } from "./diff-summary";
 
 /** Show anyway reads up to the cap the backend keeps for any side (20 MiB). */
 export const SHOW_ANYWAY_LIMIT = 20 * 1024 * 1024;
@@ -28,15 +29,13 @@ export function statusFor(
   return list?.find((file) => file.path === path)?.status ?? null;
 }
 
-const bytes = (size: number) => `${size.toLocaleString("en-US")} bytes`;
-
 /** What stands in for a file that is not shown as text. */
 export function contentNotice(content: Exclude<FileContent, { kind: "text" }>): string {
   switch (content.kind) {
     case "binary":
-      return `Binary file, ${bytes(content.size)}`;
+      return `Binary file, ${byteCount(content.size)}`;
     case "tooLarge":
-      return `The file is ${bytes(content.size)}, over the limit of ${bytes(content.limit)} for showing it.`;
+      return `The file is ${byteCount(content.size)}, over the limit of ${byteCount(content.limit)} for showing it.`;
     case "missing":
       return "The file is not there.";
   }

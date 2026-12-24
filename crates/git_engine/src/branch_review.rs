@@ -169,7 +169,8 @@ impl RepoHandle {
         let decoded = commit
             .decode()
             .map_err(|err| GitError::Internal(format!("cannot decode commit {oid}: {err}")))?;
-        let summary = decoded.message_summary().to_string();
+        let (text, _) = self.decoded_commit_message(decoded.message, decoded.encoding);
+        let summary = crate::commit::split_subject(&text).0.into_owned();
         let author = decoded
             .author()
             .map_err(|err| GitError::Internal(format!("cannot read the author of {oid}: {err}")))?;
@@ -211,8 +212,10 @@ impl RepoHandle {
                 std::iter::once((file.path.clone(), file)).chain(old)
             })
             .collect();
-        let base = merge_base.to_owned();
-        let snapshot = self.diff_snapshot(&crate::DiffSpec::CommitVsWorkTree { oid: base })?;
+        let spec = crate::DiffSpec::CommitVsWorkTree {
+            oid: merge_base.to_owned(),
+        };
+        let snapshot = self.diff_snapshot(&spec)?;
         let mut files = BTreeMap::new();
         for file in committed {
             let source_touched = file
@@ -231,7 +234,12 @@ impl RepoHandle {
             }
         }
         for (path, template) in &touched {
-            if let Some(status) = against_disk(&snapshot, path)? {
+            let status = against_disk(&snapshot, path)?.or_else(|| {
+                let modes = self.side_modes(&spec, path, path);
+                matches!(modes, (Some(old), Some(new)) if old != new)
+                    .then_some(FileStatus::Modified)
+            });
+            if let Some(status) = status {
                 let mut entry = template.clone();
                 entry.path.clone_from(path);
                 entry.old_path = None;

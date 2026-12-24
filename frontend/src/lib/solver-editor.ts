@@ -1149,10 +1149,6 @@ export class SolverEditors {
     view.focus();
   }
 
-  focusResult(): void {
-    this.views.result.focus();
-  }
-
   destroy(): void {
     this.#destroyed = true;
     for (const view of Object.values(this.views)) view.destroy();

@@ -51,17 +51,16 @@
   import { patches } from "$stores/patches.svelte";
   import { refs } from "$stores/refs.svelte";
   import { repository } from "$stores/repository.svelte";
+  import { workbench } from "$stores/workbench.svelte";
 
   /** The menus of several selected commits (Graph) or rows (Branches), and what they run.
       The single-row menus stay with `RefActions`; the choice is made by the lists. */
   interface Props {
     /** What the tree in Branches is built from: Toggle counts the same rows its boxes do. */
     input: RefTreeInput;
-    afterRefChange: (worked: RepoId) => Promise<void>;
-    reloadGraph: () => Promise<void>;
   }
 
-  let { input, afterRefChange, reloadGraph }: Props = $props();
+  let { input }: Props = $props();
 
   type Target = { kind: "commits"; oids: readonly string[]; version: number; walk: typeof graph.walk } | { kind: "refs"; nodes: readonly RefNode[] };
 
@@ -114,7 +113,7 @@
       const way = await askMerge(id, only.rev, into ?? "HEAD");
       if (!way) return;
       await attempt("Could not merge", () => mergeInto(id, { source: only.rev, ...way, squash: false, message: null }, settings.current.autoStash));
-      await afterRefChange(id);
+      await workbench.afterRefChange(id);
       return;
     }
     if (picked.sources.length === 0) return;
@@ -128,7 +127,7 @@
         message,
       }, settings.current.autoStash),
     );
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   export async function refsContext(nodes: readonly RefNode[], x: number, y: number) {
@@ -154,7 +153,7 @@
 
   export function toggleRows(nodes: readonly RefNode[]) {
     refs.set(toggleSelected(tree, nodes.map((node) => node.id), refs.visible));
-    return reloadGraph();
+    return workbench.reloadGraph();
   }
 
   async function attempt(title: string, step: () => Promise<unknown>): Promise<boolean> {
@@ -188,7 +187,7 @@
     await attempt(pick ? "Cherry-pick failed" : "Revert failed", () =>
       pick ? cherryPick(id, ordered, settings.current.autoStash) : revertCommits(id, ordered),
     );
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function act(name: string) {
@@ -277,7 +276,7 @@
     if (failed.length > 0) {
       notices.inform("Some refs were not deleted", `${deleted} deleted, ${failed.length} failed: ${failed.join(", ")}.`);
     }
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function sendPush(remote: string, track: boolean) {
@@ -291,7 +290,7 @@
         for (const each of pushes) await pushTo(id, remote, each.refspec, each.track, onLine, credential);
       }),
     );
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 </script>
 

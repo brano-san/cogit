@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NOTHING, reasonFor, reasons, type Context } from "./availability";
+import { NOTHING, reasonFor, type Context } from "./availability";
 
 function open(over: Partial<Context> = {}): Context {
   return { ...NOTHING, repository: true, ...over };
@@ -58,30 +58,5 @@ describe("reasonFor", () => {
       file: true,
     };
     expect(reasonFor({ repository: true, remote: true, staged: true }, everything)).toBeUndefined();
-  });
-});
-
-describe("reasons", () => {
-  it("answers for a whole toolbar in one pass", () => {
-    const table = {
-      pull: { remote: true },
-      stage: { selection: true },
-      undo: { undo: true },
-      about: {},
-    };
-
-    expect(reasons(table, NOTHING)).toEqual({
-      pull: "No repository is open",
-      stage: "No repository is open",
-      undo: "Nothing to undo",
-      about: undefined,
-    });
-  });
-
-  it("opens up as the state fills in", () => {
-    const table = { pull: { remote: true }, stage: { selection: true } };
-    const ready = open({ remote: true, selection: true });
-
-    expect(reasons(table, ready)).toEqual({ pull: undefined, stage: undefined });
   });
 });

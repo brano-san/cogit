@@ -1,6 +1,7 @@
 import { CogitError, type GitCommandError, type GitError, type GitOutput } from "$lib/ipc";
 import { FIX_GIT, TRUST_DIRECTORY, type HealthAction, type HealthPlace, type HealthWarning } from "$lib/health";
 import { logContent } from "$lib/output-highlight";
+import { folderName } from "$lib/repo-list";
 
 /** `info` is how an operation the user started ended; it never counts as an error. */
 export type NoticeSeverity = "error" | "warning" | "info";
@@ -44,17 +45,13 @@ export function noticeBlocker(notice: Notice, supported: boolean, progress: stri
 type CommandRun = Pick<GitCommandError, "command" | "exitCode" | "stdout" | "stderr" | "repo"> &
   Partial<Pick<GitOutput, "durationMs" | "startedAtMs">>;
 
-export function repoNameOf(root: string): string {
-  return root.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? root;
-}
-
 export function commandReport(run: CommandRun): string {
   const facts = [`Command: ${run.command}`, `Exit code: ${run.exitCode ?? "did not start"}`];
   if (run.durationMs !== undefined) facts.push(`Duration: ${run.durationMs} ms`);
   if (run.startedAtMs !== undefined) {
     facts.push(`Started: ${new Date(run.startedAtMs).toLocaleString()}`);
   }
-  facts.push(`Repository: ${repoNameOf(run.repo)}`);
+  facts.push(`Repository: ${folderName(run.repo)}`);
   facts.push("");
   const { text } = logContent(run.stdout, run.stderr);
   if (text) facts.push(text);

@@ -36,7 +36,8 @@ impl RepoHandle {
             let Ok(full) = gix::refs::FullName::try_from(branch.full_name.as_str()) else {
                 continue;
             };
-            let Some(remote) = branch.push_remote.clone() else {
+            // `.` is this repository: the push would move the local branch it tracks.
+            let Some(remote) = branch.push_remote.clone().filter(|remote| remote != ".") else {
                 continue;
             };
             let Some(Ok(target)) = self

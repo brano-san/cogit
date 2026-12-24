@@ -1,4 +1,5 @@
 import type { Branch, Tag } from "$lib/ipc";
+import { shortOid } from "$lib/format";
 import { localNameOf } from "$lib/push-to";
 
 export interface RevisionOption {
@@ -41,7 +42,7 @@ export function revisionOptions(input: {
         value: selectedCommit,
         label: "Selected commit",
         display: "Selected commit",
-        hint: selectedCommit.slice(0, 8),
+        hint: shortOid(selectedCommit),
         group: "",
       });
     }

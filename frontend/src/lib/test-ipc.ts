@@ -7,9 +7,13 @@ export const answers = new Map<string, (...args: any[]) => unknown>();
 
 export const called = (name: string) => calls.filter(([command]) => command === name).map(([, ...args]) => args);
 
+/** Commands that cannot refuse answer bare, with no result around it. */
+const BARE = new Set(["backendLabels", "commandLog", "commandProblems", "safetyLog"]);
+
 const commands = new Proxy({} as Record<string, unknown>, {
   get: (_, name: string) => async (...args: unknown[]) => {
     calls.push([name, ...args]);
+    if (BARE.has(name)) return (await answers.get(name)?.(...args)) ?? [];
     try {
       return { status: "ok", data: (await answers.get(name)?.(...args)) ?? null };
     } catch (error) {

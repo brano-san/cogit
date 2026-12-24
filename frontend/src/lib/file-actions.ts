@@ -1,4 +1,5 @@
 import type { IndexFlag } from "./ipc/file-menus";
+import { fileName } from "./files";
 
 /** What a file menu command acts on (#40, #41). */
 export interface FileScope {
@@ -76,10 +77,6 @@ export function flagTurnsOn(statuses: readonly string[], flag: IndexFlag): boole
 /** A root as the platform gives it may end in a separator. */
 function bare(path: string): string {
   return path.replace(new RegExp("/+$"), "");
-}
-
-export function fileName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** One line per file; an absolute path is written the way the platform writes it. */

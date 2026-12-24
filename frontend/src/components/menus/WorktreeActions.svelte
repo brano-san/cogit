@@ -28,16 +28,16 @@
   import { safety } from "$stores/safety.svelte";
   import { settings } from "$stores/settings.svelte";
   import { worktrees } from "$stores/worktrees.svelte";
+  import { workbench } from "$stores/workbench.svelte";
 
   /** The Worktrees panel's menu, header buttons and palette entries, with the Add and Remove
-      dialogs (R-184). App lends opening a row in the panels and the clipboard. */
+      dialogs (R-184). */
   interface Props {
-    openRow: (entry: WorktreeEntry) => Promise<void>;
     /** Whether the graph has the focus: Add then starts at its selected commit. */
     graphFocused: boolean;
   }
 
-  let { openRow, graphFocused }: Props = $props();
+  let { graphFocused }: Props = $props();
 
   let addOpen = $state(false);
   let addRemote = $state(false);
@@ -140,7 +140,7 @@
     const added = worktrees.entries.find((entry) => addRemote
       ? entry.path === request.path
       : entry.path.toLowerCase() === request.path.toLowerCase());
-    if (added) await openRow(added);
+    if (added) await workbench.openWorktreeRow(added);
   }
 
   export async function context(entry: WorktreeEntry, x: number, y: number) {
@@ -191,7 +191,7 @@
     const failed = (what: string) => (err: unknown) => errors.report(err, `Could not ${what} the worktree`);
     switch (command) {
       case "open":
-        void openRow(entry);
+        void workbench.openWorktreeRow(entry);
         break;
       case "copy":
         void copyText(entry.path);

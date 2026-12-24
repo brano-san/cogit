@@ -41,7 +41,6 @@
     trailers?: readonly Trailer[];
     /** What relative times count from. */
     now: number;
-    clipX: number;
     onrefmenu?: (label: RefLabel, event: MouseEvent) => void;
     onrefactivate?: (label: RefLabel) => void;
     describeEnd: (oid: string) => { short: string; summary: string | null };
@@ -60,7 +59,6 @@
     avatar = true,
     trailers,
     now,
-    clipX,
     onrefmenu,
     onrefactivate,
     describeEnd,
@@ -172,24 +170,22 @@
   {/if}
 {/each}
 {#each linkStubs(entry.layout) as stub (stub.segment)}
-  {#if stub.box.left + stub.box.size <= clipX}
-    <button
-      type="button"
-      class="link-stub"
-      tabindex="-1"
-      style:left="{stub.box.left}px"
-      style:top="{stub.box.top}px"
-      style:width="{stub.box.size}px"
-      style:height="{stub.box.size}px"
-      aria-label="Go to the other end of this link"
-      title={linkTitle(stub.oids, describeEnd)}
-      onpointerenter={() => onprefetch(stub.oids)}
-      onclick={(event) => {
-        event.stopPropagation();
-        onjump(stub.oids[0]);
-      }}
-    ></button>
-  {/if}
+  <button
+    type="button"
+    class="link-stub"
+    tabindex="-1"
+    style:left="{stub.box.left}px"
+    style:top="{stub.box.top}px"
+    style:width="{stub.box.size}px"
+    style:height="{stub.box.size}px"
+    aria-label="Go to the other end of this link"
+    title={linkTitle(stub.oids, describeEnd)}
+    onpointerenter={() => onprefetch(stub.oids)}
+    onclick={(event) => {
+      event.stopPropagation();
+      onjump(stub.oids[0]);
+    }}
+  ></button>
 {/each}
 
 <style>

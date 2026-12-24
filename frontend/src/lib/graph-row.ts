@@ -1,9 +1,8 @@
 import type { GraphColumn, GraphDensity, GraphTimeFormat } from "$lib/settings";
-import { textX } from "$lib/graph-geometry";
 
 /** A commit row of the graph, driven by the graph settings (#12). Right columns are pinned
-    to the right edge; the middle gives way, the branch labels first, then the subject; past
-    that the graph area is cut at its edge rather than its lanes squeezed (R-331). */
+    to the right edge; the middle gives way, the branch labels first, then the subject
+    (R-331). */
 
 export type { GraphColumn, GraphDensity, GraphTimeFormat };
 import { graphTime } from "$lib/graph-columns";
@@ -52,38 +51,6 @@ export function timeWidth(format: GraphTimeFormat): number {
     case "dateTime":
       return 110;
   }
-}
-
-export interface RightColumns {
-  columns: readonly GraphColumn[];
-  /** Avatars off draw nothing, so the column takes no room. */
-  avatars: boolean;
-  time: GraphTimeFormat;
-  overlap: boolean;
-  /** The row's gap and right padding, from the design tokens. */
-  gap: number;
-  padding: number;
-}
-
-/** The most the right columns can take, gaps included; the author may take less. */
-export function rightColumnsWidth(spec: RightColumns): number {
-  const widths: number[] = [];
-  for (const column of spec.columns) {
-    if (column === "avatar" && !spec.avatars) continue;
-    widths.push(column === "time" ? timeWidth(spec.time) : COLUMN_WIDTH[column]);
-  }
-  if (spec.overlap) widths.push(COLUMN_WIDTH.overlap);
-  return widths.reduce((sum, width) => sum + width + spec.gap, 0) + spec.padding;
-}
-
-/** Where the text of a row may start at the most: the graph area is cut there, never the
-    right columns; `subjectRoom` is what the subject keeps before that. Never left of one lane. */
-export function graphClipX(panelWidth: number, rightWidth: number, subjectRoom: number): number {
-  return Math.max(textX(1), panelWidth - rightWidth - subjectRoom);
-}
-
-export function rowTextX(width: number, clipX: number): number {
-  return Math.min(textX(width), clipX);
 }
 
 /** The right columns in the order asked for, the overlap cell after the time as before. */

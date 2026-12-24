@@ -53,6 +53,8 @@ describe("lists whose focus stays on one element", () => {
     expect(attribute(second, "aria-disabled")).toBe("true");
     expect(attribute(second, "aria-checked")).toBe("true");
     expect(tags(body, "button")).toEqual([]);
+    // The live region "No matching command" appears in.
+    expect(body).toMatch(/<p[^>]* role="status"[^>]*><\/p>/);
   });
 
   it("Find Object is a modal field with no list before a search", () => {

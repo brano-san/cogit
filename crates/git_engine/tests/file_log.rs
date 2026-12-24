@@ -239,3 +239,17 @@ fn legacy_subject_is_not_a_log_filename() {
     assert_eq!(rows[0].path, "file0.txt");
     assert!(rows[0].summary.starts_with("subject "));
 }
+
+#[test]
+fn the_commit_that_created_the_file_names_it_whatever_log_show_root_says() {
+    let f = test_fixtures::empty().unwrap();
+    let root = f.commit_file(1, "first.txt", "one\n").unwrap();
+    f.git(&["config", "log.showRoot", "false"]).unwrap();
+
+    let log = open(&f).file_log("first.txt", None, true, 10).unwrap();
+
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].oid, root);
+    assert_eq!(log[0].path, "first.txt");
+    assert_eq!(log[0].change, FileChange::Added);
+}

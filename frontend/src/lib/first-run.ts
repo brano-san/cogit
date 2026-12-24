@@ -1,7 +1,6 @@
 import type { Settings } from "./settings";
 
 export const FIRST_RUN_STEPS = ["theme", "avatars", "updates", "perspective", "layout"] as const;
-export type FirstRunStep = (typeof FIRST_RUN_STEPS)[number];
 
 export type FirstRunChoices = Pick<Settings, "theme" | "autoUpdate" | "startupPerspective" | "activeLayout"> & {
   avatars: "gravatar" | "off";

@@ -38,6 +38,18 @@ describe("diffEdit", () => {
     expect(diffEdit.dirty).toBe(false);
   });
 
+  it("is not done saving while something typed during the write is unsaved", async () => {
+    let written = (_: unknown) => {};
+    ipc.saveEditable.mockReturnValueOnce(new Promise((resolve) => (written = resolve)));
+    const saving = diffEdit.saveAll();
+    diffEdit.revision++;
+    written({ kind: "saved", stamp: "s2" });
+    expect(await saving).toBe(false);
+
+    ipc.saveEditable.mockResolvedValue({ kind: "saved", stamp: "s3" });
+    expect(await diffEdit.saveAll()).toBe(true);
+  });
+
   it("asks Reload or Keep Mine when the file moved on, and writes nothing", async () => {
     ipc.saveEditable.mockResolvedValue({ kind: "changedOnDisk" });
     expect(await diffEdit.save("edited")).toBe(false);

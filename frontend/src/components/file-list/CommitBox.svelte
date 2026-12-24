@@ -158,7 +158,7 @@
     if (field && message === prefix) field.setSelectionRange(message.length, message.length);
   }
 
-  // Local ▸ Commit… (Ctrl+Enter), Commit with Amend (Ctrl+Shift+Enter) and Go to the Commit Message reach the
+  // Local ▸ Commit Staged (Ctrl+Enter), Commit with Amend (Ctrl+Shift+Enter) and Go to the Commit Message reach the
   // box from anywhere in the window (11 §4).
   onDestroy(
     commitBox.attach({

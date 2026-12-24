@@ -24,8 +24,7 @@ impl crate::RepoHandle {
             .map(|remote| remote.as_bstr().to_string())
             .unwrap_or_default();
         let upstream = self
-            .repo
-            .branch_remote_tracking_ref_name(full.as_ref(), gix::remote::Direction::Fetch)
+            .upstream_ref(full.as_ref())
             .and_then(|tracking| {
                 tracking.inspect_err(|err| {
                 tracing::warn!(error = ?err, "cannot resolve the upstream for a user command");

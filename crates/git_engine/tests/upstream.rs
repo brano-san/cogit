@@ -339,3 +339,66 @@ fn simple_tracking_is_scoped_to_one_remote_and_listing() {
     let refreshed = head_branch(&repo);
     assert_eq!((refreshed.ahead, refreshed.behind), (0, 0));
 }
+
+fn tracking_main_locally() -> test_fixtures::Fixture {
+    let f = test_fixtures::linear(2).unwrap();
+    f.git(&["switch", "-q", "-c", "topic", "--track", "main"])
+        .unwrap();
+    f.commit_file(5, "topic.txt", "t\n").unwrap();
+    f
+}
+
+// `branch.<name>.remote = .`: `git switch -c topic --track main`.
+#[test]
+fn a_branch_may_track_a_local_one() {
+    let f = tracking_main_locally();
+    let repo = open(&f);
+
+    let branch = head_branch(&repo);
+
+    assert_eq!(branch.upstream.as_deref(), Some("main"));
+    assert_eq!((branch.ahead, branch.behind), (1, 0));
+    assert_eq!(branch.push_target, None);
+    assert_eq!(repo.head_upstream().as_deref(), Some("main"));
+    assert_eq!(repo.head_divergence(), Some((1, 0)));
+    assert_eq!(repo.tool_metadata("", false).unwrap().upstream, "main");
+    let pulse = git_engine::pulse(f.path());
+    assert!(pulse.tracked);
+    assert_eq!((pulse.ahead, pulse.behind), (1, 0));
+}
+
+// Push on a detached HEAD sends every branch that is ahead: to `.`, that would move `main`.
+#[test]
+fn a_branch_tracking_a_local_one_is_not_pushed_into_it() {
+    let f = tracking_main_locally();
+    let main = f.oid("main").unwrap();
+    f.git(&["switch", "-q", "--detach"]).unwrap();
+
+    let pushed = open(&f).push_pushable(|_| None, |_| {}).unwrap();
+
+    assert_eq!(pushed.branches, Vec::<String>::new());
+    assert_eq!(f.oid("main").unwrap(), main);
+}
+
+#[test]
+fn pulling_a_branch_that_tracks_a_local_one_takes_that_one() {
+    let f = test_fixtures::with_remote().unwrap();
+    f.git(&["switch", "-q", "-c", "topic", "--track", "main"])
+        .unwrap();
+    f.commit_file(50, "topic.txt", "t\n").unwrap();
+    f.git(&["switch", "-q", "main"]).unwrap();
+    f.commit_file(51, "later.txt", "l\n").unwrap();
+    f.git(&["switch", "-q", "topic"]).unwrap();
+    let repo = open(&f);
+
+    repo.pull_options(
+        "origin",
+        git_engine::PullOptions::default(),
+        |_| None,
+        |_| {},
+    )
+    .unwrap();
+
+    assert!(f.path().join("later.txt").is_file());
+    assert_eq!(head_branch(&open(&f)).ahead, 1);
+}

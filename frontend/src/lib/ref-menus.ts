@@ -1,5 +1,6 @@
 import type { Branch, ContextItem, Head, Tag } from "./ipc";
 import { SEPARATOR, offer, tidy } from "./context-menu";
+import { splitUpstream } from "./push-to";
 
 /** What the graph and Branches menus need to know about the commit they act on. */
 export interface CommitFacts {
@@ -12,6 +13,8 @@ export interface CommitFacts {
   parents: number;
   /** Where Push Up To sends HEAD's branch: its upstream, e.g. `origin/main`. */
   upstream: string | null;
+  /** The upstream is a branch of this repository, where nothing can be pushed. */
+  localUpstream?: boolean;
   hasRemote: boolean;
   /** Protected remote branches that already have the commit (`protecting_refs`): Split
       refuses them. Asked only for the graph's menus. */
@@ -127,11 +130,13 @@ export function graphCommitMenu(facts: CommitFacts, bisect?: ContextItem): Conte
         ? "no remote"
         : facts.upstream === null
           ? "the branch has no upstream"
-          : !facts.onHead
-            ? "not on the current branch"
-            : facts.published
-              ? PUSHED
-              : null,
+          : facts.localUpstream
+            ? "the upstream is a local branch"
+            : !facts.onHead
+              ? "not on the current branch"
+              : facts.published
+                ? PUSHED
+                : null,
     ),
     SEPARATOR,
     offer(id("save-patch"), "Save as Patch…", replayBlocked(facts)),
@@ -341,7 +346,7 @@ export function commitFacts(input: {
   branches: readonly Branch[];
   onHead: boolean;
   published: boolean;
-  hasRemote: boolean;
+  remotes: readonly string[];
   protectedBy?: readonly string[];
 }): CommitFacts {
   const head = input.head;
@@ -350,14 +355,16 @@ export function commitFacts(input: {
     head?.kind === "branch"
       ? input.branches.find((branch) => branch.kind === "local" && branch.name === head.name)
       : undefined;
+  const upstream = headBranch?.upstream ?? null;
   return {
     isHeadCommit: headOid === input.oid,
     detachedHere: head?.kind === "detached" && head.oid === input.oid,
     onHead: input.onHead,
     published: input.published,
     parents: input.parents,
-    upstream: headBranch?.upstream ?? null,
-    hasRemote: input.hasRemote,
+    upstream,
+    localUpstream: upstream !== null && splitUpstream(upstream, input.remotes) === null,
+    hasRemote: input.remotes.length > 0,
     protectedBy: input.protectedBy ?? [],
   };
 }

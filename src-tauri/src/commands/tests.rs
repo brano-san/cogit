@@ -229,6 +229,7 @@ fn commands_that_write_the_repository_wait_for_its_lane() {
         "stage_modes",
         "write_git_config",
         "write_hook",
+        "save_ignore_file",
         "set_hook_enabled",
         "use_hooks_path",
         "move_to_trash",

@@ -42,6 +42,7 @@ describe("groupFindings", () => {
     expect(warning?.fixes[0]).toContain("gc.refs/stash.reflogExpireUnreachable=never");
     expect(warning?.fixes[0]).toContain("gc --no-quiet --prune=2.weeks.ago");
     expect(warning?.fixes[1]).toBe("git commit-graph write --reachable --changed-paths --progress");
+    expect(warning?.places[0]?.detail).toBe("7000 loose object(s), 1 pack(s), 300 B");
   });
 
   it("never offers a wildcard as a single safe folder", () => {

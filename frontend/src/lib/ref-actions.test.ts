@@ -13,11 +13,18 @@ vi.mock("../components/menus/EditMessageDialog.svelte", () => ({
   default: (_: unknown, props: { onsave: (text: string) => void }) => void (shown.message = props),
 }));
 
+const stashShown = vi.hoisted(() => ({ dialog: null as null | { onapply: (drop: boolean, restoreIndex: boolean, paths: string[] | null) => void } }));
+vi.mock("../components/menus/ApplyStashDialog.svelte", () => ({
+  default: (_: unknown, props: NonNullable<typeof stashShown.dialog>) => void (stashShown.dialog = props),
+}));
+
 const { default: RefActions } = await import("../components/menus/RefActions.svelte");
 const { repository } = await import("$stores/repository.svelte");
 const { confirmation } = await import("$stores/confirm.svelte");
 const { refDialogs } = await import("$stores/ref-dialogs.svelte");
 const { stashes } = await import("$stores/stashes.svelte");
+const { workbench } = await import("$stores/workbench.svelte");
+const { worktree } = await import("$stores/worktree.svelte");
 
 const A = 1 as RepoId;
 const B = 2 as RepoId;
@@ -25,14 +32,10 @@ const B = 2 as RepoId;
 const branch = { id: "local:main", kind: "local", label: "main", depth: 1, rev: "main", oid: "a1", branch: summary(A, "A").branches[0] } as RefNode;
 const stash = { id: "stash:s1", kind: "stash", label: "WIP", depth: 1, rev: "stash@{0}", oid: "s1" } as RefNode;
 
-const afterRefChange = vi.fn(async (_worked: RepoId) => {});
+const afterRefChange = vi.spyOn(workbench, "afterRefChange").mockResolvedValue();
 
 function mounted() {
-  return exportsOf(RefActions, ["run", "branchesContext", "addTag"], {
-    afterRefChange,
-    afterMutation: vi.fn(async () => {}),
-    mutate: vi.fn(async () => true),
-    reloadGraph: vi.fn(async () => {}),
+  return exportsOf(RefActions, ["run", "branchesContext", "worktreeContext", "addTag"], {
     checkOut: vi.fn(async () => {}),
     openSplit: vi.fn(async () => {}),
     openSplitCommit: vi.fn(async () => {}),
@@ -88,6 +91,42 @@ describe("what a change made from the menus refreshes", () => {
   });
 });
 
+describe("the menu of the Working Tree row", () => {
+  const state = { status: summary(A, "A").status, conflicted: [], indexLock: null };
+  const row = (path: string, mode = "plain") => ({ path, status: "modified", mode, oldPath: null });
+
+  async function choose(name: string) {
+    const menus = mounted();
+    await menus.worktreeContext(0, 0);
+    menus.run(`ref:${name}`);
+    await settled();
+  }
+
+  beforeEach(async () => {
+    answers.set("worktreeFiles", () => ({ staged: [row("s.txt")], unstaged: [row("a.txt"), row("lib", "submodule")], state }));
+    await worktree.load(A);
+    calls.length = 0;
+  });
+
+  // The same Stage in Files reads none of these; here it listed every object again.
+  it.each(["wt-stage", "wt-unstage"])("reads no refs, stashes or lost commits after %s, nor the status twice", async (name) => {
+    await choose(name);
+
+    expect(called(name === "wt-stage" ? "stageSnapshot" : "unstagePaths")).toHaveLength(1);
+    for (const read of ["stashes", "remotes", "flowStatus", "lostCommits", "workingState"]) expect(called(read), read).toEqual([]);
+  });
+
+  // It promised that Undo brings a submodule back.
+  it("asks before Discard what the Files list asks", async () => {
+    await choose("wt-discard");
+
+    const asked = confirmation.open;
+    confirmation.answer(false);
+    expect(asked?.title).toBe("Discard Changes");
+    expect(asked?.message).toContain("Submodule lib will be reset to the commit this repository records; Undo cannot move it back.");
+  });
+});
+
 describe("a menu left open while another repository takes the panels", () => {
   // Stop Tracking on A's `main` changed B's branch of the same name, without a question.
   it("does not run its choice there", async () => {
@@ -124,6 +163,45 @@ it("opens Create Tag only over the repository it was asked in", async () => {
   await opening;
 
   expect(refDialogs.tag).toBeNull();
+});
+
+describe("Apply Stash", () => {
+  const dialog = { index: 0, oid: "s1", message: "WIP" };
+  beforeEach(() => {
+    refDialogs.applyStash = dialog;
+    mounted();
+  });
+
+  // A change in the way of one file is enough for a refusal: the ticks were gone with the dialog.
+  it("keeps the ticked files when git refuses them", async () => {
+    answers.set("stashApplyPaths", () => {
+      throw { kind: "invalidState", data: "a.txt would be overwritten" };
+    });
+    stashShown.dialog!.onapply(false, false, ["a.txt"]);
+    await settled();
+
+    expect(called("stashApplyPaths")).toHaveLength(1);
+    expect(refDialogs.applyStash).toBe(dialog);
+  });
+
+  it("closes once the stash is applied", async () => {
+    stashShown.dialog!.onapply(true, false, null);
+    await settled();
+    expect(refDialogs.applyStash).toBeNull();
+  });
+
+  it("closes when it was applied with conflicts", async () => {
+    answers.set("stashApply", () => {
+      throw { kind: "invalidState", data: "conflicts" };
+    });
+    afterRefChange.mockImplementationOnce(async () => {
+      const now = summary(A, "A");
+      repository.adopt({ ...now, status: { ...now.status, conflicted: 1 } });
+    });
+    stashShown.dialog!.onapply(true, false, null);
+    await settled();
+    expect(refDialogs.applyStash).toBeNull();
+  });
 });
 
 describe("Edit Message", () => {

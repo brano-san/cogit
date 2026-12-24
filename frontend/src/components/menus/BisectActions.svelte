@@ -21,14 +21,10 @@
   import { refDialogs } from "$stores/ref-dialogs.svelte";
   import { repository } from "$stores/repository.svelte";
   import { stashView } from "$stores/stash-view.svelte";
+  import { workbench } from "$stores/workbench.svelte";
 
   /** `git bisect` from the graph's menu, Branch ▸ Bisect, the palette and the banner, with
-      its two dialogs (F-565, F-567, F-568). App lends only its refresh after a ref change. */
-  interface Props {
-    afterRefChange: (worked: RepoId) => Promise<void>;
-  }
-
-  let { afterRefChange }: Props = $props();
+      its two dialogs (F-565, F-567, F-568). */
 
   let busy = $state(false);
 
@@ -102,7 +98,7 @@
       busy = false;
       if (refDialogs.bisectStart === dialog) refDialogs.bisectStart = null;
     }
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   async function mark(id: RepoId, mark: BisectMark, oid: string | null) {
@@ -112,7 +108,7 @@
     } catch (err) {
       errors.report(err, mark === "skip" ? "Could not skip the commit" : `Could not mark the commit ${mark}`);
     }
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
     // Only a step of ours ends in the dialog: one taken in a terminal is said by the banner.
     const now = bisectOf(repository.current?.state);
     if (repository.current?.repo === id && now?.firstBad && now.firstBad !== before) {
@@ -144,7 +140,7 @@
       busy = false;
       if (repository.current?.repo === id) refDialogs.bisectFinished = null;
     }
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   function reveal(id: RepoId, oid: string) {

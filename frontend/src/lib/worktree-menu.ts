@@ -1,6 +1,7 @@
 import type { ContextItem, WorktreeEntry } from "./ipc";
 import { SEPARATOR, item, offer, tidy } from "./context-menu";
 import { moveBlocked, pruneAllButton, removeBlocked } from "./worktree-list";
+import { pathKey } from "./welcome";
 
 /** Not `worktree-`: the palette's Remove Worktree… and Prune Obsolete Worktrees… are
     `worktree-remove` and `worktree-prune`, and a menu bar item must not land here. */
@@ -72,7 +73,7 @@ export function moveTarget(typed: string): string {
 export function moveTargetProblem(typed: string, from: string): string | null {
   const to = moveTarget(typed);
   if (to === "") return "Enter the new folder";
-  if (to.toLowerCase() === from.toLowerCase()) return "That is where it is now";
+  if (pathKey(to) === pathKey(from)) return "That is where it is now";
   return null;
 }
 

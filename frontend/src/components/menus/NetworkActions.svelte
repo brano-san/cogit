@@ -37,31 +37,24 @@
   import { repository } from "$stores/repository.svelte";
   import { successToast } from "$stores/success-toast.svelte";
   import { toolbar } from "$stores/toolbar.svelte";
+  import { workbench } from "$stores/workbench.svelte";
 
   /** Fetch, Pull, Push and Sync from the toolbar, the palette, Repositories and Output, with
-      the Pull and Push dialogs. App lends its refreshes and the footer's hooks note. */
+      the Pull and Push dialogs. App lends the footer's hooks note. */
   interface Props {
     /** The local branch HEAD is on. */
     tracked: Branch | undefined;
-    afterMutation: () => Promise<void>;
-    afterFetch: (worked: RepoId) => Promise<void>;
-    afterRefChange: (worked: RepoId) => Promise<void>;
     pushNeedsDialog: () => boolean;
     /** Push To for HEAD: a detached HEAD with nothing else to push asks where it goes. */
     pushHeadTo: () => void;
-    openedModule: (key: string) => Promise<{ repo: RepoId } | null>;
     announceHooks: (id: RepoId, stage: "push") => Promise<void>;
     hooksDone: () => void;
   }
 
   let {
     tracked,
-    afterMutation,
-    afterFetch,
-    afterRefChange,
     pushNeedsDialog,
     pushHeadTo,
-    openedModule,
     announceHooks,
     hooksDone,
   }: Props = $props();
@@ -89,7 +82,7 @@
   const host: RunHost = {
     epoch: () => repository.epoch,
     report: (err, title) => errors.report(err, title),
-    afterMutation: () => afterMutation(),
+    afterMutation: () => workbench.afterMutation(),
   };
 
   /** False when nothing was done: it failed, or only the Push dialog opened. */
@@ -122,7 +115,7 @@
     }
     if (epoch === null) return false;
     if (kind === "fetch") repoPulse.fetched(root);
-    if (repository.epoch === epoch) await (kind === "fetch" ? afterFetch(id) : afterRefChange(id));
+    if (repository.epoch === epoch) await (kind === "fetch" ? workbench.afterFetch(id) : workbench.afterRefChange(id));
     return true;
   }
 
@@ -153,7 +146,7 @@
     if (ran === null) return false;
     if (headless) successToast.show(steps.includes("push") ? syncDoneText(pushed) : FETCHED_DETACHED);
     if (steps.includes("pull")) repoPulse.fetched(root);
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
     return true;
   }
 
@@ -283,7 +276,7 @@
     if (epoch === null) return;
     repoPulse.fetched(root);
     if (repository.epoch !== epoch) return;
-    await (action === "fetch" ? afterFetch(id) : afterRefChange(id));
+    await (action === "fetch" ? workbench.afterFetch(id) : workbench.afterRefChange(id));
   }
 
   /** The Push dialog's run: `options` is what goes, `choice` what Remember keeps. A dry run
@@ -308,7 +301,7 @@
       hooksDone();
     }
     if (choice.dryRun || epoch === null || repository.epoch !== epoch) return;
-    await afterRefChange(id);
+    await workbench.afterRefChange(id);
   }
 
   /** Fetch from the Push dialog: the dialog stays and reads the branches afresh. */
@@ -319,7 +312,7 @@
     const epoch = await runGuarded(host, "Could not fetch", () => network.fetch(request.repo, remote));
     if (epoch === null) return false;
     repoPulse.fetched(root);
-    if (repository.epoch === epoch) await afterFetch(request.repo);
+    if (repository.epoch === epoch) await workbench.afterFetch(request.repo);
     if (networkDialog.open === request) {
       networkDialog.open = { ...request, ...pushBranchesOf(repository.current?.branches ?? []) };
     }
@@ -350,7 +343,7 @@
         errors.report(err, `Could not fetch ${remote}`);
       }
     }
-    await afterFetch(id);
+    await workbench.afterFetch(id);
   }
 
   /** One failure must not stop the rest: the point of Fetch All is not doing it by hand. */
@@ -383,7 +376,7 @@
     await repository.refreshList();
     // The panels reload only when they show one of those fetched, and keep their selection.
     const shown = repository.current?.repo;
-    if (shown && targets.some((entry) => entry.repo === shown)) await afterFetch(shown);
+    if (shown && targets.some((entry) => entry.repo === shown)) await workbench.afterFetch(shown);
   }
 
   /** Pull or push the row's repository without bringing it to the front. */
@@ -401,7 +394,7 @@
     const id =
       target.kind === "repository"
         ? (target.overview?.repo ?? null)
-        : ((await openedModule(target.row.key))?.repo ?? null);
+        : ((await workbench.openedModule(target.row.key))?.repo ?? null);
     if (id === null) return;
     // As the toolbar does for the one on screen: pull from the tracked remote, push to
     // origin (a fork's upstream is rarely writable).

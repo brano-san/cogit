@@ -63,6 +63,9 @@ class HooksStore {
   }
 
   #edits = 0;
+  /** What the file says as far as the editor knows, empty for a hook that is not there: Save
+      refuses to replace anything else. */
+  #opened = "";
   /** The script is still on its way; Save waits for it. */
   #reading = false;
 
@@ -74,9 +77,10 @@ class HooksStore {
     this.body = "";
     this.saved = "";
     let body: string | null = null;
+    let opened = "";
     let failure: unknown;
     try {
-      body = await readHook(repo, name);
+      body = opened = await readHook(repo, name);
     } catch (err) {
       failure = err;
       if (await this.#missing(repo, name)) body = "#!/bin/sh\nset -e\n\n";
@@ -92,6 +96,7 @@ class HooksStore {
     }
     this.body = body;
     this.saved = body;
+    this.#opened = opened;
   }
 
   /** Asked of the disk: the list on screen may be older than the hook. */
@@ -126,9 +131,10 @@ class HooksStore {
     const { editing, body } = this;
     if (editing === null || this.#reading) return;
     const edit = this.#edits;
-    await this.#change(repo, "Could not save the hook", () => writeHook(repo, editing, body), () => {
+    await this.#change(repo, "Could not save the hook", () => writeHook(repo, editing, body, this.#opened), () => {
       if (edit !== this.#edits || this.editing !== editing) return;
       this.saved = body;
+      this.#opened = body;
       if (this.body === body) this.editing = null;
     });
   }

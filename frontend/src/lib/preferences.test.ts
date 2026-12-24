@@ -13,7 +13,6 @@ import {
   restartFields,
   restoreCategory,
   restoreKeys,
-  changedKeys,
   sameKeymap,
 } from "./preferences";
 
@@ -180,22 +179,6 @@ describe("restoreCategory", () => {
   });
 });
 
-describe("changedKeys", () => {
-  it("says nothing changed when nothing did", () => {
-    expect(changedKeys({ ...DEFAULT_SETTINGS }, { ...DEFAULT_SETTINGS })).toEqual([]);
-  });
-
-  it("names the key that moved", () => {
-    const draft = { ...DEFAULT_SETTINGS, theme: "light" as const };
-    expect(changedKeys(draft, DEFAULT_SETTINGS)).toEqual(["theme"]);
-  });
-
-  it("names every key that moved", () => {
-    const draft = { ...DEFAULT_SETTINGS, theme: "light" as const, contextLines: 9 };
-    expect(changedKeys(draft, DEFAULT_SETTINGS).sort()).toEqual(["contextLines", "theme"]);
-  });
-});
-
 describe("sameKeymap", () => {
   it("ignores the order the keys were added in", () => {
     // `JSON.stringify` would call these two different, and the OK button would light up
@@ -292,14 +275,6 @@ describe("the graph page (#23)", () => {
     expect(restored.graphColumns).toEqual(DEFAULT_SETTINGS.graphColumns);
     expect(restored.graphFirstParent).toBe(false);
     expect(restored.graphLongLinkRows).toBe(DEFAULT_SETTINGS.graphLongLinkRows);
-  });
-
-  it("does not call an equal column list a change", () => {
-    const draft = { ...DEFAULT_SETTINGS, graphColumns: [...DEFAULT_SETTINGS.graphColumns] };
-    expect(changedKeys(draft, DEFAULT_SETTINGS)).toEqual([]);
-    expect(changedKeys({ ...draft, graphColumns: ["hash"] }, DEFAULT_SETTINGS)).toEqual([
-      "graphColumns",
-    ]);
   });
 });
 

@@ -456,13 +456,14 @@ fn walk_header(iter: gix::objs::CommitRefIter<'_>) -> Option<(i64, Parents)> {
         {
             Token::Parent { id } => parents.push(id),
             Token::Committer { signature } => {
+                // As git does: dropping the commit would drop everything behind it too.
                 let time = signature
                     .trim()
                     .time()
                     .inspect_err(
-                        |err| tracing::warn!(error = %err, "skipping a commit without a time"),
+                        |err| tracing::warn!(error = %err, "a commit without a time counts as 1970"),
                     )
-                    .ok()?;
+                    .unwrap_or_default();
                 return Some((time.seconds, parents));
             }
             _ => {}
@@ -492,17 +493,22 @@ impl RepoHandle {
     }
 
     pub(crate) fn shallow_commits(&self) -> Vec<ObjectId> {
-        match self.repo.shallow_commits() {
-            Ok(Some(commits)) => {
-                let mut commits: Vec<ObjectId> = commits.iter().copied().collect();
-                commits.sort_unstable();
-                commits
-            }
-            Ok(None) => Vec::new(),
-            Err(err) => {
-                tracing::error!(error = ?err, context = "graph walk: shallow file");
-                Vec::new()
-            }
+        shallow_commits(&self.repo)
+    }
+}
+
+/// Sorted.
+pub(crate) fn shallow_commits(repo: &gix::Repository) -> Vec<ObjectId> {
+    match repo.shallow_commits() {
+        Ok(Some(commits)) => {
+            let mut commits: Vec<ObjectId> = commits.iter().copied().collect();
+            commits.sort_unstable();
+            commits
+        }
+        Ok(None) => Vec::new(),
+        Err(err) => {
+            tracing::error!(error = ?err, context = "shallow file");
+            Vec::new()
         }
     }
 }

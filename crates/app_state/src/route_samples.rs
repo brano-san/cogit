@@ -57,7 +57,7 @@ samples! {
     crate::RefDeletion => Self { kind: crate::RefDeletionKind::Tag, remote: None, names: vec!["v1".into()], force: false },
     diff_engine::PatchRequest => Self { path: "file".into(), hunks: vec![], selected_deletes: vec![], selected_inserts: vec![] },
     CommitRequest => Self { message: "subject".into(), amend: false, no_verify: false, strip_comments: false, signoff: true, only: vec![] },
-    IgnoreDraft => Self { scope: IgnoreScope::Folder, dir: "dir".into(), text: "build".into() },
+    IgnoreDraft => Self { scope: IgnoreScope::Folder, dir: "dir".into(), text: "build".into(), expected: None },
     MergeOptions => Self { source: "main".into(), no_fast_forward: false, squash: true, message: None },
     OctopusOptions => Self { sources: vec!["topic".into()], no_fast_forward: true, message: None },
     RebaseOptions => Self { onto: "main".into(), autostash: false, upstream: None },

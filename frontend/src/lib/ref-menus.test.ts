@@ -478,13 +478,22 @@ describe("commitFacts", () => {
     ahead: 0,
     behind: 0,
   };
-  const base = { parents: 1, onHead: true, published: false, hasRemote: true, branches: [main] };
+  const base = { parents: 1, onHead: true, published: false, remotes: ["origin"], branches: [main] };
 
   it("knows HEAD's own commit and the upstream Push Up To sends to", () => {
     const facts = commitFacts({ ...base, oid: "h", head: { kind: "branch", name: "main", oid: "h" } });
     expect(facts.isHeadCommit).toBe(true);
     expect(facts.detachedHere).toBe(false);
     expect(facts.upstream).toBe("origin/main");
+  });
+
+  // It was enabled, and always ended in an error.
+  it("offers no Push Up To for a branch that tracks a local one", () => {
+    const branches = [{ ...main, name: "topic", upstream: "feature/x" }];
+    const facts = commitFacts({ ...base, branches, oid: "x", head: { kind: "branch", name: "topic", oid: "h" } });
+    const item = find(graphCommitMenu(facts), "Push Up To");
+    expect(item.enabled).toBe(false);
+    expect(item.label).toContain("the upstream is a local branch");
   });
 
   it("has no upstream while HEAD is detached", () => {

@@ -102,6 +102,11 @@ describe("the Move… field", () => {
     expect(moveTargetProblem("  ", "D:/src/wt")).not.toBeNull();
     expect(moveTargetProblem("d:\\SRC\\wt\\", "D:/src/wt")).not.toBeNull();
   });
+
+  it("takes a name that differs only in case where the system tells them apart", () => {
+    expect(moveTargetProblem("/src/WT", "/src/wt")).toBeNull();
+    expect(moveTargetProblem("/src/wt/", "/src/wt")).not.toBeNull();
+  });
 });
 
 // `git worktree remove --force` refuses a locked worktree, and a missing one had no

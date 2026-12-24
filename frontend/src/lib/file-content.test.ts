@@ -42,6 +42,7 @@ describe("statusFor", () => {
 describe("contentNotice", () => {
   it("names a binary file by its size", () => {
     expect(contentNotice({ kind: "binary", size: 2048 })).toBe("Binary file, 2,048 bytes");
+    expect(contentNotice({ kind: "binary", size: 1 })).toBe("Binary file, 1 byte");
   });
 
   it("says how far past the limit a large file is", () => {

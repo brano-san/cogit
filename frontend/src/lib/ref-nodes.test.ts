@@ -123,6 +123,13 @@ describe("buildRefTree", () => {
     expect(nodes.find((node) => node.id === "local:feature")?.detail).toBe("origin: gone");
   });
 
+  it("names a lost local upstream whole: the start of its name is no remote", () => {
+    const branches = [branch("topic", { upstream: "feature/x" }), branch("other", { upstream: "origin/other" })];
+    const nodes = buildRefTree(input({ branches, remotes: ["origin"] }));
+    expect(nodes.find((node) => node.id === "local:topic")?.detail).toBe("feature/x: gone");
+    expect(nodes.find((node) => node.id === "local:other")?.detail).toBe("origin: gone");
+  });
+
   it("keeps the counts and the gray status for divergence", () => {
     const diverged = branch("master", { upstream: "origin/master", ahead: 2, behind: 1 });
     const nodes = buildRefTree(input({ branches: [diverged, tracking("origin/master")] }));

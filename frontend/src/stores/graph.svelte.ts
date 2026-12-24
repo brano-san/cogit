@@ -84,7 +84,7 @@ class GraphStore {
 
   query = $state.raw<CommitQuery>(EMPTY_QUERY);
 
-  /** `null` is every ref. Owned by the References panel, folded into every load. */
+  /** `null` is every ref. Owned by the Branches panel, folded into every load. */
   visibleRefs = $state.raw<string[] | null>(null);
 
   /** Graph modes that decide which commits are shown (#26), folded into every load. */

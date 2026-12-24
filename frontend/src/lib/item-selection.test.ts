@@ -3,7 +3,6 @@ import {
   NO_ITEMS,
   clickItem,
   extendItems,
-  inOrder,
   keepShown,
   rightClickItem,
   selectEvery,
@@ -80,13 +79,6 @@ describe("select every, right-click, order", () => {
     const group = clickItem(single("a"), "c", order, ctrl);
     expect(rightClickItem(group, "c")).toBe(group);
     expect(ids(rightClickItem(group, "d"))).toEqual(["d"]);
-  });
-
-  it("lists the selection in display order, not click order", () => {
-    let s = single("d");
-    s = clickItem(s, "a", order, ctrl);
-    s = clickItem(s, "c", order, ctrl);
-    expect(inOrder(s, order)).toEqual(["a", "c", "d"]);
   });
 
   it("drops rows that are no longer shown", () => {

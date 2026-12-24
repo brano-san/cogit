@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { sortRows } from "./file-columns";
 import { clickFile, fileGroup, groupKeys, mergeIndex, pathsBySection, selectAllKeys, stagedShown } from "./files-panel";
 import { EMPTY_SELECTION, shownMarks } from "./multi-select";
-import { changesFirst, hiddenFiles, untrackedCount, groupByDirectory, foldersOf, fileNavigation } from "./file-view";
+import { changesFirst, hiddenFiles, untrackedCount, groupByDirectory, fileNavigation } from "./file-view";
 import { findTypedIndex } from "./list-keys";
 import { fileState } from "./file-state";
 
@@ -108,14 +108,11 @@ it("builds the index without tuples and avoids extra arrays for untracked counts
   expect([map.mock.calls.length,filter.mock.calls.length]).toEqual([0,0]);
 });
 
-it("selects the touched pane without probing every key and extracts folders directly", () => {
-  const rows = groupByDirectory(files,true);
-  const flat = vi.spyOn(rows, "flatMap");
-  expect(foldersOf(rows).length).toBe(600);
+it("selects the touched pane without probing every key", () => {
   const marks = new Set<string>();
   const has = vi.spyOn(marks,"has");
   expect(selectAllKeys([files.map(f=>f.path),["a"]],1,marks)).toEqual(["a"]);
-  expect([has.mock.calls.length,flat.mock.calls.length]).toEqual([0,0]);
+  expect(has.mock.calls.length).toBe(0);
 });
 
 it("counts a new filter without rescanning the working tree or copying selected file objects", () => {

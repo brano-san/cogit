@@ -899,27 +899,6 @@ export function matchRanges(text: string, query: string): [number, number][] {
   return ranges;
 }
 
-/** Which settings the draft moved. Key by key, not by serialising both sides: the
-    dialog asks on every keystroke, and JSON also calls two keymaps different when they
-    hold the same bindings in another order. */
-export function changedKeys(draft: Settings, saved: Settings): (keyof Settings)[] {
-  return (Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]).filter(
-    (key) => !sameValue(draft[key], saved[key]),
-  );
-}
-
-/** A list setting is a new array after every edit; equal items are an unchanged value. */
-function sameValue(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
-  }
-  // A user command is an object, rebuilt on every edit and on every read of the file.
-  if (typeof a === "object" && a !== null && typeof b === "object" && b !== null) {
-    return JSON.stringify(a) === JSON.stringify(b);
-  }
-  return a === b;
-}
-
 export function sameKeymap(
   draft: Readonly<Record<string, string>>,
   saved: Readonly<Record<string, string>>,

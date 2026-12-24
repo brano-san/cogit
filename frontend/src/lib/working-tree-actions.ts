@@ -1,5 +1,5 @@
 import { isChange } from "./stage-all";
-import type { RepoId } from "$lib/ipc";
+import type { RepoId, WorkingState } from "$lib/ipc";
 
 export interface WorkingTreeFiles {
   loaded?: boolean;
@@ -9,12 +9,14 @@ export interface WorkingTreeFiles {
 
 /** What the Working Tree row's menu (`RefActions`) borrows from App and the stores. */
 export interface WorkingTreeHost {
-  stage(repo: RepoId, paths: string[]): Promise<void>;
-  unstage(repo: RepoId, paths: string[]): Promise<void>;
-  discard(repo: RepoId, paths: string[]): Promise<void>;
-  /** App's `mutate`: runs the write and refreshes what depends on `paths`, the open diff
+  /** The counters read back after the write go on to the refresh, which else reads them again. */
+  stage(repo: RepoId, paths: string[]): Promise<WorkingState | null>;
+  unstage(repo: RepoId, paths: string[]): Promise<WorkingState | null>;
+  discard(repo: RepoId, paths: string[]): Promise<WorkingState | null>;
+  /** `workbench.mutate`: runs the write and refreshes what depends on `paths`, the open diff
       among them. */
   mutate(step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack: boolean): Promise<boolean>;
+  mutateIndex: WorkingTreeHost["mutate"];
   confirmDiscard(paths: string[]): Promise<boolean>;
   /** Shows the Commit Message panel if it is hidden, then puts the cursor in it. */
   focusCommit(): Promise<unknown>;
@@ -42,9 +44,9 @@ export async function runWorkingTreeAction(
   const paths = picked ? targets().filter((path) => picked.has(path)) : targets();
   if (!paths.length) return;
   if (name === "wt-stage") {
-    await host.mutate((repo) => host.stage(repo, paths), paths, true);
+    await host.mutateIndex((repo) => host.stage(repo, paths), paths, true);
   } else if (name === "wt-unstage") {
-    await host.mutate((repo) => host.unstage(repo, paths), paths, true);
+    await host.mutateIndex((repo) => host.unstage(repo, paths), paths, true);
   } else if (name === "wt-discard") {
     if (!(await host.confirmDiscard(paths)) || !current()) return;
     await host.mutate((repo) => host.discard(repo, paths), paths, true);

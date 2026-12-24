@@ -269,7 +269,6 @@ describe("the queue the window reads and the footer and taskbar watch", () => {
     await errorWindow.command(event(1, { summary: "a" }));
     await errorWindow.command(event(2, { summary: "b" }));
     expect(errorWindow.unviewed).toBe(2);
-    expect(errorWindow.unviewedErrors).toBe(2);
 
     act("viewed", 2);
 

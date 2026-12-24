@@ -110,8 +110,8 @@ class DiffEditStore {
       const choice = await unsavedPrompt.ask("Unsaved Edits", opened.path, cancellable);
       if (choice === "cancel" || this.opened !== opened || this.saving || this.reloading) return false;
       const session = this.#session;
-      if (choice === "save" && !(await this.save(this.currentText()))) return false;
-      if (this.#session !== session || (choice === "save" && this.dirty)) return false;
+      if (choice === "save" && !(await this.saveAll())) return false;
+      if (this.#session !== session) return false;
     }
     this.stop();
     return true;
@@ -139,6 +139,11 @@ class DiffEditStore {
     this.error = null;
     this.#last = null;
     this.#pane = null;
+  }
+
+  /** Before the editor goes: false also when something was typed during the write. */
+  async saveAll(): Promise<boolean> {
+    return (await this.save(this.currentText())) && !this.dirty;
   }
 
   /** `force`: Keep Mine, over whatever is on disk now. True when the file is written. */

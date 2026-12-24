@@ -89,6 +89,19 @@ pub fn pasted_patch(text: &str) -> String {
     }
 }
 
+/// What `git apply` can read back whatever the user's config says: Git for Windows converts
+/// `.docx` and `.pdf` to text by default, and `diff.noprefix` drops the prefixes.
+const PATCH_DIFF: &[&str] = &[
+    "diff",
+    "--binary",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--submodule=short",
+];
+
 impl RepoHandle {
     /// Oldest first; a merge is refused, as `format-patch` would silently leave it out.
     pub fn format_patches(&self, commits: &[String]) -> Result<Vec<PatchFile>> {
@@ -140,7 +153,7 @@ impl RepoHandle {
         };
         let mut patch = Vec::new();
         for batch in crate::runner::command_line_batches(&paths) {
-            let mut args = vec!["diff", "--binary", "--no-color", "--no-ext-diff"];
+            let mut args = PATCH_DIFF.to_vec();
             if staged {
                 args.push("--cached");
             }
@@ -178,16 +191,8 @@ impl RepoHandle {
 
     /// `diff --no-index` exits 1 when the sides differ, which they always do here.
     fn new_file_patch(&self, path: &str) -> Result<Vec<u8>> {
-        let args = [
-            "diff",
-            "--no-index",
-            "--binary",
-            "--no-color",
-            "--no-ext-diff",
-            "--",
-            "/dev/null",
-            path,
-        ];
+        let mut args = PATCH_DIFF.to_vec();
+        args.extend(["--no-index", "--", "/dev/null", path]);
         let started = std::time::Instant::now();
         let mut command = self.base_git(&args);
         let output = self.raw_output(&mut command, &args, None, started)?;

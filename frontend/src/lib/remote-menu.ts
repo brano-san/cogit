@@ -2,7 +2,7 @@ import type { PaletteCommand } from "./palette";
 import type { Submodule } from "./ipc";
 import { moduleKey } from "./module-tree";
 
-/** Remote ▸ Synchronise, Add Remote, Submodule, Subtree and LFS, and Repository ▸ Settings (#42, #45,
+/** Remote ▸ Synchronize, Add Remote, Submodule, Subtree and LFS, and Repository ▸ Settings (#42, #45,
     #46): what each is called, when it is offered and why not. Ids are the native menu's. */
 
 export type SubmoduleAction =
@@ -25,7 +25,7 @@ export interface RemoteMenuContext {
   /** `undefined` while it is still being asked, `null` when git has no `lfs` command. */
   lfs: string | null | undefined;
   files: readonly string[];
-  /** Why Synchronise cannot run with a remote there: the toolbar's Sync rule (`reasonOf`),
+  /** Why Synchronize cannot run with a remote there: the toolbar's Sync rule (`reasonOf`),
       which wants HEAD on a branch that tracks one. */
   syncBlocked?: string;
 }

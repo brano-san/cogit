@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { shortOid } from "./format";
 import type { Branch, Tag } from "$lib/ipc";
 import { filterRevisions, revisionOptions, stepOption } from "./revision-options";
 
@@ -20,6 +21,7 @@ describe("revisionOptions", () => {
       ["Tags", "v1"],
     ]);
     expect(options[1]!.value).toBe("c".repeat(40));
+    expect(options[1]!.hint).toBe(shortOid("c".repeat(40)));
   });
 
   it("leaves out the selected commit when none is selected and the remote HEAD alias", () => {

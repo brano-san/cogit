@@ -857,7 +857,7 @@ export const commands = {
 	generateCommitMessage: (repo: RepoId, request: AiMessageRequest, onChunk: Channel<AiChunk>) => typedError<AiMessage, GitError>(__TAURI_INVOKE("generate_commit_message", { repo, request, onChunk })),
 	listHooks: (repo: RepoId) => typedError<HookOverview, GitError>(__TAURI_INVOKE("list_hooks", { repo })),
 	readHook: (repo: RepoId, name: string) => typedError<string, GitError>(__TAURI_INVOKE("read_hook", { repo, name })),
-	writeHook: (repo: RepoId, name: string, body: string) => typedError<null, GitError>(__TAURI_INVOKE("write_hook", { repo, name, body })),
+	writeHook: (repo: RepoId, name: string, body: string, expected: string | null) => typedError<null, GitError>(__TAURI_INVOKE("write_hook", { repo, name, body, expected })),
 	setHookEnabled: (repo: RepoId, name: string, enabled: boolean) => typedError<null, GitError>(__TAURI_INVOKE("set_hook_enabled", { repo, name, enabled })),
 	useHooksPath: (repo: RepoId, path: string) => typedError<null, GitError>(__TAURI_INVOKE("use_hooks_path", { repo, path })),
 	runHook: (repo: RepoId, name: string) => typedError<HookRun, GitError>(__TAURI_INVOKE("run_hook", { repo, name })),
@@ -2298,6 +2298,11 @@ export type IgnoreDraft = {
 	scope: IgnoreScope,
 	dir: string,
 	text: string,
+	/**
+	 *  `IgnoreFile::text` as it was read: a save over anything else is refused. `None` from
+	 *  an app that does not send it.
+	 */
+	expected?: string | null,
 };
 
 export type IgnoreFile = {
@@ -2306,6 +2311,8 @@ export type IgnoreFile = {
 	path: string,
 	text: string,
 	exists: boolean,
+	/**  Why the file cannot be edited here; `text` is then only for reading. */
+	problem?: string | null,
 };
 
 export type IgnoreHit = {
@@ -3018,7 +3025,7 @@ export type RepoPulse = {
 	branch: string | null,
 	/**  On a detached HEAD, a branch whose tip it is, else `abc1234: subject` (`detached_name`). */
 	branchAt: string | null,
-	/**  HEAD's branch has an upstream and its remote-tracking ref exists locally. */
+	/**  HEAD's branch has an upstream, and the ref it is read from exists here. */
 	tracked: boolean,
 	ahead: number,
 	behind: number,

@@ -3,16 +3,13 @@
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
   import CopyButton from "$components/common/CopyButton.svelte";
-  import { commandLogText, type CommandRow } from "$lib/ipc";
+  import { commandLogText } from "$lib/ipc";
+  import { folderName } from "$lib/repo-list";
   import { kindOf, output, type RowKind } from "$stores/output.svelte";
 
   let { height }: { height: number } = $props();
 
   const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
-
-  function repoName(entry: CommandRow): string {
-    return entry.repo.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? entry.repo;
-  }
 
   const TOGGLES: readonly { kind: RowKind; label: string }[] = [
     { kind: "error", label: "Errors" },
@@ -83,7 +80,7 @@
         >
           <span class="when tabular truncate">{clock.format(entry.startedAtMs)}</span>
           <span class="what truncate">{entry.operation}</span>
-          <span class="where truncate" title={entry.repo}>{repoName(entry)}</span>
+          <span class="where truncate" title={entry.repo}>{folderName(entry.repo)}</span>
           <span class="cmd mono truncate">{entry.command}</span>
           <span class="num tabular truncate">{entry.exitCode ?? "?"}</span>
           <span class="num tabular truncate">{entry.durationMs} ms</span>

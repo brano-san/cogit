@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "$lib/ipc";
-import { changeCount, emptyText, filesPanelList, mergedSide, mergeIndex, pairMemo, selectAllKeys, sameLists, sameShapes, stagedShown, type FilesPanelInput } from "./files-panel";
+import { emptyText, filesPanelList, mergedSide, mergeIndex, pairMemo, selectAllKeys, sameLists, sameShapes, stagedShown, type FilesPanelInput } from "./files-panel";
 
 const base: FilesPanelInput = {
   content: true,
@@ -150,19 +150,6 @@ describe("sameShapes", () => {
     expect(sameShapes(before, [{ title: "Unstaged" }, { title: "Staged" }])).not.toBe(before);
     expect(sameShapes(before, [{ title: "Unstaged" }, { title: "Staged", side: "index", hideWhenEmpty: true }])).not.toBe(before);
     expect(sameShapes(before, [{ title: "Unstaged" }])).toEqual([{ title: "Unstaged", side: undefined, hideWhenEmpty: false }]);
-  });
-});
-
-// A filter over a clean tree listed 86 unchanged files under "Unstaged (86)".
-describe("changeCount", () => {
-  it("counts the changes a list shows, not the unchanged files beside them", () => {
-    const files = [
-      { path: "a", status: "modified" },
-      { path: "b", status: "unchanged" },
-      { path: "c", status: "untracked" },
-    ] as const;
-    expect(changeCount(files)).toBe(2);
-    expect(changeCount([files[1]])).toBe(0);
   });
 });
 

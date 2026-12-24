@@ -107,11 +107,6 @@ export function conflictsLeftLabel(count: number): string {
   return count === 1 ? "1 conflict left" : `${count} conflicts left`;
 }
 
-/** The current lines of each hunk, read out of the Result by the spans. */
-export function hunkTexts(lines: readonly string[], spans: readonly Span[]): Map<number, string[]> {
-  return new Map(spans.map((span) => [span.id, lines.slice(span.start, span.start + span.count)]));
-}
-
 /** Which gutter buttons make a difference: not the ones that would put back what is there. */
 export function visibleActions(hunk: Hunk, current: readonly string[]): { ours: boolean; theirs: boolean } {
   return { ours: !equalLines(current, hunk.ours), theirs: !equalLines(current, hunk.theirs) };

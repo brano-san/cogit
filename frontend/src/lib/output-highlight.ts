@@ -32,11 +32,6 @@ function normalized(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\n$/, "");
 }
 
-export function highlightStream(text: string): HighlightedLine[] {
-  const stream = normalized(text);
-  return stream ? stream.split("\n").map((line) => ({ text: line, kind: classifyLine(line) })) : [];
-}
-
 export function logContent(stdout: string, stderr: string) {
   const out = stdout.trim() ? normalized(stdout) : "";
   const err = stderr.trim() ? normalized(stderr) : "";

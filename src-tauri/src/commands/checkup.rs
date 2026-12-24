@@ -97,9 +97,13 @@ pub async fn save_ignore_file(
     draft: git_engine::IgnoreDraft,
 ) -> Result<(), GitError> {
     let app_state = state.state.clone();
-    blocking("save_ignore_file", move || {
-        app_state.save_ignore_file(repo, &draft)
-    })
+    mutating(
+        &state.state,
+        repo,
+        OperationKind::Other,
+        "save_ignore_file",
+        move || app_state.save_ignore_file(repo, &draft),
+    )
     .await
 }
 
