@@ -51,7 +51,6 @@
     GRAPH_STRIPES,
     GRAPH_TIME_FORMAT,
     rightCells,
-    rowTextX,
     type GraphColumn,
     type GraphDensity,
     type GraphTimeFormat,
@@ -372,8 +371,6 @@
     return (lastRange = next);
   });
 
-  const clipX = Number.POSITIVE_INFINITY;
-
   const headOid = $derived.by(() => {
     const head = repository.current?.head;
     return head && head.kind !== "unborn" ? head.oid : null;
@@ -416,9 +413,8 @@
   );
   /** Right of every line drawn through the header rows: those of HEAD's row run up to them. */
   const headerX = $derived(
-    rowTextX(
+    textX(
       Math.max((headerLane ?? 0) + 1, treeLayout?.width ?? 0, wtAt > 0 ? (graph.rowAt(wtAt)?.layout.width ?? 0) : 0),
-      clipX,
     ),
   );
   const commitEdge = (listRow: number) => (listRow <= wtAt ? listRow : Math.max(listRow - headerRows, wtAt));
@@ -626,9 +622,7 @@
     })),
   );
   /** The canvas only has to reach the widest row on screen. */
-  const canvasWidth = $derived(
-    Math.min(Math.max(headerX, ...drawn.map(({ layout }) => textX(layout.width))), clipX),
-  );
+  const canvasWidth = $derived(Math.max(headerX, ...drawn.map(({ layout }) => textX(layout.width))));
   function bisectPaint(oid: string) {
     const look = looks.get(oid);
     return look && { dot: dotToken(look), tint: rowToken(look) };
@@ -936,7 +930,6 @@
           {selectedRows}
           {hoverRow}
           focusLane={focus}
-          {clipX}
           {stripes}
           {rowHeight}
         />
@@ -1004,7 +997,7 @@
             }]}
             data-ref={ondrop ? `commit:${item.entry.commit.oid}` : undefined}
             style:top="{(item.listRow - range.start) * rowHeight}px"
-            style:padding-left="{rowTextX(item.entry.layout.width, clipX)}px"
+            style:padding-left="{textX(item.entry.layout.width)}px"
             onpointerenter={() => hover(item.entry.commit.oid)}
           >
             {#if look?.tag}
@@ -1021,7 +1014,6 @@
               avatar={item.avatar}
               {trailers}
               {now}
-              {clipX}
               onrefmenu={onrefcontext && ((label, event) => refMenu(label, item.entry.commit.oid, event))}
               onrefactivate={onrefactivate && ((label) => refActivate(label, item.entry.commit.oid))}
               {describeEnd}

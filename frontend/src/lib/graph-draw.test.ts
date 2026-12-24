@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { allocatedBytes, msPerCall, report } from "$lib/graph-bench-probe";
 import { paintGraph, type DrawnRow, type GraphScene } from "$lib/graph-draw";
-import { GRAPH } from "$lib/graph-geometry";
+import { GRAPH, textX } from "$lib/graph-geometry";
 import type { RowPaint } from "$lib/graph-style";
 import type { GraphRow, Segment } from "$lib/ipc";
 
@@ -130,7 +130,6 @@ const scene = (over: Partial<GraphScene> = {}): GraphScene => ({
   selectedRows: [14, 40],
   hoverRow: 33,
   focusLane: 2,
-  clipX: Number.POSITIVE_INFINITY,
   stripes: true,
   coloring: "branch",
   ...over,
@@ -199,7 +198,13 @@ describe("paintGraph", () => {
       expect(record({ coloring, workingTreeLayout: LAYOUTS[5] ?? null }).log).toMatchSnapshot(coloring);
     }
     expect(record({ rows: ROWS.map((row) => ({ ...row, paint: undefined })), coloring: "mergeable" }).log).toMatchSnapshot("unpainted");
-    expect(record({ clipX: 60 }).log).toMatchSnapshot("clipped");
+    const wide = ROWS.map((row) => ({ ...row, layout: { ...row.layout, width: GRAPH.maxColumns + 1 } }));
+    expect(record({ rows: wide }).log.slice(-4)).toEqual([
+      "stop 0 transparent",
+      "stop 1 var(--bg-editor)",
+      "fillStyle gradient",
+      `fillRect ${textX(GRAPH.maxColumns) - GRAPH.textGap - GRAPH.laneWidth},0,${GRAPH.laneWidth},1920`,
+    ]);
   });
 
   it("allocates little per frame", { timeout: 60_000 }, async () => {

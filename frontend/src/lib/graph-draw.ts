@@ -51,7 +51,6 @@ export interface GraphScene {
   selectedRows: readonly number[];
   hoverRow: number | null;
   focusLane: number | null;
-  clipX: number;
   stripes: boolean;
   coloring: GraphColoring;
   /** The device pixels the canvas is drawn on; nodes snap to them. CSS pixels when absent. */
@@ -123,7 +122,6 @@ export function paintGraph(context: CanvasRenderingContext2D, scene: GraphScene,
     selectedRows,
     hoverRow,
     focusLane,
-    clipX,
     stripes,
     coloring,
     grid = CSS_GRID,
@@ -136,7 +134,7 @@ export function paintGraph(context: CanvasRenderingContext2D, scene: GraphScene,
   const panel = token("--bg-editor");
   const ink = (name: string, alpha: number) => inkOf(token(name) || line, alpha, panel);
 
-  const edge = Math.min(textX(GRAPH.maxColumns), clipX) - GRAPH.textGap;
+  const edge = textX(GRAPH.maxColumns) - GRAPH.textGap;
   context.save();
   context.beginPath();
   context.rect(0, 0, edge, height);
@@ -273,7 +271,7 @@ export function paintGraph(context: CanvasRenderingContext2D, scene: GraphScene,
     context.lineWidth = sizes.ringStroke;
     context.strokeStyle = ringInk;
     context.stroke();
-    // A row wider than the cap or the room left is cut off with a fade, not a hard edge.
+    // A row wider than the cap is cut off with a fade, not a hard edge.
     if (laneX(row.layout.width - 1) + GRAPH.laneWidth / 2 > edge) wide = true;
   }
   behind.length = 0;
