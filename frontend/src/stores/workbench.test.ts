@@ -149,6 +149,17 @@ describe("after a commit", () => {
   });
 });
 
+// The menu of the Working Tree row names the repository it was opened over.
+it.each(["mutate", "mutateIndex"] as const)("%s works in the repository it is given, not the one on screen", async (name) => {
+  repository.adopt(summary(B, "/B"));
+  calls.length = 0;
+  const step = vi.fn(async () => null);
+  await workbench[name](step, ["a.txt"], true, A);
+
+  expect(step.mock.calls).toEqual([[A]]);
+  expect(calls).toEqual([]);
+});
+
 describe("Apply Patch", () => {
   const paused = () => answers.set("repoRefs", () => ({ ...summary(A, "/A"), state: { kind: "applyingPatches" } }));
 

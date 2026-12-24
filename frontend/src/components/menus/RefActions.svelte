@@ -1137,7 +1137,7 @@
       unstage: (repo, paths) => worktree.unstage(repo, paths),
       discard: (repo, paths) => worktree.discard(repo, paths),
       mutate: (step, paths, readsBack) => workbench.mutate(step, paths, readsBack, id),
-      mutateIndex: (step, paths, readsBack) => workbench.mutateIndex(step, paths, readsBack),
+      mutateIndex: (step, paths, readsBack) => workbench.mutateIndex(step, paths, readsBack, id),
       confirmDiscard: (paths) =>
         confirmation.ask({
           title: "Discard Changes",

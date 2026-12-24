@@ -202,8 +202,13 @@ class Workbench {
 
   /** `mutate` for a change of the index or of an ignore file alone. Not Discard: its backup
       commit is one of the Lost Commits. */
-  async mutateIndex(step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack = false): Promise<boolean> {
-    return runMutation(this.#mutation, step, paths, readsBack, undefined, false);
+  async mutateIndex(
+    step: (repo: RepoId) => Promise<unknown>,
+    paths: string[],
+    readsBack = false,
+    repo?: RepoId,
+  ): Promise<boolean> {
+    return runMutation(this.#mutation, step, paths, readsBack, repo, false);
   }
 
   /** True also when git stopped half way, on conflicts or a paused `am`: the patch is in
