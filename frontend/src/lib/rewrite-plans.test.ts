@@ -40,6 +40,10 @@ describe("rewordPlan", () => {
     expect(next?.[2]).toEqual({ oid: "c", action: "reword", message: "Third\n\nbody" });
     expect(next?.[0]).toEqual(plan[0]);
   });
+
+  it("marks a message of one line as whole, so the old body goes", () => {
+    expect(rewordPlan(plan, "c", "third")?.[2]?.message).toBe("third\n");
+  });
 });
 
 describe("squashPlan", () => {

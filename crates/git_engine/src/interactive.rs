@@ -306,7 +306,8 @@ impl RepoHandle {
     /// The editor hands every row back the subject `rebase_todo` gave it, listed again in
     /// `subjects`. A message the user left alone is not a new one: rewriting a squash with it
     /// would throw away the message git combined. A new subject on its own replaces the
-    /// subject and keeps the body under it.
+    /// subject and keeps the body under it; with a line break after it, it is the whole
+    /// message (Edit Message), and the body goes.
     fn settled_messages(
         &self,
         plan: &[TodoEntry],
@@ -320,12 +321,15 @@ impl RepoHandle {
                 if !matches!(entry.action, TodoAction::Reword | TodoAction::Squash) {
                     return Ok(entry.clone());
                 }
+                let whole = entry.action == TodoAction::Reword && asked.contains('\n');
                 let untouched = subjects
                     .get(entry.oid.as_str())
                     .is_some_and(|subject| subject.trim() == asked.trim());
-                let message = if untouched {
+                let message = if whole {
+                    Some(asked.to_owned())
+                } else if untouched {
                     None
-                } else if entry.action == TodoAction::Reword && !asked.contains('\n') {
+                } else if entry.action == TodoAction::Reword {
                     let current = self.commit_message(&entry.oid)?;
                     let (_, body) = crate::commit::split_message(&current);
                     Some(format!("{}\n\n{body}", asked.trim()).trim_end().to_owned())

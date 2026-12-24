@@ -729,3 +729,51 @@ fn rewording_keeps_a_body_written_with_crlf_or_in_another_encoding() {
         }
     }
 }
+
+// Edit Message sends the whole message, marked by its line break: the body it leaves out
+// stayed, and the rewrite counted as done.
+#[test]
+fn rewording_with_a_whole_message_of_one_line_drops_the_body() {
+    for root in [false, true] {
+        for subject in ["Old", "New"] {
+            let f = if root {
+                test_fixtures::Fixture::init().unwrap()
+            } else {
+                test_fixtures::linear(1).unwrap()
+            };
+            let base = if root {
+                "--root".to_owned()
+            } else {
+                f.oid("HEAD").unwrap()
+            };
+            commit_raw(&f, "a.txt", None, b"Old\n\npassword: hunter2\n");
+            f.commit_file(9, "after.txt", "after\n").unwrap();
+            let repo = open(&f);
+            let mut plan = repo.rebase_todo(&base).unwrap();
+            plan[0].action = TodoAction::Reword;
+            plan[0].message = Some(format!("{subject}\n"));
+
+            repo.interactive_rebase(&base, &plan).unwrap();
+
+            assert_eq!(message(&f, "HEAD~1"), subject, "root: {root}");
+        }
+    }
+}
+
+#[test]
+fn rewording_a_merge_is_refused_before_anything_moves() {
+    let f = with_a_merge();
+    let repo = open(&f);
+    let head = f.oid("HEAD").unwrap();
+    let merge = f.oid("HEAD~1").unwrap();
+    let base = f.oid("HEAD~2").unwrap();
+    let mut plan = repo.rebase_todo(&base).unwrap();
+    plan.push(TodoEntry {
+        message: Some("New\n".to_owned()),
+        ..entry(&merge, TodoAction::Reword)
+    });
+
+    assert!(repo.interactive_rebase(&base, &plan).is_err());
+    assert_eq!(repo.state().unwrap(), git_engine::RepoState::Clean);
+    assert_eq!(f.oid("HEAD").unwrap(), head);
+}

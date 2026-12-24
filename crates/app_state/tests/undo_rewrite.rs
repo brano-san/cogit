@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use app_state::{AppState, RepoId};
-use git_engine::{GcOptions, GitError, MaintenanceTask, ResetMode};
+use git_engine::{GcOptions, GitError, MaintenanceTask, ResetMode, TodoAction};
 
 fn open(f: &test_fixtures::Fixture) -> (AppState, RepoId) {
     let state = AppState::new();
@@ -394,4 +394,22 @@ fn a_stacked_branch_moved_since_the_rebase_stays() {
 
     let info = state.undo_rewrite_info(repo).unwrap().unwrap();
     assert_eq!(info.stacked, ["dev"]);
+}
+
+#[test]
+fn a_message_without_its_old_body_reaches_the_repository() {
+    let f = test_fixtures::linear(2).unwrap();
+    f.git(&["commit", "-q", "--amend", "-m", "Subject", "-m", "secret"])
+        .unwrap();
+    let (state, repo) = open(&f);
+    let mut plan = state.rebase_todo(repo, "HEAD~1").unwrap();
+    plan[0].action = TodoAction::Reword;
+    plan[0].message = Some("Subject\n".to_owned());
+
+    state
+        .interactive_rebase(repo, "HEAD~1", &plan, false)
+        .unwrap();
+
+    let message = f.git(&["log", "-1", "--format=%B"]).unwrap();
+    assert_eq!(message.trim_end(), "Subject");
 }
