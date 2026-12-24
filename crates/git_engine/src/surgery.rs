@@ -18,14 +18,15 @@ impl RepoHandle {
     }
 
     /// Refuses when a rollback of `paths` to `rev` would take edits that status does not
-    /// list. Git leaves a skip-worktree file alone unless `rev` has another version of it.
-    pub fn refuse_hidden_rollback(&self, rev: &str, paths: &[String]) -> Result<()> {
+    /// list; returns the ones it leaves. Git leaves a skip-worktree file alone unless `rev`
+    /// has another version of it.
+    pub fn refuse_hidden_rollback(&self, rev: &str, paths: &[String]) -> Result<Vec<String>> {
         let edits = self.hidden_edits(paths)?;
         if edits.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let tree = self.tree_of(self.resolve_commit(rev)?)?;
-        let mut lost = Vec::new();
+        let (mut lost, mut left) = (Vec::new(), Vec::new());
         for edit in edits {
             let there = tree
                 .lookup_entry_by_path(&edit.path)
@@ -37,9 +38,12 @@ impl RepoHandle {
             };
             if overwritten {
                 lost.push(edit);
+            } else {
+                left.push(edit.path);
             }
         }
-        refuse_losing(&lost)
+        refuse_losing(&lost)?;
+        Ok(left)
     }
 
     /// For what overwrites every file of `paths` (empty: all) with the version git knows.
@@ -56,18 +60,20 @@ impl RepoHandle {
         use gix::index::entry::Flags;
         let index = self.current_index()?;
         let within = crate::undo_paths::within(paths);
-        // In a sparse checkout git drops the flag of a file it finds on disk.
-        let sparse = self.sparse_checkout();
+        let listed = self.tracks_present_files();
         let mut edits = Vec::new();
         for entry in index.entries() {
-            let skipped = !sparse && entry.flags.contains(Flags::SKIP_WORKTREE);
+            let skipped = !listed && entry.flags.contains(Flags::SKIP_WORKTREE);
             if !skipped && !entry.flags.contains(Flags::ASSUME_VALID) {
+                continue;
+            }
+            if !within(entry.path(&index)) {
                 continue;
             }
             let path = std::str::from_utf8(entry.path(&index))
                 .map_err(|_| crate::worktree::unsupported_path())?;
             let on_disk = self.root().join(path).symlink_metadata();
-            if within(path) && on_disk.is_ok_and(|meta| meta.is_file()) {
+            if on_disk.is_ok_and(|meta| meta.is_file()) {
                 edits.push(HiddenEdit {
                     path: path.to_owned(),
                     skipped,
@@ -84,6 +90,11 @@ impl RepoHandle {
                 .map_err(|err| GitError::Internal(format!("git gave an id {hash}: {err}")))?;
         }
         edits.retain(|edit| edit.now != edit.staged);
+        // The filters make LF of a CRLF the index has too, which status leaves alone.
+        let names: Vec<String> = edits.iter().map(|edit| edit.path.clone()).collect();
+        let raw = self.hash_files(&["hash-object", "--no-filters", "--"], &names)?;
+        let mut raw = raw.into_iter();
+        edits.retain(|edit| raw.next() != Some(edit.staged.to_string()));
         Ok(edits)
     }
 

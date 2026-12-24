@@ -33,12 +33,17 @@ fn ancestors(path: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Which paths an operation on `paths` covers; an empty list is the whole tree.
-pub(crate) fn within(paths: &[String]) -> impl Fn(&str) -> bool {
-    let scope: HashSet<&str> = paths.iter().map(|p| p.trim_end_matches('/')).collect();
+/// Bytes, for a name that is not UTF-8 matters only inside the scope.
+pub(crate) fn within(paths: &[String]) -> impl Fn(&[u8]) -> bool {
+    let scope: HashSet<&[u8]> = paths
+        .iter()
+        .map(|path| path.trim_end_matches('/').as_bytes())
+        .collect();
     move |path| {
+        let mut slashes = path.iter().enumerate().filter(|(_, byte)| **byte == b'/');
         scope.is_empty()
             || scope.contains(path)
-            || ancestors(path).any(|folder| scope.contains(folder))
+            || slashes.any(|(at, _)| scope.contains(&path[..at]))
     }
 }
 
@@ -57,33 +62,30 @@ impl RepoHandle {
     /// whatever paths it was made of.
     pub fn files_in_stash(&self, stash: &str, paths: &[String]) -> Result<BTreeSet<String>> {
         let [base, index, worktree, untracked] = self.stash_trees(stash)?;
-        let within = within(paths);
-        let mut files = self.paths_between(&index, &worktree)?;
-        let new = self.paths_between(&self.repo.empty_tree(), &untracked)?;
+        let mut files = self.paths_between(&index, &worktree, |_| true)?;
+        let new = self.paths_between(&self.repo.empty_tree(), &untracked, |_| true)?;
         for folder in new.iter().flat_map(|path| ancestors(path)) {
             if file_at(&worktree, folder)?.is_some() {
                 files.insert(folder.to_owned());
             }
         }
         files.extend(new);
-        let staged = self.paths_between(&base, &index)?;
-        files.extend(staged.into_iter().filter(|path| within(path)));
+        files.extend(self.paths_between(&base, &index, within(paths))?);
         Ok(files)
     }
 
     /// The files of `paths` that a rollback to `rev` changes in a clean tree.
     pub fn files_unlike_head(&self, rev: &str, paths: &[String]) -> Result<BTreeSet<String>> {
-        let within = within(paths);
         let head = self.tree_of(self.resolve_commit("HEAD")?)?;
-        let mut files = self.paths_between(&head, &self.tree_of(self.resolve_commit(rev)?)?)?;
-        files.retain(|path| within(path));
-        Ok(files)
+        let target = self.tree_of(self.resolve_commit(rev)?)?;
+        self.paths_between(&head, &target, within(paths))
     }
 
     fn paths_between(
         &self,
         before: &gix::Tree<'_>,
         after: &gix::Tree<'_>,
+        within: impl Fn(&[u8]) -> bool,
     ) -> Result<BTreeSet<String>> {
         let mut files = BTreeSet::new();
         let mut unreadable = false;
@@ -95,7 +97,8 @@ impl RepoHandle {
                 options.track_rewrites(None);
             })
             .for_each_to_obtain_tree(after, |change| {
-                if !change.entry_mode().is_tree() && !change.entry_mode().is_commit() {
+                let mode = change.entry_mode();
+                if !mode.is_tree() && !mode.is_commit() && within(change.location()) {
                     match std::str::from_utf8(change.location()) {
                         Ok(path) => drop(files.insert(path.to_owned())),
                         Err(_) => unreadable = true,

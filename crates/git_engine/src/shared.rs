@@ -1,5 +1,6 @@
 use crate::repo::env_free;
 use crate::{GitError, RepoHandle, Result};
+use gix::index::entry::Flags;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -157,11 +158,59 @@ impl RepoHandle {
         }
     }
 
-    /// `repo.status()` against [`RepoHandle::current_index`].
+    /// `repo.status()` against [`RepoHandle::current_index`], read as git reads it: gix
+    /// passes over every skip-worktree entry, git not over one whose file is on disk.
     pub(crate) fn status_platform(
         &self,
     ) -> Result<gix::status::Platform<'_, gix::progress::Discard>> {
-        Ok(self.start_status()?.index(self.current_index()?))
+        let mut index = self.current_index()?;
+        let present = self.present_outside_sparse(&index);
+        if !present.is_empty() {
+            let mut own = gix::index::File::clone(&index);
+            for at in present {
+                own.entries_mut()[at].flags.remove(Flags::SKIP_WORKTREE);
+            }
+            index = own.into();
+        }
+        Ok(self.start_status()?.index(index))
+    }
+
+    /// Whether git itself drops skip-worktree from a file it finds on disk.
+    pub(crate) fn tracks_present_files(&self) -> bool {
+        let config = self.repo.config_snapshot();
+        self.sparse_checkout()
+            && config.boolean("sparse.expectFilesOutsideOfPatterns") != Some(true)
+    }
+
+    /// The positions of the skip-worktree entries whose file is on disk all the same.
+    pub(crate) fn present_outside_sparse(&self, index: &gix::index::State) -> Vec<usize> {
+        let mut present = Vec::new();
+        if !self.tracks_present_files() {
+            return present;
+        }
+        let on_disk = |path: &[u8]| {
+            gix::path::from_byte_slice(path)
+                .is_ok_and(|path| self.root().join(path).symlink_metadata().is_ok())
+        };
+        // Most entries are in folders that are not there: one look answers for them all.
+        let mut missing: Option<&[u8]> = None;
+        for (at, entry) in index.entries().iter().enumerate() {
+            let path: &[u8] = entry.path(index);
+            if !entry.flags.contains(Flags::SKIP_WORKTREE)
+                || missing.is_some_and(|folder| path.starts_with(folder))
+            {
+                continue;
+            }
+            if on_disk(path) {
+                present.push(at);
+                continue;
+            }
+            let slashes = path.iter().enumerate().filter(|(_, byte)| **byte == b'/');
+            missing = slashes
+                .map(|(at, _)| &path[..=at])
+                .find(|folder| !on_disk(folder));
+        }
+        present
     }
 
     pub(crate) fn start_status(&self) -> Result<gix::status::Platform<'_, gix::progress::Discard>> {

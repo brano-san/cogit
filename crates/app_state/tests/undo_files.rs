@@ -609,3 +609,359 @@ fn undoing_a_delete_keeps_the_executable_bit_and_the_links() {
     assert_eq!(target("dangling"), std::path::Path::new("nowhere"));
     assert_eq!(text(&f, "real.txt"), "real\n");
 }
+
+// The stash held nothing of `x`: Undo of the rollback then deleted the file.
+#[test]
+fn a_rollback_of_the_tree_keeps_a_resolution_of_a_file_head_deleted() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "x.txt", "v1\n").unwrap();
+    f.git(&["switch", "-qc", "topic"]).unwrap();
+    f.commit_file(6, "x.txt", "theirs\n").unwrap();
+    f.git(&["switch", "-q", "-"]).unwrap();
+    f.git(&["rm", "-q", "x.txt"]).unwrap();
+    f.commit_staged(7, "delete x").unwrap();
+    assert!(f.git(&["merge", "topic"]).is_err());
+    assert_eq!(status(&f), "DU x.txt\n");
+    f.write_file("x.txt", "by hand\n").unwrap();
+    let (state, repo) = open(&f);
+
+    let err = state
+        .rollback_to(repo, "HEAD~1", &[])
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("x.txt"), "{err}");
+    assert_eq!(text(&f, "x.txt"), "by hand\n");
+    assert_eq!(status(&f), "DU x.txt\n");
+}
+
+// `hash-object` turns CRLF into LF even where the index has CRLF, which status leaves alone.
+#[test]
+fn a_crlf_file_behind_assume_unchanged_is_no_hidden_edit() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "crlf.txt", "a\r\nb\r\n").unwrap();
+    f.commit_file(6, "file0.txt", "second\n").unwrap();
+    f.git(&["config", "core.autocrlf", "true"]).unwrap();
+    f.git(&["update-index", "--assume-unchanged", "crlf.txt"])
+        .unwrap();
+    f.write_file("file0.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state.rollback_to(repo, "HEAD~1", &[]).unwrap();
+    state.undo_last(repo).unwrap();
+    state
+        .reset_to(repo, "HEAD", git_engine::ResetMode::Hard)
+        .unwrap();
+
+    assert_eq!(text(&f, "crlf.txt"), "a\r\nb\r\n");
+    f.write_file("crlf.txt", "a\r\nedited\r\n").unwrap();
+    assert!(
+        state
+            .reset_to(repo, "HEAD", git_engine::ResetMode::Hard)
+            .is_err()
+    );
+}
+
+/// The index entry `caf\xe9.txt`, which is not UTF-8, with `contents`.
+fn stage_latin1(f: &Fixture, contents: &str) {
+    use std::io::Write as _;
+    f.write_file("scratch", contents).unwrap();
+    let oid = f.git(&["hash-object", "-w", "scratch"]).unwrap();
+    std::fs::remove_file(f.path().join("scratch")).unwrap();
+    let mut line = format!("100644 {}\tdir/caf", oid.trim()).into_bytes();
+    line.extend(b"\xe9.txt\0");
+    let mut child = test_fixtures::git_command_in(f.path())
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&line).unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn a_rollback_of_one_file_ignores_an_unreadable_name_elsewhere() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "a.txt", "v1\n").unwrap();
+    stage_latin1(&f, "one\n");
+    f.commit_staged(6, "latin").unwrap();
+    f.write_file("a.txt", "v2\n").unwrap();
+    f.git(&["add", "a.txt"]).unwrap();
+    stage_latin1(&f, "two\n");
+    f.commit_staged(7, "second").unwrap();
+    let (state, repo) = open(&f);
+    let one = ["a.txt".to_owned()];
+
+    for flag in ["--no-assume-unchanged", "--assume-unchanged"] {
+        let mut names = test_fixtures::git_command_in(f.path());
+        names.args(["update-index", flag, "-z", "--stdin"]);
+        names.stdin(std::process::Stdio::piped());
+        let mut child = names.spawn().unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"dir/caf\xe9.txt\0").unwrap();
+        assert!(child.wait().unwrap().success());
+        f.write_file("a.txt", "work\n").unwrap();
+
+        state.rollback_to(repo, "HEAD~1", &one).unwrap();
+        assert_eq!(text(&f, "a.txt"), "v1\n");
+        state.undo_last(repo).unwrap();
+        assert_eq!(text(&f, "a.txt"), "work\n");
+    }
+    assert!(
+        state
+            .rollback_to(repo, "HEAD~1", &["dir".to_owned()])
+            .is_err()
+    );
+}
+
+// What the rollback left alone is not Undo's to write either.
+#[test]
+fn undoing_a_rollback_leaves_a_hidden_edit_equal_to_the_old_version() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(5, "same.txt", "v1\n").unwrap();
+    f.commit_file(6, "same.txt", "v2\n").unwrap();
+    f.commit_file(7, "file0.txt", "v2\n").unwrap();
+    f.git(&["update-index", "--assume-unchanged", "same.txt"])
+        .unwrap();
+    f.write_file("same.txt", "v1\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state.rollback_to(repo, "HEAD~2", &[]).unwrap();
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "file0.txt"), "v2\n");
+    assert_eq!(text(&f, "same.txt"), "v1\n");
+}
+
+// Status lists the staged side only; the stash of the path writes over the disk too.
+#[test]
+fn a_hidden_edit_over_a_staged_change_is_not_overwritten() {
+    for whole in [false, true] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(5, "file0.txt", "v2\n").unwrap();
+        f.write_file("file0.txt", "staged\n").unwrap();
+        f.git(&["add", "file0.txt"]).unwrap();
+        f.git(&["update-index", "--assume-unchanged", "file0.txt"])
+            .unwrap();
+        f.write_file("file0.txt", "hidden\n").unwrap();
+        let (state, repo) = open(&f);
+
+        let result = if whole {
+            state.rollback_to(repo, "HEAD~1", &[])
+        } else {
+            state.discard_paths(repo, &["file0.txt".to_owned()])
+        };
+        let undone = result.is_ok().then(|| state.undo_last(repo));
+
+        assert_eq!(text(&f, "file0.txt"), "hidden\n", "{result:?} {undone:?}");
+    }
+}
+
+/// A sparse checkout of `in`, and a file outside it that something put on disk and edited.
+fn edited_outside_the_cone() -> (Fixture, AppState, RepoId) {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(10, "in/a.txt", "v1\n").unwrap();
+    f.commit_file(11, "out/b.txt", "v1\n").unwrap();
+    f.commit_file(12, "out/b.txt", "v2\n").unwrap();
+    f.git(&["branch", "topic"]).unwrap();
+    f.commit_file(13, "in/a.txt", "v2\n").unwrap();
+    f.git(&["sparse-checkout", "set", "in"]).unwrap();
+    assert!(!f.path().join("out").exists());
+    std::fs::create_dir(f.path().join("out")).unwrap();
+    f.write_file("out/b.txt", "work\n").unwrap();
+    let (state, repo) = open(&f);
+    (f, state, repo)
+}
+
+// Git drops skip-worktree from a file it finds on disk; gix does not, so status was clean.
+#[test]
+fn a_hard_reset_keeps_an_edit_outside_a_sparse_checkout_for_undo() {
+    for rev in ["HEAD", "HEAD~2"] {
+        let (f, state, repo) = edited_outside_the_cone();
+
+        state
+            .reset_to(repo, rev, git_engine::ResetMode::Hard)
+            .unwrap();
+        state.undo_last(repo).unwrap();
+
+        assert_eq!(text(&f, "out/b.txt"), "work\n", "{rev}");
+        assert_eq!(status(&f), " M out/b.txt\n", "{rev}");
+    }
+}
+
+#[test]
+fn a_discard_keeps_an_edit_outside_a_sparse_checkout_for_undo() {
+    let (f, state, repo) = edited_outside_the_cone();
+
+    discard(&state, repo, "out/b.txt");
+    assert_eq!(status(&f), "");
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "out/b.txt"), "work\n");
+}
+
+#[test]
+fn a_rollback_keeps_an_edit_outside_a_sparse_checkout_for_undo() {
+    for paths in [&[][..], &["out/b.txt".to_owned()]] {
+        for rev in ["HEAD", "HEAD~2"] {
+            let (f, state, repo) = edited_outside_the_cone();
+
+            state.rollback_to(repo, rev, paths).unwrap();
+            state.undo_last(repo).unwrap();
+
+            assert_eq!(text(&f, "out/b.txt"), "work\n", "{rev} {paths:?}");
+        }
+    }
+}
+
+#[test]
+fn a_switch_carries_an_edit_outside_a_sparse_checkout_over() {
+    let (f, state, repo) = edited_outside_the_cone();
+    let topic = git_engine::CheckoutTarget::Branch {
+        name: "topic".to_owned(),
+    };
+
+    state
+        .switch_with_autostash(repo, &topic, "before switch", true)
+        .unwrap();
+
+    assert_eq!(text(&f, "in/a.txt"), "v1\n");
+    assert_eq!(text(&f, "out/b.txt"), "work\n");
+}
+
+#[test]
+fn a_split_waits_for_an_edit_outside_a_sparse_checkout() {
+    let (f, state, repo) = edited_outside_the_cone();
+    let head = f.oid("HEAD").unwrap();
+    f.git(&["commit", "-q", "--allow-empty", "-m", "on top"])
+        .unwrap();
+    let before = f.oid("HEAD").unwrap();
+
+    let split = state.split_off(repo, &head, &["in/a.txt".to_owned()], "part", true);
+
+    assert!(split.is_err());
+    assert_eq!(f.oid("HEAD").unwrap(), before);
+    assert_eq!(text(&f, "out/b.txt"), "work\n");
+}
+
+#[test]
+fn a_removed_worktree_keeps_an_edit_outside_its_sparse_checkout_for_undo() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.commit_file(10, "in/a.txt", "v1\n").unwrap();
+    f.commit_file(11, "out/b.txt", "v1\n").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().join("linked");
+    let path = dir.to_str().unwrap();
+    f.git(&["worktree", "add", "-q", "--detach", path]).unwrap();
+    f.git_in(&dir, &["sparse-checkout", "set", "in"]).unwrap();
+    std::fs::create_dir(dir.join("out")).unwrap();
+    std::fs::write(dir.join("out/b.txt"), "work\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state.remove_worktree(repo, path, true).unwrap();
+    assert!(!dir.exists());
+    state.undo_last(repo).unwrap();
+
+    let back = std::fs::read_to_string(dir.join("out/b.txt")).unwrap();
+    assert_eq!(back, "work\n");
+}
+
+#[test]
+fn an_undo_of_a_delete_that_fails_halfway_can_be_repeated() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("a.txt", "a\n").unwrap();
+    std::fs::create_dir(f.path().join("sub")).unwrap();
+    f.write_file("sub/b.txt", "b\n").unwrap();
+    let (state, repo) = open(&f);
+    let paths = ["a.txt".to_owned(), "sub/b.txt".to_owned()];
+    state
+        .move_to_trash(repo, &paths, |files| {
+            files.iter().try_for_each(std::fs::remove_file)?;
+            std::fs::remove_dir(f.path().join("sub"))
+        })
+        .unwrap();
+    f.write_file("sub", "in the way\n").unwrap();
+
+    let err = state.undo_last(repo).unwrap_err().to_string();
+    assert!(err.contains("git cat-file blob"), "{err}");
+    std::fs::remove_file(f.path().join("sub")).unwrap();
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "a.txt"), "a\n");
+    assert_eq!(text(&f, "sub/b.txt"), "b\n");
+}
+
+/// Two staged new files with edits on top, no commit yet, both discarded.
+fn discarded_before_the_first_commit() -> (Fixture, AppState, RepoId) {
+    let f = test_fixtures::empty().unwrap();
+    for name in ["a.txt", "b.txt"] {
+        f.write_file(name, "staged\n").unwrap();
+        f.git(&["add", name]).unwrap();
+        f.write_file(name, "work\n").unwrap();
+    }
+    let (state, repo) = open(&f);
+    let paths = ["a.txt".to_owned(), "b.txt".to_owned()];
+    state.discard_paths(repo, &paths).unwrap();
+    assert_eq!(text(&f, "b.txt"), "staged\n");
+    (f, state, repo)
+}
+
+fn read_only(f: &Fixture, name: &str, on: bool) {
+    let file = f.path().join(name);
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(on);
+    std::fs::set_permissions(&file, permissions).unwrap();
+}
+
+#[test]
+fn an_undo_of_a_discard_that_fails_halfway_can_be_repeated() {
+    let (f, state, repo) = discarded_before_the_first_commit();
+    read_only(&f, "b.txt", true);
+
+    let err = state.undo_last(repo).unwrap_err().to_string();
+    assert!(err.contains("git cat-file blob"), "{err}");
+    assert_eq!(text(&f, "a.txt"), "work\n");
+    read_only(&f, "b.txt", false);
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(text(&f, "a.txt"), "work\n");
+    assert_eq!(text(&f, "b.txt"), "work\n");
+}
+
+#[test]
+fn a_repeated_undo_still_refuses_over_a_later_edit() {
+    let (f, state, repo) = discarded_before_the_first_commit();
+    read_only(&f, "b.txt", true);
+    assert!(state.undo_last(repo).is_err());
+    read_only(&f, "b.txt", false);
+    f.write_file("a.txt", "later\n").unwrap();
+
+    for _ in 0..2 {
+        assert!(state.undo_last(repo).is_err());
+        assert_eq!(text(&f, "a.txt"), "later\n");
+        assert_eq!(text(&f, "b.txt"), "staged\n");
+    }
+}
+
+// The worktree was back, its changes were not, and the next Undo found the folder taken.
+#[test]
+fn an_undo_of_a_removed_worktree_that_fails_halfway_can_be_repeated() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["branch", "side"]).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().join("linked");
+    let path = dir.to_str().unwrap();
+    f.git(&["worktree", "add", "-q", path, "side"]).unwrap();
+    std::fs::write(dir.join("file0.txt"), "work\n").unwrap();
+    let (state, repo) = open(&f);
+    state.remove_worktree(repo, path, true).unwrap();
+    f.commit_file(5, "file0.txt", "conflicting\n").unwrap();
+    f.git(&["branch", "--force", "side"]).unwrap();
+
+    assert!(state.undo_last(repo).is_err());
+    f.git_in(&dir, &["reset", "-q", "--hard", "HEAD~1"])
+        .unwrap();
+    state.undo_last(repo).unwrap();
+
+    let back = std::fs::read_to_string(dir.join("file0.txt")).unwrap();
+    assert_eq!(back, "work\n");
+}

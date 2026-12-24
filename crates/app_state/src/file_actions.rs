@@ -47,7 +47,7 @@ impl AppState {
             }
         }
         let gone: Vec<String> = kept.iter().map(|file| file.path.clone()).collect();
-        let recovery = Recovery::Files { kept };
+        let recovery = Recovery::deleted(kept);
         self.record(repo, format!("Delete {}", named(&gone)), recovery);
         trashed
     }

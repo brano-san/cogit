@@ -292,3 +292,24 @@ fn a_clash_with_a_later_commit_stops_on_conflicts_and_undo_takes_it_back() {
     assert_eq!(status(&f), "");
     assert_eq!(text(&f, "lines.txt"), later);
 }
+
+// The files were back, the index was not, and the next Undo took them for later edits.
+#[test]
+fn an_undo_that_a_locked_index_stops_can_be_repeated() {
+    let f = stashed();
+    let (state, repo) = open(&f);
+    let before = status(&f);
+    state
+        .stash_apply_paths(repo, &oid(&state, repo), &paths(&EVERYTHING), true)
+        .unwrap();
+    assert_ne!(status(&f), before);
+    let lock = f.git_dir().join("index.lock");
+    std::fs::write(&lock, "").unwrap();
+
+    assert!(state.undo_last(repo).is_err());
+    std::fs::remove_file(&lock).unwrap();
+    state.undo_last(repo).unwrap();
+
+    assert_eq!(status(&f), before);
+    assert_eq!(text(&f, "file0.txt"), "content 0\n");
+}

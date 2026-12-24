@@ -725,6 +725,67 @@ fn undoing_a_finished_release_is_refused_once_a_branch_moved_on() {
     assert_eq!(refs(&f), before);
 }
 
+/// `feature/login` with one commit, finished; the refs as they were before.
+fn feature_finished() -> (test_fixtures::Fixture, AppState, RepoId, String) {
+    let f = test_fixtures::linear(2).unwrap();
+    let (state, repo) = open(&f);
+    let feature = git_engine::FlowKind::Feature;
+    state
+        .flow_init(repo, &git_engine::FlowConfig::default())
+        .unwrap();
+    state.flow_start(repo, feature, "login").unwrap();
+    f.commit_file(6, "login.txt", "work\n").unwrap();
+    let before = refs(&f);
+    state.flow_finish(repo, feature, "login", None).unwrap();
+    (f, state, repo, before)
+}
+
+// develop went back, then the branch could not be made: the work was on no branch, and the
+// next Undo refused because develop had moved.
+#[test]
+fn an_undo_of_a_finish_that_a_branch_name_blocks_changes_nothing() {
+    let (f, state, repo, before) = feature_finished();
+    f.git(&["branch", "feature/login/v2"]).unwrap();
+    let finished = refs(&f);
+
+    let err = format!("{:?}", state.undo_last(repo).unwrap_err());
+    assert!(err.contains("feature/login/v2"), "{err}");
+    assert_eq!(refs(&f), finished);
+
+    f.git(&["branch", "-D", "feature/login/v2"]).unwrap();
+    state.undo_last(repo).unwrap();
+    assert_eq!(refs(&f), before);
+    assert!(backups(&f).is_empty());
+}
+
+#[test]
+fn an_undo_of_a_finish_that_stops_halfway_can_be_repeated() {
+    for failing in [1, 2] {
+        let (f, state, repo, before) = feature_finished();
+        let hook = f.git_dir().join("hooks/reference-transaction");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = format!(
+            "#!/bin/sh\ntest \"$1\" = prepared || exit 0\ngrep -q feature/login || exit 0\n\
+             echo >> \"$GIT_DIR/seen\"\ntest $(wc -l < \"$GIT_DIR/seen\") -ne {failing}\n"
+        );
+        std::fs::write(&hook, script).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+
+        assert!(state.undo_last(repo).is_err(), "{failing}");
+        std::fs::remove_file(&hook).unwrap();
+        f.git(&["reflog", "expire", "--expire=now", "--all"])
+            .unwrap();
+        f.git(&["gc", "--quiet", "--prune=now"]).unwrap();
+        state.undo_last(repo).unwrap();
+
+        assert_eq!(refs(&f), before, "{failing}");
+        assert!(f.git(&["status", "--porcelain"]).unwrap().is_empty());
+        assert!(backups(&f).is_empty());
+    }
+}
+
 #[test]
 fn a_release_that_stops_on_the_way_back_to_develop_can_be_undone() {
     let (f, state, repo) = release_ready();

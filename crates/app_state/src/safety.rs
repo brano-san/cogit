@@ -42,10 +42,8 @@ pub enum Recovery {
         index: String,
         resolved: bool,
     },
-    /// Files deleted to the bin, each kept in the object store: undo writes them back.
-    Files {
-        kept: Vec<git_engine::KeptFile>,
-    },
+    /// Files deleted to the bin or discarded before the first commit, each kept in the
+    /// object store: undo writes them back over what is `left`, once that is unchanged.
     Discarded {
         kept: Vec<git_engine::KeptFile>,
         left: Vec<(String, Option<String>)>,
@@ -238,6 +236,46 @@ fn confirm_stacked(handle: &git_engine::RepoHandle, stacked: &mut Vec<StackedMov
 }
 
 impl Recovery {
+    pub(crate) fn deleted(kept: Vec<git_engine::KeptFile>) -> Self {
+        Self::Discarded {
+            left: kept.iter().map(|file| (file.path.clone(), None)).collect(),
+            kept,
+        }
+    }
+
+    /// Takes the files an Undo writes over as they are now; returns the ones that were not
+    /// as the operation left them.
+    fn reread(
+        &mut self,
+        handle: &git_engine::RepoHandle,
+    ) -> Result<Vec<String>, git_engine::GitError> {
+        fn take<T: PartialEq>(left: &mut [(String, T)], now: Vec<T>) -> Vec<String> {
+            let mut changed = Vec::new();
+            for ((path, was), now) in left.iter_mut().zip(now) {
+                if *was != now {
+                    changed.push(path.clone());
+                    *was = now;
+                }
+            }
+            changed
+        }
+        match self {
+            Self::Overwritten { left, .. } => {
+                let now = handle.file_states(left.iter().map(|(path, _)| path.clone()))?;
+                Ok(take(
+                    left,
+                    now.into_iter().map(|(_, state)| state).collect(),
+                ))
+            }
+            Self::Discarded { left, .. } | Self::StashPaths { left, .. } => {
+                let paths: Vec<String> = left.iter().map(|(path, _)| path.clone()).collect();
+                let now = handle.file_hashes(&paths)?;
+                Ok(take(left, now))
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
     /// The backups (`refs/cogit/backup`) this recovery puts back.
     fn backups(&self) -> Vec<&str> {
         match self {
@@ -252,13 +290,14 @@ impl Recovery {
             Self::Branch { oid, .. } | Self::Tag { oid, .. } | Self::MovedTag { oid, .. } => {
                 vec![oid.as_str()]
             }
+            Self::Finish { branch, .. } => branch.iter().map(|(_, oid, _)| oid.as_str()).collect(),
             _ => Vec::new(),
         }
     }
 
     fn kept_blobs(&self) -> Vec<&str> {
         match self {
-            Self::Files { kept } | Self::Discarded { kept, .. } | Self::Reset { kept, .. } => {
+            Self::Discarded { kept, .. } | Self::Reset { kept, .. } => {
                 kept.iter().map(|file| file.oid.as_str()).collect()
             }
             Self::StashPaths { kept, .. } => {
@@ -282,8 +321,7 @@ impl Recovery {
             Self::StashPaths { head, .. } => objects.push(head),
             Self::StashedHunks { stash, .. } => objects.push(stash),
             Self::Worktree { checkout, .. } => objects.push(checkout),
-            Self::Finish { branch, moved, .. } => {
-                objects.extend(branch.iter().map(|(_, oid, _)| oid.as_str()));
+            Self::Finish { moved, .. } => {
                 objects.extend(moved.iter().map(|each| each.oid.as_str()));
             }
             _ => {}
@@ -462,36 +500,9 @@ impl AppState {
             Recovery::Overwritten { stash, left } => {
                 let saved = reset_backups(None, stash.as_deref(), &[]);
                 let paths: Vec<String> = left.iter().map(|(path, _)| path.clone()).collect();
-                let now = handle.file_states(paths.clone())?;
-                let changed: Vec<String> = left
-                    .iter()
-                    .zip(&now)
-                    .filter(|(left, now)| left != now)
-                    .map(|((path, _), _)| path.clone())
-                    .collect();
-                if !changed.is_empty() {
-                    let err = git_engine::GitError::InvalidState(format!(
-                        "{} changed since. Undo would overwrite later edits.",
-                        crate::named(&changed)
-                    ));
-                    return Err(with_recovery(err, &saved));
-                }
-                if let Err(err) = handle.restore_files(stash.as_deref(), &paths) {
-                    // What a half-done restore wrote is no later edit: Undo can be repeated.
-                    if let Ok(now) = handle.file_states(paths)
-                        && let Some(item) = self
-                            .safety
-                            .write()
-                            .iter_mut()
-                            .find(|item| item.entry.id == held.entry.id)
-                    {
-                        item.recovery = Recovery::Overwritten {
-                            stash: stash.clone(),
-                            left: now,
-                        };
-                    }
-                    return Err(with_recovery(err, &saved));
-                }
+                self.write_files(&handle, &held, &saved, || {
+                    handle.restore_files(stash.as_deref(), &paths)
+                })?;
             }
             Recovery::Gitlink {
                 path,
@@ -514,10 +525,18 @@ impl AppState {
                 }
                 handle.unresolve(path, kept.as_deref(), *resolved)?;
             }
-            Recovery::Files { kept } => handle.write_back(kept)?,
-            Recovery::Discarded { kept, left } => handle.write_back_over(kept, left)?,
-            Recovery::StashPaths { head, kept, left } => {
-                handle.undo_stash_pick(head, kept, left)?
+            Recovery::Discarded { kept, left } => {
+                let saved = reset_backups(None, None, kept);
+                self.write_files(&handle, &held, &saved, || {
+                    handle.write_back_over(kept, left)
+                })?;
+            }
+            Recovery::StashPaths { head, kept, .. } => {
+                let files: Vec<_> = kept.iter().filter_map(|(_, file)| file.clone()).collect();
+                let saved = reset_backups(None, None, &files);
+                self.write_files(&handle, &held, &saved, || {
+                    handle.undo_stash_pick(head, kept)
+                })?;
             }
             Recovery::Branch {
                 name,
@@ -611,15 +630,8 @@ impl AppState {
                 )
                 .map_err(|err| with_recovery(err, &backups))?;
                 let checkpoint = |remaining: Recovery, backups: &str| {
-                    if let Some(item) = self
-                        .safety
-                        .write()
-                        .iter_mut()
-                        .find(|h| h.entry.id == held.entry.id)
-                    {
-                        item.recovery = remaining;
-                        item.entry.description = format!("Finish restoring reset. {backups}");
-                    }
+                    let description = format!("Finish restoring reset. {backups}");
+                    self.keep_undoable(held.entry.id, remaining, Some(description));
                 };
                 if let Err(err) = (|| {
                     if let Some(tree) = index {
@@ -644,12 +656,7 @@ impl AppState {
                 for (i, file) in kept.iter().enumerate() {
                     if let Err(err) = handle.write_back(std::slice::from_ref(file)) {
                         let backups = reset_backups(None, None, &kept[i..]);
-                        checkpoint(
-                            Recovery::Files {
-                                kept: kept[i..].to_vec(),
-                            },
-                            &backups,
-                        );
+                        checkpoint(Recovery::deleted(kept[i..].to_vec()), &backups);
                         for id in held.recovery.backups() {
                             self.unpin(&handle, repo, id, Some(held.entry.id));
                         }
@@ -669,7 +676,16 @@ impl AppState {
                 handle.write_git(&["update-ref", &format!("refs/tags/{name}"), oid, after])?;
             }
             Recovery::Finish { branch, moved, tag } => {
-                undo_finish(&handle, branch.as_ref(), moved, tag.as_ref())?;
+                let mut moved = moved.clone();
+                if let Err(err) = undo_finish(&handle, branch.as_ref(), &mut moved, tag.as_ref()) {
+                    let remaining = Recovery::Finish {
+                        branch: branch.clone(),
+                        moved,
+                        tag: tag.clone(),
+                    };
+                    self.keep_undoable(held.entry.id, remaining, None);
+                    return Err(err);
+                }
             }
             Recovery::Patch {
                 patch,
@@ -690,9 +706,17 @@ impl AppState {
                 checkout,
                 stash,
             } => {
-                handle.add_worktree(path, checkout, false)?;
-                git_engine::RepoHandle::open_exact(std::path::Path::new(path))?
-                    .stash_apply(stash)?;
+                let root = std::path::Path::new(path);
+                let wanted = git_engine::native_path(root);
+                let heads = handle.worktree_heads()?;
+                // An Undo that stopped at the stash has added it.
+                if !heads
+                    .iter()
+                    .any(|each| each.path == wanted && !each.missing)
+                {
+                    handle.add_worktree(path, checkout, false)?;
+                }
+                git_engine::RepoHandle::open_exact(root)?.stash_apply(stash)?;
             }
             Recovery::Sparse { before } => {
                 handle.sparse_apply(&git_engine::SparseChange::restoring(before))?;
@@ -727,6 +751,43 @@ impl AppState {
             tracing::error!(error = ?err, context = "refresh the index after undoing a worktree patch");
         }
         Ok(held.entry)
+    }
+
+    /// Refused while a file is not as the operation left it. What an Undo that stopped
+    /// halfway wrote is no later edit, so the entry takes that: Undo can be repeated.
+    fn write_files(
+        &self,
+        handle: &git_engine::RepoHandle,
+        held: &Undoable,
+        saved: &str,
+        write: impl FnOnce() -> Result<(), git_engine::GitError>,
+    ) -> Result<(), git_engine::GitError> {
+        let mut remaining = held.recovery.clone();
+        let changed = remaining.reread(handle)?;
+        if !changed.is_empty() {
+            let err = git_engine::GitError::InvalidState(format!(
+                "{} changed since. Undo would overwrite later edits.",
+                crate::named(&changed)
+            ));
+            return Err(with_recovery(err, saved));
+        }
+        write().map_err(|err| {
+            if remaining.reread(handle).is_ok() {
+                self.keep_undoable(held.entry.id, remaining, None);
+            }
+            with_recovery(err, saved)
+        })
+    }
+
+    /// What is left to undo of an entry whose Undo stopped halfway.
+    fn keep_undoable(&self, id: u32, remaining: Recovery, description: Option<String>) {
+        let mut safety = self.safety.write();
+        if let Some(item) = safety.iter_mut().find(|item| item.entry.id == id) {
+            item.recovery = remaining;
+            if let Some(description) = description {
+                item.entry.description = description;
+            }
+        }
     }
 
     /// For a discard or a rollback, whatever came of it: by now `stash` holds the only copy
@@ -794,13 +855,17 @@ fn bring_branch_back(
     upstream: Option<&str>,
 ) -> Result<(), git_engine::GitError> {
     handle.create_branch(name, Some(oid), false)?;
-    // `branch -d` took the config section; a remote branch gone since stays gone.
+    track_again(handle, name, upstream);
+    Ok(())
+}
+
+/// `branch -d` took the config section; a remote branch gone since stays gone.
+fn track_again(handle: &git_engine::RepoHandle, name: &str, upstream: Option<&str>) {
     if let Some(upstream) = upstream
         && let Err(err) = handle.set_upstream(name, Some(upstream))
     {
         tracing::warn!(error = ?err, branch = %name, "the branch is back without its upstream");
     }
-    Ok(())
 }
 
 fn ensure_tag_unmoved(
@@ -816,12 +881,13 @@ fn ensure_tag_unmoved(
     )))
 }
 
-/// Everything is checked before anything moves. The checked-out branch goes first: git can
-/// still refuse that one, over local changes.
+/// Everything is checked before anything moves. The checked-out branch goes first, for git
+/// can still refuse it over local changes, and leaves `moved`; the rest go all at once. A
+/// failure between the two leaves `moved` with what a repeated Undo has to do.
 fn undo_finish(
     handle: &git_engine::RepoHandle,
     branch: Option<&(String, String, Option<String>)>,
-    moved: &[StackedMove],
+    moved: &mut Vec<StackedMove>,
     tag: Option<&(String, String)>,
 ) -> Result<(), git_engine::GitError> {
     wait_for_the_operation(handle)?;
@@ -829,7 +895,8 @@ fn undo_finish(
         git_engine::Head::Branch { name, .. } => Some(name),
         _ => None,
     };
-    for each in moved {
+    let mut changes = Vec::new();
+    for each in moved.iter() {
         let tip = tip_of(handle, Some(&each.name));
         ensure_unmoved(handle, &each.name, tip.as_deref(), each.after.as_deref())?;
         if current.as_ref() != Some(&each.name) && handle.worktree_holding(&each.name)?.is_some() {
@@ -838,29 +905,38 @@ fn undo_finish(
                 each.name
             )));
         }
+        if current.as_ref() != Some(&each.name) {
+            let from = each.after.as_deref().unwrap_or_default();
+            changes.push(format!(
+                "update refs/heads/{} {} {from}",
+                each.name, each.oid
+            ));
+        }
     }
     if let Some((name, oid)) = tag {
         ensure_tag_unmoved(handle, name, oid)?;
+        changes.push(format!("delete refs/tags/{name} {oid}"));
     }
-    if let Some((name, ..)) = branch
-        && handle.branch_tip(name).is_ok()
-    {
-        return Err(git_engine::GitError::InvalidState(format!(
-            "Branch {name} exists again. Rename it before undoing."
-        )));
+    if let Some((name, oid, _)) = branch {
+        if handle.branch_tip(name).is_ok() {
+            return Err(git_engine::GitError::InvalidState(format!(
+                "Branch {name} exists again. Rename it before undoing."
+            )));
+        }
+        changes.push(format!("create refs/heads/{name} {oid}"));
     }
-    let (first, rest): (Vec<_>, Vec<_>) = moved
+    handle.update_refs(&changes, true)?;
+    if let Some(at) = moved
         .iter()
-        .partition(|each| current.as_ref() == Some(&each.name));
-    for each in first.into_iter().chain(rest) {
-        let from = each.after.as_deref().unwrap_or_default();
-        handle.undo_branch_move(&each.name, from, &each.oid)?;
+        .position(|each| current.as_ref() == Some(&each.name))
+    {
+        let from = moved[at].after.as_deref().unwrap_or_default();
+        handle.undo_branch_move(&moved[at].name, from, &moved[at].oid)?;
+        moved.remove(at);
     }
-    if let Some((name, oid)) = tag {
-        handle.write_git(&["update-ref", "-d", &format!("refs/tags/{name}"), oid])?;
-    }
-    if let Some((name, oid, upstream)) = branch {
-        bring_branch_back(handle, name, oid, upstream.as_deref())?;
+    handle.update_refs(&changes, false)?;
+    if let Some((name, _, upstream)) = branch {
+        track_again(handle, name, upstream.as_deref());
     }
     Ok(())
 }
