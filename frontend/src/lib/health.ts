@@ -1,4 +1,5 @@
 import type { GcOptions, GcPrune, HealthFinding, HealthIssue, MaintenanceTask } from "$lib/ipc";
+import { sizeText } from "./diff-summary";
 
 export interface HealthPlace {
   label: string;
@@ -138,12 +139,6 @@ export function gcPruneWarning(prune: GcPrune): string | null {
   return `This deletes ${what} instead of keeping them for two weeks, as git does by default, and drops the reflog entries that still lead to them: a commit you reset away, a stash you dropped or content you staged and never committed cannot be recovered afterwards. This cannot be undone.`;
 }
 
-function bytes(count: number): string {
-  if (count >= 1 << 30) return `${(count / (1 << 30)).toFixed(1)} GB`;
-  if (count >= 1 << 20) return `${(count / (1 << 20)).toFixed(1)} MB`;
-  return `${Math.round(count / 1024)} KB`;
-}
-
 export function placeOf(repoName: string, module: string): string {
   return module === "" ? repoName : `${repoName} [${module}]`;
 }
@@ -204,7 +199,7 @@ function detailOf(issue: HealthIssue): string | undefined {
     case "replacedHistory":
       return `${issue.count} replacement(s)`;
     case "housekeepingDue":
-      return `${issue.loose} loose object(s), ${issue.packs} pack(s), ${bytes(issue.packBytes)}`;
+      return `${issue.loose} loose object(s), ${issue.packs} pack(s), ${sizeText(issue.packBytes)}`;
     case "staleGcLock":
       return `gc.pid is ${issue.hours} h old`;
     case "staleCommitGraphLock":

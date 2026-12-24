@@ -14,14 +14,16 @@ const files = {
 
 function host(answer = true) {
   const writes: string[] = [];
+  const mutate = async (step: (repo: RepoId) => Promise<unknown>, _paths: string[], _readsBack: boolean) => {
+    await step(REPO);
+    return true;
+  };
   const done: WorkingTreeHost = {
-    stage: vi.fn(async () => void writes.push("stage")),
-    unstage: vi.fn(async () => void writes.push("unstage")),
-    discard: vi.fn(async () => void writes.push("discard")),
-    mutate: vi.fn(async (step: (repo: RepoId) => Promise<unknown>, _paths: string[], _readsBack: boolean) => {
-      await step(REPO);
-      return true;
-    }),
+    stage: vi.fn(async () => (writes.push("stage"), null)),
+    unstage: vi.fn(async () => (writes.push("unstage"), null)),
+    discard: vi.fn(async () => (writes.push("discard"), null)),
+    mutate: vi.fn(mutate),
+    mutateIndex: vi.fn(mutate),
     confirmDiscard: vi.fn(async () => answer),
     focusCommit: vi.fn(async () => {}),
   };
@@ -34,7 +36,7 @@ describe("runWorkingTreeAction", () => {
   it("names the files it stages, so the diff of one of them is read again", async () => {
     const { host: h, writes } = host();
     await runWorkingTreeAction("wt-stage", files, h);
-    expect(h.mutate).toHaveBeenCalledWith(expect.any(Function), ["a.txt", "new.txt"], true);
+    expect(h.mutateIndex).toHaveBeenCalledWith(expect.any(Function), ["a.txt", "new.txt"], true);
     expect(h.stage).toHaveBeenCalledWith(REPO, ["a.txt", "new.txt"]);
     expect(writes).toEqual(["stage"]);
   });
@@ -42,7 +44,7 @@ describe("runWorkingTreeAction", () => {
   it("names the files it unstages", async () => {
     const { host: h } = host();
     await runWorkingTreeAction("wt-unstage", files, h);
-    expect(h.mutate).toHaveBeenCalledWith(expect.any(Function), ["s.txt"], true);
+    expect(h.mutateIndex).toHaveBeenCalledWith(expect.any(Function), ["s.txt"], true);
     expect(h.unstage).toHaveBeenCalledWith(REPO, ["s.txt"]);
   });
 

@@ -88,15 +88,3 @@ export function reasonFor(requires: Requires, context: Context): string | undefi
   }
   return undefined;
 }
-
-/** The reason for every command in one pass, keyed by id, for a whole toolbar or menu. */
-export function reasons(
-  commands: Readonly<Record<string, Requires>>,
-  context: Context,
-): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {};
-  for (const [id, requires] of Object.entries(commands)) {
-    out[id] = reasonFor(requires, context);
-  }
-  return out;
-}

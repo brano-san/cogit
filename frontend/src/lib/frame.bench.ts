@@ -26,7 +26,7 @@ it("frame", async ({ bench }) => {
       })),
       height: 1000, scrollTop: 0, headRow: null, headLane: null, headerRow: 0, headerLane: null,
       workingTree: null, workingTreeLayout: null, selectedRows: [size-1], hoverRow: null, focusLane: null,
-      clipX: Infinity, stripes: true, coloring: "branch",
+      stripes: true, coloring: "branch",
     };
     let step = 0;
     await bench("paint 200 of " + size, () => {

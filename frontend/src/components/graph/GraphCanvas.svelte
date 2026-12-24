@@ -31,8 +31,6 @@
     hoverRow?: number | null;
     /** The lane drawn in front: the branch of the chosen commit. */
     focusLane?: number | null;
-    /** Where the graph area is cut so the row's right columns fit (#12); a fade marks it. */
-    clipX?: number;
     stripes?: boolean;
     /** Only to redraw when the density changes: geometry reads it from `GRAPH`. */
     rowHeight?: number;
@@ -52,7 +50,6 @@
     selectedRows = [],
     hoverRow = null,
     focusLane = null,
-    clipX = Number.POSITIVE_INFINITY,
     stripes = true,
     rowHeight = GRAPH.rowHeight,
   }: Props = $props();
@@ -108,7 +105,6 @@
         selectedRows,
         hoverRow,
         focusLane,
-        clipX,
         stripes,
         coloring: settings.current.graphColoring,
         grid: { ratio, x: off.x, y: off.y },
@@ -125,7 +121,7 @@
   $effect(() => {
     // Theme, lane width and colour change the picture without changing the data.
     void [rows, scrollTop, width, height, dpr, headRow, headLane, headerRow, headerLane, workingTree, workingTreeLayout, selectedRows, hoverRow, focusLane];
-    void [clipX, stripes, rowHeight];
+    void [stripes, rowHeight];
     void [themeStore.version, settings.current.theme, settings.current.laneWidth, settings.current.graphColoring];
     if (drawsNow(drawnBox, canvasBox(width, height, dpr))) {
       cancelAnimationFrame(frame);

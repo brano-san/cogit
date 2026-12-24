@@ -36,6 +36,7 @@ describe("diff summary", () => {
     expect(imageSizes(3174, 0, "data:image/png;base64,x", null)).toBe("Deleted · 3.1 KB");
     expect(imageSizes(0, 512, null, "data:image/png;base64,x")).toBe("Added · 512 B");
     expect(imageSizes(2048, 3072, "a", "b")).toBe("2.0 KB → 3.0 KB");
+    expect(imageSizes(300, 15 * 1024 * 1024, "a", "b")).toBe("300 B → 15.0 MB");
   });
 
   it("says why a present side has no id", () => {

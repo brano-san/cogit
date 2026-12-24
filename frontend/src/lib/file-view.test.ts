@@ -3,7 +3,6 @@ import {
   changesFirst,
   DEFAULT_VIEW,
   backendView,
-  foldersOf,
   fileCounts,
   groupByDirectory,
   hiddenFiles,
@@ -244,7 +243,6 @@ describe("groupByDirectory", () => {
       { kind: "dir", path: "", count: 1, open: true },
       { kind: "file", file: files[2] },
     ]);
-    expect(foldersOf(rows)).toEqual(["src/", ""]);
   });
 });
 

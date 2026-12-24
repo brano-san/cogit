@@ -183,7 +183,7 @@ describe("track suggestion", () => {
   });
 });
 
-// Remote ▸ Synchronise in a detached HEAD ran and failed: "You are not currently on a branch".
+// Remote ▸ Synchronize in a detached HEAD ran and failed: "You are not currently on a branch".
 describe("Synchronise and the branch", () => {
   it("says what the toolbar's Sync says once there is a remote", () => {
     expect(reasons({ ...OPEN, syncBlocked: "HEAD is not on a branch" }).synchronize).toBe("HEAD is not on a branch");

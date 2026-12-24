@@ -22,6 +22,7 @@ import {
   type WorkingState,
   type WorktreeEntry,
 } from "$lib/ipc";
+import { applyPatch, type PatchMode } from "$lib/ipc/patches";
 import { repoSettings } from "$lib/ipc/remote-ops";
 import { ModuleInitialiser, moduleClick } from "$lib/module-init";
 import { findModuleRow } from "$lib/module-open";
@@ -33,6 +34,7 @@ import { parseQuery } from "$lib/query";
 import { buildRefTree, defaultTagOrder, visibleTips, type RefNode, type RefTreeInput } from "$lib/ref-nodes";
 import { closeStep, holdsPanels, reopenClick, repoClick, type RepoClickState } from "$lib/repo-click";
 import { cycleTab, neighborAfterClose, tabsToClose } from "$lib/repository-tabs";
+import { stoppedHalfWay } from "$lib/repo-state";
 import { keptIfSameFields, sameGraphRefs } from "$lib/same-data";
 import { withTracked } from "$lib/selected-refs";
 import { clear as freshen, mark as markStale } from "$lib/staleness";
@@ -201,8 +203,34 @@ class Workbench {
 
   /** `mutate` for a change of the index or of an ignore file alone. Not Discard: its backup
       commit is one of the Lost Commits. */
-  async mutateIndex(step: (repo: RepoId) => Promise<unknown>, paths: string[], readsBack = false): Promise<boolean> {
-    return runMutation(this.#mutation, step, paths, readsBack, undefined, false);
+  async mutateIndex(
+    step: (repo: RepoId) => Promise<unknown>,
+    paths: string[],
+    readsBack = false,
+    repo?: RepoId,
+  ): Promise<boolean> {
+    return runMutation(this.#mutation, step, paths, readsBack, repo, false);
+  }
+
+  /** True also when git stopped half way, on conflicts or a paused `am`: the patch is in
+      the repository then. */
+  async applyPatch(id: RepoId, text: string, mode: PatchMode): Promise<boolean> {
+    const before = repository.current;
+    const apply = () => applyPatch(id, text, mode);
+    const done = mode === "mailbox" ? await this.#commitPatches(id, apply) : await this.mutate(apply, [], false, id);
+    return done || stoppedHalfWay(before, repository.current);
+  }
+
+  async #commitPatches(id: RepoId, apply: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await apply();
+      return true;
+    } catch (err) {
+      errors.report(err, "Could not apply the patches");
+      return false;
+    } finally {
+      await this.afterRefChange(id);
+    }
   }
 
   /** For a change `mutate` did not make: resolving a conflict, an Undo from the journal,

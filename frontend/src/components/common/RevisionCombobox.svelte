@@ -17,7 +17,6 @@
     label: string;
     placeholder?: string;
     free?: boolean;
-    disabled?: boolean;
     /** The field's tooltip; the whole name when not given. */
     tip?: string;
     /** The least width of the list, for hints wider than the field. */
@@ -31,7 +30,6 @@
     label,
     placeholder,
     free = true,
-    disabled = false,
     tip,
     popupWidth = 0,
     onchange,
@@ -95,7 +93,6 @@
   }
 
   function show() {
-    if (disabled) return;
     width = least(anchor?.getBoundingClientRect().width ?? 0);
     open = true;
     const at = found.options.findIndex((option) => option.value === value);
@@ -161,7 +158,7 @@
 
 <svelte:window onpointerdown={outside} onresize={close} />
 
-<div class={["combo", { disabled }]} bind:this={anchor} bind:clientWidth={fieldWidth}>
+<div class="combo" bind:this={anchor} bind:clientWidth={fieldWidth}>
   <input
     bind:this={input}
     type="text"
@@ -176,7 +173,6 @@
     autocomplete="off"
     spellcheck="false"
     {placeholder}
-    {disabled}
     value={drawn}
     oninput={(event) => typed(event.currentTarget.value)}
     onfocus={(event) => {
@@ -197,7 +193,6 @@
     class="caret"
     tabindex="-1"
     aria-label="Show {label} list"
-    {disabled}
     onmousedown={(event) => event.preventDefault()}
     onclick={() => {
       if (open) close();
@@ -283,7 +278,7 @@
     font-size: var(--fs-dense);
   }
 
-  input:hover:not(:disabled) {
+  input:hover {
     border-color: var(--state-focus-ring);
   }
 
@@ -294,11 +289,6 @@
 
   input.muted {
     font-style: italic;
-  }
-
-  input:disabled {
-    color: var(--text-secondary);
-    opacity: 0.6;
   }
 
   .caret {

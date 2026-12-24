@@ -106,7 +106,6 @@
   import SparseCheckoutDialog from "$components/repo-tree/SparseCheckoutDialog.svelte";
   import { sparseApply, type SparseChange } from "$lib/ipc/sparse";
   import ApplyPatchDialog from "$components/menus/ApplyPatchDialog.svelte";
-  import { applyPatch } from "$lib/ipc/patches";
   import { patches } from "$stores/patches.svelte";
   import { remoteCommands, submoduleScope } from "$lib/remote-menu";
   import { remoteOps } from "$stores/remote-ops.svelte";
@@ -159,7 +158,8 @@
   import { serviceInput } from "$lib/ai-config";
   import { isChange } from "$lib/stage-all";
   import { commitFileMenu, menuRows, modeSelection, worktreeFileMenu } from "$lib/file-menu";
-  import { fileName, runFileMenuCommand, type FileActions, type FileScope } from "$lib/file-actions";
+  import { fileName } from "$lib/files";
+  import { runFileMenuCommand, type FileActions, type FileScope } from "$lib/file-actions";
   import { discardQuestion, listedMessage } from "$lib/file-dialogs";
   import * as fileMenus from "$lib/ipc/file-menus";
   import { desktop } from "$stores/desktop.svelte";
@@ -181,7 +181,7 @@
   import { splitRequest } from "$lib/split-off";
   import { splitCommitRequest, type SplitCommitRequest } from "$lib/split-commit";
   import { readsAgain } from "$lib/file-view";
-  import { abortAction, bannerFailure, bannerQuestion, stateBanner, stoppedHalfWay, type BannerAction } from "$lib/repo-state";
+  import { abortAction, bannerFailure, bannerQuestion, stateBanner, type BannerAction } from "$lib/repo-state";
   import { runCheckout } from "$lib/checkout-flow";
   import { toolBlocked, commandProblem } from "$lib/user-commands";
   import { chooseTool, comparisonRequest } from "$lib/file-tools";
@@ -695,7 +695,7 @@
   $effect(() => errors.report(compareView.error, "Could not compare the commits"));
   $effect(() => errors.report(stashView.error, "Could not open the stash"));
 
-  // Every change to the list — Drop in References, a pop, `git stash drop` in a terminal —
+  // Every change to the list — Drop in Branches, a pop, `git stash drop` in a terminal —
   // ends here, so the Files panel never lists a stash that is gone.
   $effect(() => {
     const entries = stashes.entries;
@@ -833,7 +833,7 @@
     },
     "copy-sha": () => void copyText(commit.oid ?? ""),
     "rebase-i": () => void openRebase(),
-    "flow-init": () => void runFlow(() => flow.init(repo!.repo)),
+    "flow-init": () => void runFlow(repo!.repo, () => flow.init(repo!.repo)),
     flowStart: (kind) => askFlowStart(kind),
     "flow-finish": () => askFlowFinish(),
     "split-off": () => void openSplit(),
@@ -2521,15 +2521,13 @@ ${event.error}`,
 
 
   /** Every flow step ends the same way: refresh what the panels show, or report why not. */
-  async function runFlow(step: () => Promise<void>) {
+  async function runFlow(id: RepoId, step: () => Promise<void>) {
     try {
       await step();
     } catch (err) {
       errors.report(err, "Could not run the git-flow step");
     }
-    await repository.refresh();
-    await workbench.afterWorkingTreeChange();
-    await workbench.reloadGraph();
+    await workbench.afterRefChange(id);
   }
 
   async function askFlowStart(kind: import("$lib/ipc").FlowKind) {
@@ -2543,7 +2541,7 @@ ${event.error}`,
       validate: (value) => branchNameProblem(value, repository.localBranches.map((entry) => entry.name)),
     });
     if (name === null) return;
-    await runFlow(() => flow.start(id, kind, name));
+    await runFlow(id, () => flow.start(id, kind, name));
   }
 
   async function askFlowFinish() {
@@ -2563,7 +2561,7 @@ ${event.error}`,
         confirm: "Finish",
         warning: true,
       });
-      if (go) await runFlow(() => flow.finish(id, branch.kind, branch.name, null));
+      if (go) await runFlow(id, () => flow.finish(id, branch.kind, branch.name, null));
       return;
     }
     const tag = await prompt.ask({
@@ -2575,7 +2573,7 @@ ${event.error}`,
       validate: optional,
     });
     if (tag === null) return;
-    await runFlow(() => flow.finish(id, branch.kind, branch.name, tag.trim() || null));
+    await runFlow(id, () => flow.finish(id, branch.kind, branch.name, tag.trim() || null));
   }
 
   async function askAddGroup() {
@@ -2905,7 +2903,7 @@ ${event.error}`,
     else repoList.closed(root);
   }
 
-  /** Returns true when the id belonged to the References tree and was handled here. */
+  /** Returns true when the id belonged to the Branches tree and was handled here. */
   function runRefCommand(id: string): boolean {
     const node = refMenuTarget.value;
     if (!node) return false;
@@ -4442,11 +4440,7 @@ ${event.error}`,
     <ApplyPatchDialog
       repo={repo.repo}
       busy={patches.busy}
-      onapply={(text, mode) => void patches.apply(async () => {
-        const before = repository.current;
-        const done = await workbench.mutate((id) => applyPatch(id, text, mode));
-        return done || stoppedHalfWay(before, repository.current);
-      })}
+      onapply={(text, mode) => void patches.apply(() => workbench.applyPatch(repo.repo, text, mode))}
       onclose={() => patches.close()}
     />
   {/if}

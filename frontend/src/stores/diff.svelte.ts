@@ -23,7 +23,6 @@ import { keptIfSame } from "$lib/same-data";
 
 const DEFAULT_CONTEXT = 3;
 
-/** The branch keeps its own key in the shared store file: `Settings` belongs to `master`. */
 const PREFS_KEY = "diffView";
 
 export type DiffLayout = "unified" | "split";
@@ -66,8 +65,7 @@ class DiffStore {
     return this.diff?.kind === "text" ? this.diff.hunks : [];
   }
 
-  /** Which repository the shown diff came from; views in `components/diff/**` have no
-      other way to learn it, because the panel above them belongs to `master`. */
+  /** Which repository the shown diff came from. */
   get repo(): RepoId | null {
     return this.#repo;
   }

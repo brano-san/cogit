@@ -19,7 +19,7 @@ import {
   type WorktreeEntry,
   type WorktreeScanChunk,
 } from "$lib/ipc";
-import { repoNameOf } from "$lib/notices";
+import { folderName } from "$lib/repo-list";
 import { notices } from "$stores/notices.svelte";
 
 class WorktreesStore {
@@ -109,7 +109,7 @@ class WorktreesStore {
   /** Queued like every write, so the footer says so; how it ended is a notification. */
   async repair(path: string): Promise<void> {
     await this.#act((repo) => repairWorktree(repo, path));
-    notices.inform("Worktree repaired", `Git knows ${repoNameOf(path)} is at ${path} again.`);
+    notices.inform("Worktree repaired", `Git knows ${folderName(path)} is at ${path} again.`);
   }
 
   async lock(path: string, reason: string | null): Promise<void> {

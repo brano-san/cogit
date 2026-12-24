@@ -6,7 +6,8 @@
   import CopyButton from "$components/common/CopyButton.svelte";
   import { splitLinks } from "$lib/links";
   import { revealOnDesktop } from "$lib/ipc/file-menus";
-  import { asCogitError, commandReport, repoNameOf } from "$lib/notices";
+  import { asCogitError, commandReport } from "$lib/notices";
+  import { folderName } from "$lib/repo-list";
   import { findMatches, indexOutput } from "$lib/output-highlight";
   import { isEditable, ownSelectAll } from "$lib/select-all";
   import { outputKey } from "$lib/output-keys";
@@ -62,7 +63,7 @@
         ? `${entry.operation} failed`
         : `${entry.operation} finished with warnings`),
   );
-  const repoName = $derived(repoNameOf(entry.repo));
+  const repoName = $derived(folderName(entry.repo));
 
   let box = $state<Box | null>(null);
   let font = $state(12);

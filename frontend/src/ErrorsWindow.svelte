@@ -3,7 +3,8 @@
   import Button from "$components/common/Button.svelte";
   import CommandOutput from "$components/layout/CommandOutput.svelte";
   import ChildWindow from "$components/layout/ChildWindow.svelte";
-  import { outputToShow, repoNameOf, windowTitle } from "$lib/error-window";
+  import { outputToShow, windowTitle } from "$lib/error-window";
+  import { folderName } from "$lib/repo-list";
   import {
     closeThisWindow,
     commandOutcome,
@@ -110,7 +111,7 @@
           <span class="dot" aria-hidden="true"></span>
           <span class="text">
             <span class="name truncate">{entry.title}</span>
-            <span class="where truncate">{repoNameOf(entry.repo)}</span>
+            <span class="where truncate">{folderName(entry.repo)}</span>
           </span>
           {#if entry.repeats > 1}<span class="repeats tabular">{entry.repeats} times</span>{/if}
         </button>
@@ -126,7 +127,7 @@
           <h2>{current.title}</h2>
           <dl class="facts">
             <dt>Repository</dt>
-            <dd class="mono" title={current.repo}>{repoNameOf(current.repo)}</dd>
+            <dd class="mono" title={current.repo}>{folderName(current.repo)}</dd>
             <dt>Command</dt>
             <dd class="mono">{current.command}</dd>
           </dl>

@@ -105,7 +105,6 @@
   /* ---- radii: nothing above 6px, a dense UI with big radii reads as mushy ---- */
   --r-sm: 3px;
   --r-md: 4px;
-  --r-lg: 6px;
 
   /* ---- motion: anything over 150ms feels like lag in a developer tool ---- */
   --t-fast: 80ms;

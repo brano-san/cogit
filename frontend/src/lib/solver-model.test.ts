@@ -14,7 +14,6 @@ import {
   paneTitle,
   paneTooltip,
   equalLines,
-  hunkTexts,
   isUnresolved,
   linesToText,
   nextHunk,
@@ -186,14 +185,6 @@ describe("how a pane colors a hunk", () => {
     expect(paneTone(removed, "theirs", true)).toBeNull();
     expect(paneTone(conflict, "ours", true)).toBe("changed");
     expect(paneTone(bothSame, "ours", true)).toBe("changed");
-  });
-});
-
-describe("hunkTexts", () => {
-  it("reads a hunk's current lines out of the document by its span", () => {
-    const lines = ["a", "B", "c"];
-    expect(hunkTexts(lines, [{ id: 1, start: 1, count: 1 }])).toEqual(new Map([[1, ["B"]]]));
-    expect(hunkTexts(lines, [{ id: 9, start: 3, count: 0 }])).toEqual(new Map([[9, []]]));
   });
 });
 

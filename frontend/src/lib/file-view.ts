@@ -236,13 +236,6 @@ export function directoryRows(groups: ReadonlyMap<string, ListFile[]>, collapsed
   return rows;
 }
 
-/** The folders the tree draws, in its order: what Collapse All folds. */
-export function foldersOf(rows: readonly ViewRow[]): string[] {
-  const paths: string[] = [];
-  for (const row of rows) if (row.kind === "dir") paths.push(row.path);
-  return paths;
-}
-
 export function mergeView(stored: unknown): FileView {
   const merged = { ...DEFAULT_VIEW };
   if (typeof stored !== "object" || stored === null) return merged;

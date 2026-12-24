@@ -1,5 +1,6 @@
 import { shortOid } from "$lib/format";
-import { fileName, type Location } from "./params";
+import { fileName } from "$lib/files";
+import type { Location } from "./params";
 
 /** Back and Forward over the places visited, as a browser keeps them. */
 export interface History {
