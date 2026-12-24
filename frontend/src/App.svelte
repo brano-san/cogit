@@ -127,7 +127,7 @@
   import { onMenuAction } from "$lib/child-window";
   import { editContext, installMacEditContext } from "$lib/mac-edit-context";
   import { installSelectAll, selectAllFromMenu } from "$lib/select-all";
-  import { needsPush, pullRequestFor } from "$lib/pull-request";
+  import { needsPush, neverPushed, pullRequestFor } from "$lib/pull-request";
   import { commitScope, confirmScope } from "$lib/commit-scope";
   import { activity, applyOperation, cancellable, trackCancellable, trackStarting, restartsLost } from "$lib/operations";
   import { measurer } from "$lib/timing";
@@ -976,12 +976,12 @@
   async function openPullRequest() {
     const url = prUrl;
     if (!url) return;
-    if (tracked && needsPush(tracked)) {
+    if (tracked && needsPush(tracked, network.remotes)) {
       // Cancel opens nothing; Copy Pull Request Link is there for a form without the push.
       const push = await confirmation.ask({
         title: "Create Pull Request",
         message:
-          tracked.upstream === null
+          neverPushed(tracked, network.remotes)
             ? `${tracked.name} is not on the remote yet, so the form would have nothing to compare. Push it, then open the form?`
             : `${tracked.name} has ${tracked.pushAhead ?? tracked.ahead} commit(s) the remote has not seen. Push them, then open the form?`,
         confirm: "Push and Open",

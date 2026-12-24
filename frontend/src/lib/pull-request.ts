@@ -1,3 +1,5 @@
+import { splitUpstream } from "./push-to";
+
 export type Forge = "github" | "gitlab" | "bitbucket" | "bitbucket-server" | "azure-devops";
 
 export const FORGES: readonly Forge[] = ["github", "gitlab", "bitbucket", "bitbucket-server", "azure-devops"];
@@ -216,7 +218,13 @@ export function pullRequestFor(input: {
   return url ? { url } : { reason: NO_FORGE };
 }
 
+/** On no remote as far as its upstream says: it has none, or that is a local branch. */
+export function neverPushed(branch: PullRequestBranch, remotes: readonly string[]): boolean {
+  if (branch.upstream === null) return true;
+  return typeof branch.pushAhead !== "number" && splitUpstream(branch.upstream, remotes) === null;
+}
+
 /** The form compares what the remote has: a branch never pushed is not there at all. */
-export function needsPush(branch: PullRequestBranch): boolean {
-  return branch.upstream === null || (branch.pushAhead ?? branch.ahead) > 0;
+export function needsPush(branch: PullRequestBranch, remotes: readonly string[]): boolean {
+  return neverPushed(branch, remotes) || (branch.pushAhead ?? branch.ahead) > 0;
 }

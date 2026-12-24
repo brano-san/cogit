@@ -138,17 +138,22 @@ describe("pullRequestFor", () => {
 // the browser opened a compare form for a branch the remote does not have.
 describe("needsPush", () => {
   it("is true for a branch never pushed and for one with commits the remote lacks", () => {
-    expect(needsPush({ name: "new", upstream: null, ahead: 0 })).toBe(true);
-    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 2 })).toBe(true);
+    expect(needsPush({ name: "new", upstream: null, ahead: 0 }, ["origin"])).toBe(true);
+    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 2 }, ["origin"])).toBe(true);
   });
 
   it("is false for a branch the remote has in full", () => {
-    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 0 })).toBe(false);
+    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 0 }, ["origin"])).toBe(false);
+  });
+
+  it("is true for a branch that follows a local one", () => {
+    expect(needsPush({ name: "topic", upstream: "main", ahead: 0 }, ["origin"])).toBe(true);
+    expect(needsPush({ name: "topic", upstream: "main", ahead: 2, pushAhead: 0 }, ["origin"])).toBe(false);
   });
 
   it("asks the fork a push goes to, not the upstream", () => {
-    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 3, pushAhead: 0 })).toBe(false);
-    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 0, pushAhead: 1 })).toBe(true);
+    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 3, pushAhead: 0 }, ["origin"])).toBe(false);
+    expect(needsPush({ name: "topic", upstream: "origin/topic", ahead: 0, pushAhead: 1 }, ["origin"])).toBe(true);
   });
 });
 
