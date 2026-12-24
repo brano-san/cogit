@@ -78,13 +78,23 @@ export function protectedNames(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).filter((name) => name !== ""))];
 }
 
-/** As in the list Split Off reads (`protecting_refs`): `*` stays within one part of
-    the name, `**` crosses `/`. */
+const GLOB_SIGNS: Record<string, string> = { "**": ".*", "**/": "(?:.*/)?", "/**/": "/(?:.*/)?", "/**": "/.*", "*": "[^/]*", "?": "[^/]" };
+
+/** As in the list Split Off reads (`protecting_refs`): `*` stays within one part of the
+    name, `**` standing for whole parts crosses `/`. A pattern that does not parse protects
+    nothing. */
 export function isProtected(branch: string, patterns: readonly string[]): boolean {
   return patterns.some((pattern) => {
-    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    const glob = escaped.replace(/\*\*|\*|\?/g, (sign) => (sign === "**" ? ".*" : sign === "*" ? "[^/]*" : "[^/]"));
-    return new RegExp(`^${glob}$`).test(branch);
+    const glob = pattern.replace(
+      /^\*\*$|^\*\*\/|\/\*\*\/|\/\*\*$|\*|\?|\[([!^]?)(\]?[^\]]*)\]|[.+^${}()|[\]\\]/g,
+      (sign, not: string | undefined, set: string | undefined) =>
+        GLOB_SIGNS[sign] ?? (set ? `[${not ? "^" : ""}${set.replace(/[\]\\^]/g, "\\$&")}]` : `\\${sign}`),
+    );
+    try {
+      return new RegExp(`^${glob}$`).test(branch);
+    } catch {
+      return false;
+    }
   });
 }
 

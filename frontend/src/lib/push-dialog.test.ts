@@ -298,4 +298,19 @@ describe("isProtected", () => {
     for (const name of ["maine", "release/1/x", "release", "v10", "hotxfix", "Main"]) expect(isProtected(name, list)).toBe(false);
     expect(isProtected("main", [])).toBe(false);
   });
+
+  // The same answers as globset with `literal_separator`, which reads the list in Rust.
+  it.each([
+    ["release/[0-9]*", ["release/1", "release/2.0"], ["release/x", "release/1/x"]],
+    ["v[!0]", ["v1"], ["v0", "v"]],
+    ["**/main", ["main", "team/main", "a/b/main"], ["domain", "main/x"]],
+    ["team/**/main", ["team/main", "team/a/b/main"], ["team/domain", "main"]],
+    ["team/**", ["team/a", "team/a/b"], ["team", "teams/a"]],
+    ["**", ["main", "a/b"], []],
+    ["rel**", ["release"], ["release/1"]],
+    ["[z-a]", [], ["z", "a"]],
+  ])("reads %s as Rust does", (pattern, matched, others) => {
+    expect(matched.filter((name) => !isProtected(name, [pattern]))).toEqual([]);
+    expect(others.filter((name) => isProtected(name, [pattern]))).toEqual([]);
+  });
 });
