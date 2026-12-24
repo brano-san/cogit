@@ -15,10 +15,16 @@ impl RepoHandle {
         if let Some(reached) = self.reaches_in_process(head, target) {
             return Ok(reached);
         }
-        Ok(self.repo.is_ancestor(target, head).unwrap_or_else(|_| {
-            self.merge_bases_by_git(target, head)
-                .is_ok_and(|bases| bases.contains(&target))
-        }))
+        Ok(self.descends(head, target))
+    }
+
+    /// Whether `commit` has `ancestor` behind it, or is the same.
+    pub(crate) fn descends(&self, commit: ObjectId, ancestor: ObjectId) -> bool {
+        commit == ancestor
+            || self.repo.is_ancestor(ancestor, commit).unwrap_or_else(|_| {
+                self.merge_bases_by_git(ancestor, commit)
+                    .is_ok_and(|bases| bases.contains(&ancestor))
+            })
     }
 
     /// For where gix gives up, as it does on a commit with an odd committer line. Out of the

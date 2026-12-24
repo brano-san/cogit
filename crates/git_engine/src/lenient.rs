@@ -1,4 +1,5 @@
-//! Commits git reads and gix refuses: an author or committer line is odd or missing.
+//! Commits git reads and gix refuses: an author or committer line is odd or missing. And
+//! those whose `encoding` gix does not see: it looks only right after the committer.
 
 use gix::ObjectId;
 use gix::bstr::ByteSlice as _;
@@ -34,7 +35,11 @@ fn is_plain(commit: &gix::Commit<'_>) -> bool {
                 if !signature.email.contains(&b'>')
         )
     };
-    signed(tokens.next()) && signed(tokens.next()) && commit.data.contains_str("\n\n")
+    signed(tokens.next())
+        && signed(tokens.next())
+        && commit.data.contains_str("\n\n")
+        && !tokens
+            .any(|token| matches!(token, Ok(Token::ExtraHeader((name, _))) if name == "encoding"))
 }
 
 /// `None` for what is no commit header at all.
@@ -60,10 +65,15 @@ fn mend(data: &[u8]) -> Option<Vec<u8>> {
             .find_map(|line| line.strip_prefix(key.as_bytes()));
         push(&[key.as_bytes(), &signature(line.unwrap_or_default())].concat());
     }
-    lines
+    let (encoding, rest): (Vec<&[u8]>, Vec<&[u8]>) = lines
         .iter()
         .skip_while(links)
         .filter(|line| !is(line, "author ") && !is(line, "committer "))
+        .partition(|line| is(line, "encoding "));
+    encoding
+        .iter()
+        .take(1)
+        .chain(&rest)
         .for_each(|line| push(line));
     out.extend_from_slice(if message.is_empty() { b"\n" } else { message });
     Some(out)

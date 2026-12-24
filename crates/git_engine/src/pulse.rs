@@ -251,7 +251,7 @@ impl RepoHandle {
         let Ok(head) = gix::ObjectId::from_hex(oid.as_bytes()) else {
             return Ok(None);
         };
-        Ok(Some(!self.repo.is_ancestor(tip, head).unwrap_or(false)))
+        Ok(Some(!self.descends(head, tip)))
     }
 
     /// Journalled like any command, and stoppable: `stop` kills git where it is.

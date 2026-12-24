@@ -544,11 +544,8 @@ impl RepoHandle {
                         && (line.message.starts_with("rebase (")
                             || line.message.starts_with("pull "))
                 })
-                && self
-                    .repo
-                    .is_ancestor(top.previous, finish.previous)
-                    .unwrap_or(false)
-                && self.repo.is_ancestor(top.new, finish.new).unwrap_or(false)
+                && self.descends(finish.previous, top.previous)
+                && self.descends(finish.new, top.new)
                 && gix::ObjectId::from_hex(tip.as_bytes()).is_ok_and(|tip| tip == top.new)
             {
                 stacked.push(StackedMove {

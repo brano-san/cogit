@@ -325,3 +325,58 @@ fn a_commit_that_ends_with_its_header_is_shown() {
         (String::new(), "A".to_owned())
     );
 }
+
+/// `HEAD` two commits above one whose committer line has a zone gix cannot read, and that
+/// one above another; `old` is a branch at the bottom.
+fn odd_commit_in_the_middle() -> Fixture {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["branch", "old"]).unwrap();
+    let (tree, parent) = (f.oid("HEAD^{tree}").unwrap(), f.oid("HEAD").unwrap());
+    let who = "Ada <ada@example.com>";
+    let data = format!(
+        "tree {tree}\nparent {parent}\nauthor {who} 1700000000 +0000\ncommitter {who} 1700000000 UTC\n\nodd\n"
+    );
+    let odd = store(&f, "commit", data.as_bytes());
+    f.git(&["reset", "-q", "--hard", &odd]).unwrap();
+    f.commit_file(20, "a.txt", "a\n").unwrap();
+    f.commit_file(21, "b.txt", "b\n").unwrap();
+    f
+}
+
+// Fast-forward was refused: "old has commits that ... does not".
+#[test]
+fn what_lies_behind_an_odd_commit_is_still_an_ancestor() {
+    let f = odd_commit_in_the_middle();
+    let repo = RepoHandle::open(f.path()).unwrap();
+
+    assert!(repo.is_ancestor("old", "HEAD").unwrap());
+    assert!(!repo.is_ancestor("HEAD", "old").unwrap());
+    let recent = repo.recent_commits(10).unwrap();
+    let subjects: Vec<_> = recent
+        .iter()
+        .map(|commit| commit.summary.as_str())
+        .collect();
+    assert_eq!(subjects.len(), 4, "{subjects:?}");
+    assert_eq!(subjects[2], "odd");
+}
+
+// Git takes the header wherever it stands; it writes it before the signature itself.
+#[test]
+fn an_encoding_after_the_signature_counts() {
+    let f = test_fixtures::linear(1).unwrap();
+    let tree = f.oid("HEAD^{tree}").unwrap();
+    let who = "Ada <ada@example.com> 1700000000 +0000";
+    let mut data = format!(
+        "tree {tree}\nauthor {who}\ncommitter {who}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n encoding none\n -----END PGP SIGNATURE-----\nencoding windows-1251\n\n"
+    )
+    .into_bytes();
+    data.extend([0xd2, 0xe5, 0xec, 0xe0, b'\n']);
+    let id = store(&f, "commit", &data);
+
+    let details = RepoHandle::open(f.path())
+        .unwrap()
+        .commit_details(&id)
+        .unwrap();
+
+    assert_eq!(details.summary, "Тема");
+}
