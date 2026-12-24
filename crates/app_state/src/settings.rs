@@ -183,14 +183,7 @@ pub fn write_key(config_dir: &Path, key: &str, value: Value) -> std::io::Result<
 }
 
 pub fn publish_snapshot(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let dir = file
-        .parent()
-        .ok_or_else(|| std::io::Error::other("Missing settings directory"))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-    temporary.write_all(bytes)?;
-    temporary.persist(file).map_err(|error| error.error)?;
-    Ok(())
+    git_engine::replace_file(file, bytes, git_engine::Readers::Owner)
 }
 
 static PROXY: parking_lot::RwLock<Value> = parking_lot::RwLock::new(Value::Null);
@@ -249,6 +242,10 @@ fn theme_transfer_only_accepts_color_documents() {
     assert_eq!(import_colors(&path).unwrap(), input);
     assert!(export_colors(&path, "{}").is_err());
     assert_eq!(import_colors(&path).unwrap(), input);
+
+    // Left by an export that died half way.
+    std::fs::write(dir.path().join("colors.theme.writing"), "{").unwrap();
+    export_colors(&path, input).unwrap();
 }
 
 fn theme_error(message: &str) -> std::io::Error {
@@ -284,7 +281,7 @@ pub fn export_colors(path: &Path, text: &str) -> std::io::Result<()> {
         return Err(theme_error("Choose a .theme file up to 256 KiB."));
     }
     validate_colors(text)?;
-    write_colors(path, text)
+    git_engine::replace_file(path, text.as_bytes(), git_engine::Readers::Umask)
 }
 
 fn validate_colors(text: &str) -> std::io::Result<()> {
@@ -302,21 +299,6 @@ fn validate_colors(text: &str) -> std::io::Result<()> {
         return Err(theme_error("Invalid theme color."));
     }
     Ok(())
-}
-
-fn write_colors(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let temp = path.with_extension("theme.writing");
-    let mut file = std::fs::File::create_new(&temp)?;
-    let written = file.write_all(text.as_bytes());
-    drop(file);
-    let result = written.and_then(|()| std::fs::rename(&temp, path));
-    if result.is_err()
-        && let Err(err) = std::fs::remove_file(temp)
-    {
-        tracing::warn!(error = ?err, "could not remove incomplete theme");
-    }
-    result
 }
 
 #[test]
@@ -396,6 +378,29 @@ fn profile_writers_publish_distinct_keys() {
         try_read_document(path).unwrap(),
         serde_json::json!({"first":true,"second":true})
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn settings_are_saved_once_a_scanner_lets_the_file_go() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = file_in(dir.path());
+    publish_snapshot(&path, b"old").unwrap();
+    let scanner = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    let reading = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        drop(scanner);
+    });
+
+    publish_snapshot(&path, b"new").unwrap();
+
+    reading.join().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"new");
 }
 
 #[cfg(windows)]
