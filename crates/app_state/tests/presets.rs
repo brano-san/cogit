@@ -71,7 +71,7 @@ fn a_hook_can_be_saved_as_a_preset_of_the_users_own() {
     state.use_preset_dir(dir.path().to_path_buf());
 
     state
-        .write_hook(repo, "pre-commit", "#!/bin/sh\necho mine\n")
+        .write_hook(repo, "pre-commit", "#!/bin/sh\necho mine\n", None)
         .unwrap();
     state
         .export_preset(repo, "pre-commit", "mine", "My check", "Runs my own check")
@@ -96,12 +96,14 @@ fn an_exported_preset_installs_the_script_it_was_made_from() {
     state.use_preset_dir(dir.path().to_path_buf());
 
     state
-        .write_hook(repo, "pre-commit", "#!/bin/sh\necho mine\n")
+        .write_hook(repo, "pre-commit", "#!/bin/sh\necho mine\n", None)
         .unwrap();
     state
         .export_preset(repo, "pre-commit", "mine", "My check", "")
         .unwrap();
-    state.write_hook(repo, "pre-commit", "#!/bin/sh\n").unwrap();
+    state
+        .write_hook(repo, "pre-commit", "#!/bin/sh\n", None)
+        .unwrap();
 
     state.install_preset(repo, "mine").unwrap();
 
@@ -133,7 +135,9 @@ fn an_exported_preset_cannot_take_the_name_of_a_built_in_one() {
     let f = test_fixtures::linear(1).unwrap();
     let (state, repo) = opened(&f);
     state.use_preset_dir(dir.path().to_path_buf());
-    state.write_hook(repo, "pre-commit", "#!/bin/sh\n").unwrap();
+    state
+        .write_hook(repo, "pre-commit", "#!/bin/sh\n", None)
+        .unwrap();
 
     let taken = state.presets_for(repo).unwrap()[0].id.clone();
     assert!(
@@ -149,7 +153,9 @@ fn a_users_preset_can_be_removed_again() {
     let f = test_fixtures::linear(1).unwrap();
     let (state, repo) = opened(&f);
     state.use_preset_dir(dir.path().to_path_buf());
-    state.write_hook(repo, "pre-commit", "#!/bin/sh\n").unwrap();
+    state
+        .write_hook(repo, "pre-commit", "#!/bin/sh\n", None)
+        .unwrap();
     state
         .export_preset(repo, "pre-commit", "mine", "My check", "")
         .unwrap();
@@ -201,7 +207,7 @@ fn an_exported_preset_reads_back_whatever_its_name_and_script_hold() {
     let (state, repo) = opened(&f);
     state.use_preset_dir(dir.path().to_path_buf());
     let script = "#!/usr/bin/env python3\n'''Checks.'''\nimport re\nre.compile(r'\\d+')\n";
-    state.write_hook(repo, "pre-commit", script).unwrap();
+    state.write_hook(repo, "pre-commit", script, None).unwrap();
 
     state
         .export_preset(
@@ -220,7 +226,9 @@ fn an_exported_preset_reads_back_whatever_its_name_and_script_hold() {
         .find(|preset| preset.id == "mine")
         .expect("the exported preset is in the catalogue");
     assert_eq!(saved.name, "Lint \u{2764}\u{fe0f}");
-    state.write_hook(repo, "pre-commit", "#!/bin/sh\n").unwrap();
+    state
+        .write_hook(repo, "pre-commit", "#!/bin/sh\n", None)
+        .unwrap();
     state.install_preset(repo, "mine").unwrap();
     assert_eq!(state.read_hook(repo, "pre-commit").unwrap(), script);
 }

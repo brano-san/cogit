@@ -82,7 +82,9 @@
 
   $effect(() => {
     if (files.length === 0) return;
-    const drafts = files.map((file) => ({ scope: file.scope, dir: file.dir, text: texts[file.scope] }));
+    const drafts = files
+      .filter((file) => !file.problem)
+      .map((file) => ({ scope: file.scope, dir: file.dir, text: texts[file.scope] }));
     const mine = ++run;
     checking = true;
     fresh = false;
@@ -164,7 +166,7 @@
   });
 
   function opens(hit: { scope: IgnoreScope; dir: string }): boolean {
-    return files.some((file) => file.scope === hit.scope && file.dir === hit.dir);
+    return files.some((file) => file.scope === hit.scope && file.dir === hit.dir && !file.problem);
   }
 
   async function show(hit: { scope: IgnoreScope; line: number }) {
@@ -184,8 +186,10 @@
     let wrote = false;
     try {
       for (const file of files.filter(changed)) {
-        const text = texts[file.scope];
-        await saveIgnoreFile(repo, { scope: file.scope, dir: file.dir, text });
+        // As the file will end: after a later one fails, this is what the next save expects.
+        const text = texts[file.scope].replace(/[^\n]$/, "$&\n");
+        texts[file.scope] = text;
+        await saveIgnoreFile(repo, { scope: file.scope, dir: file.dir, text, expected: file.text });
         wrote = true;
         files = files.map((each) => (each === file ? { ...each, text, exists: true } : each));
       }
@@ -220,6 +224,7 @@
         <span class="path mono" title={current.path} {@attach fromAction(fitPath, () => current.path)}></span>
         {#if !current.exists}<span class="note">— does not exist yet; Save creates it</span>{/if}
       </p>
+      {#if current.problem}<p class="problem" role="alert">{current.problem}</p>{/if}
     {/if}
 
     <div class="main">
@@ -228,6 +233,7 @@
           bind:text={texts[active]}
           bind:field
           label={current ? tabLabel(current) : "Ignore file"}
+          readonly={!!current?.problem}
           tokenize={tokenizeIgnoreLine}
           markOf={(line) => {
             const note = notes.get(line);
@@ -373,6 +379,13 @@
 
   .note {
     flex: none;
+  }
+
+  .problem {
+    flex: none;
+    margin: 0;
+    color: var(--status-delete);
+    font-size: var(--fs-dense);
   }
 
   .main {

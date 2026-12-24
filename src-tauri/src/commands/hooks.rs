@@ -32,6 +32,7 @@ pub async fn write_hook(
     repo: RepoId,
     name: String,
     body: String,
+    expected: Option<String>,
 ) -> Result<(), GitError> {
     let app_state = state.state.clone();
     mutating(
@@ -39,7 +40,7 @@ pub async fn write_hook(
         repo,
         OperationKind::Other,
         "write_hook",
-        move || app_state.write_hook(repo, &name, &body),
+        move || app_state.write_hook(repo, &name, &body, expected.as_deref()),
     )
     .await
 }

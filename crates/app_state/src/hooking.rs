@@ -24,9 +24,10 @@ impl AppState {
         repo: RepoId,
         name: &str,
         body: &str,
+        expected: Option<&str>,
     ) -> Result<(), git_engine::GitError> {
         let _quiet = self.quiet(repo);
-        self.handle(repo)?.write_hook(name, body)
+        self.handle(repo)?.save_hook(name, body, expected)
     }
 
     pub(crate) fn local_set_hook_enabled(
@@ -179,6 +180,6 @@ impl AppState {
             .ok_or_else(|| {
                 git_engine::GitError::InvalidState(format!("there is no preset {id}"))
             })?;
-        self.write_hook(repo, &preset.hook, &preset.script)
+        self.write_hook(repo, &preset.hook, &preset.script, None)
     }
 }

@@ -18,6 +18,15 @@ fn draft(scope: IgnoreScope, dir: &str, text: &str) -> IgnoreDraft {
         scope,
         dir: dir.to_owned(),
         text: text.to_owned(),
+        expected: None,
+    }
+}
+
+/// A draft of `file` as the editor opened it, saying `text` now.
+fn edited(file: &git_engine::IgnoreFile, text: &str) -> IgnoreDraft {
+    IgnoreDraft {
+        expected: Some(file.text.clone()),
+        ..draft(file.scope, &file.dir, text)
     }
 }
 
@@ -248,4 +257,97 @@ fn a_conflicted_path_is_listed_once_and_its_gitignore_counts() {
         hit(&preview.hits, "x.bak").unwrap().scope,
         IgnoreScope::Folder
     );
+}
+
+/// "# Привет" in windows-1251, then a rule.
+const LEGACY: &[u8] = b"# \xcf\xf0\xe8\xe2\xe5\xf2\n*.o\n";
+
+#[test]
+fn a_file_that_is_not_utf8_is_left_as_it_is() {
+    let f = test_fixtures::linear(1).unwrap();
+    std::fs::write(f.path().join(".gitignore"), LEGACY).unwrap();
+    let (repo, _) = repo_with_global(&f);
+
+    let saved = repo.save_ignore_file(&draft(IgnoreScope::Folder, "", "*.o\n*.log\n"));
+
+    assert!(saved.is_err());
+    assert_eq!(std::fs::read(f.path().join(".gitignore")).unwrap(), LEGACY);
+}
+
+#[test]
+fn a_file_that_is_not_utf8_opens_for_reading_with_the_reason() {
+    let f = test_fixtures::linear(1).unwrap();
+    std::fs::write(f.path().join(".gitignore"), LEGACY).unwrap();
+    f.write_file("a.o", "").unwrap();
+    let (repo, _) = repo_with_global(&f);
+
+    let files = repo.ignore_files("").unwrap();
+
+    assert!(files[0].problem.as_deref().unwrap().contains("UTF-8"));
+    assert_eq!(files[1].problem, None);
+    let preview = repo.ignore_preview(&[]).unwrap();
+    assert!(hit(&preview.hits, "a.o").is_some());
+}
+
+#[test]
+fn a_file_changed_since_it_was_opened_is_not_overwritten() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file(".gitignore", "a\r\n").unwrap();
+    let (repo, global) = repo_with_global(&f);
+    let files = repo.ignore_files("").unwrap();
+    f.write_file(".gitignore", "a\r\nadded\r\n").unwrap();
+
+    assert!(
+        repo.save_ignore_file(&edited(&files[0], "a\nmine\n"))
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(f.path().join(".gitignore")).unwrap(),
+        b"a\r\nadded\r\n"
+    );
+
+    repo.save_ignore_file(&edited(&files[2], "*.tmp\n*.bak\n"))
+        .unwrap();
+    assert_eq!(std::fs::read(&global).unwrap(), b"*.tmp\n*.bak\n");
+}
+
+#[test]
+fn a_file_created_since_it_was_opened_as_missing_is_not_overwritten() {
+    let f = test_fixtures::linear(1).unwrap();
+    let (repo, _) = repo_with_global(&f);
+    let files = repo.ignore_files("").unwrap();
+    assert!(!files[0].exists);
+    f.write_file(".gitignore", "added\n").unwrap();
+
+    assert!(repo.save_ignore_file(&edited(&files[0], "mine\n")).is_err());
+    assert_eq!(
+        std::fs::read(f.path().join(".gitignore")).unwrap(),
+        b"added\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_file_is_refused_and_a_linked_global_one_is_followed() {
+    use std::os::unix::fs::symlink;
+    let f = test_fixtures::linear(1).unwrap();
+    let elsewhere = test_fixtures::tempdir().unwrap();
+    let outside = elsewhere.path().join("rules");
+    std::fs::write(&outside, "outside\n").unwrap();
+    symlink(&outside, f.path().join(".gitignore")).unwrap();
+    let (repo, global) = repo_with_global(&f);
+    let dotfile = elsewhere.path().join("dotfile");
+    std::fs::rename(&global, &dotfile).unwrap();
+    symlink(&dotfile, &global).unwrap();
+    let files = repo.ignore_files("").unwrap();
+
+    assert!(files[0].problem.is_some());
+    assert!(repo.save_ignore_file(&edited(&files[0], "x\n")).is_err());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"outside\n");
+
+    assert_eq!(files[2].problem, None);
+    repo.save_ignore_file(&edited(&files[2], "*.bak\n"))
+        .unwrap();
+    assert!(global.is_symlink());
+    assert_eq!(std::fs::read(&dotfile).unwrap(), b"*.bak\n");
 }

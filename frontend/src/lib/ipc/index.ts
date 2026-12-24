@@ -1186,8 +1186,8 @@ export async function readHook(repo: RepoId, name: string) {
   return unwrap(await commands.readHook(repo, name));
 }
 
-export async function writeHook(repo: RepoId, name: string, body: string) {
-  return unwrap(await commands.writeHook(repo, name, body));
+export async function writeHook(repo: RepoId, name: string, body: string, expected: string) {
+  return unwrap(await commands.writeHook(repo, name, body, expected));
 }
 
 export async function setHookEnabled(repo: RepoId, name: string, enabled: boolean) {

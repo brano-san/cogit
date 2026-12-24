@@ -139,3 +139,29 @@ fn undecodable_prefix_candidates_do_not_use_up_the_find_limit() {
         assert_eq!(repo.find("84b5", limit).unwrap(), found[..limit]);
     }
 }
+
+// `git log` dates such a commit 1970 and goes on to its parents.
+#[test]
+fn a_commit_without_a_date_keeps_its_place_and_its_history() {
+    let f = Fixture::init().unwrap();
+    let root = f.commit_file(1, "a.txt", "line\n").unwrap();
+    let tree = f.oid("HEAD^{tree}").unwrap();
+    let undated = store(
+        &f,
+        "commit",
+        format!("tree {tree}\nparent {root}\nauthor A <a@b>\ncommitter A <a@b>\n\nundated\n")
+            .as_bytes(),
+    );
+    f.git(&["update-ref", "HEAD", &undated]).unwrap();
+    f.commit_file(2, "b.txt", "line\n").unwrap();
+    let repo = RepoHandle::open(f.path()).unwrap();
+
+    let mut rows = Vec::new();
+    repo.search_commits(&git_engine::CommitQuery::default(), 10, |chunk| {
+        rows.extend(chunk.into_iter().map(|row| row.oid));
+        true
+    })
+    .unwrap();
+
+    assert_eq!(rows, [f.oid("HEAD").unwrap(), undated, root]);
+}

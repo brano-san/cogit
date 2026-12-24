@@ -649,3 +649,83 @@ fn locked_orig_head_leaves_no_sequence_file() {
             .starts_with("cogit-rebase-todo")
     }));
 }
+
+/// A commit of one new file with these message bytes, kept as they are.
+fn commit_raw(f: &test_fixtures::Fixture, name: &str, encoding: Option<&str>, message: &[u8]) {
+    f.write_file(name, "x\n").unwrap();
+    f.git(&["add", "--", name]).unwrap();
+    let file = f.path().join(".git/raw-message");
+    std::fs::write(&file, message).unwrap();
+    let encoding = format!("i18n.commitEncoding={}", encoding.unwrap_or("UTF-8"));
+    f.git(&[
+        "-c",
+        &encoding,
+        "commit",
+        "-q",
+        "--cleanup=verbatim",
+        "-F",
+        &file.to_string_lossy(),
+    ])
+    .unwrap();
+}
+
+// The row's subject is git's `%s`; compared with another idea of a subject, a row nobody
+// touched counted as a new message, and the squash lost both bodies.
+#[test]
+fn an_untouched_squash_row_keeps_both_messages_whatever_their_bytes() {
+    let cases: [(Option<&str>, &[u8], &[&str]); 3] = [
+        (
+            None,
+            b"Child\r\n\r\nChild body\r\n",
+            &["Child", "Child body"],
+        ),
+        (None, b"Child\n \nChild body\n", &["Child", "Child body"]),
+        (
+            Some("windows-1251"),
+            b"\xcf\xf0\xe8\xe2\xe5\xf2\n\n\xd2\xe5\xeb\xee\n",
+            &["Привет", "Тело"],
+        ),
+    ];
+    for (encoding, child, parts) in cases {
+        let f = test_fixtures::linear(1).unwrap();
+        let base = f.oid("HEAD").unwrap();
+        commit_raw(&f, "a.txt", None, b"Parent\n\nParent body\n");
+        commit_raw(&f, "b.txt", encoding, child);
+        let repo = open(&f);
+        let mut plan = repo.rebase_todo(&base).unwrap();
+        plan[1].action = TodoAction::Squash;
+
+        repo.interactive_rebase(&base, &plan).unwrap();
+
+        let combined = message(&f, "HEAD");
+        for part in ["Parent", "Parent body"].iter().chain(parts) {
+            assert!(combined.contains(part), "{part} is gone from {combined:?}");
+        }
+    }
+}
+
+#[test]
+fn rewording_keeps_a_body_written_with_crlf_or_in_another_encoding() {
+    let cases: [(Option<&str>, &[u8], &str); 2] = [
+        (None, b"Old\r\n\r\nThe body.\r\n", "The body."),
+        (Some("windows-1251"), b"Old\n\n\xd2\xe5\xeb\xee\n", "Тело"),
+    ];
+    for (encoding, raw, body) in cases {
+        for (subject, asked) in [("Old", None), ("New", Some("New"))] {
+            let f = test_fixtures::linear(1).unwrap();
+            let base = f.oid("HEAD").unwrap();
+            commit_raw(&f, "a.txt", encoding, raw);
+            let repo = open(&f);
+            let mut plan = repo.rebase_todo(&base).unwrap();
+            plan[0].action = TodoAction::Reword;
+            if let Some(asked) = asked {
+                plan[0].message = Some(asked.to_owned());
+            }
+
+            repo.interactive_rebase(&base, &plan).unwrap();
+
+            let lines = message(&f, "HEAD").replace('\r', "");
+            assert_eq!(lines, format!("{subject}\n\n{body}"));
+        }
+    }
+}

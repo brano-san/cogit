@@ -247,18 +247,10 @@ pub(crate) fn inspect_commit<T>(
         .find_commit(id)
         .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
     let (author, committer) = header_signatures(&commit)?;
-    let time = committer
-        .time()
-        .map_err(|err| GitError::Internal(format!("cannot read commit time: {err}")))?;
+    let time = committer.time().unwrap_or_default();
     let raw = history_message(encoding, &commit);
-    let summary = gix::objs::commit::MessageRef::from_bytes(&raw).summary();
-    let summary = match summary {
-        std::borrow::Cow::Borrowed(summary) => crate::search::lossy(summary),
-        std::borrow::Cow::Owned(summary) => std::borrow::Cow::Owned(
-            String::from_utf8(summary.into())
-                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
-        ),
-    };
+    let text = String::from_utf8_lossy(&raw);
+    let (summary, _) = crate::commit::split_subject(&text);
     let (name, email) = (
         crate::search::lossy(author.name),
         crate::search::lossy(author.email),
@@ -290,7 +282,7 @@ pub(crate) fn history_message<'a>(
     } else {
         None
     };
-    if encoding.is_none() && configured.is_none() && std::str::from_utf8(raw).is_ok() {
+    if encoding.is_none() && std::str::from_utf8(raw).is_ok() {
         return Cow::Borrowed(raw);
     }
     let header = encoding.map(crate::search::lossy);

@@ -276,9 +276,9 @@ impl RepoHandle {
             DiffSpec::CommitVsParent { oid } => {
                 let commit = self.commit_at(oid)?;
                 let new = Side::tree(tree_of(commit.tree(), oid)?);
-                match commit.parent_ids().next() {
+                match crate::commit::first_parent(&commit, &self.shallow_commits()) {
                     Some(parent) => {
-                        let commit = self.repo.find_commit(parent.detach()).map_err(|err| {
+                        let commit = self.repo.find_commit(parent).map_err(|err| {
                             GitError::InvalidState(format!("{parent} is not a commit: {err}"))
                         })?;
                         (
@@ -587,7 +587,7 @@ impl RepoHandle {
             .repo
             .find_commit(id.detach())
             .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))?;
-        Ok(commit.parent_ids().next().map(|id| id.to_string()))
+        Ok(crate::commit::first_parent(&commit, &self.shallow_commits()).map(|id| id.to_string()))
     }
 
     fn blob_data(&self, id: Option<gix::ObjectId>, path: &str) -> Result<Option<Vec<u8>>> {

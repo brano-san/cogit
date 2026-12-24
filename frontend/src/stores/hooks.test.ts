@@ -235,12 +235,47 @@ describe("a save that ends after the editor moved on", () => {
   });
 
   it("keeps what was typed meanwhile, as unsaved", async () => {
-    const { saved, written } = await saving();
+    const { ipc, saved, written } = await saving();
     hooks.body = "new and more";
     written();
     await saved;
     expect(hooks.editing).toBe("pre-commit");
     expect(hooks.body).toBe("new and more");
     expect(hooks.dirty).toBe(true);
+
+    // The file holds the first save by now, not what the editor opened.
+    vi.mocked(ipc.writeHook).mockResolvedValueOnce(undefined as never);
+    await hooks.save(1 as never);
+    expect(ipc.writeHook).toHaveBeenLastCalledWith(1, "pre-commit", "new and more", "new");
+  });
+});
+
+// A script changed in a terminal while the editor was open was overwritten without a word.
+describe("saving a hook", () => {
+  it("sends what the editor opened, and nothing for a new hook", async () => {
+    const ipc = await import("$lib/ipc");
+    vi.mocked(ipc.writeHook).mockReset().mockResolvedValue(undefined as never);
+    vi.mocked(ipc.listHooks).mockResolvedValue({ hooks: [] } as never);
+    const listed = {
+      hooks: [
+        { name: "pre-commit", state: "enabled" },
+        { name: "pre-push", state: "missing" },
+      ],
+    } as never;
+
+    hooks.overview = listed;
+    const opening = hooks.edit(1 as never, "pre-commit");
+    reads.get("pre-commit")?.("old script");
+    await opening;
+    hooks.body = "new script";
+    await hooks.save(1 as never);
+    expect(ipc.writeHook).toHaveBeenLastCalledWith(1, "pre-commit", "new script", "old script");
+
+    vi.mocked(ipc.readHook).mockRejectedValueOnce(new Error("no such file"));
+    vi.mocked(ipc.listHooks).mockResolvedValueOnce(listed);
+    await hooks.edit(1 as never, "pre-push");
+    hooks.body = "push script";
+    await hooks.save(1 as never);
+    expect(ipc.writeHook).toHaveBeenLastCalledWith(1, "pre-push", "push script", "");
   });
 });

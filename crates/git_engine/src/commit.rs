@@ -1,5 +1,6 @@
 use crate::{GitError, RepoHandle, Result};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -94,13 +95,19 @@ pub(crate) fn parse_trailers(body: &str) -> Vec<Trailer> {
     trailers
 }
 
-/// The `encoding` header first, then `i18n.commitEncoding`; UTF-8 bytes stay as they are.
+/// The `encoding` header first. Without one git reads UTF-8, and so does this;
+/// `i18n.commitEncoding` is for older commits whose bytes are not UTF-8.
 pub(crate) fn decode_message(
     raw: &[u8],
     header: Option<&str>,
     configured: Option<&str>,
 ) -> (String, Option<String>) {
     use gix::filter::plumbing::encoding::{Encoding, convert};
+    if header.is_none()
+        && let Ok(text) = std::str::from_utf8(raw)
+    {
+        return (text.to_owned(), None);
+    }
     let label = header.or(configured).map(|name| name.trim().as_bytes());
     if let Some(encoding) = label.and_then(Encoding::for_label)
         && encoding != Encoding::Utf8
@@ -126,29 +133,44 @@ pub(crate) fn decode_message(
     (text.into_owned(), Some(encoding.name().to_owned()))
 }
 
+/// Parted where git parts `%s` and `%b`: at the first blank line, `\r` and spaces counting as
+/// nothing. The graph, the details and the rebase share it: they must not disagree on a commit.
+pub(crate) fn split_subject(text: &str) -> (Cow<'_, str>, &str) {
+    let mut rest = skip_blank_lines(text);
+    let mut subject = Cow::Borrowed("");
+    while let Some(line) = rest.split_inclusive('\n').next() {
+        let shown = line.trim_ascii_end();
+        if shown.is_empty() {
+            break;
+        }
+        if subject.is_empty() {
+            subject = Cow::Borrowed(shown);
+        } else {
+            let joined = subject.to_mut();
+            joined.push(' ');
+            joined.push_str(shown);
+        }
+        rest = &rest[line.len()..];
+    }
+    (subject, skip_blank_lines(rest))
+}
+
+fn skip_blank_lines(mut text: &str) -> &str {
+    while let Some(line) = text.split_inclusive('\n').next()
+        && line.trim_ascii().is_empty()
+    {
+        text = &text[line.len()..];
+    }
+    text
+}
+
 pub(crate) fn split_message(text: &str) -> (String, String) {
-    let text = text.trim_start_matches('\n');
-    let (head, body) = text.split_once("\n\n").unwrap_or((text, ""));
-    (joined_lines(head), body.trim_end().to_owned())
+    let (subject, body) = split_subject(text);
+    (subject.into_owned(), body.trim_end().replace("\r\n", "\n"))
 }
 
 fn split_summary(text: &str) -> String {
-    let text = text.trim_start_matches('\n');
-    joined_lines(text.split_once("\n\n").map_or(text, |(head, _)| head))
-}
-
-fn joined_lines(head: &str) -> String {
-    if !head.contains('\n') {
-        return head.trim().to_owned();
-    }
-    let mut summary = String::with_capacity(head.len());
-    for (index, line) in head.lines().enumerate() {
-        if index > 0 {
-            summary.push(' ');
-        }
-        summary.push_str(line.trim());
-    }
-    summary
+    split_subject(text).0.into_owned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -596,6 +618,16 @@ fn commit_at<'r>(repo: &'r gix::Repository, rev: &str) -> Result<gix::Commit<'r>
         .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))
 }
 
+/// As git sees it: a commit in `shallow` (sorted) still names a parent the clone was cut off
+/// from. A parent missing for any other reason stays, and reading it fails.
+pub(crate) fn first_parent(
+    commit: &gix::Commit<'_>,
+    shallow: &[gix::ObjectId],
+) -> Option<gix::ObjectId> {
+    let parent = commit.parent_ids().next()?.detach();
+    shallow.binary_search(&commit.id).is_err().then_some(parent)
+}
+
 pub(crate) fn commit_trees<'r>(
     repo: &'r gix::Repository,
     rev: &str,
@@ -605,9 +637,9 @@ pub(crate) fn commit_trees<'r>(
         .tree()
         .map_err(|err| GitError::Internal(format!("cannot read commit tree: {err}")))?;
 
-    let parent_tree = match commit.parent_ids().next() {
+    let parent_tree = match first_parent(&commit, &crate::graph_walk::shallow_commits(repo)) {
         Some(id) => repo
-            .find_commit(id.detach())
+            .find_commit(id)
             .map_err(|err| GitError::Internal(format!("cannot read parent commit: {err}")))?
             .tree()
             .map_err(|err| GitError::Internal(format!("cannot read parent tree: {err}")))?,

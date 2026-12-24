@@ -172,6 +172,69 @@ impl Prepared {
     }
 }
 
+pub(crate) fn not_utf8(path: &Path) -> String {
+    format!(
+        "{} is not UTF-8 text; edit it in your editor.",
+        crate::slash_path(path)
+    )
+}
+
+/// Text for an editing dialog, with `\n` line breaks; `None` when there is no file.
+pub(crate) fn read_text(path: &Path) -> Result<Option<String>> {
+    match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(|text| Some(text.replace("\r\n", "\n")))
+            .map_err(|_| GitError::InvalidState(not_utf8(path))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Writes all of `text` or nothing. `opened`: the file the dialog read and what it said then,
+/// empty for one that was not there; when it says something else now, nothing is written.
+/// Follows a symbolic link, so a caller that must not refuses it first.
+pub(crate) fn save_text(path: &Path, text: &str, opened: Option<(&Path, &str)>) -> Result<()> {
+    let unchanged = || match opened {
+        None => Ok(true),
+        Some((source, before)) => {
+            Ok(read_text(source)?.unwrap_or_default() == before.replace("\r\n", "\n"))
+        }
+    };
+    let saved = unchanged()?
+        && if path.try_exists()? {
+            let target = if path.is_symlink() {
+                path.canonicalize()?
+            } else {
+                path.to_owned()
+            };
+            Prepared::new(&target, text.as_bytes())?.publish(&target, unchanged)?
+        } else {
+            create_text(path, text)?
+        };
+    if saved {
+        return Ok(());
+    }
+    Err(GitError::InvalidState(format!(
+        "{} changed on disk after it was opened, so it was not saved. Copy your text and open it again.",
+        crate::slash_path(path)
+    )))
+}
+
+/// Not through a temporary file: that one is private to the user, which a new file must not be.
+fn create_text(path: &Path, text: &str) -> Result<bool> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::File::create_new(path) {
+        Ok(mut file) => {
+            file.write_all(text.as_bytes())?;
+            Ok(true)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
 #[test]
 fn refused_publication_leaves_the_newer_file_and_no_temp() {
     let dir = tempfile::tempdir().unwrap();

@@ -405,3 +405,53 @@ fn a_linked_worktree_lists_the_hooks_git_runs_there() {
 
     assert_eq!(hook.state, HookState::Enabled);
 }
+
+#[test]
+fn a_hook_that_is_not_utf8_is_refused_instead_of_opened_damaged() {
+    let f = test_fixtures::linear(1).unwrap();
+    let script = b"#!/bin/sh\n# \xcf\xf0\xe8\xe2\xe5\xf2\n";
+    let hook = f.path().join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, script).unwrap();
+
+    assert!(open(&f).read_hook("pre-commit").is_err());
+}
+
+#[test]
+fn a_hook_changed_since_it_was_opened_is_not_overwritten() {
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = open(&f);
+    let hook = f.path().join(".git/hooks/pre-commit");
+    repo.save_hook("pre-commit", "one\n", Some("")).unwrap();
+    assert!(repo.save_hook("pre-commit", "mine\n", Some("")).is_err());
+    std::fs::write(&hook, "other\n").unwrap();
+
+    assert!(
+        repo.save_hook("pre-commit", "mine\n", Some("one\n"))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&hook).unwrap(), b"other\n");
+    repo.save_hook("pre-commit", "mine\n", Some("other\n"))
+        .unwrap();
+    assert_eq!(std::fs::read(&hook).unwrap(), b"mine\n");
+}
+
+#[test]
+fn saving_a_disabled_hook_checks_the_script_the_editor_opened() {
+    let f = test_fixtures::linear(1).unwrap();
+    let repo = open(&f);
+    repo.write_hook("pre-commit", "one\n").unwrap();
+    repo.set_hook_enabled("pre-commit", false).unwrap();
+    let disabled = f.path().join(".git/hooks/pre-commit.disabled");
+
+    assert!(
+        repo.save_hook("pre-commit", "mine\n", Some("zero\n"))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&disabled).unwrap(), b"one\n");
+
+    repo.save_hook("pre-commit", "mine\n", Some("one\n"))
+        .unwrap();
+    assert!(!disabled.exists());
+    assert_eq!(repo.read_hook("pre-commit").unwrap(), "mine\n");
+}

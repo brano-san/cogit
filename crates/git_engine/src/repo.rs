@@ -342,11 +342,30 @@ impl RepoHandle {
             return None;
         }
         let tracking = self
-            .repo
-            .branch_remote_tracking_ref_name(head.name(), gix::remote::Direction::Fetch)?
+            .upstream_ref(head.name())?
             .inspect_err(|err| tracing::warn!(error = ?err, context = "fetch tracking branch"))
             .ok()?;
         Some(tracking.shorten().to_string())
+    }
+
+    /// The ref the upstream of a branch is read from: the remote-tracking one, or a local
+    /// branch itself.
+    pub(crate) fn upstream_ref(
+        &self,
+        branch: &gix::refs::FullNameRef,
+    ) -> Option<gix::Result<gix::refs::FullName>> {
+        use gix::remote::Direction::Fetch;
+        if self.tracks_local(branch) {
+            return self.repo.branch_remote_ref_name(branch, Fetch);
+        }
+        self.repo.branch_remote_tracking_ref_name(branch, Fetch)
+    }
+
+    /// `branch.<name>.remote = .`, as `git switch -c topic --track main` writes it.
+    pub(crate) fn tracks_local(&self, branch: &gix::refs::FullNameRef) -> bool {
+        self.repo
+            .branch_remote_name(branch.shorten(), gix::remote::Direction::Fetch)
+            .is_some_and(|remote| remote.as_bstr() == ".")
     }
 
     pub fn branches(&self) -> Result<Vec<Branch>> {
@@ -532,7 +551,7 @@ impl RepoHandle {
         use gix::remote::Direction::{Fetch, Push};
         let push = self.repo.branch_remote_name(full.shorten(), Push);
         branch.push_remote = push.as_ref().map(|name| name.as_bstr().to_string());
-        let Some(Ok(tracking)) = self.repo.branch_remote_tracking_ref_name(full, Fetch) else {
+        let Some(Ok(tracking)) = self.upstream_ref(full) else {
             return;
         };
         let shared = simple()
