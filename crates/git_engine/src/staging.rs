@@ -13,7 +13,9 @@ impl RepoHandle {
     /// Only `paths`, whatever else has changed since they were picked (R-1042).
     pub fn stage_snapshot(&self, paths: &[String]) -> Result<()> {
         if self.is_whole_list(paths, Half::Unstaged) {
-            return self.stage_all(paths.len());
+            let before = self.current_index()?;
+            self.stage_all(paths.len())?;
+            return self.take_back_unasked(&before, paths);
         }
         self.run_paths(add_command(paths.len()), paths)
     }
@@ -22,6 +24,49 @@ impl RepoHandle {
     /// `files` is how many the list showed; it only picks how the blobs are written.
     pub fn stage_all(&self, files: usize) -> Result<()> {
         self.write_git(add_command(files))
+    }
+
+    /// `git add --all` walks the folder after the comparison, and may meet a file that was
+    /// not there yet: its index entry goes back to what it was.
+    fn take_back_unasked(&self, before: &gix::index::State, paths: &[String]) -> Result<()> {
+        let after = self.current_index()?;
+        let (old, new) = (entry_ids(before), entry_ids(&after));
+        let mut changed: Vec<&BStr> = old.symmetric_difference(&new).map(|at| at.0).collect();
+        // Git gives a new file's folder the letter case the index already has.
+        let folded = self.repo.config_snapshot().boolean("core.ignoreCase") == Some(true);
+        let name = |path: &[u8]| {
+            if folded {
+                path.to_ascii_lowercase()
+            } else {
+                path.to_owned()
+            }
+        };
+        let asked: HashSet<_> = paths.iter().map(|path| name(path.as_bytes())).collect();
+        changed.retain(|path| !asked.contains(&name(path)));
+        if changed.is_empty() {
+            return Ok(());
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        tracing::warn!(
+            files = changed.len(),
+            "changed while staging, left out of the index"
+        );
+        let mut info = Vec::new();
+        let none = gix::ObjectId::null(self.repo.object_hash());
+        for path in &changed {
+            info.extend(format!("0 {none} 0\t").into_bytes());
+            info.extend_from_slice(path);
+            info.push(0);
+        }
+        for (path, stage, mode, id) in &old {
+            if changed.binary_search(path).is_ok() {
+                info.extend(format!("{:o} {id} {stage}\t", mode).into_bytes());
+                info.extend_from_slice(path);
+                info.push(0);
+            }
+        }
+        self.write_git_fed(&["update-index", "-z", "--index-info"], &info)
     }
 
     pub fn unstage(&self, paths: &[String]) -> Result<()> {
@@ -249,6 +294,14 @@ impl RepoHandle {
     }
 }
 
+/// Path, stage, mode and blob of every entry.
+fn entry_ids(index: &gix::index::State) -> HashSet<(&BStr, u32, u32, gix::ObjectId)> {
+    let entries = index.entries().iter();
+    entries
+        .map(|at| (at.path(index), at.stage_raw(), at.mode.bits(), at.id))
+        .collect()
+}
+
 /// The two lists of the Files panel.
 #[derive(Clone, Copy)]
 enum Half {
@@ -410,4 +463,30 @@ impl RepoHandle {
             name == gix::bstr::BStr::new(path.as_bytes()) || name.starts_with(folder.as_bytes())
         }))
     }
+}
+
+#[test]
+fn what_changes_while_a_long_list_is_staged_is_left_out() {
+    let f = test_fixtures::linear(3).unwrap();
+    let write = |name: &str, text: &str| f.write_file(name, text).unwrap();
+    write("file0.txt", "staged before\n");
+    f.git(&["add", "file0.txt"]).unwrap();
+    let listed = f.git(&["ls-files", "--stage"]).unwrap();
+    write("Asked.txt", "asked\n");
+    let repo = RepoHandle::open(f.path()).unwrap();
+    let before = repo.current_index().unwrap();
+
+    write("later.txt", "later\n");
+    write("file0.txt", "edited later\n");
+    std::fs::remove_file(f.path().join("file1.txt")).unwrap();
+    repo.stage_all(1).unwrap();
+    repo.take_back_unasked(&before, &["Asked.txt".to_owned()])
+        .unwrap();
+
+    f.git(&["rm", "-q", "--cached", "Asked.txt"]).unwrap();
+    assert_eq!(f.git(&["ls-files", "--stage"]).unwrap(), listed);
+    assert_eq!(
+        std::fs::read_to_string(f.path().join("file0.txt")).unwrap(),
+        "edited later\n"
+    );
 }
