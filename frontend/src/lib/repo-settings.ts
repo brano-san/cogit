@@ -220,7 +220,7 @@ export const FIELDS: readonly SettingField[] = [
     label: "Commit messages",
     control: { kind: "text", placeholder: "UTF-8" },
     fallback: "UTF-8",
-    hint: "The encoding git records in new commits. Cogit sends messages as UTF-8: change it only for tools that write in another.",
+    hint: "The encoding other git tools write messages in. Cogit always writes UTF-8 and reads older messages in this encoding.",
   },
   {
     key: "i18n.logOutputEncoding",

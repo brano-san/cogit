@@ -147,20 +147,20 @@ fn commit_details_carry_trailers_and_the_encoding_header() {
 fn a_repository_setting_names_the_file_it_comes_from() {
     let f = test_fixtures::linear(1).unwrap();
     f.git(&["config", "pull.rebase", "true"]).unwrap();
-
-    let settings = open(&f).repo_settings();
-    let rebase = settings
-        .iter()
-        .find(|setting| setting.key == "pull.rebase")
+    f.git(&["config", "i18n.commitEncoding", "windows-1251"])
         .unwrap();
 
-    assert_eq!(rebase.scope.as_deref(), Some("local"));
-    assert!(
-        rebase
-            .origin
-            .as_deref()
-            .is_some_and(|origin| origin.ends_with("config"))
-    );
+    let settings = open(&f).repo_settings();
+    for key in ["pull.rebase", "i18n.commitEncoding"] {
+        let set = settings.iter().find(|setting| setting.key == key).unwrap();
+
+        assert_eq!(set.scope.as_deref(), Some("local"));
+        assert!(
+            set.origin
+                .as_deref()
+                .is_some_and(|origin| origin.ends_with("config"))
+        );
+    }
 }
 
 #[test]
