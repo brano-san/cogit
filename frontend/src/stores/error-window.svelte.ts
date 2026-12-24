@@ -59,11 +59,6 @@ class ErrorWindowStore {
     return this.entries.filter((entry) => !this.#viewed.has(entry.id)).length;
   }
 
-  get unviewedErrors(): number {
-    return this.entries.filter((entry) => entry.kind === "error" && !this.#viewed.has(entry.id))
-      .length;
-  }
-
   /** A command stopped on conflicts and the user has neither opened them nor resolved them. */
   get warningPresent(): boolean {
     return this.entries.some((entry) => entry.kind === "warning");

@@ -180,13 +180,6 @@ export function nodeCentre(lane: number, row: number, scrollTop: number, grid?: 
   return { x: gridLaneX(lane, grid), y: rowY(row, scrollTop, grid) };
 }
 
-/** A stash is drawn as a square, on the centre a ring would have. */
-export function nodeSquare(lane: number, row: number, scrollTop: number) {
-  const { x, y } = nodeCentre(lane, row, scrollTop);
-  const size = GRAPH.ringRadius * 2;
-  return { x: x - size / 2, y: y - size / 2, size };
-}
-
 /** Every second row a shade lighter (#21); the Working Tree row is the first, unstriped.
     The same in Files, Repositories, Branches and Worktrees (#41). `listRow` is the row's
     place in the list as drawn, never in the DOM: a virtual list mounts from wherever the
@@ -360,14 +353,6 @@ export function throughWorkingTree(
 ): number {
   const top = headerRow * GRAPH.rowHeight - scrollTop;
   return gridY(arrivesTurning(above, lane) ? top + GRAPH.rowHeight / 2 : top, grid);
-}
-
-/** The curve as an SVG path, for `Path2D` and for snapshots. */
-export function svgPath(curve: Curve): string {
-  const n = (value: number) => String(Math.round(value * 100) / 100);
-  const { x1, y1, cx1, cy1, cx2, cy2, x2, y2 } = curve;
-  if (x1 === x2 && cx1 === x1 && cx2 === x2) return `M${n(x1)} ${n(y1)}V${n(y2)}`;
-  return `M${n(x1)} ${n(y1)}C${n(cx1)} ${n(cy1)} ${n(cx2)} ${n(cy2)} ${n(x2)} ${n(y2)}`;
 }
 
 /** The line to a commit the list does not show, or to the far end of a cut link: a stub

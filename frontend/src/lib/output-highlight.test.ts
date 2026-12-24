@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLine, findMatches, highlightStream, indexOutput, logLines } from "./output-highlight";
+import { classifyLine, findMatches, indexOutput, logLines } from "./output-highlight";
 
 describe("classifyLine", () => {
   it("calls an error an error", () => {
@@ -46,32 +46,6 @@ describe("classifyLine", () => {
 
   it("treats a blank line as plain", () => {
     expect(classifyLine("")).toBe("plain");
-  });
-});
-
-describe("highlightStream", () => {
-  it("returns one entry per line, in order", () => {
-    const rows = highlightStream("one\ntwo\nthree");
-    expect(rows.map((row) => row.text)).toEqual(["one", "two", "three"]);
-  });
-
-  it("marks each line with its own kind", () => {
-    const rows = highlightStream("ok\nwarning: careful\nfatal: stop");
-    expect(rows.map((row) => row.kind)).toEqual(["plain", "warning", "error"]);
-  });
-
-  it("keeps a trailing newline from inventing an empty row", () => {
-    expect(highlightStream("one\n")).toHaveLength(1);
-  });
-
-  it("keeps blank lines inside the text, which carry the shape of the output", () => {
-    expect(highlightStream("one\n\ntwo")).toHaveLength(3);
-  });
-
-  it("survives carriage returns from a Windows git", () => {
-    const rows = highlightStream("warning: careful\r\nok");
-    expect(rows[0]?.kind).toBe("warning");
-    expect(rows[0]?.text).toBe("warning: careful");
   });
 });
 

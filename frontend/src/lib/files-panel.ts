@@ -142,13 +142,6 @@ export function sameShapes(
   return same ? before : sections.map(({ title, side, hideWhenEmpty }) => ({ title, side, hideWhenEmpty: hideWhenEmpty ?? false }));
 }
 
-/** A list's heading counts its changes: an unchanged file is listed, never counted. */
-export function changeCount(shown: readonly Pick<FileEntry, "status">[]): number {
-  let changes = 0;
-  for (const file of shown) if (file.status !== "unchanged") changes += 1;
-  return changes;
-}
-
 /** `make(a, b)`, built again only when `a` or `b` is another list than last time for that
     `a`: the same lists give back the same rows, so Files does not sort them again (R-823). */
 export function pairMemo<A extends object, B, T>(make: (a: A, b: B) => T): (a: A, b: B) => T {

@@ -15,7 +15,6 @@ import {
   newUserCommand,
   placeholdersOf,
   splitWords,
-  toolOf,
   toolPaletteCommands,
   toolsSubmenu,
   withTools,
@@ -180,8 +179,6 @@ describe("Tools submenu", () => {
     const menu = withTools([item("a", "A")], toolsSubmenu([repoOnly], "repository", NOTHING));
     expect(menu.map((row) => row.id)).toEqual(["a", "", "tools"]);
     expect(withTools([item("a", "A")], null).map((row) => row.id)).toEqual(["a"]);
-    expect(toolOf("tool:repo")).toBe("repo");
-    expect(toolOf("repo-open")).toBeNull();
   });
 
   it("puts each command in the palette, off with the reason where the context lacks a value", () => {

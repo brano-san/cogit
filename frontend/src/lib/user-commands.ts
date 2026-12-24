@@ -270,11 +270,6 @@ export function withTools(items: readonly ContextItem[], ...tools: (ContextItem 
   return added.length ? tidy([...items, SEPARATOR, ...added]) : [...items];
 }
 
-/** The command id of a Tools menu row, or null for any other row. */
-export function toolOf(menuId: string): string | null {
-  return menuId.startsWith(TOOL_MENU_PREFIX) ? menuId.slice(TOOL_MENU_PREFIX.length) : null;
-}
-
 /** "Tools: <name>" for each command; off with the reason where the context lacks a value. */
 export function toolPaletteCommands(
   commands: readonly UserCommand[],

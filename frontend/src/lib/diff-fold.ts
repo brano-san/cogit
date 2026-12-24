@@ -357,11 +357,6 @@ export function revealLead(viewportHeight: number, rowHeight: number, lead: numb
   return Math.max(lead, Math.floor(viewportHeight / rowHeight / 3));
 }
 
-/** The scroll offset that puts display row `row` `lead` rows below the top of the view. */
-export function revealTop(row: number, lead: number, rowHeight: number): number {
-  return Math.max(row - lead, 0) * rowHeight;
-}
-
 export function navState(count: number, steps: ChangeSteps): { prev: boolean; next: boolean } {
   const exists = (index: number) => index >= 0 && index < count;
   return { prev: exists(steps.prev), next: exists(steps.next) };

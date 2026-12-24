@@ -56,11 +56,6 @@ export function rightClickItem(current: ItemSelection, id: string): ItemSelectio
   return current.ids.has(id) ? current : single(id);
 }
 
-/** The selected rows in display order, whatever order they were clicked in. */
-export function inOrder(current: ItemSelection, order: readonly string[]): string[] {
-  return order.filter((id) => current.ids.has(id));
-}
-
 /** Rows that left the list (a filter, a fold, a reload) leave the selection. */
 export function keepShown(current: ItemSelection, order: readonly string[]): ItemSelection {
   if (current.ids.size === 0) return current;

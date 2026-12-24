@@ -4,7 +4,6 @@ import {
   canvasPixelSize,
   arrowStub,
   segmentCurve,
-  svgPath,
   transition,
   type Curve,
   textX,
@@ -13,7 +12,6 @@ import {
   laneX,
   nextRow,
   nodeCentre,
-  nodeSquare,
   nodeSizes,
   nodeFill,
   rowStarts,
@@ -434,20 +432,6 @@ describe("nodeSizes", () => {
   });
 });
 
-describe("nodeSquare", () => {
-  it("is centred where a ring would be, so lines meet it the same way", () => {
-    const square = nodeSquare(3, 7, 0);
-    const centre = nodeCentre(3, 7, 0);
-
-    expect(square.x + square.size / 2).toBe(centre.x);
-    expect(square.y + square.size / 2).toBe(centre.y);
-  });
-
-  it("is as wide as a ring", () => {
-    expect(nodeSquare(0, 0, 0).size).toBe(GRAPH.ringRadius * 2);
-  });
-});
-
 // A column change is one S inside one row: it leaves and arrives vertically, so
 // consecutive rows join without a kink and nothing is ever drawn horizontally (R-161).
 describe("segmentCurve", () => {
@@ -554,6 +538,14 @@ describe("edges at a node", () => {
     for (const pair of ends) expect(pair).toContainEqual(centre);
   });
 });
+
+/** The curve as an SVG path. */
+function svgPath(curve: Curve): string {
+  const n = (value: number) => String(Math.round(value * 100) / 100);
+  const { x1, y1, cx1, cy1, cx2, cy2, x2, y2 } = curve;
+  if (x1 === x2 && cx1 === x1 && cx2 === x2) return `M${n(x1)} ${n(y1)}V${n(y2)}`;
+  return `M${n(x1)} ${n(y1)}C${n(cx1)} ${n(cy1)} ${n(cx2)} ${n(cy2)} ${n(x2)} ${n(y2)}`;
+}
 
 describe("mini graphs, as drawn", () => {
   type Seg = { from: number; to: number; span: "top" | "bottom" | "through"; arrow: boolean };
