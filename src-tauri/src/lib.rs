@@ -178,9 +178,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::working_state,
             commands::fetch_target,
             commands::repo_refs,
-            commands::stage_paths,
             commands::stage_snapshot,
-            commands::stage_all,
             commands::unstage_paths,
             commands::discard_paths,
             commands::commit,
@@ -386,14 +384,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::file_ops::move_path,
             commands::file_ops::set_index_flag,
             commands::file_ops::index_editor_sides,
-            commands::file_ops::write_index_editor,
             commands::file_ops::save_index_editor,
             commands::file_ops::read_editable,
             commands::file_ops::save_editable,
             commands::file_ops::save_blob,
             commands::file_ops::open_read_only,
             commands::file_ops::apply_commit_file,
-            commands::file_ops::present_on_disk,
             commands::file_ops::launch_diff_tool,
             commands::set_menu_state,
             commands::set_taskbar_state,
@@ -418,7 +414,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::global_network_settings,
             commands::set_global_network_setting,
             commands::cancel_operation,
-            commands::list_operations,
             commands::exit_operations,
             commands::read_settings,
             commands::import_colors,
@@ -563,7 +558,12 @@ pub unsafe fn run() -> anyhow::Result<()> {
         builder = builder.plugin(tauri_plugin_single_instance::init(launch::second_instance));
     }
     builder = builder
-        .plugin(tauri_plugin_opener::init())
+        // Links go through `open_url`: the page has no permission for the plugin's own.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init());
     // The X11 WM_CLASS follows the program class, which GTK's start sets to the program name

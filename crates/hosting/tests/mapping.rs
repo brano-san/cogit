@@ -125,7 +125,6 @@ fn bracketed_hosts_keep_the_prefix_and_first_matching_account() {
     let first = account("work", HostingProvider::Gitlab, Some(server), "ann");
     let second = account("other", HostingProvider::Gitlab, Some(server), "bob");
     assert_eq!(first.host(), "[abcd::1]");
-    assert_eq!(first.path_prefix(), "team");
     assert_eq!(
         chosen(&[first, second], "https://[abcd::1]:8443/team/acme/app.git"),
         Some(("work".into(), "acme/app".into()))

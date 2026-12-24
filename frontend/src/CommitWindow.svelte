@@ -329,7 +329,7 @@
         worktree.staged,
         worktree.unstaged,
       );
-      if (plan.stage.length > 0) await worktree.stage(request.repo, plan.stage, true);
+      if (plan.stage.length > 0) await worktree.stage(request.repo, plan.stage);
       await worktree.commit(request.repo, message, amend, noVerify, plan.only, signoff);
     } catch (err) {
       // A hook's refusal or git's own words: the window stays, the message with it.

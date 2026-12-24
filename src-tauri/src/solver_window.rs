@@ -2,7 +2,7 @@
 
 use git_engine::GitError;
 
-use crate::child_window::{self, Shape};
+use crate::child_window::{self, Shape, encode};
 
 pub const TITLE_PREFIX: &str = "Cogit — Conflict Solver — ";
 
@@ -26,38 +26,6 @@ pub fn url(repo: u32, path: &str, external_tool: bool) -> String {
     format!("solver.html?repo={repo}&path={}{tool}", encode(path))
 }
 
-/// Everything but the unreserved characters and `/` is percent-encoded, `+` included:
-/// `URLSearchParams` would read a bare one as a space.
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-/// Whether an open window shows this file, read from its address as the webview reports it.
-#[must_use]
-pub fn is_window_for(open: &tauri::Url, repo: u32, path: &str) -> bool {
-    if !open.path().ends_with("/solver.html") {
-        return false;
-    }
-    let mut same_repo = false;
-    let mut same_path = false;
-    for (key, value) in open.query_pairs() {
-        match key.as_ref() {
-            "repo" => same_repo = value == repo.to_string(),
-            "path" => same_path = value == path,
-            _ => {}
-        }
-    }
-    same_repo && same_path
-}
-
 /// Brings forward the window already open for this file, or opens one. `external_tool`
 /// has it start the merge tool as soon as it is up.
 /// Blocks while the window is built, so never call it on the main thread (R-201).
@@ -77,7 +45,7 @@ pub fn reveal_or_open(
         app,
         "solver",
         (repo, path),
-        |open| is_window_for(open, repo, path),
+        |open| child_window::shows(open, "solver", repo, path),
         || child_window::open(app, "solver", address, title(path), SHAPE),
     )
     .map_err(|err| GitError::Internal(format!("cannot open the Conflict Solver: {err}")))?;
@@ -127,21 +95,24 @@ mod tests {
         let here = "src/a b.rs";
         for origin in ["http://localhost:1420", "http://tauri.localhost"] {
             let address = format!("{origin}/{}", url(1, here, true));
-            assert!(is_window_for(&open(&address), 1, here));
+            assert!(child_window::shows(&open(&address), "solver", 1, here));
         }
         let page = "http://tauri.localhost/solver.html";
-        assert!(!is_window_for(
+        assert!(!child_window::shows(
             &open(&format!("{page}?repo=1&path=src/other.rs")),
+            "solver",
             1,
             here
         ));
-        assert!(!is_window_for(
+        assert!(!child_window::shows(
             &open(&format!("{page}?repo=2&path=src/a%20b.rs")),
+            "solver",
             1,
             here
         ));
-        assert!(!is_window_for(
+        assert!(!child_window::shows(
             &open("http://tauri.localhost/blame.html?repo=1&path=src/a%20b.rs"),
+            "solver",
             1,
             here
         ));

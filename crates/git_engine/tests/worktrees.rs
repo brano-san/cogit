@@ -494,7 +494,7 @@ fn the_changes_in_a_worktree_are_listed_before_it_is_removed() {
     std::fs::write(std::path::Path::new(&path).join("file0.txt"), "work\n").unwrap();
     std::fs::write(std::path::Path::new(&path).join("new.txt"), "new\n").unwrap();
 
-    let changes = open(&f).worktree_changes(&path).unwrap();
+    let changes = open(&f).worktree_scan(&path).unwrap().changes().unwrap();
     let paths: Vec<&str> = changes.iter().map(|file| file.path.as_str()).collect();
 
     assert!(paths.contains(&"file0.txt"), "{paths:?}");
@@ -512,7 +512,8 @@ fn the_changes_of_a_worktree_can_be_put_in_a_stash_before_it_goes() {
         .unwrap();
 
     assert!(stashed.is_some());
-    assert!(open(&f).worktree_changes(&path).unwrap().is_empty());
+    let scan = open(&f).worktree_scan(&path).unwrap();
+    assert!(scan.changes().unwrap().is_empty());
     // Kept for Undo under refs/cogit/backup, out of the stash list (R-514).
     assert!(open(&f).stashes().unwrap().is_empty());
     let kept = f

@@ -52,15 +52,6 @@ export async function indexEditorSides(repo: RepoId, path: string) {
 }
 
 /** `null` leaves that side as it is. */
-export async function writeIndexEditor(
-  repo: RepoId,
-  path: string,
-  index: string | null,
-  worktree: string | null,
-) {
-  return unwrap(await commands.writeIndexEditor(repo, path, index, worktree));
-}
-
 export async function saveIndexEditor(
   repo: RepoId,
   path: string,
@@ -88,10 +79,6 @@ export async function applyCommitFile(
   reverse: boolean,
 ) {
   return unwrap(await commands.applyCommitFile(repo, rev, path, oldPath, reverse));
-}
-
-export async function presentOnDisk(repo: RepoId, paths: string[]) {
-  return unwrap(await commands.presentOnDisk(repo, paths));
 }
 
 /** Native leftovers (GTK file chooser) follow the Cogit theme; a no-op outside Linux. */

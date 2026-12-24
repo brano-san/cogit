@@ -16,10 +16,6 @@ fn stage_timings() {
     };
     let handle = RepoHandle::open_exact(std::path::Path::new(&main)).unwrap();
     for round in 0..4 {
-        let t = Instant::now();
-        let all = handle.worktree_changes(&wt).unwrap();
-        let before = t.elapsed();
-
         let scan = handle.worktree_scan(&wt).unwrap();
         let t = Instant::now();
         let changes = scan.changes().unwrap();
@@ -39,8 +35,7 @@ fn stage_timings() {
         });
         let par = t.elapsed();
         println!(
-            "round {round}: BEFORE changes+submodule walk {before:?} ({} rows) | AFTER changes {ct:?} ({c}), submodules {st:?} ({}), unpushed {ut:?} ({}), all three in parallel {par:?}",
-            all.len(),
+            "round {round}: changes {ct:?} ({c}), submodules {st:?} ({}), unpushed {ut:?} ({}), all three in parallel {par:?}",
             modules.changed.len(),
             unpushed.len()
         );

@@ -255,7 +255,7 @@ pub struct ErrorsAction {
 mod tests {
     use super::*;
 
-    // The page reads `operation-changed` and `list_operations` as one type.
+    // The page reads `operation-changed` and `exit_operations` as one type.
     #[test]
     fn an_operation_event_is_the_operation_itself() {
         let operation = app_state::Operation {

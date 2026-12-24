@@ -92,11 +92,6 @@ fn covering<'a>(
         .filter_map(|language| -> Option<&'a Dictionary> { language.dictionary() })
 }
 
-#[must_use]
-pub fn misspelled(languages: &[SpellLanguage], words: &[String]) -> Vec<String> {
-    check_with(languages, words, &[])
-}
-
 pub fn check_with(
     languages: &[SpellLanguage],
     words: &[String],
@@ -111,11 +106,6 @@ pub fn check_with(
         })
         .cloned()
         .collect()
-}
-
-#[must_use]
-pub fn suggestions(languages: &[SpellLanguage], word: &str) -> Vec<String> {
-    suggest_with(languages, word, &[])
 }
 
 pub fn suggest_with(languages: &[SpellLanguage], word: &str, custom: &[Dictionary]) -> Vec<String> {

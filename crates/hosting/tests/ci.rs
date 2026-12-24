@@ -276,8 +276,6 @@ fn cache_capacity_and_recency_are_shared_across_sources() {
     assert!(cache.due_in("a", "same", start).is_none());
     assert!(cache.lookup("b", "same", start).status.is_some());
     assert!(cache.lookup("c", "same", start).status.is_some());
-    cache.clear();
-    assert!(cache.is_empty());
 }
 
 #[test]

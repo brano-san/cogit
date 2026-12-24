@@ -54,37 +54,6 @@ pub struct Submodule {
     pub resolved_url: Option<String>,
 }
 
-/// git's `resolve_relative_url`: each `../` drops one component of the parent's remote
-/// URL (or of its folder, without a remote).
-#[must_use]
-pub fn resolve_relative_url(url: &str, base: &str) -> Option<String> {
-    resolve_with(url, || base)
-}
-
-fn resolve_with<'a>(url: &str, base: impl FnOnce() -> &'a str) -> Option<String> {
-    if !(url.starts_with("./") || url.starts_with("../")) {
-        return None;
-    }
-    let mut base = base().trim_end_matches('/');
-    if let Some(stripped) = base.strip_suffix("/.git") {
-        base = stripped;
-    }
-    let mut rest = url;
-    loop {
-        if let Some(next) = rest.strip_prefix("./") {
-            rest = next;
-        } else if let Some(next) = rest.strip_prefix("../") {
-            rest = next;
-            let cut = base.rfind(['/', ':'])?;
-            base = &base[..cut + usize::from(base.as_bytes()[cut] == b':')];
-        } else {
-            break;
-        }
-    }
-    let joint = if base.ends_with(':') { "" } else { "/" };
-    Some(format!("{base}{joint}{rest}"))
-}
-
 fn update_mode(module: &gix::Submodule<'_>) -> Option<String> {
     use gix::submodule::config::Update;
     match module.update().ok().flatten()? {
@@ -343,29 +312,6 @@ impl RepoHandle {
             branch_at,
             subject,
         })
-    }
-}
-
-#[cfg(test)]
-mod relative_url_tests {
-    use super::resolve_relative_url;
-
-    #[test]
-    fn relative_urls_resolve_against_the_parent_remote() {
-        let base = "https://host/team/app.git";
-        assert_eq!(
-            resolve_relative_url("../lib.git", base).as_deref(),
-            Some("https://host/team/lib.git")
-        );
-        assert_eq!(
-            resolve_relative_url("./sub", base).as_deref(),
-            Some("https://host/team/app.git/sub")
-        );
-        assert_eq!(
-            resolve_relative_url("../lib", "git@host:team/app").as_deref(),
-            Some("git@host:team/lib")
-        );
-        assert_eq!(resolve_relative_url("https://x/y", base), None);
     }
 }
 

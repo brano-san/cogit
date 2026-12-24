@@ -13,6 +13,29 @@ pub fn open(path: &str) -> std::io::Result<()> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Editing {
+    Program(desktop::Launch),
+    Verb(&'static str),
+}
+
+/// Never the default verb of Windows, which runs a script (doc/12-risks.md).
+fn editing(platform: Platform, path: &str) -> Editing {
+    desktop::open_command(platform, path).map_or(Editing::Verb("edit"), Editing::Program)
+}
+
+/// A file to edit while Preferences name no editor. `Unsupported` when Windows knows no
+/// editor for its type.
+pub fn edit(path: &str) -> std::io::Result<()> {
+    tracing::info!(path, "editing on the desktop");
+    match editing(Platform::current(), path) {
+        Editing::Program(launch) => desktop::spawn(&launch, None),
+        Editing::Verb(verb) => {
+            shell_execute(&desktop::native_path(Platform::Windows, path), Some(verb))
+        }
+    }
+}
+
 /// The item selected in its folder. On Windows `SHOpenFolderAndSelectItems` (opener plugin):
 /// a default file manager that does not intercept it gets the folder at once, but the call
 /// waits 20 s more for an Explorer window (File Pilot 0.8.5), so nobody waits for the thread.
@@ -32,7 +55,8 @@ pub fn reveal(path: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The default verb, with no UI of the shell's own: a failure is reported like any other.
+/// No `verb` is the default one. With no UI of the shell's own: a failure is reported like
+/// any other.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub(crate) fn shell_execute(path: &str, verb: Option<&str>) -> std::io::Result<()> {
@@ -66,8 +90,20 @@ pub(crate) fn shell_execute(path: &str, verb: Option<&str>) -> std::io::Result<(
         if com.is_ok() {
             CoUninitialize();
         }
-        result.map_err(std::io::Error::other)
+        result.map_err(shell_error)
     }
+}
+
+/// `Unsupported` for a file type that has no such verb.
+#[cfg(windows)]
+fn shell_error(err: windows_core::Error) -> std::io::Error {
+    use windows::Win32::Foundation::ERROR_NO_ASSOCIATION;
+    let kind = if err.code() == ERROR_NO_ASSOCIATION.to_hresult() {
+        std::io::ErrorKind::Unsupported
+    } else {
+        std::io::ErrorKind::Other
+    };
+    std::io::Error::new(kind, err)
 }
 
 #[cfg(not(windows))]
@@ -94,8 +130,39 @@ fn shell_rejects_embedded_nul() {
     assert!(shell_target("file\0suffix").is_err());
 }
 
+#[test]
+fn a_file_to_edit_never_gets_the_default_verb_of_windows() {
+    for path in [
+        "C:/r/build.bat",
+        "C:/r/a.js",
+        "C:/r/setup.exe",
+        "C:/r/notes.txt",
+        "C:/r/Makefile",
+    ] {
+        assert_eq!(
+            editing(Platform::Windows, path),
+            Editing::Verb("edit"),
+            "{path}"
+        );
+    }
+    assert!(matches!(
+        editing(Platform::Linux, "/r/build.sh"),
+        Editing::Program(launch) if launch.program == "xdg-open"
+    ));
+}
+
 #[cfg(all(test, windows))]
 mod tests {
+    #[test]
+    fn a_type_without_the_verb_is_told_from_other_failures() {
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NO_ASSOCIATION};
+        let kind = |code: windows::Win32::Foundation::WIN32_ERROR| {
+            super::shell_error(code.to_hresult().into()).kind()
+        };
+        assert_eq!(kind(ERROR_NO_ASSOCIATION), std::io::ErrorKind::Unsupported);
+        assert_eq!(kind(ERROR_ACCESS_DENIED), std::io::ErrorKind::Other);
+    }
+
     // Without `SEE_MASK_FLAG_NO_UI` the shell would put up its own message box and wait.
     #[test]
     fn a_missing_path_is_an_error_not_a_dialog_of_the_shell() {

@@ -26,22 +26,24 @@ pub enum SecretError {
 /// userinfo and port are cut off (F-082: one sign-in per host, whatever the port or path).
 #[must_use]
 pub fn credential_host(url: &str) -> Option<String> {
-    if let Some(rest) = url.strip_prefix("http://") {
-        return host_part(rest).filter(|host| LOOPBACK.contains(&host.as_str()));
+    let (scheme, rest) = url.split_once("://")?;
+    let host = host_part(rest)?;
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => Some(host),
+        "http" if hosting::is_loopback(&host) => Some(host),
+        _ => None,
     }
-    host_part(url.strip_prefix("https://")?)
 }
 
 /// The host of an ssh remote: `ssh://`, `git+ssh://`, or scp-like `user@host:path`.
 #[must_use]
 pub fn ssh_host(url: &str) -> Option<String> {
-    for scheme in ["ssh://", "git+ssh://", "ssh+git://"] {
-        if let Some(rest) = url.strip_prefix(scheme) {
-            return host_part(rest);
-        }
-    }
-    if url.contains("://") {
-        return None;
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let scheme = scheme.to_ascii_lowercase();
+        return ["ssh", "git+ssh", "ssh+git"]
+            .contains(&scheme.as_str())
+            .then(|| host_part(rest))
+            .flatten();
     }
     let (authority, _) = url.split_once(':')?;
     // `C:/work/repo` is a Windows path, `./a:b` a relative one.
@@ -57,8 +59,6 @@ pub fn credential_target(url: &str) -> Option<(String, bool)> {
         .map(|host| (host, false))
         .or_else(|| ssh_host(url).map(|host| (host, true)))
 }
-
-const LOOPBACK: &[&str] = &["127.0.0.1", "[::1]", "localhost"];
 
 /// What Preferences ▸ Authentication ▸ Add… accepts: a host, or a URL of one.
 #[must_use]
@@ -83,29 +83,6 @@ fn host_part(rest: &str) -> Option<String> {
         None => host.split_once(':').map_or(host, |(h, _)| h),
     };
     (!host.is_empty()).then(|| host.to_lowercase())
-}
-
-/// The key a remote's token is stored under. `None` for a path, which needs no token.
-pub fn host_of(url: &str) -> Option<String> {
-    let after_scheme = url.split_once("://").map(|(_, rest)| rest);
-    let authority = match after_scheme {
-        Some(rest) => rest.split(['/', '?', '#']).next()?,
-        None => {
-            let (candidate, _) = url.split_once(':')?;
-            // `C:/work/repo` is a Windows path, not `host:path`.
-            if candidate.len() < 2 {
-                return None;
-            }
-            candidate
-        }
-    };
-
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = host.split_once(':').map_or(host, |(h, _)| h);
-    if host.is_empty() || !host.contains('.') {
-        return None;
-    }
-    Some(host.to_owned())
 }
 
 /// What the Sign in dialog sends with a retry, and Preferences ▸ Authentication ▸ Add….

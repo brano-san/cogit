@@ -524,14 +524,6 @@ export async function stageSnapshot(repo: RepoId, paths: string[]) {
   return unwrap(await commands.stageSnapshot(repo, paths));
 }
 
-export async function stagePaths(repo: RepoId, paths: string[]) {
-  return unwrap(await commands.stagePaths(repo, paths));
-}
-
-export async function stageAll(repo: RepoId, files: number) {
-  return unwrap(await commands.stageAll(repo, files));
-}
-
 export async function unstagePaths(repo: RepoId, paths: string[]) {
   return unwrap(await commands.unstagePaths(repo, paths));
 }
@@ -878,10 +870,6 @@ export async function exitOperations(active: boolean, update: boolean) {
   return unwrap(await commands.exitOperations(active, update));
 }
 
-export async function listOperations() {
-  return unwrap(await commands.listOperations());
-}
-
 /** `key` is the node path from `owner`, the repository whose tree it is (R-149). */
 export async function openSubmodule(owner: RepoId, key: string) {
   return unwrap(await commands.openSubmodule(owner, key));
@@ -1110,9 +1098,8 @@ export async function credentialStore() {
 export async function checkUpdate() {
   const found = unwrap(await commands.checkUpdate());
   if (!found) return null;
-  const [rid, version, currentVersion, body] = found;
   const { Update } = await import("@tauri-apps/plugin-updater");
-  return new Update({ rid, version, currentVersion, body: body ?? undefined, rawJson: {} });
+  return new Update({ ...found, body: found.body ?? undefined, rawJson: {} });
 }
 
 export async function revealCredential(entry: import("./bindings").KnownCredential, password: string) {

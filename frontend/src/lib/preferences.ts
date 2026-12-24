@@ -754,7 +754,7 @@ export const CATEGORIES: Category[] = [
           {
             key: "externalEditor",
             label: "Editor",
-            hint: ON_MAC ? "Choose an application (.app) or an editor executable. Leave empty to use the default app for the file." : "Opened by Open in External Editor in the Files menu. Empty: the program the desktop opens the file with. A .cmd or .bat needs its full path.",
+            hint: ON_MAC ? "Choose an application (.app) or an editor executable. Leave empty to use the default app for the file." : "Opened by Open in External Editor in the Files menu. Empty: on Windows the program that edits such files, elsewhere the one that opens them. A .cmd or .bat needs its full path.",
             keywords: ["editor", "external", "open", "vscode", "code", "notepad", "sublime", "vim", "ide"],
           },
           {

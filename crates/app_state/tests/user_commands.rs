@@ -538,7 +538,7 @@ fn output_modes_keep_full_journal_streams_and_present_only_the_requested_data() 
 }
 
 #[test]
-fn export_round_trips_and_an_incomplete_export_cannot_replace_an_existing_file() {
+fn export_round_trips_and_is_not_blocked_by_one_that_crashed() {
     use app_state::user_commands::{ToolDefinition, ToolOutput, export_commands, import_commands};
 
     let dir = tempfile::tempdir().unwrap();
@@ -556,9 +556,12 @@ fn export_round_trips_and_an_incomplete_export_cannot_replace_an_existing_file()
     assert_eq!(loaded[0].args, command.args);
     assert_eq!(loaded[0].output, command.output);
 
-    std::fs::write(dir.path().join("commands.json.writing"), "in progress").unwrap();
-    assert!(export_commands(&path, &[]).is_err());
+    assert!(export_commands(&path, &[ToolDefinition::default()]).is_err());
     assert_eq!(import_commands(&path).unwrap().len(), 1);
+
+    std::fs::write(dir.path().join("commands.json.writing"), "in progress").unwrap();
+    export_commands(&path, &[]).unwrap();
+    assert_eq!(import_commands(&path).unwrap().len(), 0);
 }
 
 #[test]

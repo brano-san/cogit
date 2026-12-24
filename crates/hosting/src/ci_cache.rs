@@ -214,12 +214,6 @@ impl CiCache {
         unfinished.then(|| entry.due.saturating_duration_since(now))
     }
 
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.len = 0;
-        self.blocks.clear();
-    }
-
     fn trim(&mut self) {
         if self.len <= self.cap {
             return;

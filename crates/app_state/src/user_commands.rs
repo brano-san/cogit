@@ -187,19 +187,7 @@ pub fn export_commands(path: &Path, commands: &[ToolDefinition]) -> Result<(), G
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(invalid("The exported commands exceed 256 KiB."));
     }
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".writing");
-    let temporary = PathBuf::from(temporary);
-    let mut file = std::fs::File::create_new(&temporary).map_err(io_error)?;
-    let written = file.write_all(&bytes);
-    drop(file);
-    let result = written.and_then(|()| std::fs::rename(&temporary, path));
-    if result.is_err()
-        && let Err(err) = std::fs::remove_file(&temporary)
-    {
-        tracing::warn!(error = ?err, "cannot remove an incomplete command export");
-    }
-    result.map_err(io_error)
+    git_engine::replace_file(path, &bytes, git_engine::Readers::Umask).map_err(io_error)
 }
 
 fn trust_key(root: &Path) -> String {

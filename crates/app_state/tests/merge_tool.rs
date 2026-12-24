@@ -335,14 +335,13 @@ fn exit_code_reported_and_files_cleaned() {
         }
     );
     assert!(!files.dir.exists());
-    assert!(!h.tools.is_running(&key));
+    assert!(!h.tools.running().contains(&key));
 }
 
 #[test]
 fn cancel_kills_reports_and_cleans() {
     let h = Harness::new();
     let (key, files, rx) = h.launch("a.txt", child::SLEEP).unwrap();
-    assert!(h.tools.is_running(&key));
     assert_eq!(h.tools.running(), vec![key.clone()]);
     assert!(h.tools.cancel(&key));
     let exit = rx.recv_timeout(WAIT).unwrap();

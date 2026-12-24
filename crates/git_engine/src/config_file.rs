@@ -55,12 +55,7 @@ pub fn user_config_path() -> Result<PathBuf> {
     Ok(path)
 }
 
-#[must_use]
 /// From a `--show-origin -z --list`: the origin, NUL, the entry, NUL, and so on.
-pub fn origin_file(listing: &str) -> Option<PathBuf> {
-    origin_bytes(listing.as_bytes()).ok().flatten()
-}
-
 fn origin_bytes(listing: &[u8]) -> Result<Option<PathBuf>> {
     listing
         .split(|b| *b == 0)
@@ -117,7 +112,7 @@ pub fn read_config(path: &Path) -> Result<ConfigFile> {
 /// the file, so a relative `[include]` resolves as it will for real. Like git, it writes
 /// through a symbolic link (the lock lies beside the target) and keeps the file's mode.
 pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
-    let path = &link_target(path);
+    let path = &crate::atomic_file::link_target(path);
     crate::runner::native_operand(path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -179,23 +174,6 @@ pub fn save_config(path: &Path, text: &str, crlf: bool) -> Result<()> {
     })
 }
 
-/// What git locks and replaces: the end of a chain of links (it follows five). Not
-/// `canonicalize`, whose `\\?\` path on Windows would go on into `git config --file`.
-fn link_target(path: &Path) -> PathBuf {
-    let mut path = path.to_path_buf();
-    for _ in 0..5 {
-        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink());
-        let Some(target) = is_link.then(|| std::fs::read_link(&path).ok()).flatten() else {
-            break;
-        };
-        path = match path.parent() {
-            Some(parent) => parent.join(target),
-            None => target,
-        };
-    }
-    path
-}
-
 /// A `git.exe` reading the file holds it without `FILE_SHARE_DELETE`, and Windows refuses
 /// to replace it until it lets go; git's own `mingw_rename` waits that out too.
 fn rename_when_let_go(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -206,11 +184,10 @@ fn rename_when_let_go(from: &Path, to: &Path) -> std::io::Result<()> {
             Ok(()) => return Ok(()),
             Err(err) => err,
         };
-        // 32: ERROR_SHARING_VIOLATION, which has no `ErrorKind` of its own.
-        let busy = err.kind() == std::io::ErrorKind::PermissionDenied
-            || (cfg!(windows) && err.raw_os_error() == Some(32));
         match waits.next() {
-            Some(ms) if busy => std::thread::sleep(std::time::Duration::from_millis(*ms)),
+            Some(ms) if crate::atomic_file::is_held(&err) => {
+                std::thread::sleep(std::time::Duration::from_millis(*ms))
+            }
             _ => return Err(err),
         }
     }
@@ -221,6 +198,27 @@ fn bad_line(stderr: &str) -> Option<u32> {
     let rest = &stderr[stderr.find("line ")? + "line ".len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+#[test]
+fn the_origin_of_the_first_entry_is_the_file_git_reads() {
+    let listing = b"file:C:/Users/ada/.gitconfig\0user.name\nAda\0file:C:/Users/ada/.gitconfig\0user.email\na@b\0";
+    assert_eq!(
+        origin_bytes(listing).ok().flatten(),
+        Some(PathBuf::from("C:/Users/ada/.gitconfig"))
+    );
+    assert!(matches!(origin_bytes(b""), Ok(None)));
+}
+
+// Without -z git C-quotes the name: a Cyrillic user folder came back as
+// "C:/Users/\320\230..." in quotes, and the User config editor opened no file at all.
+#[test]
+fn the_origin_is_taken_as_git_wrote_it_not_quoted() {
+    let listing = "file:C:/Users/Иван/.gitconfig\0user.name\nИван\0";
+    assert_eq!(
+        origin_bytes(listing.as_bytes()).ok().flatten(),
+        Some(PathBuf::from("C:/Users/Иван/.gitconfig"))
+    );
 }
 
 #[test]

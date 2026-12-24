@@ -1,6 +1,6 @@
 //! The Blame window: one file at one commit, in a window of its own (#10).
 
-use crate::child_window::{CLOSE, Item, Shape, Submenu};
+use crate::child_window::{CLOSE, Item, Shape, Submenu, encode};
 
 pub const SHAPE: Shape = Shape {
     width: 1100.0,
@@ -58,20 +58,6 @@ pub fn url(repo: u32, path: &str, oid: &str) -> String {
         encode(path),
         encode(oid)
     )
-}
-
-/// Everything but the unreserved characters and `/` is percent-encoded, `+` included:
-/// `URLSearchParams` would read a bare one as a space.
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
 
 #[cfg(test)]

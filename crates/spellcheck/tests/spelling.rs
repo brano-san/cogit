@@ -1,4 +1,12 @@
-use spellcheck::{SpellLanguage, misspelled, suggestions};
+use spellcheck::{SpellLanguage, check_with, suggest_with};
+
+fn misspelled(languages: &[SpellLanguage], words: &[String]) -> Vec<String> {
+    check_with(languages, words, &[])
+}
+
+fn suggestions(languages: &[SpellLanguage], word: &str) -> Vec<String> {
+    suggest_with(languages, word, &[])
+}
 
 fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|word| (*word).to_owned()).collect()

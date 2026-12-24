@@ -507,7 +507,9 @@ fn executable_bit_change(
     }
 }
 
-fn worktree_status(status: &EntryStatus<(), gix::submodule::Status>) -> Option<FileStatus> {
+pub(crate) fn worktree_status(
+    status: &EntryStatus<(), gix::submodule::Status>,
+) -> Option<FileStatus> {
     match status {
         EntryStatus::Conflict { .. } => Some(FileStatus::Conflicted),
         EntryStatus::Change(WorktreeChange::Removed) => Some(FileStatus::Deleted),

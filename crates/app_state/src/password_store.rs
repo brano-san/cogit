@@ -8,7 +8,6 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use zeroize::Zeroizing;
 
 const VERSION: u32 = 1;
@@ -339,29 +338,11 @@ fn random<const N: usize>() -> Result<[u8; N], StoreError> {
     Ok(bytes)
 }
 
-/// A temporary file beside it, then a rename: a crash leaves the old store or the new one,
-/// never half of either. Owner-only on Unix from the moment it exists.
 fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    static RUN: AtomicU32 = AtomicU32::new(0);
-    let run = RUN.fetch_add(1, Ordering::Relaxed);
-    let temp = path.with_extension(format!("tmp-{}-{run}", std::process::id()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options.open(&temp).and_then(|mut file| {
-        file.write_all(bytes)?;
-        file.sync_all()
-    });
-    if let Err(err) = written.and_then(|()| std::fs::rename(&temp, path)) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(err);
-    }
-    Ok(())
+    git_engine::replace_file(path, bytes, git_engine::Readers::Owner)
 }
 
 #[cfg(test)]

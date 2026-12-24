@@ -294,11 +294,6 @@ impl GraphCommit {
 
 impl RepoHandle {
     /// Every tip peeled to a commit; a ref that names none is reported, not fatal (R-157).
-    /// The commits the walk for `query` starts from, as hex ids.
-    pub fn walk_tips(&self, query: &CommitQuery) -> Result<Vec<gix::ObjectId>> {
-        Ok(self.tips_for(query, &GraphHeads::read(self))?.ids)
-    }
-
     pub(crate) fn tips_for(&self, query: &CommitQuery, heads: &GraphHeads) -> Result<Tips> {
         #[cfg(feature = "test-probes")]
         crate::probes::hit(crate::probes::Operation::Tips);

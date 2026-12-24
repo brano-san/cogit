@@ -489,10 +489,6 @@ impl MergeTools {
         true
     }
 
-    pub fn is_running(&self, key: &ToolKey) -> bool {
-        lock(&self.running).contains_key(key)
-    }
-
     pub fn running(&self) -> Vec<ToolKey> {
         lock(&self.running).keys().cloned().collect()
     }

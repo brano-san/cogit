@@ -147,64 +147,7 @@ fn reading_the_paths_spawns_no_process() {
     assert!(log.lock().unwrap().is_empty());
 }
 
-use git_engine::{Overlap, overlap_of};
-
-#[test]
-fn two_commits_with_nothing_in_common_do_not_overlap() {
-    assert_eq!(overlap_of(&["a".into()], &["b".into()]), Overlap::None);
-}
-
-#[test]
-fn identical_sets_are_the_same_files() {
-    let paths = vec!["a".to_owned(), "b".to_owned()];
-    assert_eq!(overlap_of(&paths, &paths), Overlap::Same);
-}
-
-#[test]
-fn a_third_or_less_of_the_base_is_slight() {
-    let base = vec!["a".into(), "b".into(), "c".into()];
-    assert_eq!(overlap_of(&base, &["a".into()]), Overlap::Slight);
-}
-
-#[test]
-fn more_than_a_third_of_the_base_is_heavy() {
-    let base: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
-    assert_eq!(overlap_of(&base, &["a".into(), "b".into()]), Overlap::Heavy);
-}
-
-#[test]
-fn a_subset_that_is_not_the_whole_base_is_not_the_same() {
-    let base: Vec<String> = vec!["a".into(), "b".into()];
-    assert_ne!(overlap_of(&base, &["a".into()]), Overlap::Same);
-}
-
-#[test]
-fn a_superset_of_the_base_is_not_the_same_either() {
-    let base: Vec<String> = vec!["a".into()];
-    assert_ne!(overlap_of(&base, &["a".into(), "b".into()]), Overlap::Same);
-}
-
-#[test]
-fn an_empty_base_overlaps_with_nothing() {
-    assert_eq!(overlap_of(&[], &["a".into()]), Overlap::None);
-    assert_eq!(overlap_of(&["a".into()], &[]), Overlap::None);
-}
-
-#[test]
-fn two_empty_sets_are_not_reported_as_identical() {
-    assert_eq!(overlap_of(&[], &[]), Overlap::None);
-}
-
-#[test]
-fn the_shared_paths_are_reported_for_the_tooltip() {
-    let base: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
-    let other: Vec<String> = vec!["b".into(), "c".into(), "d".into()];
-
-    assert_eq!(
-        git_engine::shared_paths(&base, &other),
-        vec!["b".to_owned(), "c".to_owned()]
-    );
-}
+use git_engine::Overlap;
 
 #[test]
 fn overlap_is_computed_for_a_whole_window_at_once() {

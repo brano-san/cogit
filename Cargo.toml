@@ -97,9 +97,8 @@ tree-sitter-cpp = "0.23"
 tree-sitter-typescript = "0.23"
 
 # --- filesystem watching ---
+# Keep default features: they select the macOS backend.
 notify = "9.0"
-# Keep default features: they select the macOS backend. `crossbeam-channel` is the
-# bridge to the rayon/OS-thread side described in doc/01-architecture.md section 3.
 ignore = "0.4"
 # Already in the tree through `ignore`; used for the protected-branch patterns.
 globset = "0.4"

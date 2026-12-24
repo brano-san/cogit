@@ -169,8 +169,8 @@ pub fn open_command(platform: Platform, path: &str) -> Option<Launch> {
 
 /// A web or mail link, opened by the system's handler through `command_for` so that a portable
 /// build's `XDG_*` stay out of the browser (a plugin would start it with them). `None` on
-/// Windows, where `ShellExecute` is the opener and only `TEMP` differs. Only the schemes
-/// `opener:default` allows: a link must not reach `file:` or an arbitrary handler.
+/// Windows, where `ShellExecute` is the opener and only `TEMP` differs. Only web and mail:
+/// a link must not reach `file:` or an arbitrary handler.
 pub fn url_command(platform: Platform, url: &str) -> Result<Option<Launch>, String> {
     let lower = url.to_ascii_lowercase();
     if !["http://", "https://", "mailto:"]

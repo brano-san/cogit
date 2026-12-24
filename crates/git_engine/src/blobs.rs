@@ -219,39 +219,6 @@ impl RepoHandle {
         snapshot.sides(source.unwrap_or(path), path)
     }
 
-    /// The sides with the old one read at `old_path`: the source of a rename or copy.
-    pub fn diff_sides_from(
-        &self,
-        spec: &DiffSpec,
-        old_path: &str,
-        path: &str,
-    ) -> Result<DiffSides> {
-        self.diff_snapshot(spec)?.sides(old_path, path)
-    }
-
-    /// What `diff_sides_from` would read, by size alone: a side too large to show is never read.
-    pub fn side_sizes_from(
-        &self,
-        spec: &DiffSpec,
-        old_path: &str,
-        path: &str,
-    ) -> Result<(Option<u64>, Option<u64>)> {
-        self.diff_snapshot(spec)?.sizes(old_path, path)
-    }
-
-    /// The object id git gives each side `diff_sides_from` would read: a tree's or the
-    /// index's own, and for the working file the one `git hash-object` prints, through the
-    /// clean filters. `None` where the file is absent, and for a working file past
-    /// `MAX_HASHED_BYTES`, which is not read for it.
-    pub fn side_ids_from(
-        &self,
-        spec: &DiffSpec,
-        old_path: &str,
-        path: &str,
-    ) -> Result<(Option<String>, Option<String>)> {
-        self.diff_snapshot(spec)?.ids(old_path, path)
-    }
-
     /// Where the old side keeps a file it has no `path` for: the source of the rename or
     /// copy the file list shows as `← old.txt`. Looked for only then, since finding it
     /// costs a tree diff with rename tracking.
@@ -260,13 +227,6 @@ impl RepoHandle {
             .diff_snapshot(spec)?
             .rename_source(path)?
             .map(str::to_owned))
-    }
-
-    /// What `diff_sides` would read, by size alone.
-    pub fn side_sizes(&self, spec: &DiffSpec, path: &str) -> Result<(Option<u64>, Option<u64>)> {
-        let snapshot = self.diff_snapshot(spec)?;
-        let source = snapshot.rename_source(path)?;
-        snapshot.sizes(source.unwrap_or(path), path)
     }
 
     /// The spec resolved once for any number of paths: its trees, one read of the index,
@@ -854,7 +814,7 @@ impl<'repo> DiffSnapshot<'repo> {
             .map(String::as_str))
     }
 
-    /// `RepoHandle::diff_sides_from` for this spec.
+    /// The old side is read at `old_path`: the source of a rename or copy.
     pub fn sides(&self, old_path: &str, path: &str) -> Result<DiffSides> {
         self.sides_with_limit(old_path, path, None)
     }
@@ -871,7 +831,7 @@ impl<'repo> DiffSnapshot<'repo> {
         ))
     }
 
-    /// `RepoHandle::side_sizes_from` for this spec.
+    /// What `sides` would read, by size alone: a side too large to show is never read.
     pub fn sizes(&self, old_path: &str, path: &str) -> Result<(Option<u64>, Option<u64>)> {
         Ok((
             self.size(&self.old, self.old_at(old_path, path))?,
@@ -879,7 +839,10 @@ impl<'repo> DiffSnapshot<'repo> {
         ))
     }
 
-    /// `RepoHandle::side_ids_from` for this spec.
+    /// The object id git gives each side `sides` would read: a tree's or the index's own, and
+    /// for the working file the one `git hash-object` prints, through the clean filters.
+    /// `None` where the file is absent, and for a working file past `MAX_HASHED_BYTES`,
+    /// which is not read for it.
     pub fn ids(&self, old_path: &str, path: &str) -> Result<(Option<String>, Option<String>)> {
         Ok((
             self.id(&self.old, self.old_at(old_path, path))?,

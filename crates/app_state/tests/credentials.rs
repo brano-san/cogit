@@ -1,46 +1,23 @@
 // clippy.toml's allow-unwrap-in-tests does not reach helpers beside `#[test]` fns.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use app_state::{
-    AppState, SignIn, StoreState, credential_host, credential_target, host_of, ssh_host,
-};
+use app_state::{AppState, SignIn, StoreState, credential_host, credential_target, ssh_host};
 
 #[test]
-fn the_host_of_an_https_remote_is_its_domain() {
+fn a_credential_target_is_the_bare_host_and_how_it_is_reached() {
+    let target = credential_target;
+    let https = |host: &str| Some((host.to_owned(), false));
     assert_eq!(
-        host_of("https://github.com/owner/repo.git").as_deref(),
-        Some("github.com")
+        target("https://github.com/owner/repo.git"),
+        https("github.com")
     );
-}
-
-#[test]
-fn the_host_of_an_scp_style_ssh_remote_is_its_domain() {
+    assert_eq!(target("https://me@gitlab.com/o/r.git"), https("gitlab.com"));
     assert_eq!(
-        host_of("git@github.com:owner/repo.git").as_deref(),
-        Some("github.com")
+        target("https://example.com:8443/o/r.git"),
+        https("example.com")
     );
-}
-
-#[test]
-fn the_host_of_an_https_remote_drops_an_embedded_user() {
-    assert_eq!(
-        host_of("https://me@gitlab.com/o/r.git").as_deref(),
-        Some("gitlab.com")
-    );
-}
-
-#[test]
-fn a_port_is_not_part_of_the_host() {
-    assert_eq!(
-        host_of("https://example.com:8443/o/r.git").as_deref(),
-        Some("example.com")
-    );
-}
-
-#[test]
-fn a_local_path_has_no_host() {
-    assert!(host_of("/srv/git/repo.git").is_none());
-    assert!(host_of("C:/work/repo").is_none());
+    assert_eq!(target("/srv/git/repo.git"), None);
+    assert_eq!(target("C:/work/repo"), None);
 }
 
 #[test]
@@ -82,7 +59,12 @@ fn the_edges_of_a_url_have_one_answer() {
         host("https://u:p%40ss@Git.Example.COM:8443/r").as_deref(),
         Some("git.example.com")
     );
-    assert_eq!(host("HTTPS://example.com/r"), None);
+    assert_eq!(
+        host("HTTPS://example.com/r").as_deref(),
+        Some("example.com")
+    );
+    assert_eq!(host("HTTP://example.com/r"), None);
+    assert_eq!(host("HTTP://localhost/r").as_deref(), Some("localhost"));
     assert_eq!(
         host("https://git.пример.рф/r").as_deref(),
         Some("git.пример.рф")

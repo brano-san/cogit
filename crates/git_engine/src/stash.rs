@@ -101,7 +101,7 @@ impl RepoHandle {
         Ok(())
     }
 
-    /// `stash_before_reset`, kept as a backup for Undo instead of listed.
+    /// The tracked changes, kept as a backup for Undo instead of listed.
     pub fn backup_before_reset(&self, message: &str) -> Result<Option<String>> {
         self.private_stash(message, false, &[])
     }
@@ -372,29 +372,11 @@ impl RepoHandle {
         if unmerged.is_empty() {
             self.write_git_paths(&args, paths)?;
         } else {
-            self.push_beside_a_conflict(&args, &unmerged, Some(paths))?;
+            self.push_beside_a_conflict(&args, &unmerged, paths)?;
             // What push does to the index at the paths, had it been let (R-441).
             self.write_git_paths(&["reset", "-q"], paths)?;
         }
 
-        let after = self.stash_top();
-        Ok(if after == before { None } else { after })
-    }
-
-    /// The backup of a hard reset: the tracked changes, even beside a conflict — resetting
-    /// is how a stopped merge is left behind, and it throws those away.
-    pub fn stash_before_reset(&self, message: &str) -> Result<Option<String>> {
-        let unmerged = self.unmerged_paths()?;
-        if unmerged.is_empty() {
-            return self.stash_push_if_any(&StashOptions {
-                message: message.to_owned(),
-                include_untracked: false,
-                keep_index: false,
-            });
-        }
-        self.refuse_stash_over_hidden(false, &[])?;
-        let before = self.stash_top();
-        self.push_beside_a_conflict(&["stash", "push", "--message", message], &unmerged, None)?;
         let after = self.stash_top();
         Ok(if after == before { None } else { after })
     }
@@ -406,18 +388,15 @@ impl RepoHandle {
         &self,
         push: &[&str],
         unmerged: &[String],
-        paths: Option<&[String]>,
+        paths: &[String],
     ) -> Result<()> {
         const FROM_STDIN: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
         let scratch = self.index_beside_conflict(unmerged)?;
-        match paths {
-            Some(paths) => self.write_git_indexed(
-                &scratch.0,
-                &[push, &FROM_STDIN[..]].concat(),
-                Some(paths.join("\0").as_bytes()),
-            ),
-            None => self.write_git_indexed(&scratch.0, push, None),
-        }
+        self.write_git_indexed(
+            &scratch.0,
+            &[push, &FROM_STDIN[..]].concat(),
+            Some(paths.join("\0").as_bytes()),
+        )
     }
 
     fn index_beside_conflict(&self, unmerged: &[String]) -> Result<crate::commit_write::Scratch> {

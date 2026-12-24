@@ -20,6 +20,39 @@ pub const MAIN: &str = "main";
 /// use by the other, and the build fails.
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
+/// Everything but the unreserved characters and `/` is percent-encoded, `+` included:
+/// `URLSearchParams` would read a bare one as a space.
+pub fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Whether an open window shows `page` for this file, read from its address as the webview
+/// reports it.
+#[must_use]
+pub fn shows(open: &tauri::Url, page: &str, repo: u32, path: &str) -> bool {
+    if !open.path().ends_with(&format!("/{page}.html")) {
+        return false;
+    }
+    let mut same_repo = false;
+    let mut same_path = false;
+    for (key, value) in open.query_pairs() {
+        match key.as_ref() {
+            "repo" => same_repo = value == repo.to_string(),
+            "path" => same_path = value == path,
+            _ => {}
+        }
+    }
+    same_repo && same_path
+}
+
 #[must_use]
 pub fn is_main(label: &str) -> bool {
     label == MAIN

@@ -1,6 +1,6 @@
 //! The Files panel's context menus beyond staging (#40, #41).
 
-use crate::{FileStatus, GitError, Head, RepoHandle, Result};
+use crate::{GitError, Head, RepoHandle, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -429,19 +429,6 @@ impl RepoHandle {
         Ok(())
     }
 
-    /// Exactly `text`, no filters: the editor shows the index as it is. Mode is kept.
-    pub fn write_index_text(&self, path: &str, text: &str) -> Result<()> {
-        let hashed = self.run_git_data_fed_with_env(
-            &["hash-object", "-w", "--no-filters", "--stdin"],
-            &[],
-            text.as_bytes(),
-        )?;
-        let oid = hashed.stdout.trim();
-        let mode = self.index_mode(path).unwrap_or("100644");
-        let entry = format!("{mode},{oid},{path}");
-        self.write_git(&["update-index", "--add", "--cacheinfo", &entry])
-    }
-
     fn update_editor_index(&self, path: &str, identity: &str, args: &[&str]) -> Result<()> {
         let index = self.repo.index_path();
         let lock = index.with_extension("lock");
@@ -468,6 +455,7 @@ impl RepoHandle {
         Ok(())
     }
 
+    /// Exactly the texts given, no filters: the editor shows the index as it is. Mode is kept.
     pub fn save_editor_pair(
         &self,
         path: &str,
@@ -590,37 +578,6 @@ impl RepoHandle {
             return Err(error);
         }
         Err(error)
-    }
-
-    pub fn write_worktree_text(&self, path: &str, text: &str) -> Result<()> {
-        if self.is_bare() {
-            return Err(GitError::InvalidState(
-                "a bare repository has no working tree".to_owned(),
-            ));
-        }
-        let file = self.root().join(path);
-        let before = self.editor_worktree(path)?;
-        if !crate::atomic_file::Prepared::new(&file, text.as_bytes())?
-            .publish(&file, || Ok(self.editor_worktree(path)? == before))?
-        {
-            return Err(GitError::InvalidState(format!(
-                "{path} changed on disk. Reload it before saving."
-            )));
-        }
-        Ok(())
-    }
-
-    fn index_mode(&self, path: &str) -> Option<&'static str> {
-        use gix::index::entry::Mode;
-        let index = self.current_index().ok()?;
-        let mode = index.entry_by_path(path.into())?.mode;
-        Some(if mode == Mode::FILE_EXECUTABLE {
-            "100755"
-        } else if mode == Mode::SYMLINK {
-            "120000"
-        } else {
-            "100644"
-        })
     }
 
     fn blob_or_refuse(&self, rev: &str, path: &str) -> Result<Vec<u8>> {
@@ -863,34 +820,6 @@ impl RepoHandle {
             .append(true)
             .open(file)?;
         std::io::Write::write_all(&mut out, added.as_bytes())?;
-        Ok(())
-    }
-
-    /// Only untracked paths: deleting a tracked one is `discard`, which keeps a stash.
-    pub fn delete_untracked(&self, paths: &[String]) -> Result<()> {
-        if paths.is_empty() {
-            return Err(GitError::InvalidState("no paths to delete".to_owned()));
-        }
-
-        let untracked: std::collections::HashSet<String> = self
-            .worktree_files()?
-            .unstaged
-            .into_iter()
-            .filter(|entry| entry.status == FileStatus::Untracked)
-            .map(|entry| entry.path)
-            .collect();
-
-        for path in paths {
-            if !untracked.contains(path) {
-                return Err(GitError::InvalidState(format!(
-                    "{path} is tracked; use discard instead"
-                )));
-            }
-        }
-
-        for path in paths {
-            std::fs::remove_file(self.root().join(path))?;
-        }
         Ok(())
     }
 }

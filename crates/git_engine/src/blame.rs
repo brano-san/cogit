@@ -46,16 +46,6 @@ impl RepoHandle {
         Ok(lines)
     }
 
-    /// The file as it stood before `oid` touched it, or `None` when there was no such file
-    /// — because the commit added it, or because it is the root commit and there is no
-    /// "before" at all.
-    pub fn file_before(&self, oid: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        match self.first_parent(oid)? {
-            Some(parent) => self.blob_at(&parent, path),
-            None => Ok(None),
-        }
-    }
-
     /// The commits `.git-blame-ignore-revs` asks to look past. Missing file, unreadable
     /// file and malformed lines all mean "nothing to skip": losing blame over a typo in an
     /// optional file would be worse than ignoring the file.

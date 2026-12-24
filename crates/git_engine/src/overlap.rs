@@ -78,21 +78,7 @@ pub struct OverlapRow {
 
 const TOOLTIP_PATHS: usize = 10;
 
-#[must_use]
-pub fn shared_paths(base: &[String], other: &[String]) -> Vec<String> {
-    base.iter()
-        .filter(|path| other.contains(path))
-        .cloned()
-        .collect()
-}
-
-#[must_use]
-pub fn overlap_of(base: &[String], other: &[String]) -> Overlap {
-    classify(shared_paths(base, other).len(), base.len(), other.len())
-}
-
-/// The table from doc/modules/M13, over a count somebody else has already worked out.
-/// Separate from `overlap_of` so the window does not pay for the intersection twice.
+/// The table from doc/modules/M13, over the number of paths in both.
 #[must_use]
 fn classify(shared: usize, base_len: usize, other_len: usize) -> Overlap {
     if base_len == 0 || other_len == 0 || shared == 0 {
@@ -159,5 +145,18 @@ impl RepoHandle {
                 },
             )
             .collect())
+    }
+}
+
+#[test]
+fn an_overlap_is_a_share_of_the_base() {
+    assert_eq!(classify(0, 1, 1), Overlap::None);
+    assert_eq!(classify(2, 2, 2), Overlap::Same);
+    assert_eq!(classify(1, 3, 1), Overlap::Slight, "a third or less");
+    assert_eq!(classify(2, 3, 2), Overlap::Heavy, "more than a third");
+    assert_eq!(classify(1, 2, 1), Overlap::Heavy, "a part of the base");
+    assert_eq!(classify(1, 1, 2), Overlap::Heavy, "more than the base");
+    for (base, other) in [(0, 1), (1, 0), (0, 0)] {
+        assert_eq!(classify(0, base, other), Overlap::None);
     }
 }

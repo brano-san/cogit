@@ -6,9 +6,7 @@
 //! or a lane moves into it at its own node; a line never turns between nodes (R-765). Lane 0 is the
 //! top commit's first parents; HEAD reserves nothing.
 
-use graph_engine::{
-    CommitNode, GraphRow, LayoutCursor, NodeKind, Span, finish, layout, mainline_tip,
-};
+use graph_engine::{CommitNode, GraphRow, LayoutCursor, NodeKind, Span, finish, layout};
 
 fn commits(spec: &[(&str, &[&str])]) -> Vec<CommitNode> {
     spec.iter()
@@ -628,47 +626,6 @@ fn a_streamed_history_lays_out_exactly_as_it_would_all_at_once() {
 fn an_empty_chunk_lays_out_nothing() {
     let mut cursor = LayoutCursor::<String>::with_mainline(None);
     assert!(layout(&[], &mut cursor).is_empty());
-}
-
-// --- which ref is primary ------------------------------------------------------------------
-
-#[test]
-fn the_branch_head_is_on_takes_the_column_over_master() {
-    let tip = mainline_tip(
-        &[("feature", "f1"), ("master", "m1"), ("topic", "t1")],
-        Some("f1"),
-    );
-    assert_eq!(tip.as_deref(), Some("f1"));
-}
-
-#[test]
-fn master_is_the_mainline_when_there_is_no_head_to_follow() {
-    let tip = mainline_tip(&[("feature", "f1"), ("master", "m1")], None);
-    assert_eq!(tip.as_deref(), Some("m1"));
-}
-
-#[test]
-fn main_counts_the_same_as_master() {
-    let tip = mainline_tip(&[("feature", "f1"), ("main", "m1")], None);
-    assert_eq!(tip.as_deref(), Some("m1"));
-}
-
-/// Both names exist in repositories that were renamed and kept the old branch around.
-#[test]
-fn master_wins_over_main_rather_than_picking_at_random() {
-    let tip = mainline_tip(&[("main", "a"), ("master", "b")], None);
-    assert_eq!(tip.as_deref(), Some("b"));
-}
-
-#[test]
-fn a_repository_with_no_branches_at_all_names_no_mainline() {
-    assert_eq!(mainline_tip(&[], None), None);
-}
-
-#[test]
-fn a_detached_head_is_its_own_mainline() {
-    let tip = mainline_tip(&[("topic", "t1")], Some("deadbeef"));
-    assert_eq!(tip.as_deref(), Some("deadbeef"));
 }
 
 #[test]

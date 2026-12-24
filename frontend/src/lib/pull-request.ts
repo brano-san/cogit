@@ -38,8 +38,9 @@ function segment(raw: string): string {
 
 function locate(url: string): Location | null {
   const trimmed = url.trim();
-  const full = trimmed.match(/^(https?|ssh|git\+ssh|ssh\+git):\/\/(?:[^@/]+@)?([\w.-]+)(?::(\d+))?\/(.+)$/i);
-  const scp = full ? null : trimmed.match(/^[^@/\s]+@([\w.-]+):(?!\d+\/)(.+)$/);
+  const full = trimmed.match(/^(https?|git|ssh|git\+ssh|ssh\+git):\/\/(?:[^@/]+@)?([\w.-]+)(?::(\d+))?\/(.+)$/i);
+  // `C:/work/repo` is a Windows path, so a host here has two characters or more.
+  const scp = full || trimmed.includes("://") ? null : trimmed.match(/^(?:[^@/\s]+@)?([\w.-]{2,}):(?!\d+\/)(.+)$/);
   const host = full?.[2] ?? scp?.[1];
   const path = full?.[4] ?? scp?.[2];
   if (!host || !path) return null;
@@ -218,13 +219,4 @@ export function pullRequestFor(input: {
 /** The form compares what the remote has: a branch never pushed is not there at all. */
 export function needsPush(branch: PullRequestBranch): boolean {
   return branch.upstream === null || (branch.pushAhead ?? branch.ahead) > 0;
-}
-
-/**
- * The key a token is stored under, as `app_state::token_host` reads it. HTTPS only: SSH has
- * none (the agent authenticates it) and a token is never sent over plain HTTP.
- */
-export function authHost(url: string | null | undefined): string | null {
-  const match = url?.match(/^https:\/\/(?:[^/]*@)?([\w.-]+)(?::\d+)?(?:\/|$)/);
-  return match?.[1] ?? null;
 }

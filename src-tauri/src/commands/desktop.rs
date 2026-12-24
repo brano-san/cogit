@@ -134,8 +134,18 @@ pub async fn move_to_trash(
     .await
 }
 
-/// Open in External Editor: the editor from Preferences on `path` (absolute, `/`), or the
-/// program the desktop pairs with the file when `program` is empty.
+fn no_editor(path: &str, err: &std::io::Error) -> GitError {
+    if err.kind() == std::io::ErrorKind::Unsupported {
+        return GitError::Unavailable(format!(
+            "Windows has no program set to edit {path}. Choose an editor in Preferences ▸ Tools & Integrations ▸ External Editor."
+        ));
+    }
+    GitError::Io(format!("cannot open {path}: {err}"))
+}
+
+/// Open in External Editor: the editor from Preferences on `path` (absolute, `/`). When
+/// `program` is empty, the one Windows edits such files with, elsewhere the program the
+/// desktop pairs with the file.
 #[tauri::command]
 #[specta::specta]
 pub async fn open_in_editor(
@@ -153,8 +163,7 @@ pub async fn open_in_editor(
             )));
         }
         if program.trim().is_empty() {
-            return crate::shell_open::open(&path)
-                .map_err(|err| GitError::Io(format!("cannot open {path}: {err}")));
+            return crate::shell_open::edit(&path).map_err(|err| no_editor(&path, &err));
         }
         let launch = app_state::external::editor_command(platform, &program, &args, &path, line)
             .map_err(|err| GitError::InvalidState(err.to_string()))?;

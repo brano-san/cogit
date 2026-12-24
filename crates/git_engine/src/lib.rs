@@ -104,6 +104,7 @@ mod worktree;
 mod worktree_scan;
 mod worktrees;
 
+pub use atomic_file::{Readers, replace_file};
 pub use backup::ResetBackup;
 pub use bisect::{BisectMark, BisectState, BisectTerms};
 pub use blame::BlameLine;
@@ -127,8 +128,8 @@ pub use commit::{
 };
 pub use commit_write::CommitRequest;
 pub use config_file::{
-    ConfigFile, ConfigProblem, ConfigScope, origin_file, read_config, save_config,
-    user_config_by_rules, user_config_path,
+    ConfigFile, ConfigProblem, ConfigScope, read_config, save_config, user_config_by_rules,
+    user_config_path,
 };
 pub use conflicts::{ConflictSide, ConflictSides, ConflictStages, ConflictText, EntryKind};
 pub use credentials::{
@@ -154,7 +155,7 @@ pub use graph_walk::{CutParents, KnownCommits, Parents, Reuse, Topology, WalkedH
 pub use health::{HealthFinding, HealthIssue, case_sensitive};
 pub use history::{CommitRow, CommitText, Names};
 pub use hook_run::HookRun;
-pub use hooks::{Hook, HookOverview, HookSource, HookState, is_hook_name};
+pub use hooks::{Hook, HookOverview, HookSource, HookState};
 pub use host_key::{
     HOST_KEY_ASK_LIMIT, HostKeyAsker, HostKeyQuestion, RepositoryAskpass, SshPrompt, ask_host_keys,
     host_key_summary, read_prompt, repository_ssh,
@@ -188,7 +189,7 @@ pub use origin_search::{
     OriginText,
 };
 pub use outcome::{Expected, Severity};
-pub use overlap::{Overlap, OverlapRow, overlap_of, shared_paths};
+pub use overlap::{Overlap, OverlapRow};
 pub use patches::{
     PatchFile, PatchMode, PatchPreview, PatchStat, looks_like_patch, parse_numstat, pasted_patch,
 };
@@ -224,7 +225,7 @@ pub use stash::{AutostashOutcome, StashContents, StashEntry, StashOptions};
 pub use stash_paths::StashPick;
 pub use state::RepoState;
 pub use status::{RepoStatus, WorkingState};
-pub use submodules::{Submodule, SubmodulePointer, SubmoduleState, resolve_relative_url};
+pub use submodules::{Submodule, SubmodulePointer, SubmoduleState};
 pub use subtrees::SubtreeOp;
 pub use tags::TagRequest;
 pub use text_search::TextFields;

@@ -435,29 +435,6 @@ fn an_empty_ignore_list_is_refused() {
     assert!(open(&f).add_to_gitignore(&[]).is_err());
 }
 
-#[test]
-fn deleting_an_untracked_file_removes_it_from_disk() {
-    let f = test_fixtures::linear(1).unwrap();
-    std::fs::write(f.path().join("junk.txt"), "x").unwrap();
-    let repo = open(&f);
-
-    repo.delete_untracked(&["junk.txt".to_owned()]).unwrap();
-
-    assert!(!f.path().join("junk.txt").exists());
-}
-
-#[test]
-fn deleting_refuses_a_tracked_file() {
-    let f = test_fixtures::linear(2).unwrap();
-    let repo = open(&f);
-
-    assert!(repo.delete_untracked(&["file0.txt".to_owned()]).is_err());
-    assert!(
-        f.path().join("file0.txt").exists(),
-        "a tracked file must survive a refused delete"
-    );
-}
-
 // A `.gitignore` that is not UTF-8 read as empty, and was written back as the one new line.
 #[test]
 fn ignoring_keeps_a_gitignore_that_is_not_utf8() {
