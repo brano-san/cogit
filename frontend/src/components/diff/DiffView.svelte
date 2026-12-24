@@ -65,7 +65,7 @@
   import { settings } from "$stores/settings.svelte";
   import DiffFindBar from "./DiffFindBar.svelte";
   import FileSummary from "./FileSummary.svelte";
-  import { binaryReason, tooLargeReason } from "$lib/diff-summary";
+  import { binaryReason, byteCount, tooLargeReason } from "$lib/diff-summary";
   import SidewaysScrollbar from "$components/common/SidewaysScrollbar.svelte";
   import ScrollMarks from "$components/common/ScrollMarks.svelte";
   import { rowMarks } from "$lib/scroll-marks";
@@ -1404,7 +1404,7 @@
   {:else if diff.kind === "binary"}
     <FileSummary reason={binaryReason(diff.cause)} old={diff.old} next={diff.new} />
   {:else if diff.kind === "image"}
-    <EmptyState title="Image ({diff.mime}) — {diff.oldSize} bytes → {diff.newSize} bytes." />
+    <EmptyState title="Image ({diff.mime}) — {byteCount(diff.oldSize)} → {byteCount(diff.newSize)}." />
   {:else if diff.kind === "tooLarge"}
     <FileSummary reason={tooLargeReason(diff.limit)} old={diff.old} next={diff.new} />
   {:else if mode === "unified"}

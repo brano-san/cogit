@@ -5,6 +5,13 @@ export function byteCount(bytes: number): string {
   return `${bytes.toLocaleString("en-US")} ${bytes === 1 ? "byte" : "bytes"}`;
 }
 
+/** `3.1 KB`, for a size that is read at a glance. */
+export function sizeText(bytes: number): string {
+  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
 /** In plain words: `File is considered as binary: invalid character 0x02 in line 1, at
     position 6`, and which version the character is in. */
 export function binaryReason(cause: BinaryCause): string {
@@ -16,16 +23,12 @@ export function binaryReason(cause: BinaryCause): string {
   );
 }
 
-function kilobytes(bytes: number): string {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
-}
-
 /** The size line of an image diff. An added or deleted image says so: `3.1 KB → 0 B` read
     as a file emptied, not removed. A side is gone when it has no picture and no bytes. */
 export function imageSizes(oldSize: number, newSize: number, before: string | null, after: string | null): string {
-  if (after === null && newSize === 0 && oldSize > 0) return `Deleted · ${kilobytes(oldSize)}`;
-  if (before === null && oldSize === 0 && newSize > 0) return `Added · ${kilobytes(newSize)}`;
-  return `${kilobytes(oldSize)} → ${kilobytes(newSize)}`;
+  if (after === null && newSize === 0 && oldSize > 0) return `Deleted · ${sizeText(oldSize)}`;
+  if (before === null && oldSize === 0 && newSize > 0) return `Added · ${sizeText(newSize)}`;
+  return `${sizeText(oldSize)} → ${sizeText(newSize)}`;
 }
 
 export function tooLargeReason(limit: number): string {
