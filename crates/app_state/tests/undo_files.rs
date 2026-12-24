@@ -732,17 +732,30 @@ fn undoing_a_rollback_leaves_a_hidden_edit_equal_to_the_old_version() {
     assert_eq!(text(&f, "same.txt"), "v1\n");
 }
 
-// Status lists the staged side only; the stash of the path writes over the disk too.
+// Status lists the staged side only, and git notices the edit by size and time alone: with
+// both as they were, the stash of the path wrote over it and did not hold it either.
 #[test]
 fn a_hidden_edit_over_a_staged_change_is_not_overwritten() {
-    for whole in [false, true] {
+    for (whole, unnoticed) in [(false, false), (false, true), (true, false), (true, true)] {
         let f = test_fixtures::linear(1).unwrap();
+        // The change time cannot be set back.
+        f.git(&["config", "core.trustctime", "false"]).unwrap();
         f.commit_file(5, "file0.txt", "v2\n").unwrap();
-        f.write_file("file0.txt", "staged\n").unwrap();
+        let hour = std::time::Duration::from_secs(3_600);
+        let write = |text: &str, ago: u32| {
+            f.write_file("file0.txt", text).unwrap();
+            let file = std::fs::File::options()
+                .write(true)
+                .open(f.path().join("file0.txt"))
+                .unwrap();
+            let base = std::time::UNIX_EPOCH + hour * 400_000;
+            file.set_modified(base - hour * ago).unwrap();
+        };
+        write("staged\n", 5);
         f.git(&["add", "file0.txt"]).unwrap();
         f.git(&["update-index", "--assume-unchanged", "file0.txt"])
             .unwrap();
-        f.write_file("file0.txt", "hidden\n").unwrap();
+        write("hidden\n", if unnoticed { 5 } else { 1 });
         let (state, repo) = open(&f);
 
         let result = if whole {
@@ -750,10 +763,74 @@ fn a_hidden_edit_over_a_staged_change_is_not_overwritten() {
         } else {
             state.discard_paths(repo, &["file0.txt".to_owned()])
         };
-        let undone = result.is_ok().then(|| state.undo_last(repo));
 
-        assert_eq!(text(&f, "file0.txt"), "hidden\n", "{result:?} {undone:?}");
+        let err = format!("{:?}", result.unwrap_err());
+        assert!(
+            err.contains("assume-unchanged"),
+            "{whole} {unnoticed}: {err}"
+        );
+        assert_eq!(text(&f, "file0.txt"), "hidden\n");
+        assert_eq!(f.git(&["show", ":file0.txt"]).unwrap(), "staged\n");
+        assert_eq!(kept(&f), "");
     }
+}
+
+fn kept(f: &Fixture) -> String {
+    f.git(&["for-each-ref", "refs/stash", "refs/cogit/backup"])
+        .unwrap()
+}
+
+// Git put the committed version over the edit, without it in the stash, and reported success.
+#[test]
+fn a_stash_never_drops_a_hidden_edit() {
+    for untracked in [false, true] {
+        let f = test_fixtures::linear(1).unwrap();
+        f.commit_file(5, "other.txt", "v1\n").unwrap();
+        f.git(&["update-index", "--assume-unchanged", "file0.txt"])
+            .unwrap();
+        f.write_file("file0.txt", "hidden\n").unwrap();
+        let changed = if untracked { "new.txt" } else { "other.txt" };
+        f.write_file(changed, "work\n").unwrap();
+        let (state, repo) = open(&f);
+        let options = git_engine::StashOptions {
+            message: String::new(),
+            include_untracked: untracked,
+            keep_index: false,
+        };
+
+        let err = state.stash_push(repo, &options).unwrap_err().to_string();
+
+        assert!(err.contains("file0.txt"), "{err}");
+        assert_eq!(text(&f, "file0.txt"), "hidden\n");
+        assert_eq!(text(&f, changed), "work\n");
+        assert_eq!(kept(&f), "");
+        // Chosen files leave the hidden one alone.
+        state
+            .stash_selection(repo, &[changed.to_owned()], "")
+            .unwrap();
+        assert_eq!(text(&f, "file0.txt"), "hidden\n");
+        assert_ne!(kept(&f), "");
+    }
+}
+
+#[test]
+fn a_stash_of_a_staged_file_does_not_drop_the_hidden_edit_over_it() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("file0.txt", "staged\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    f.git(&["update-index", "--assume-unchanged", "file0.txt"])
+        .unwrap();
+    f.write_file("file0.txt", "hidden\n").unwrap();
+    let (state, repo) = open(&f);
+
+    let stashed = state.stash_selection(repo, &["file0.txt".to_owned()], "");
+
+    assert!(
+        format!("{stashed:?}").contains("assume-unchanged"),
+        "{stashed:?}"
+    );
+    assert_eq!(text(&f, "file0.txt"), "hidden\n");
+    assert_eq!(kept(&f), "");
 }
 
 /// A sparse checkout of `in`, and a file outside it that something put on disk and edited.

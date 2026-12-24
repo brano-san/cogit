@@ -54,6 +54,26 @@ impl RepoHandle {
         refuse_losing(&edits)
     }
 
+    /// Refuses when a file of `paths` has a staged change with a hidden edit over it.
+    pub(crate) fn refuse_hidden_over_staged(&self, paths: &[String]) -> Result<()> {
+        let edits = self.hidden_edits(paths)?;
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let head = self.tree_of(self.resolve_commit("HEAD")?)?;
+        let mut lost = Vec::new();
+        for edit in edits {
+            let there = head
+                .lookup_entry_by_path(&edit.path)
+                .map_err(|err| GitError::Internal(format!("cannot look up {}: {err}", edit.path)))?
+                .map(|entry| (entry.object_id(), entry.mode()));
+            if there.is_none_or(|(id, mode)| id != edit.staged || Some(mode) != edit.mode) {
+                lost.push(edit);
+            }
+        }
+        refuse_losing(&lost)
+    }
+
     /// Files edited behind assume-unchanged or skip-worktree. Neither status nor a stash
     /// sees them.
     fn hidden_edits(&self, paths: &[String]) -> Result<Vec<HiddenEdit>> {
@@ -77,6 +97,7 @@ impl RepoHandle {
                 edits.push(HiddenEdit {
                     path: path.to_owned(),
                     skipped,
+                    mode: entry.mode.to_tree_entry_mode(),
                     staged: entry.id,
                     now: entry.id,
                 });
@@ -348,6 +369,7 @@ impl RepoHandle {
 struct HiddenEdit {
     path: String,
     skipped: bool,
+    mode: Option<gix::objs::tree::EntryMode>,
     staged: gix::ObjectId,
     now: gix::ObjectId,
 }

@@ -106,19 +106,26 @@ impl RepoHandle {
         self.private_stash(message, false, &[])
     }
 
+    /// `stash push` writes HEAD's version over hidden edits and does not save them: over all of
+    /// them when it takes the whole tree, over those of staged files when it takes `paths`.
+    /// Git refuses some, but goes by the size and time of the file.
+    fn refuse_stash_over_hidden(&self, untracked: bool, paths: &[String]) -> Result<()> {
+        if !paths.is_empty() {
+            return self.refuse_hidden_over_staged(paths);
+        }
+        match self.refuse_hidden_edits(&[], false) {
+            Err(refusal) if untracked || self.has_tracked_changes()? => Err(refusal),
+            _ => Ok(()),
+        }
+    }
+
     fn private_stash(
         &self,
         message: &str,
         untracked: bool,
         paths: &[String],
     ) -> Result<Option<String>> {
-        // A stash of the whole tree resets it; one of paths touches only what status lists.
-        if paths.is_empty()
-            && let Err(refusal) = self.refuse_hidden_edits(&[], false)
-            && (untracked || self.has_tracked_changes()?)
-        {
-            return Err(refusal);
-        }
+        self.refuse_stash_over_hidden(untracked, paths)?;
         let outside = !paths.is_empty() && self.unhide_outside_sparse()?;
         let head = self.resolve_commit("HEAD")?;
         if self
@@ -354,6 +361,7 @@ impl RepoHandle {
         if paths.is_empty() {
             return Ok(None);
         }
+        self.refuse_stash_over_hidden(true, paths)?;
         let before = self.stash_top();
 
         let mut args = vec!["stash", "push", "--include-untracked"];
@@ -384,6 +392,7 @@ impl RepoHandle {
                 keep_index: false,
             });
         }
+        self.refuse_stash_over_hidden(false, &[])?;
         let before = self.stash_top();
         self.push_beside_a_conflict(&["stash", "push", "--message", message], &unmerged, None)?;
         let after = self.stash_top();
@@ -617,8 +626,10 @@ impl RepoHandle {
     /// The new stash's oid, or `None` when git found nothing it stashes — a moved
     /// submodule shows as a change and still leaves nothing to save.
     pub fn stash_push_if_any(&self, options: &StashOptions) -> Result<Option<String>> {
+        let untracked = options.include_untracked && self.has_untracked()?;
+        self.refuse_stash_over_hidden(untracked, &[])?;
         let mut args = vec!["stash", "push"];
-        if options.include_untracked && self.has_untracked()? {
+        if untracked {
             args.push("--include-untracked");
         }
         if options.keep_index {
