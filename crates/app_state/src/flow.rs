@@ -59,7 +59,21 @@ impl AppState {
             .collect();
         let new_tag = tag.filter(|tag| handle.tag_target(tag).is_none());
 
+        // Once Undo takes the merge back, nothing else holds the branch's commits.
+        if let Some(branch) = &finished {
+            handle
+                .pin_for_undo(&branch.oid)
+                .map_err(|err| crate::backup_failed("finishing a branch", &err))?;
+        }
+
         let result = handle.flow_finish(kind, name, tag);
+        let branch = finished.and_then(|branch| {
+            if handle.branch_tip(&branch.name).is_err() {
+                return Some((branch.name, branch.oid, branch.upstream));
+            }
+            self.unpin(&handle, repo, &branch.oid, None);
+            None
+        });
 
         let moved: Vec<StackedMove> = tips
             .into_iter()
@@ -74,9 +88,7 @@ impl AppState {
             return result;
         }
         let recovery = Recovery::Finish {
-            branch: finished
-                .filter(|branch| handle.branch_tip(&branch.name).is_err())
-                .map(|branch| (branch.name, branch.oid, branch.upstream)),
+            branch,
             moved,
             tag: new_tag.and_then(|tag| Some((tag.to_owned(), handle.tag_target(tag)?))),
         };

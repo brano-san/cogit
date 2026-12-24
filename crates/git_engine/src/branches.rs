@@ -133,6 +133,20 @@ impl RepoHandle {
         ])
     }
 
+    /// Lines of `git update-ref --stdin`, all of them or none. `check` only asks git: a name
+    /// that is taken, by a folder of branches too, or a moved ref.
+    pub fn update_refs(&self, changes: &[String], check: bool) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let end = if check { "abort" } else { "commit" };
+        let input = format!("start\n{}\nprepare\n{end}\n", changes.join("\n"));
+        self.write_git_fed(
+            &["update-ref", "-m", "cogit: undo", "--stdin"],
+            input.as_bytes(),
+        )
+    }
+
     pub fn undo_branch_move(&self, name: &str, from: &str, to: &str) -> Result<()> {
         if matches!(self.head()?, crate::Head::Branch { name: current, .. } if current == name)
             && self.tree_of(self.resolve_commit(from)?)?.id()
