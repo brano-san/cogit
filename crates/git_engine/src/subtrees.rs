@@ -142,17 +142,13 @@ impl RepoHandle {
         let Ok(head) = self.repo.head_id() else {
             return Ok(Vec::new());
         };
-        let walk = self
-            .repo
-            .rev_walk(Some(head.detach()))
-            .all()
-            .map_err(|err| GitError::Internal(format!("cannot walk history: {err}")))?;
+        let reader = crate::graph_walk::CommitReader::new(&self.repo);
         let mut found = BTreeSet::new();
-        for info in walk
-            .filter_map(std::result::Result::ok)
+        for id in reader
+            .ancestors_by_time(head.detach())
             .take(PREFIX_SCAN_LIMIT)
         {
-            let Ok(commit) = self.repo.find_commit(info.id) else {
+            let Ok(commit) = crate::lenient::find_commit(&self.repo, id) else {
                 continue;
             };
             let Ok(message) = commit.message_raw() else {

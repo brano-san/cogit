@@ -110,7 +110,7 @@ impl RepoHandle {
                 }
             };
             // `git log -g` shows the commit; an entry whose commit is gone has nothing to show.
-            let Ok(commit) = self.repo.find_commit(line.new_oid) else {
+            let Ok(commit) = crate::lenient::find_commit(&self.repo, line.new_oid) else {
                 continue;
             };
             let author_time = commit
@@ -148,7 +148,7 @@ impl RepoHandle {
             if cache.set.contains(&id) {
                 continue;
             }
-            let Ok(commit) = self.repo.find_commit(id) else {
+            let Ok(commit) = crate::lenient::find_commit(&self.repo, id) else {
                 continue;
             };
             let time = commit
@@ -368,7 +368,12 @@ impl RepoHandle {
                 Ok(info) => {
                     set.insert(info.id);
                 }
-                Err(err) => tracing::warn!(error = %err, "skipping an unreadable commit"),
+                Err(err) => {
+                    // gix goes no further there, and what is behind it would count as lost.
+                    tracing::warn!(error = %err, "an unreadable commit: walking again");
+                    let all = self.only_reachable(tips.iter().copied(), []);
+                    return Ok(all.into_iter().collect());
+                }
             }
         }
         Ok(set)

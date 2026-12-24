@@ -359,9 +359,7 @@ impl RepoHandle {
         id: gix::ObjectId,
         mailmap: &crate::Mailmap,
     ) -> Result<(String, Signature)> {
-        let commit = self
-            .repo
-            .find_commit(id)
+        let commit = crate::lenient::find_commit(&self.repo, id)
             .map_err(|err| GitError::Internal(format!("cannot read commit {id}: {err}")))?;
         let decoded = commit
             .decode()
@@ -615,6 +613,7 @@ fn commit_at<'r>(repo: &'r gix::Repository, rev: &str) -> Result<gix::Commit<'r>
     id.object()
         .map_err(|err| GitError::Internal(format!("cannot read {rev}: {err}")))?
         .try_into_commit()
+        .map(crate::lenient::mended)
         .map_err(|err| GitError::InvalidState(format!("{rev} is not a commit: {err}")))
 }
 

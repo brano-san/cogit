@@ -62,7 +62,8 @@ impl RepoHandle {
             self.guard_split_replay(&target, &history.head, &trees)?;
         }
         let mut tip = history.parent.map(|id| id.to_string());
-        let commit = self.find_commit(&target)?;
+        // As it is: a date nobody can read is refused, not written anew as 1970.
+        let commit = self.split_object(history.target)?;
         let author = commit
             .author()
             .map_err(|err| GitError::Internal(format!("cannot read commit author: {err}")))?;

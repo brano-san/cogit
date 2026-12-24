@@ -243,8 +243,7 @@ pub(crate) fn inspect_commit<T>(
     mailmap: &crate::Mailmap,
     inspect: impl FnOnce(crate::search::CommitView<'_>) -> T,
 ) -> Result<T> {
-    let commit = repo
-        .find_commit(id)
+    let commit = crate::lenient::find_commit(repo, id)
         .map_err(|err| GitError::Internal(format!("cannot read commit: {err}")))?;
     let (author, committer) = header_signatures(&commit)?;
     let time = committer.time().unwrap_or_default();

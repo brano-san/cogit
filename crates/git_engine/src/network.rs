@@ -224,7 +224,7 @@ impl RepoHandle {
         let short = oid.char_indices().nth(7).map_or(oid, |(i, _)| &oid[..i]);
         let subject = gix::ObjectId::from_hex(oid.as_bytes())
             .ok()
-            .and_then(|id| self.repo.find_commit(id).ok())
+            .and_then(|id| crate::lenient::find_commit(&self.repo, id).ok())
             .and_then(|commit| commit.message().ok().map(|m| m.summary().to_string()));
         match subject {
             Some(subject) => format!("{short}: {subject}"),

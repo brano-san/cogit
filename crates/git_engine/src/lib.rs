@@ -38,6 +38,7 @@ mod housekeeping;
 mod ignore_files;
 mod init;
 mod interactive;
+mod lenient;
 mod lfs;
 mod line_history;
 mod line_match;

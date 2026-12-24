@@ -95,19 +95,15 @@ impl RepoHandle {
     pub fn branch_review(&self, base: &str, branch: &str) -> Result<BranchReview> {
         let base_oid = self.resolve_commit(base)?;
         let tip = self.resolve_commit(branch)?;
-        let mut merge_bases: Vec<ObjectId> = self
-            .repo
-            .merge_bases_many(base_oid, &[tip])
-            .map_err(|err| GitError::Internal(format!("cannot find the merge base: {err}")))?
-            .into_iter()
-            .map(gix::Id::detach)
-            .collect();
+        let mut merge_bases = match self.repo.merge_bases_many(base_oid, &[tip]) {
+            Ok(bases) => bases.into_iter().map(gix::Id::detach).collect(),
+            Err(_) => self.merge_bases_by_git(base_oid, tip)?,
+        };
         if merge_bases.len() > 1 {
             let mut dated = merge_bases
                 .iter()
                 .map(|&id| {
-                    self.repo
-                        .find_commit(id)
+                    crate::lenient::find_commit(&self.repo, id)
                         .and_then(|commit| commit.time())
                         .map(|time| (Reverse(time.seconds), id))
                         .map_err(|err| {
@@ -162,9 +158,7 @@ impl RepoHandle {
     }
 
     fn review_commit(&self, oid: ObjectId, mailmap: &crate::Mailmap) -> Result<ReviewCommit> {
-        let commit = self
-            .repo
-            .find_commit(oid)
+        let commit = crate::lenient::find_commit(&self.repo, oid)
             .map_err(|err| GitError::Internal(format!("cannot read commit {oid}: {err}")))?;
         let decoded = commit
             .decode()

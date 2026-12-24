@@ -1,4 +1,5 @@
-use crate::{RepoHandle, Result};
+use crate::{GitError, RepoHandle, Result};
+use gix::ObjectId;
 
 impl RepoHandle {
     /// HEAD already contains `rev`. Through `gix`: asked on every selection change (R-210).
@@ -14,7 +15,33 @@ impl RepoHandle {
         if let Some(reached) = self.reaches_in_process(head, target) {
             return Ok(reached);
         }
-        Ok(self.repo.is_ancestor(target, head).unwrap_or(false))
+        Ok(self.repo.is_ancestor(target, head).unwrap_or_else(|_| {
+            self.merge_bases_by_git(target, head)
+                .is_ok_and(|bases| bases.contains(&target))
+        }))
+    }
+
+    /// For where gix gives up, as it does on a commit with an odd committer line. Out of the
+    /// journal: the user asked for no command here.
+    pub(crate) fn merge_bases_by_git(
+        &self,
+        one: ObjectId,
+        other: ObjectId,
+    ) -> Result<Vec<ObjectId>> {
+        let mut command = self.git_process(true);
+        // Prints both commits, then `^<base>` each; `merge-base` fails when there is none.
+        command.args(["rev-parse", &format!("{one}...{other}")]);
+        let output = crate::children::output(&mut command).map_err(crate::runner::not_started)?;
+        if !output.status.success() {
+            return Err(GitError::Internal(format!(
+                "cannot find the merge base: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| ObjectId::from_hex(line.strip_prefix('^')?.as_bytes()).ok())
+            .collect())
     }
 
     /// Merged into HEAD (also by squash or rebase, F-949), upstream deleted on the remote;

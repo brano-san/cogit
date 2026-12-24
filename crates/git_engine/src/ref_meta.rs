@@ -231,6 +231,7 @@ impl RepoHandle {
         match object.kind {
             gix::object::Kind::Commit => object
                 .try_into_commit()
+                .map(crate::lenient::mended)
                 .ok()?
                 .time()
                 .ok()
