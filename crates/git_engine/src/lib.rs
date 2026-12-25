@@ -36,6 +36,7 @@ mod hooks;
 mod host_key;
 mod housekeeping;
 mod ignore_files;
+mod ignored;
 mod init;
 mod interactive;
 mod lenient;
@@ -163,6 +164,7 @@ pub use host_key::{
 };
 pub use housekeeping::{GcOptions, GcPrune, MaintenanceTask};
 pub use ignore_files::{IgnoreDraft, IgnoreFile, IgnoreHit, IgnorePreview, IgnoreScope};
+pub use ignored::IgnoredPaths;
 pub use init::{FolderKind, folder_kind, init_repository};
 pub use interactive::{TodoAction, TodoEntry, render_todo, render_todo_paused};
 pub use lfs::{LfsFileState, LfsLock, LfsOp, lfs_version, lfs_version_from};

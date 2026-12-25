@@ -70,15 +70,24 @@ impl RepoWatcher {
         common_dir: &Path,
         on_change: impl Fn(RepoChanged) + Send + 'static,
     ) -> Result<Self, WatchError> {
-        Self::start_silenced(root, git_dir, common_dir, Silence::default(), on_change)
+        Self::start_silenced(
+            root,
+            git_dir,
+            common_dir,
+            Silence::default(),
+            |_| false,
+            on_change,
+        )
     }
 
-    /// `start` sharing a quiet window its owner keeps (see [`Silence`]).
+    /// `start` sharing a quiet window its owner keeps (see [`Silence`]). `ignored` says of a
+    /// path relative to `root` that a change there shows nowhere: build output (INV-06).
     pub fn start_silenced(
         root: &Path,
         git_dir: &Path,
         common_dir: &Path,
         silence: Silence,
+        ignored: impl Fn(&Path) -> bool + Send + 'static,
         on_change: impl Fn(RepoChanged) + Send + 'static,
     ) -> Result<Self, WatchError> {
         Self::start_with(
@@ -86,6 +95,7 @@ impl RepoWatcher {
             git_dir,
             common_dir,
             silence,
+            ignored,
             on_change,
             |watcher, root| watch(watcher, root, RecursiveMode::Recursive),
         )
@@ -96,6 +106,7 @@ impl RepoWatcher {
         git_dir: &Path,
         common_dir: &Path,
         silence: Silence,
+        ignored: impl Fn(&Path) -> bool + Send + 'static,
         on_change: impl Fn(RepoChanged) + Send + 'static,
         watch_root: impl FnOnce(&mut RecommendedWatcher, &Path) -> Result<(), WatchError>,
     ) -> Result<Self, WatchError> {
@@ -108,6 +119,7 @@ impl RepoWatcher {
             common_dir: common_dir.to_path_buf(),
             paused: Arc::clone(&paused),
             silence: silence.clone(),
+            ignored: Box::new(ignored),
             alive: Arc::clone(&alive),
             canonical_root: canonical_watch_path(root),
             canonical_common_dir: if common_dir == git_dir {
@@ -331,6 +343,7 @@ struct Route {
     common_dir: PathBuf,
     paused: Arc<AtomicBool>,
     silence: Silence,
+    ignored: Box<dyn Fn(&Path) -> bool + Send>,
     alive: Arc<AtomicBool>,
     canonical_root: Option<PathBuf>,
     canonical_git_dir: Option<PathBuf>,
@@ -399,6 +412,13 @@ impl Route {
             let Some((kind, requested_root, relative)) = self.classify(&path) else {
                 continue;
             };
+            // Asked only until the window has a change to report.
+            if kind == ChangeKind::WorkingTree
+                && !seen.iter().any(|(known, _)| *known == kind)
+                && (self.ignored)(relative)
+            {
+                continue;
+            }
             // The file is also a working-tree change; this says the authors have to be
             // read again as well.
             let mailmap = (kind == ChangeKind::WorkingTree && relative == Path::new(".mailmap"))
@@ -561,6 +581,7 @@ mod tests {
             root,
             paused: Arc::new(AtomicBool::new(false)),
             silence: Silence::default(),
+            ignored: Box::new(|_| false),
             alive: Arc::new(AtomicBool::new(true)),
             canonical_root: None,
             canonical_git_dir: None,
@@ -693,6 +714,25 @@ mod tests {
     }
 
     #[test]
+    fn an_ignored_path_is_noise_and_does_not_hide_the_change_beside_it() {
+        let mut route = route();
+        route.ignored = Box::new(|path| path.starts_with("build_release"));
+        let output = route.root.join("build_release/bin/app");
+
+        assert!(route.coalesce(std::slice::from_ref(&output)).is_empty());
+        let kinds: Vec<ChangeKind> = route
+            .coalesce(&[
+                output,
+                route.root.join("src/main.rs"),
+                route.git_dir.join("index"),
+            ])
+            .iter()
+            .map(|change| change.kind)
+            .collect();
+        assert_eq!(kinds, [ChangeKind::WorkingTree, ChangeKind::Index]);
+    }
+
+    #[test]
     fn a_refused_root_still_leaves_the_git_directory_watched() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -711,6 +751,7 @@ mod tests {
             &git_dir,
             &git_dir,
             Silence::default(),
+            |_| false,
             move |change| {
                 let _ = tx.send(change.kind);
             },
@@ -865,6 +906,7 @@ mod tests {
             common_dir: common.clone(),
             paused: Arc::new(AtomicBool::new(false)),
             silence: Silence::default(),
+            ignored: Box::new(|_| false),
             alive: Arc::new(AtomicBool::new(true)),
             canonical_root: None,
             canonical_git_dir: None,

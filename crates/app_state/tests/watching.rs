@@ -414,3 +414,39 @@ fn a_pulse_does_not_count_a_dead_watcher_as_watching() {
         "the stale row is retired"
     );
 }
+
+// A CMake tree named `build_release` made the panels read everything again up to ten times a
+// second for the whole build: only a folder called `build` was left out.
+#[test]
+fn output_in_an_ignored_folder_is_not_heard_until_the_rule_goes() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file(".gitignore", "build_*/\n").unwrap();
+    f.write_file("build_release/a.o", "0").unwrap();
+    f.write_file("build_debug/kept.json", "0").unwrap();
+    f.git(&["add", "-f", ".gitignore", "build_debug/kept.json"])
+        .unwrap();
+    f.commit_staged(1, "rules").unwrap();
+    let state = AppState::new();
+    let repo = state.open_repository(f.path()).unwrap().repo;
+    state.show_repository(Some(repo));
+    let mut events = state.subscribe();
+    std::thread::sleep(SETTLE);
+    while events.try_recv().is_ok() {}
+
+    for round in 0..50 {
+        f.write_file("build_release/a.o", &round.to_string())
+            .unwrap();
+    }
+    assert!(!heard(&mut events, repo, SETTLE), "build output");
+
+    f.write_file("build_debug/kept.json", "1").unwrap();
+    assert!(heard(&mut events, repo, SETTLE * 10), "a tracked file");
+
+    f.write_file(".gitignore", "nothing\n").unwrap();
+    assert!(heard(&mut events, repo, SETTLE * 10), "the rules");
+    std::thread::sleep(SETTLE);
+    while events.try_recv().is_ok() {}
+
+    f.write_file("build_release/a.o", "again").unwrap();
+    assert!(heard(&mut events, repo, SETTLE * 10), "no longer ignored");
+}

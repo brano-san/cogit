@@ -3,8 +3,12 @@
 //! theirs, so a switch back does not walk the tree again (R-924).
 
 use crate::{AppEvent, AppState, RepoId, RepoOverview};
-use std::path::Path;
+use git_engine::IgnoredPaths;
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 const KEPT_WATCHERS: usize = if cfg!(windows) { 1 } else { 3 };
 
@@ -137,6 +141,34 @@ fn contradicts(row: &RepoOverview, pulse: &git_engine::RepoPulse) -> bool {
         || pulse.sparse != row.sparse
 }
 
+/// The global excludes file is outside every watch: how long a change of it goes unseen.
+const RULES_FOR: Duration = Duration::from_secs(60);
+
+/// Whether a change at a path, relative to `root`, shows nowhere because Git ignores it. The
+/// rules are read again once `epoch` moved: every other event and write of ours moves it, and
+/// so an edited `.gitignore` or index does.
+fn ignored_by_git(root: PathBuf, epoch: Arc<AtomicU64>) -> impl Fn(&Path) -> bool + Send + 'static {
+    let kept: Mutex<Option<(u64, Instant, IgnoredPaths)>> = Mutex::new(None);
+    move |path| {
+        let now = epoch.load(Ordering::Acquire);
+        let mut kept = kept.lock();
+        if kept
+            .as_ref()
+            .is_none_or(|(at, read, _)| *at != now || read.elapsed() > RULES_FOR)
+        {
+            *kept = git_engine::RepoHandle::open_root(&root)
+                .and_then(|handle| handle.ignored_paths())
+                .inspect_err(
+                    |err| tracing::error!(error = ?err, context = "ignore rules of the watcher"),
+                )
+                .ok()
+                .map(|rules| (now, Instant::now(), rules));
+        }
+        kept.as_mut()
+            .is_some_and(|(_, _, rules)| rules.covers(path))
+    }
+}
+
 pub(crate) struct Quiet<'a> {
     state: &'a AppState,
     repo: RepoId,
@@ -175,11 +207,13 @@ impl AppState {
         let rows = Arc::clone(&self.cached_rows);
         let walks = self.walks.epoch();
         let silence = self.silence_of(repo);
+        let ignored = ignored_by_git(root.to_path_buf(), self.walks.epoch());
         match fs_watcher::RepoWatcher::start_silenced(
             root,
             git_dir,
             common_dir,
             silence,
+            ignored,
             move |change| {
                 walks.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 rows.write().forget(repo);
