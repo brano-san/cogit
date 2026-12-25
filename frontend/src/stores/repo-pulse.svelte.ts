@@ -16,6 +16,9 @@ const REVISIT_MS = 60_000;
 const FOCUS_SETTLE_MS = 300;
 const CLOSED = 3;
 export const OPEN_EVERY_MS = 15_000;
+/** Every this many ticks while another window has the focus: a row in view stays a minute old
+    at most, and the focus reads it at once. */
+const UNFOCUSED_TICKS = 4;
 const READ_COST_FACTOR = 20;
 const FIRST_FETCH_MS = 30_000;
 const CLOSED_FETCH_EVERY = 3;
@@ -23,6 +26,9 @@ const CLOSED_FETCH_EVERY = 3;
     write or a click reads it, and a status of every node inside that action held the next
     one up (R-617). */
 export const MODULE_QUIET_MS = 1_500;
+
+const hidden = () => typeof document !== "undefined" && document.hidden;
+const unfocused = () => typeof document !== "undefined" && !document.hasFocus();
 
 /** Indicators of the rows of the Repositories list that the panels do not show, open or
     closed, kept fresh in the background (R-353). */
@@ -48,6 +54,7 @@ class RepoPulseStore {
   #revisitLater: ReturnType<typeof setTimeout> | null = null;
   #openLater: ReturnType<typeof setTimeout> | null = null;
   #openTimer: ReturnType<typeof setInterval> | null = null;
+  #unfocusedTicks = 0;
   #lastRead = new Map<string, { end: number; took: number }>();
   #probesAnswered = new Map<string, number>();
   #probesBeforeRead = new Map<string, number>();
@@ -135,8 +142,9 @@ class RepoPulseStore {
     this.#roots = [...roots, ...modules];
     this.#open = new Set(open);
     this.#openTimer ??= setInterval(() => {
-      if (!(typeof document !== "undefined" && document.hidden))
-        this.#readOpen();
+      if (hidden()) return;
+      this.#unfocusedTicks = unfocused() ? this.#unfocusedTicks + 1 : 0;
+      if (this.#unfocusedTicks % UNFOCUSED_TICKS === 0) this.#readOpen();
     }, OPEN_EVERY_MS);
     for (const root of this.#roots) {
       if (this.#seen.has(root)) continue;
@@ -193,7 +201,7 @@ class RepoPulseStore {
   }
 
   checkClosed(): void {
-    if (this.#busy()) return;
+    if (this.#busy() || hidden()) return;
     for (const root of this.#roots) {
       const last = this.#lastRead.get(root);
       if (root !== this.#owned && this.#rank(root) === CLOSED &&

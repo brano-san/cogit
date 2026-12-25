@@ -17,6 +17,12 @@ describe("the row a repository leaves on screen", () => {
     repoPulse.checkClosed();
     await vi.advanceTimersByTimeAsync(2000);
     expect(readPulse.mock.calls).toEqual([["closed"]]);
+
+    vi.stubGlobal("document", { hidden: true });
+    repoPulse.checkClosed();
+    await vi.advanceTimersByTimeAsync(2000);
+    vi.unstubAllGlobals();
+    expect(readPulse).toHaveBeenCalledTimes(1);
   });
 
   // Reading it inside the close was the `repo.close` slowdown of 24.09.
@@ -456,6 +462,18 @@ describe("an open repository the panels do not show", () => {
     await opened();
     await vi.advanceTimersByTimeAsync(31_000);
     expect(readsOf("C:/open")).toBe(0);
+  });
+
+  // Logs of 0.15: 25 961 reads in 4.5 h, most of them beside a window at work.
+  it("is read once a minute while another window has the focus, every 15 s once it is back", async () => {
+    let focused = false;
+    vi.stubGlobal("document", { hidden: false, hasFocus: () => focused });
+    await opened();
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(readsOf("C:/open")).toBe(2);
+    focused = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(readsOf("C:/open")).toBe(4);
   });
 
   it("is read on every focus, a closed row once a minute", async () => {
