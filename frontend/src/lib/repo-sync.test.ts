@@ -300,7 +300,7 @@ describe("the marks the panels hand to a row they let go of", () => {
       indexLock: null,
       tagGroupSeparator: "/",
     } as unknown as RepoSummary;
-    expect(summaryPulse(now)).toEqual({ missing: false, branch: "dev", branchAt: null, tracked: true, ahead: 0, behind: 2, dirty: true, conflicted: false, sparse: null });
+    expect(summaryPulse(now, "https://example.org/a.git")).toEqual({ missing: false, branch: "dev", branchAt: null, tracked: true, ahead: 0, behind: 2, dirty: true, conflicted: false, sparse: null, url: "https://example.org/a.git" });
   });
 });
 

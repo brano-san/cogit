@@ -124,10 +124,10 @@ export function freshOverview(
 
 /** What the panels show of their repository, as a pulse: handed to its row when they let
     go of it, until the row's own pulse is read (R-542). */
-export function summaryPulse(current: RepoSummary): RepoPulse {
+export function summaryPulse(current: RepoSummary, url: string | undefined): RepoPulse {
   const head = current.head.kind === "branch" ? current.head.name : null;
   const upstream = current.branches.find((b) => b.kind === "local" && b.name === head)?.upstream;
-  return { ...summaryMarks(current), tracked: upstream !== null && upstream !== undefined, sparse: null };
+  return { ...summaryMarks(current), tracked: upstream !== null && upstream !== undefined, sparse: null, url };
 }
 
 export interface ModuleSyncInput {

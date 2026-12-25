@@ -303,3 +303,23 @@ fn branch_at_orders_local_ties_before_remote_tips() {
         assert_eq!(repo.branch_at(&oid.to_ascii_uppercase()), None);
     }
 }
+
+#[test]
+fn the_url_is_origins_or_the_first_remotes() {
+    let f = test_fixtures::linear(1).unwrap();
+    assert_eq!(pulse(f.path()).url, None);
+
+    f.git(&["remote", "add", "fork", "https://example.org/fork.git"])
+        .unwrap();
+    assert_eq!(
+        pulse(f.path()).url.as_deref(),
+        Some("https://example.org/fork.git")
+    );
+
+    f.git(&["remote", "add", "origin", "https://example.org/main.git"])
+        .unwrap();
+    assert_eq!(
+        pulse(f.path()).url.as_deref(),
+        Some("https://example.org/main.git")
+    );
+}

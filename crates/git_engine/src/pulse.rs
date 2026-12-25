@@ -21,6 +21,9 @@ pub struct RepoPulse {
     pub conflicted: bool,
     /// Sparse checkout is on: the size of its set (F-955).
     pub sparse: Option<u32>,
+    /// Where the main remote is (`main_remote_url`); an older agent does not send it.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// Never fails: a read that fails leaves its field at the answer that claims nothing.
@@ -58,6 +61,7 @@ impl RepoHandle {
             false
         });
         found.sparse = handle.sparse_size();
+        found.url = handle.main_remote_url();
         tracing::debug!(
             root = %self.root().display(),
             elapsed_ms = crate::runner::elapsed_ms(started),

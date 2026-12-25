@@ -28,6 +28,8 @@ export interface RepoMenuTarget {
   open: boolean;
   missing: boolean;
   desktopBlock?: string | null;
+  /** Of the main remote; `null` without one, `undefined` until the row has been read. */
+  url: string | null | undefined;
   pinned: boolean;
   group: string;
   groups: readonly GroupChoice[];
@@ -103,6 +105,7 @@ export function repoMenu(at: RepoMenuTarget, desktop: DesktopInfo, keys: Keymap)
         ]
       : []),
     item("repo-copy-path", "Copy Path"),
+    offer("repo-copy-url", "Copy URL", at.url ? null : (gone ?? (at.url === null ? "no URL" : "not read yet"))),
     item("repo-close", "Close Repository", at.open, onlyActive("close")),
     SEPARATOR,
     offer("repo-pull", "Pull", closed, onlyActive("pull")),

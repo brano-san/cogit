@@ -278,7 +278,7 @@
   import { conflicts } from "$stores/conflicts.svelte";
   import { worktree } from "$stores/worktree.svelte";
   import { worktrees } from "$stores/worktrees.svelte";
-  import { workbench } from "$stores/workbench.svelte";
+  import { type ListedTarget, workbench } from "$stores/workbench.svelte";
   import { diff } from "$stores/diff.svelte";
   import { errors } from "$stores/errors.svelte";
   import { errorWindow } from "$stores/error-window.svelte";
@@ -387,10 +387,11 @@
   /** The rows of the list the Files panel shows, as it counts them itself. */
   let filesCount = $state<number | undefined>(undefined);
   type RepoMenuSubject =
-    | { kind: "repository"; root: string; overview: import("$lib/ipc").RepoOverview | null }
+    | { kind: "repository"; root: string; url: string | null | undefined; overview: import("$lib/ipc").RepoOverview | null }
     | {
         kind: "submodule";
         root: string;
+        url: string | null;
         row: import("$lib/module-tree").ModuleRow;
         /** The repository it belongs to, when that is not the one the panels own. */
         top?: string;
@@ -2667,12 +2668,14 @@ ${event.error}`,
       pulse: repoPulse.pulses.get(row.root),
       fetchFailed: false,
     });
+    const url = active ? network.url : repoPulse.pulses.get(row.root)?.url;
     const items = repoMenu(
       {
         kind: "repository",
         active,
         open: row.overview !== null,
         missing,
+        url,
         desktopBlock: block,
         pinned: row.pinned,
         group: repoGroups.groups.of[row.root] ?? UNGROUPED,
@@ -2686,7 +2689,7 @@ ${event.error}`,
       commit: null,
       branch: active ? toolBranch : (row.overview?.branch ?? null),
     }, block);
-    if (!keep({ kind: "repository", root: row.root, overview: row.overview })) return;
+    if (!keep({ kind: "repository", root: row.root, url, overview: row.overview })) return;
     await popupContextMenu(withTools(items, ...tools), x, y).catch(() => {});
   }
 
@@ -2712,12 +2715,14 @@ ${event.error}`,
     const info = desktop.info;
     const open = foreign === undefined && submodules.open === row.key;
     const keep = repoMenuTarget.ask();
+    const url = row.module.resolvedUrl ?? (row.module.url || null);
     const items = repoMenu(
       {
         kind: "submodule",
         active: open,
         open,
         missing: false,
+        url,
         pinned: false,
         group: UNGROUPED,
         groups: [],
@@ -2727,7 +2732,7 @@ ${event.error}`,
       info,
       menuKeys,
     );
-    if (!keep({ kind: "submodule", root: `${top}/${row.key}`, row, top: foreign })) return;
+    if (!keep({ kind: "submodule", root: `${top}/${row.key}`, url, row, top: foreign })) return;
     await popupContextMenu(items, x, y).catch(() => {});
   }
 
@@ -2773,6 +2778,9 @@ ${event.error}`,
         return true;
       case "repo-copy-path":
         void copyText(root, "Could not copy the path");
+        return true;
+      case "repo-copy-url":
+        if (target.url) void copyText(target.url, "Could not copy the URL");
         return true;
       case "repo-terminal":
         shell(openInTerminal(root, settings.current.terminal), "Could not open a terminal");
@@ -2863,7 +2871,7 @@ ${event.error}`,
     if (name !== null) repoList.rename(root, name);
   }
 
-  async function removeListed(target: RepoMenuSubject, asked = false) {
+  async function removeListed(target: ListedTarget, asked = false) {
     if (target.kind !== "repository") return;
     const name = listedName(repoList.list, target.root, target.overview);
     const yes =
@@ -2909,7 +2917,7 @@ ${event.error}`,
       confirm: "Remove",
       cancel: "Close",
     });
-    const target: RepoMenuSubject = { kind: "repository", root, overview };
+    const target: ListedTarget = { kind: "repository", root, overview };
     if (remove) await removeListed(target, true);
     else if (overview) await workbench.closeListed(target);
     else repoList.closed(root);
@@ -3487,7 +3495,7 @@ ${event.error}`,
         openModule: submodules.open,
         worktreeOwnerRoot: worktrees.ownerRoot,
       }),
-      repository.current ? summaryPulse(repository.current) : null,
+      repository.current ? summaryPulse(repository.current, network.url ?? undefined) : null,
     ),
   );
 

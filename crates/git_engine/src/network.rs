@@ -78,6 +78,13 @@ impl RepoHandle {
         self.url_of(name, gix::remote::Direction::Push)
     }
 
+    /// Of `origin`, else of the first remote: the one the panels take as the main.
+    pub(crate) fn main_remote_url(&self) -> Option<String> {
+        let names = self.remotes().ok()?;
+        let name = names.iter().find(|name| *name == "origin");
+        self.remote_url(name.or(names.first())?)
+    }
+
     pub(crate) fn url_of(&self, name: &str, direction: gix::remote::Direction) -> Option<String> {
         self.repo
             .find_remote(name)

@@ -28,6 +28,7 @@ const OPEN: RepoMenuTarget = {
   active: false,
   open: true,
   missing: false,
+  url: "https://example.org/web.git",
   pinned: false,
   group: UNGROUPED,
   groups: [
@@ -66,6 +67,7 @@ describe("repoMenu", () => {
       "Open in PowerShell",
       "Open in Git Shell",
       "Copy Path",
+      "Copy URL",
       "Close Repository",
       "—",
       "Pull",
@@ -117,6 +119,14 @@ describe("repoMenu", () => {
     expect(find(menu, "repo-push")?.enabled).toBe(false);
     expect(find(menu, "repo-open")?.enabled).toBe(true);
     expect(find(menu, "repo-copy-path")).toMatchObject({ enabled: true, label: "Copy Path" });
+  });
+
+  it("copies the URL of a closed repository too, and says why it cannot", () => {
+    const url = (over: Partial<RepoMenuTarget>) => find(repoMenu({ ...OPEN, ...over }, WINDOWS), "repo-copy-url");
+    expect(url({ open: false })).toMatchObject({ enabled: true, label: "Copy URL" });
+    expect(url({ url: null })).toMatchObject({ enabled: false, label: "Copy URL (no URL)" });
+    expect(url({ url: undefined })).toMatchObject({ enabled: false, label: "Copy URL (not read yet)" });
+    expect(url({ url: null, missing: true })?.label).toBe("Copy URL (the folder is missing)");
   });
 
   it("shows the chords only on the repository they act on", () => {

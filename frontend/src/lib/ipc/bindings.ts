@@ -3035,6 +3035,8 @@ export type RepoPulse = {
 	conflicted: boolean,
 	/**  Sparse checkout is on: the size of its set (F-955). */
 	sparse: number | null,
+	/**  Where the main remote is (`main_remote_url`); an older agent does not send it. */
+	url?: string | null,
 };
 
 /**  What a commit moves besides the counters: the refs and the operation state (R-316). */
