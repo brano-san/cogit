@@ -145,7 +145,7 @@ windows-core = "0.62"
 windows = "0.62"
 # The Windows release (`24H2`) and update revision for About; `sysinfo` reads neither.
 # Already in the tree through hyper-util, so nothing new is compiled (R-171).
-windows-registry = "0.6"
+windows-registry = "0.101"
 
 # --- spelling ---
 # Hunspell-compatible, pure Rust: reads the bundled LibreOffice dictionaries as they are.
