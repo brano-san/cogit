@@ -24,7 +24,8 @@ timing = { max-threads = 1 }
 # and the undo tests that wait out the watcher's quiet window.
 filter = "binary(mutation_speed) | binary(performance) | binary(selection_speed) | test(/budget/) | test(/does_not_(hang|block|stall)/) | (binary(undo) & test(/echo|watcher/))"
 test-group = "timing"
-threads-required = "num-cpus"
+# Not "num-cpus": on a runner with fewer cores than test-threads others would run beside it.
+threads-required = "num-test-threads"
 
 # CI: a shared runner is several times slower than a developer machine, so a test that is
 # sensitive to timing can fail once under load and pass alone. CI retries twice and reports
