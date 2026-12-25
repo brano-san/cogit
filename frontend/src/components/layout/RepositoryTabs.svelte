@@ -88,8 +88,9 @@
   }
 
   .tab {
-    flex: 0 0 auto;
-    max-width: min(25ch, 90%);
+    flex: none;
+    width: 25ch;
+    max-width: 90%;
     height: var(--h-panel-hdr);
     border-inline-end: 1px solid var(--divider);
     padding-inline-end: var(--sp-2);
@@ -120,6 +121,7 @@
   }
 
   .select {
+    flex: 1;
     min-width: 0;
     height: 100%;
     gap: var(--sp-3);
