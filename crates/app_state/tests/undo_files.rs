@@ -1255,3 +1255,74 @@ fn a_chosen_file_outside_a_sparse_checkout_is_stashed() {
     let stashed = f.git(&["show", "stash@{0}:out/b.txt"]).unwrap();
     assert_eq!(stashed, "work\n");
 }
+
+// `git stash push -- <path>` saves the stash and then fails with "No valid patches in input"
+// when the file is as in HEAD: Discard reported an error, listed a stash nobody asked for
+// and dropped the staged side.
+#[test]
+fn discarding_a_file_put_back_to_head_keeps_its_staged_edit() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file("file0.txt", "staged\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    f.write_file("file0.txt", "content 0\n").unwrap();
+    let (state, repo) = open(&f);
+
+    discard(&state, repo, "file0.txt");
+
+    assert_eq!(status(&f), "M  file0.txt\n");
+    assert_eq!(text(&f, "file0.txt"), "staged\n");
+    assert_eq!(f.git(&["stash", "list"]).unwrap(), "");
+
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "content 0\n");
+    assert_eq!(status(&f), "MM file0.txt\n");
+}
+
+#[test]
+fn discarding_the_file_left_by_a_staged_deletion_keeps_the_deletion() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["rm", "-q", "--cached", "file0.txt"]).unwrap();
+    let (state, repo) = open(&f);
+
+    discard(&state, repo, "file0.txt");
+
+    assert_eq!(status(&f), "D  file0.txt\n");
+    assert!(!f.path().join("file0.txt").exists());
+    assert_eq!(f.git(&["stash", "list"]).unwrap(), "");
+
+    state.undo_last(repo).unwrap();
+    assert_eq!(text(&f, "file0.txt"), "content 0\n");
+}
+
+#[test]
+fn discarding_a_change_of_line_endings_only_clears_the_row() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.write_file(".gitattributes", "*.txt text\n").unwrap();
+    f.git(&["add", ".gitattributes"]).unwrap();
+    f.commit_staged(1, "attributes").unwrap();
+    f.write_file("file0.txt", "content 0\r\n").unwrap();
+    assert_eq!(status(&f), " M file0.txt\n");
+    let (state, repo) = open(&f);
+
+    discard(&state, repo, "file0.txt");
+
+    assert_eq!(status(&f), "");
+    assert_eq!(f.git(&["stash", "list"]).unwrap(), "");
+}
+
+#[test]
+fn a_file_at_head_does_not_stop_the_discard_of_others() {
+    let f = test_fixtures::linear(2).unwrap();
+    f.write_file("file0.txt", "staged\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    f.write_file("file0.txt", "content 0\n").unwrap();
+    f.write_file("file1.txt", "edited\n").unwrap();
+    let (state, repo) = open(&f);
+
+    state
+        .discard_paths(repo, &["file0.txt".to_owned(), "file1.txt".to_owned()])
+        .unwrap();
+
+    assert_eq!(status(&f), "M  file0.txt\n");
+    assert_eq!(text(&f, "file1.txt"), "content 1\n");
+}

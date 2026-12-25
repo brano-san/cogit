@@ -141,3 +141,25 @@ fn a_selection_of_nothing_but_a_staged_deletion_leaves_no_stash_behind() {
     );
     assert!(repo.stashes().unwrap().is_empty());
 }
+
+// The stash is made and Git still exits 1, "No valid patches in input".
+#[test]
+fn stashing_a_file_put_back_to_head_takes_its_staged_edit() {
+    let f = test_fixtures::linear(1).unwrap();
+    std::fs::write(f.path().join("file0.txt"), "staged\n").unwrap();
+    f.git(&["add", "file0.txt"]).unwrap();
+    std::fs::write(f.path().join("file0.txt"), "content 0\n").unwrap();
+    let repo = open(&f);
+
+    let oid = repo
+        .stash_paths(&["file0.txt".to_owned()], "put back")
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(oid_at(&repo, 0), oid);
+    assert_eq!(f.git(&["status", "--porcelain"]).unwrap(), "");
+    assert_eq!(
+        f.git(&["show", &format!("{oid}^2:file0.txt")]).unwrap(),
+        "staged\n"
+    );
+}

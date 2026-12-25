@@ -252,7 +252,7 @@ impl RepoHandle {
                 .iter()
                 .map(|(key, value)| (key.as_str(), value.as_str())),
         );
-        let result = self.write_git_with_env(&args, &env);
+        let mut result = self.write_git_with_env(&args, &env);
         let reference = dir.join("refs/stash");
         let oid = match std::fs::read_to_string(reference) {
             Ok(oid) => oid.trim().to_owned(),
@@ -269,6 +269,12 @@ impl RepoHandle {
                     )));
             }
         };
+        if result.is_err() && !paths.is_empty() && self.left_at_head(&index, paths) {
+            if unmerged.is_empty() && self.holds_nothing(&oid)? {
+                return Ok(None);
+            }
+            result = Ok(());
+        }
         if let Err(err) = self.pin_for_undo(&oid) {
             let kept = temp.keep();
             tracing::error!(?kept, ?err, oid, "private stash retained");
@@ -374,7 +380,8 @@ impl RepoHandle {
         }
         let unmerged = self.unmerged_paths()?;
         if unmerged.is_empty() {
-            self.write_git_paths(&args, paths)?;
+            let pushed = self.write_git_paths(&args, paths);
+            self.accept_at_head(pushed, before.as_ref(), &self.repo.index_path(), paths)?;
         } else {
             self.push_beside_a_conflict(&args, &unmerged, paths)?;
             // What push does to the index at the paths, had it been let (R-441).
@@ -395,12 +402,56 @@ impl RepoHandle {
         paths: &[String],
     ) -> Result<()> {
         const FROM_STDIN: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+        let before = self.stash_top();
         let scratch = self.index_beside_conflict(unmerged)?;
-        self.write_git_indexed(
+        let pushed = self.write_git_indexed(
             &scratch.0,
             &[push, &FROM_STDIN[..]].concat(),
             Some(paths.join("\0").as_bytes()),
-        )
+        );
+        self.accept_at_head(pushed, before.as_ref(), &scratch.0, paths)
+    }
+
+    /// `stash push` of paths adds them, then reverses their diff to HEAD. With none left — only
+    /// the line endings differ, or the file is as in HEAD and the index is not — the stash is
+    /// made, nothing remains to be done, and Git still fails: "No valid patches in input".
+    fn accept_at_head(
+        &self,
+        pushed: Result<()>,
+        before: Option<&String>,
+        index: &std::path::Path,
+        paths: &[String],
+    ) -> Result<()> {
+        pushed.or_else(|err| {
+            if self.stash_top().as_ref() != before && self.left_at_head(index, paths) {
+                Ok(())
+            } else {
+                Err(err)
+            }
+        })
+    }
+
+    fn left_at_head(&self, index: &std::path::Path, paths: &[String]) -> bool {
+        let mut args = vec!["status", "--porcelain", "-z", "--untracked-files=all", "--"];
+        args.extend(paths.iter().map(String::as_str));
+        match self.read_indexed(index, &args) {
+            Ok(status) => status.stdout.is_empty(),
+            Err(err) => {
+                tracing::error!(error = ?err, context = "cannot tell what a failed stash left");
+                false
+            }
+        }
+    }
+
+    /// Whether `stash` holds the tree it was made on: no edit, staged side or untracked file.
+    fn holds_nothing(&self, stash: &str) -> Result<bool> {
+        let commit = self.find_commit(stash)?;
+        let parents: Vec<gix::ObjectId> = commit.parent_ids().map(|id| id.detach()).collect();
+        let [base, index] = parents[..] else {
+            return Ok(false);
+        };
+        let base = self.tree_of(base)?.id;
+        Ok(self.tree_of(commit.id)?.id == base && self.tree_of(index)?.id == base)
     }
 
     fn index_beside_conflict(&self, unmerged: &[String]) -> Result<crate::commit_write::Scratch> {
