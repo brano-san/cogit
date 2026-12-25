@@ -15,13 +15,14 @@ vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("$lib/ipc/bindings", () => ({ commands, events: {} }));
 
 const { repository } = await import("./repository.svelte");
+const { repoPulse } = await import("./repo-pulse.svelte");
 
 const summary = (root: string) => ({
   repo: root.length,
   root,
   name: root,
   isBare: false,
-  head: { kind: "branch", data: { name: "master", oid: "a".repeat(40) } },
+  head: { kind: "branch", name: "master", oid: "a".repeat(40) },
   branches: [],
   tags: [],
   status: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, dirtySubmodules: 0 },
@@ -105,5 +106,69 @@ describe("re-reading the repository on screen", () => {
     await reopened;
 
     expect(commands.rereadRepository).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the row of a repository being opened", () => {
+  const pending = () => {
+    let answer!: (value: unknown) => void;
+    return { promise: new Promise<unknown>((resolve) => (answer = resolve)), answer: (data: unknown) => answer({ status: "ok", data }) };
+  };
+
+  // It went blank between the answer and the list read after it: the open list did not carry
+  // it yet, and the pulse its branch came from goes once the panels own the row.
+  it("is listed in the same step as the panels take it, with the marks it had", async () => {
+    const root = "C:/repos/blink";
+    repository.close();
+    repository.openRepos = [];
+    repoPulse.pulses = new Map([
+      [root, { missing: false, branch: "master", branchAt: null, tracked: false, ahead: 0, behind: 0, dirty: true, conflicted: false, sparse: 3 }],
+    ]);
+    const before = pending();
+    commands.repositories.mockReturnValueOnce(before.promise);
+    const older = repository.refreshList();
+    commands.openRepository.mockResolvedValueOnce({ status: "ok", data: summary(root) });
+
+    const listedWhenShown: boolean[] = [];
+    const stop = $effect.root(() => {
+      $effect(() => {
+        if (repository.current?.root === root) listedWhenShown.push(repository.openRepos.some((each) => each.root === root));
+      });
+    });
+    await repository.open(root);
+    flushSync();
+    stop();
+    expect(listedWhenShown).toEqual([true]);
+    expect(repository.openRepos).toMatchObject([{ root, branch: "master", dirty: true, sparse: 3, missing: false }]);
+
+    before.answer([]);
+    await older;
+    expect(repository.openRepos.map((each) => each.root)).toEqual([root]);
+  });
+
+  it("is not made for a submodule read again on screen", async () => {
+    repository.adopt(summary("C:/repos/app/lib") as never);
+    repository.openRepos = [];
+    commands.rereadRepository.mockResolvedValueOnce({ status: "ok", data: summary("C:/repos/app/lib") });
+    await repository.refresh();
+    expect(repository.openRepos).toEqual([]);
+  });
+
+  it("is the one highlighted from the click on, but a re-read moves nothing", async () => {
+    repository.adopt(summary("C:/repos/left") as never);
+    const open = pending();
+    commands.openRepository.mockReturnValueOnce(open.promise);
+    const opening = repository.open("C:/repos/next");
+    expect(repository.openingRoot).toBe("C:/repos/next");
+    open.answer(summary("C:/repos/next"));
+    await opening;
+    expect(repository.openingRoot).toBeNull();
+
+    const again = pending();
+    commands.rereadRepository.mockReturnValueOnce(again.promise);
+    const refresh = repository.refresh();
+    expect(repository.openingRoot).toBeNull();
+    again.answer(summary("C:/repos/next"));
+    await refresh;
   });
 });

@@ -678,6 +678,7 @@ class Workbench {
         return;
       }
       if (repository.epoch !== epoch) return;
+      repository.list(owner);
       await this.openModule(row, owner);
       void repository.refreshList();
     } finally {

@@ -122,6 +122,19 @@ export function freshOverview(
   return { ...overview, ...marks, state: current.state };
 }
 
+/** The list row of a repository just opened, until the list is read with it: the changes and
+    the sparse set, not read yet, stay as its closed row had them. */
+export function openedOverview(opened: RepoSummary, pulse: RepoPulse | undefined): RepoOverview {
+  const { repo, name, root, state } = opened;
+  const dirty = pulse?.dirty ?? false;
+  const known = { branchAt: pulse?.branchAt ?? null, sparse: pulse?.sparse ?? null };
+  return freshOverview(
+    { repo, name, root, state, branch: null, ahead: 0, behind: 0, dirty, missing: false, ...known },
+    opened,
+    { dirty, conflicted: pulse?.conflicted },
+  );
+}
+
 /** What the panels show of their repository, as a pulse: handed to its row when they let
     go of it, until the row's own pulse is read (R-542). */
 export function summaryPulse(current: RepoSummary, url: string | undefined): RepoPulse {

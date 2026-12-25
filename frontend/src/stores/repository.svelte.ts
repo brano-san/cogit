@@ -14,8 +14,10 @@ import {
   workingState,
   type WorkingState,
 } from "$lib/ipc";
+import { openedOverview } from "$lib/repo-sync";
 import { trace } from "$lib/trace";
 import { repoList } from "$stores/repo-list.svelte";
+import { repoPulse } from "$stores/repo-pulse.svelte";
 import { session } from "$stores/session.svelte";
 
 /** Opening a repository is one transition, and every panel reads the result of it from
@@ -106,6 +108,12 @@ class RepositoryStore {
     return this.phase.kind === "opening";
   }
 
+  /** The row a click is opening; `null` during a re-read of the repository on screen. */
+  get openingRoot(): string | null {
+    const phase = this.phase;
+    return phase.kind === "opening" && phase.root !== phase.repo?.root ? phase.root : null;
+  }
+
   /** A `$derived`, not a getter: `#replace` carries the same error into a new `failed`
       phase, and a getter made every status re-read look like a new failure to the effect
       that reports it. */
@@ -134,7 +142,7 @@ class RepositoryStore {
       return openRepository(path, () => {
         if (ticket === this.#ticket) this.#arm(path, ticket, SSH_OPEN_TIMEOUT_MS);
       });
-    });
+    }, (opened) => this.list(opened));
     while (shown && this.#again && this.current?.root === path) {
       this.#again = false;
       const repo = this.current.repo;
@@ -149,13 +157,20 @@ class RepositoryStore {
   }
 
   /** An open of `path`, whichever command reads it: the phase goes through `opening`. */
-  async #read(path: string, read: () => Promise<RepoSummary>): Promise<boolean> {
+  async #read(
+    path: string,
+    read: () => Promise<RepoSummary>,
+    onShown?: (repo: RepoSummary) => void,
+  ): Promise<boolean> {
     const ticket = this.#begin(path);
     try {
       const repo = await read();
       trace(`open:${path}`, `backend answered, ticket ${ticket}, ${repo.branches.length} refs`);
       const settled = this.#settle(ticket, { kind: "open", repo });
-      if (settled) this.statusKnown = false;
+      if (settled) {
+        this.statusKnown = false;
+        onShown?.(repo);
+      }
       return settled;
     } catch (err) {
       trace(`open:${path}`, `backend refused, ticket ${ticket}: ${String(err)}`);
@@ -371,6 +386,16 @@ class RepositoryStore {
   /** Closing one repository while another opens asks twice; the older answer must not
       bring back what was closed, nor drop what was opened, from the next session too. */
   #listed = 0;
+
+  /** The row of a repository just opened, before the list is read again: without it the row
+      lost its highlight and its branch until that answer came. */
+  list(opened: RepoSummary): void {
+    if (this.openRepos.some((entry) => entry.repo === opened.repo)) return;
+    // A list asked for before the open does not carry it.
+    this.#listed += 1;
+    const others = this.openRepos.filter((entry) => entry.root !== opened.root);
+    this.openRepos = [...others, openedOverview(opened, repoPulse.pulses.get(opened.root))];
+  }
 
   async refreshList(): Promise<void> {
     const asked = ++this.#listed;

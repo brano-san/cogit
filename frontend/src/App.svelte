@@ -3790,7 +3790,7 @@ ${event.error}`,
   />
 
   {#if settings.current.showRepositoryTabs && session.repositories.length}
-    <RepositoryTabs active={workbench.activeTabRoot} onselect={(root) => workbench.selectTab(root)} onclose={(root) => void workbench.closeTabs(root, "this")} oncontext={tabContext} />
+    <RepositoryTabs active={repository.openingRoot ?? workbench.activeTabRoot} onselect={(root) => workbench.selectTab(root)} onclose={(root) => void workbench.closeTabs(root, "this")} oncontext={tabContext} />
   {/if}
 
   <StateBanner banner={shown.graph ? null : banner} busy={repository.busy || bannerAction.busy} onaction={runBannerAction} />

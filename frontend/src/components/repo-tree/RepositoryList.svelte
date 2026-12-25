@@ -88,6 +88,8 @@
   });
 
   const active = $derived(repository.current?.repo);
+  /** Highlighted from the click on: the row being opened, not the one being left. */
+  const shownRoot = $derived(repository.openingRoot ?? repository.current?.root);
   const matchesFilter = $derived(containsFilter(filter, settings.current.filterCase));
   const entries = $derived(
     listedRepos(repository.openRepos, repoList.list).filter((entry) => matchesFilter(`${entry.name} ${entry.root}`)),
@@ -191,6 +193,11 @@
     void moduleForest.trees;
     void moduleForest.probe(order.filter((root) => readable.has(root)));
   });
+
+  function openRow(listed: ListedRepo, connected: boolean) {
+    if (listed.overview && connected) onselect(listed.overview);
+    else onreopen(listed.root);
+  }
 
   /** Dropping a repository that is part of a marked set moves the whole set. */
   function dropped(group: string, root: string) {
@@ -416,88 +423,55 @@
           conflictedBelow: conflictsIn(row.root, ownsTree(listed?.overview ?? null)).any,
         }))}
         {const availability = $derived(rowAvailability(backends.get(row.root), !!entry, disconnected, sync.missing))}
-        {#if listed && entry}
-      <div
-        class={["row", {
-          striped: striped(starts[at] ?? 0, stripes),
-          selected: active?.valueOf() === entry.repo.valueOf(),
-          menu: repoMenuRow.key === entry.root,
-          "holds-worktree": worktrees.ownerRoot === entry.root,
-          marked: marked.paths.has(entry.root),
-          missing: entry.missing && availability !== "not connected",
-        }]}
-        data-drag={REPO_DRAG + entry.root}
-        data-drop={row.group}
-        data-key-row={entry.root}
-        data-key-label={listed.name}
-        style:padding-left="calc(var(--tree-base) + {row.depth} * var(--tree-step))"
-        role="button"
-        tabindex="0"
-        title={entry.root}
-        onclick={(event) => {
-          const ctrl = primary(event, ON_MAC);
-          marked = markRow(marked, entry.root, order, { ctrl, shift: event.shiftKey });
-          if (!ctrl && !event.shiftKey) {
-            if (availability === "not connected") onreopen(entry.root);
-            else onselect(entry);
-          }
-        }}
-        onkeydown={(event) => event.key === "Enter" && (availability === "not connected" ? onreopen(entry.root) : onselect(entry))}
-        oncontextmenu={(event) => {
-          event.preventDefault();
-          oncontext(listed, event.clientX, event.clientY);
-        }}
-      >
-        {@render topDisclosure(entry.root, submodules.owner?.valueOf() === entry.repo.valueOf())}
-        {@render nodeIcon("repository", sync)}
-        <span class="name truncate shrink-last">{listed.name}</span>
-        {#if listed.pinned}<span class="pin" title="Pinned to the top of its group">⊤</span>{/if}
-        {#if worktrees.ownerRoot === entry.root && repository.current}
-          <KindIcon kind="worktree" title="The panels show its worktree {repository.current.root}" />
-        {/if}
-        {#if repoStateTag(entry.state)}
-          <span class="op" title={STATE_TAG_HINT}>{repoStateTag(entry.state)}</span>
-        {/if}
-        {#if availability === "not connected"}<span class="branch truncate shrink-first">{availability}</span>{/if}
-        {#if availability === "missing"}
-          <span class="gone" title={MISSING_REPOSITORY}>missing</span>
-        {/if}
-        {#if sync.sparse !== null}<span class="sparse" title={sparseTooltip(sync.sparse)}>sparse</span>{/if}
-        {#if sync.branch ?? sync.branchAt}<span class="branch truncate shrink-first">({sync.branch ?? sync.branchAt})</span>{/if}
-      </div>
-
-      {@render moduleTree(entry.root, ownsTree(entry), row.depth, (starts[at] ?? 0) + 1)}
-        {:else if listed}
+        {#if listed}
+          {const connected = $derived(availability !== "not connected")}
+          <!-- One element open and closed: a row clicked open keeps its focus and hover. -->
           <div
-            class={["row closed", {
+            class={["row", {
+              closed: !entry,
               striped: striped(starts[at] ?? 0, stripes),
+              selected: shownRoot === listed.root,
               menu: repoMenuRow.key === listed.root,
+              "holds-worktree": worktrees.ownerRoot === listed.root,
+              marked: marked.paths.has(listed.root),
+              missing: entry?.missing && connected,
             }]}
             data-drag={REPO_DRAG + listed.root}
             data-drop={row.group}
             data-key-row={listed.root}
             data-key-label={listed.name}
+            style:padding-left="calc(var(--tree-base) + {row.depth} * var(--tree-step))"
             role="button"
             tabindex="0"
-            title="{listed.root} — {availability === 'not connected' ? 'not connected; click to connect' : 'closed; click to open'}"
-            style:padding-left="calc(var(--tree-base) + {row.depth} * var(--tree-step))"
-            onclick={() => onreopen(listed.root)}
-            onkeydown={(event) => event.key === "Enter" && onreopen(listed.root)}
+            title={entry ? listed.root : `${listed.root} — ${!connected ? "not connected; click to connect" : "closed; click to open"}`}
+            onclick={(event) => {
+              if (!entry) return onreopen(listed.root);
+              const ctrl = primary(event, ON_MAC);
+              marked = markRow(marked, listed.root, order, { ctrl, shift: event.shiftKey });
+              if (!ctrl && !event.shiftKey) openRow(listed, connected);
+            }}
+            onkeydown={(event) => event.key === "Enter" && openRow(listed, connected)}
             oncontextmenu={(event) => {
               event.preventDefault();
               oncontext(listed, event.clientX, event.clientY);
             }}
           >
-            {@render topDisclosure(listed.root, false, true)}
+            {@render topDisclosure(listed.root, ownsTree(entry ?? null), !entry)}
             {@render nodeIcon("repository", sync)}
             <span class="name truncate shrink-last">{listed.name}</span>
-            {#if availability === "not connected"}<span class="branch truncate shrink-first">{availability}</span>{/if}
             {#if listed.pinned}<span class="pin" title="Pinned to the top of its group">⊤</span>{/if}
+            {#if entry && worktrees.ownerRoot === entry.root && repository.current}
+              <KindIcon kind="worktree" title="The panels show its worktree {repository.current.root}" />
+            {/if}
+            {#if entry && repoStateTag(entry.state)}
+              <span class="op" title={STATE_TAG_HINT}>{repoStateTag(entry.state)}</span>
+            {/if}
+            {#if !connected}<span class="branch truncate shrink-first">{availability}</span>{/if}
             {#if availability === "missing"}<span class="gone" title={MISSING_REPOSITORY}>missing</span>{/if}
             {#if sync.sparse !== null}<span class="sparse" title={sparseTooltip(sync.sparse)}>sparse</span>{/if}
             {#if sync.branch ?? sync.branchAt}<span class="branch truncate shrink-first">({sync.branch ?? sync.branchAt})</span>{/if}
           </div>
-          {@render moduleTree(listed.root, false, row.depth, (starts[at] ?? 0) + 1, false)}
+          {@render moduleTree(listed.root, ownsTree(entry ?? null), row.depth, (starts[at] ?? 0) + 1, !!entry)}
         {/if}
       {/if}
     {/each}
