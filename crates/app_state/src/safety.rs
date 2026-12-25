@@ -710,7 +710,7 @@ impl AppState {
                 added,
             } => {
                 let root = std::path::Path::new(path);
-                let wanted = git_engine::native_path(root);
+                let wanted = git_engine::worktree_path(root);
                 let there = handle
                     .worktree_heads()?
                     .into_iter()

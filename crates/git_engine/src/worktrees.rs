@@ -107,7 +107,7 @@ impl RepoHandle {
         known: &(dyn Fn(&str) -> Option<(u32, u32)> + Sync),
     ) -> Result<Vec<WorktreeEntry>> {
         use rayon::prelude::*;
-        let here = normalise(self.root());
+        let here = worktree_path(self.root());
         let linked = self
             .repo
             .worktrees()
@@ -142,7 +142,7 @@ impl RepoHandle {
                 .par_iter()
                 .map(|item| match &item.folder {
                     Some(path) => {
-                        let counts = known(&normalise(path));
+                        let counts = known(&worktree_path(path));
                         let walk = std::time::Instant::now();
                         let entry = Self::describe(
                             path.clone(),
@@ -241,7 +241,7 @@ impl RepoHandle {
         if held.missing {
             return Ok(Some(held));
         }
-        let here = normalise(self.root());
+        let here = worktree_path(self.root());
         let path = std::path::PathBuf::from(&held.path);
         let mut entry = Self::describe(path, held.is_main, held.locked.clone(), &here, None);
         if entry.missing {
@@ -365,7 +365,7 @@ impl RepoHandle {
     }
 
     pub(crate) fn linked_handle(&self, path: &str) -> Result<RepoHandle> {
-        let wanted = normalise(std::path::Path::new(path));
+        let wanted = worktree_path(std::path::Path::new(path));
         if !self
             .worktree_heads()?
             .iter()
@@ -384,7 +384,7 @@ impl RepoHandle {
         if !folder.is_absolute() || !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
             return Ok(Some(format!("{path} is not a folder")));
         }
-        let wanted = normalise(folder);
+        let wanted = worktree_path(folder);
         if self
             .worktree_heads()?
             .iter()
@@ -518,7 +518,7 @@ impl RepoHandle {
     ) -> Result<()> {
         let mut args = vec!["worktree", "remove"];
         if force || registered.is_some() {
-            let wanted = normalise(std::path::Path::new(path));
+            let wanted = worktree_path(std::path::Path::new(path));
             let entry = self
                 .worktree_heads()?
                 .into_iter()
@@ -659,7 +659,7 @@ fn unread(
     locked: Option<String>,
     here: &str,
 ) -> WorktreeEntry {
-    let shown = normalise(path);
+    let shown = worktree_path(path);
     WorktreeEntry {
         is_current: shown == here,
         name: path
@@ -688,14 +688,15 @@ fn unread(
 
 /// The folder as git spells it: git lists worktrees by real path, so a symlink or a
 /// Windows 8.3 name (`RUNNER~1`) would never equal its own entry.
-fn normalise(path: &std::path::Path) -> String {
+#[must_use]
+pub fn worktree_path(path: &std::path::Path) -> String {
     crate::native_path(&portable::real_path(path))
 }
 
 /// Git takes a folder that is missing or empty; the dialog asks before it runs `worktree add`.
 #[must_use]
 pub fn worktree_folder_problem(path: &std::path::Path) -> Option<String> {
-    let shown = normalise(path);
+    let shown = worktree_path(path);
     if path.is_file() {
         return Some(format!("{shown} is a file"));
     }

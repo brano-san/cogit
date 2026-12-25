@@ -234,7 +234,7 @@ pub use user_command::{ToolMetadata, UserCommand};
 pub use worktree::{WorktreeFiles, WorktreeView};
 pub use worktree_scan::{UnpushedInSubmodule, WorktreeScan, WorktreeSubmodules};
 pub use worktrees::{
-    FailedWorktreeRemoval, WorktreeBranch, WorktreeEntry, worktree_folder_problem,
+    FailedWorktreeRemoval, WorktreeBranch, WorktreeEntry, worktree_folder_problem, worktree_path,
 };
 
 pub type Result<T> = std::result::Result<T, GitError>;

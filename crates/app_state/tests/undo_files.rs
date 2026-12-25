@@ -1043,6 +1043,26 @@ fn an_undo_of_a_removed_worktree_that_fails_halfway_can_be_repeated() {
     assert_eq!(back, "work\n");
 }
 
+// The folder was looked for as it was spelled, not as git lists it, and Undo had nothing.
+#[test]
+fn a_worktree_removed_under_another_spelling_of_its_path_can_be_brought_back() {
+    let f = test_fixtures::linear(1).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().join("linked");
+    f.git(&["worktree", "add", "-q", "--detach", dir.to_str().unwrap()])
+        .unwrap();
+    std::fs::write(dir.join("file0.txt"), "work\n").unwrap();
+    let (state, repo) = open(&f);
+    let spelled = format!("{}/./linked", outside.path().display());
+
+    state.remove_worktree(repo, &spelled, true).unwrap();
+    assert!(!dir.exists());
+    state.undo_last(repo).unwrap();
+
+    let back = std::fs::read_to_string(dir.join("file0.txt")).unwrap();
+    assert_eq!(back, "work\n");
+}
+
 fn removed_worktree(f: &Fixture, dir: &std::path::Path) -> (AppState, RepoId) {
     let path = dir.to_str().unwrap();
     f.git(&["branch", "side"]).unwrap();

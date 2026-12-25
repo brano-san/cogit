@@ -45,7 +45,7 @@ impl AppState {
             Err(git_engine::GitError::Unavailable(_)) => handle.change_counts()?,
             result => result?.change_counts(),
         };
-        let root = git_engine::native_path(&portable::real_path(handle.root()));
+        let root = git_engine::worktree_path(handle.root());
         let known: HashMap<String, (u32, u32)> = self
             .worktree_counts
             .lock()
@@ -163,7 +163,7 @@ impl AppState {
             |name| name.to_string_lossy().into_owned(),
         );
         // As `worktree_heads()` writes paths.
-        let wanted = git_engine::native_path(std::path::Path::new(path));
+        let wanted = git_engine::worktree_path(std::path::Path::new(path));
         let entry = handle
             .worktree_heads()?
             .into_iter()
