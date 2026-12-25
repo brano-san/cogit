@@ -141,7 +141,7 @@ webview2-com = "0.39"
 # GtkSettings of the process: the native file chooser follows the Cogit theme (Linux only).
 # The version tauri 2.13 and wry already resolve, so no second GTK is built.
 gtk = "0.19"
-windows-core = "0.62"
+windows-core = "0.101"
 windows = "0.62"
 # The Windows release (`24H2`) and update revision for About; `sysinfo` reads neither.
 # Already in the tree through hyper-util, so nothing new is compiled (R-171).
