@@ -84,10 +84,27 @@ proptest! {
     }
 
     #[test]
-    fn redaction_never_panics_and_keeps_lines(text in "\\PC{0,200}") {
+    fn redaction_never_panics_and_keeps_lines(
+        text in prop_oneof![
+            "\\PC{0,200}",
+            "((proxy-)?authorization:|remote:|token=|https://|[a-z@:/= \t\r\n]){0,40}",
+        ],
+    ) {
         let shown = redact_secrets(&text);
         prop_assert_eq!(shown.matches('\n').count(), text.matches('\n').count());
         let words: Vec<&str> = text.split(' ').collect();
         let _ = redact_words(&words);
+    }
+}
+
+#[test]
+fn an_authorization_header_without_a_value_stays_as_it_is() {
+    for text in [
+        "authorization:\n",
+        "Authorization: \r\n",
+        "remote:\r\r\rauthorization:\nut.\n",
+        "> Proxy-Authorization: \t",
+    ] {
+        assert_eq!(redact_secrets(text), text);
     }
 }

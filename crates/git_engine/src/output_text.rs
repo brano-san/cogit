@@ -153,7 +153,8 @@ fn redact_urls(line: &str) -> String {
 /// header:`, an `http.extraHeader` setting. After anything else it is a word in a sentence.
 const HEADER_LEADS: &[&str] = &["remote:", ">", "<", "header:", "extraheader="];
 
-/// The byte range of the value after an `Authorization:` or `Proxy-Authorization:` header.
+/// The byte range of the value after an `Authorization:` or `Proxy-Authorization:` header;
+/// `None` for an empty value.
 fn header_value_at(line: &str) -> Option<(usize, usize)> {
     if !line.contains(':') || !line.contains(['z', 'Z']) {
         return None;
@@ -164,12 +165,9 @@ fn header_value_at(line: &str) -> Option<(usize, usize)> {
         let lead = name.trim_end();
         lead.is_empty() || HEADER_LEADS.iter().any(|mark| lead.ends_with(mark))
     })?;
-    let value = at + "authorization:".len();
-    let end = line.len() - line[value..].len() + line[value..].trim_end().len();
-    Some((
-        value + (line[value..].len() - line[value..].trim_start().len()),
-        end,
-    ))
+    let end = line.trim_end().len();
+    let value = line[at + "authorization:".len()..end].trim_start();
+    (!value.is_empty()).then(|| (end - value.len(), end))
 }
 
 const SECRET_WORDS: &[&str] = &[
