@@ -11,6 +11,7 @@ it("logs a command whose answer reached the page late, by the backend's name for
     repoPulse: () => new Promise<string>((resolve) => (release = resolve)),
     readSetting: () => Promise.resolve("fast"),
     logFromFrontend: () => Promise.resolve(null),
+    popupContextMenu: () => Promise.resolve(null),
   };
   const commands = timedCommands(raw, (line) => lines.push(line), () => now);
 
@@ -20,6 +21,8 @@ it("logs a command whose answer reached the page late, by the backend's name for
   expect(await pulse).toBe("pulse");
   expect(await commands.readSetting()).toBe("fast");
   expect(commands.logFromFrontend).toBe(raw.logFromFrontend);
+  // It answers when the user closes the menu.
+  expect(commands.popupContextMenu).toBe(raw.popupContextMenu);
   expect(lines).toEqual([`repo_pulse answered the page in ${SLOW_ANSWER_MS + 340}ms`]);
 });
 

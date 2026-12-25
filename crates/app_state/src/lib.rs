@@ -147,9 +147,15 @@ pub async fn next_event(events: &mut broadcast::Receiver<AppEvent>) -> Option<Ap
 /// not "not a Git repository" (BE-013).
 fn not_open(repo: RepoId) -> git_engine::GitError {
     tracing::info!(repo = repo.0, "a call for a repository no longer open");
-    git_engine::GitError::InvalidState(
-        "This repository was closed in Cogit. Open it again to go on.".to_owned(),
-    )
+    git_engine::GitError::InvalidState(REPOSITORY_CLOSED.to_owned())
+}
+
+const REPOSITORY_CLOSED: &str = "This repository was closed in Cogit. Open it again to go on.";
+
+/// By the text: an agent's answer carries nothing else.
+#[must_use]
+pub fn is_repository_closed(err: &git_engine::GitError) -> bool {
+    matches!(err, git_engine::GitError::InvalidState(told) if told == REPOSITORY_CLOSED)
 }
 
 /// The confirmation promised Undo. Without the backup stash there is nothing to undo

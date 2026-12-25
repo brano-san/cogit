@@ -2,8 +2,9 @@
     gives its own share, and the difference is the bridge, JSON and the page (R-1016). */
 export const SLOW_ANSWER_MS = 500;
 
-/** Writing the log must not time itself: a slow write would log a line, and so on. */
-const UNTIMED = new Set(["logFromFrontend", "reportTiming", "reportMemory"]);
+/** Writing the log must not time itself: a slow write would log a line, and so on. A context
+    menu answers when the user closes it. */
+const UNTIMED = new Set(["logFromFrontend", "reportTiming", "reportMemory", "popupContextMenu"]);
 
 const snake = (name: string) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 

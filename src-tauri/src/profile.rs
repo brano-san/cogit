@@ -2,7 +2,9 @@
 //! read back without the rest of the log: `grep 'cogit::profile' cogit.log`.
 
 use git_engine::phases::{PhaseTimer, bottleneck};
-use std::time::Duration;
+use parking_lot::Mutex;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 /// Below this an entry says nothing a human would act on, and a scroll produces hundreds.
 const FLOOR: Duration = Duration::from_millis(5);
@@ -10,6 +12,43 @@ const FLOOR: Duration = Duration::from_millis(5);
 /// Half a second is where a click stops feeling answered. Anything past it earns a warning
 /// of its own, so "the interface hung" has something to point at.
 const SLOW: Duration = Duration::from_millis(500);
+
+/// Read in the background all day (R-353): one line each was 72 % of a user's logs.
+const ROUTINE: &str = "repo_pulse";
+const ROUTINE_EVERY: Duration = Duration::from_secs(5 * 60);
+
+struct Routine {
+    since: Instant,
+    calls: u32,
+    total: Duration,
+    max: Duration,
+}
+
+impl Routine {
+    fn new(since: Instant) -> Self {
+        Self {
+            since,
+            calls: 0,
+            total: Duration::ZERO,
+            max: Duration::ZERO,
+        }
+    }
+
+    /// Calls, their total and the longest, once every `ROUTINE_EVERY`.
+    fn add(&mut self, elapsed: Duration, now: Instant) -> Option<(u32, Duration, Duration)> {
+        self.calls += 1;
+        self.total += elapsed;
+        self.max = self.max.max(elapsed);
+        if now.duration_since(self.since) < ROUTINE_EVERY {
+            return None;
+        }
+        let ended = std::mem::replace(self, Self::new(now));
+        Some((ended.calls, ended.total, ended.max))
+    }
+}
+
+static PULSES: LazyLock<Mutex<Routine>> =
+    LazyLock::new(|| Mutex::new(Routine::new(Instant::now())));
 
 fn millis(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
@@ -19,7 +58,11 @@ pub fn call(label: &str, elapsed: Duration, failed: Option<&git_engine::GitError
     let ok = failed.is_none();
     if let Some(err) = failed {
         // What the page was told, so an `ok=false` below can be read on its own (R-1014).
-        tracing::warn!(op = label, ms = millis(elapsed), error = %err, "ipc command failed");
+        if app_state::is_repository_closed(err) {
+            tracing::info!(op = label, "the repository was closed meanwhile");
+        } else {
+            tracing::warn!(op = label, ms = millis(elapsed), error = %err, "ipc command failed");
+        }
     }
 
     // Every command, however fast. The profile stream below has a floor so that scrolling
@@ -31,6 +74,15 @@ pub fn call(label: &str, elapsed: Duration, failed: Option<&git_engine::GitError
         tracing::warn!(op = label, ms = millis(elapsed), ok, "slow ipc command");
     }
 
+    if label == ROUTINE {
+        let ended = PULSES.lock().add(elapsed, Instant::now());
+        if let Some((calls, total, max)) = ended {
+            tracing::info!(target: "cogit::profile", kind = "routine", op = label, calls, ms = millis(total), max_ms = millis(max));
+        }
+        if ok && elapsed < SLOW {
+            return;
+        }
+    }
     if elapsed < FLOOR && ok {
         return;
     }
@@ -139,6 +191,56 @@ mod tests {
             lines[0].contains("op=\"checkout\"") && lines[0].contains("ms=1200"),
             "{text}"
         );
+    }
+
+    // 50 798 of 70 433 lines of a user's logs were `repo_pulse`: ten files of 10 MB held days
+    // instead of weeks.
+    #[test]
+    fn routine_reads_are_summed_and_only_slow_or_failed_ones_written() {
+        let start = std::time::Instant::now();
+        let mut routine = super::Routine::new(start);
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(routine.add(ms(20), start + ms(100)), None);
+        assert_eq!(routine.add(ms(70), start + ms(200)), None);
+        let summary = routine.add(ms(30), start + super::ROUTINE_EVERY);
+        assert_eq!(summary, Some((3, ms(120), ms(70))));
+        assert_eq!(
+            routine.add(ms(5), start + super::ROUTINE_EVERY + ms(1)),
+            None
+        );
+
+        let text = test_fixtures::captured_logs(|| {
+            super::call("repo_pulse", ms(40), None);
+            super::call("repo_pulse", ms(900), None);
+            super::call("worktrees", ms(40), None);
+        });
+        let lines: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("cogit::profile"))
+            .collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(
+            lines[0].contains("ms=900") && lines[1].contains("worktrees"),
+            "{text}"
+        );
+    }
+
+    // Closing a repository while its notes are read is not a fault.
+    #[test]
+    fn a_call_for_a_repository_closed_meanwhile_is_no_warning() {
+        let state = app_state::AppState::new();
+        let repo = state.register("closed".into(), "closed".into());
+        state.close_repository(repo);
+        let err = state.repo_status(repo).unwrap_err();
+        let text = test_fixtures::captured_logs(|| {
+            super::call(
+                "noted_commits",
+                std::time::Duration::from_millis(1),
+                Some(&err),
+            );
+        });
+        assert!(!text.contains("WARN"), "{text}");
+        assert!(text.contains("ok=false"), "{text}");
     }
 
     // Logs of 0.13–0.15: `op="open_submodule" ms=800 ok=false` and nothing more (R-1014).
