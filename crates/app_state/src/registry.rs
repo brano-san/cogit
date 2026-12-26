@@ -386,7 +386,7 @@ impl AppState {
 
     fn close_family(&self, repo: RepoId, owner: Option<RepoId>) -> bool {
         let mut watch = Steps::new();
-        tracing::debug!(repo = repo.0, "closing repository");
+        tracing::info!(repo = repo.0, "closing repository");
 
         // First, so that nothing begun from here on reaches the id, nor fills a cache
         // for it after it is cleared below.
@@ -746,8 +746,7 @@ impl Steps {
             .iter()
             .map(|(what, ms)| format!("{what}={ms}ms"))
             .collect();
-        git_engine::log_timed!(
-            self.started.elapsed(),
+        tracing::info!(
             repo,
             total_ms = self.started.elapsed().as_millis(),
             steps = %breakdown.join(" "),
@@ -762,8 +761,7 @@ impl Steps {
             .iter()
             .map(|(what, ms)| format!("{what}={ms}ms"))
             .collect();
-        git_engine::log_timed!(
-            self.started.elapsed(),
+        tracing::info!(
             path = %path.display(),
             location = ?crate::location::RepoLocation::of(path),
             branches,

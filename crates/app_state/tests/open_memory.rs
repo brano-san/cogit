@@ -125,7 +125,7 @@ fn showing_a_repository_logs_the_time_of_each_step() {
     let f = test_fixtures::linear(2).unwrap();
     let state = app_state::AppState::new();
     let repo = state.open_repository(f.path()).unwrap().repo;
-    let text = test_fixtures::captured_debug_logs(|| state.show_repository(Some(repo)));
+    let text = test_fixtures::captured_logs(|| state.show_repository(Some(repo)));
     let line = text
         .lines()
         .find(|line| line.contains("showing a repository"))
