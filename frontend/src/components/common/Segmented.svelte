@@ -60,6 +60,7 @@
     color: var(--text-secondary);
     font-size: var(--fs-dense);
     line-height: 1;
+    white-space: nowrap;
     transition:
       background-color var(--t-fast) var(--ease-out),
       color var(--t-fast) var(--ease-out);
@@ -69,6 +70,10 @@
     color: var(--text-primary);
   }
 
+  label:active .segment {
+    background: var(--state-selected);
+  }
+
   .native:checked + .segment {
     background: var(--state-pressed);
     color: var(--state-pressed-text);
@@ -76,6 +81,6 @@
 
   .segmented:has(.native:focus-visible) {
     outline: 2px solid var(--state-focus-ring);
-    outline-offset: 0;
+    outline-offset: 2px;
   }
 </style>

@@ -1,12 +1,11 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import Dialog from "$components/common/Dialog.svelte";
-  import { PANEL_TITLES } from "$lib/app-commands";
   import { FIRST_RUN_STEPS, firstRunChoices, type FirstRunChoices } from "$lib/first-run";
-  import { PANELS, PERSPECTIVE_CHOICES, type PerspectiveId } from "$lib/perspectives";
+  import { PERSPECTIVE_CHOICES, type PerspectiveId } from "$lib/perspectives";
   import { THEMES, type FixedTheme, type Settings, type Theme } from "$lib/settings";
   import { SYSTEM_THEME_QUERY } from "$lib/theme-cache";
-  import { panelBoxes, WINDOW_LAYOUT_CHOICES, type WindowLayout } from "$lib/window-layout";
+  import { WINDOW_LAYOUT_CHOICES, type WindowLayout } from "$lib/window-layout";
   import { themeStore } from "$stores/theme.svelte";
   import icon from "../../../../src-tauri/icons/64x64.png";
   import OptionCard from "$components/common/OptionCard.svelte";
@@ -30,11 +29,6 @@
   const step = $derived(FIRST_RUN_STEPS[at]!);
   const last = $derived(at === FIRST_RUN_STEPS.length - 1);
   let page = $state<HTMLElement>();
-
-  const absent = $derived.by(() => {
-    const shown = panelBoxes(choices.activeLayout, choices.startupPerspective).map((box) => box.panel);
-    return PANELS.filter((panel) => !shown.includes(panel)).map((panel) => PANEL_TITLES[panel]);
-  });
 
   const LAYOUT_HINTS: Record<WindowLayout, string> = {
     standard: "History, working files, and diff.",
@@ -168,10 +162,7 @@
               <div class="window" aria-hidden="true">
                 <WorkspacePreview layout={choices.activeLayout} perspective={choices.startupPerspective} />
               </div>
-              <p class="note" aria-live="polite">
-                {absent.length === 0 ? "Every panel is shown." : `Not shown: ${absent.join(", ")}.`}
-                Show or hide any panel in the View menu.
-              </p>
+              <p class="note">You can customize panels later in the View menu.</p>
             </div>
           </div>
         {:else}
@@ -302,7 +293,7 @@
 
   .perspective {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr 156px;
     align-items: center;
     gap: var(--sp-3) var(--sp-5);
     margin-top: var(--sp-3);
