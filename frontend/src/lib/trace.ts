@@ -106,7 +106,8 @@ export async function timed<T>(context: string, what: string, run: () => Promise
   const started = performance.now();
   try {
     const value = await run();
-    step(context, `${what} ok in ${Math.round(performance.now() - started)}ms`);
+    // Not a story of its own: one that ended before this step did has nothing left to tell.
+    if (stories.has(context)) step(context, `${what} ok in ${Math.round(performance.now() - started)}ms`);
     return value;
   } catch (err) {
     trace(context, `${what} failed in ${Math.round(performance.now() - started)}ms: ${String(err)}`, "error");

@@ -82,11 +82,21 @@ describe("trace lines", () => {
   });
 
   it("times a step that works and returns its value", async () => {
+    step("open", "opening");
     await expect(timed("open", "read branches", () => Promise.resolve(9))).resolves.toBe(9);
     vi.advanceTimersByTime(STORY_HOLD_MS);
     flushTrace();
-    expect(sent()[0]?.message).toContain("read branches ok");
+    expect(sent()[1]?.message).toContain("read branches ok");
     settled("open");
+  });
+
+  it("says nothing of a step that ends after its story did", async () => {
+    step("open", "opening");
+    const late = timed("open", "graph", () => Promise.resolve(1));
+    settled("open");
+    await late;
+    vi.advanceTimersByTime(STORY_HOLD_MS + TRACE_BATCH_MS);
+    expect(sent()).toEqual([]);
   });
 
   it("times a step that fails, says so, and still throws", async () => {
