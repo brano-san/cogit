@@ -224,8 +224,9 @@
     border-bottom: 1px solid var(--chrome-border);
   }
 
+  /* The border is on top of an even height, so what is centered lands on whole pixels. */
   header.tall {
-    height: calc(2 * var(--sp-8));
+    height: calc(2 * var(--sp-8) + 1px);
   }
 
   h2 {
