@@ -268,8 +268,8 @@
   .workspace {
     display: grid;
     flex: 1 1 auto;
-    grid-template-columns: 352px minmax(0, 1fr);
-    gap: var(--sp-7);
+    grid-template-columns: 350px minmax(0, 1fr);
+    gap: var(--sp-6);
     min-height: 0;
   }
 

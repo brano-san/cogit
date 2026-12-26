@@ -81,7 +81,7 @@
     padding: var(--sp-1) 0 var(--sp-1) var(--sp-3);
     background: var(--surface-panel);
     color: var(--text-primary);
-    font-size: var(--fs-small);
+    font-size: var(--fs-tiny);
     line-height: 1.5;
     white-space: nowrap;
     overflow: hidden;
