@@ -4,6 +4,7 @@
   import { resolveTheme, colorFile, parseColors } from "$lib/theme";
   import { importColors, exportColors, clearAvatarCache } from "$lib/ipc";
   import { validProxy } from "$lib/network-settings";
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
   import { onDestroy, tick, untrack } from "svelte";
@@ -446,12 +447,11 @@
   <div class="panes" bind:this={panes}>
     <nav aria-label="Settings categories">
       <div class="search">
-        <input
-          type="search"
+        <FilterField
+          size="dialog"
           value={search}
           oninput={(e) => onsearch(e.currentTarget.value)}
           placeholder="Search settings"
-          aria-label="Search settings"
         />
       </div>
       <div class="tree">

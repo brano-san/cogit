@@ -38,6 +38,11 @@ describe("raw controls", () => {
     expect(stray).toEqual([]);
   });
 
+  it("text is looked for in the shared field only", () => {
+    const stray = found.filter((f) => f.type === "search" && !OWNERS.search!.includes(f.file)).map((f) => `${f.file}:${f.line}`);
+    expect(stray).toEqual([]);
+  });
+
   it("every allowlist entry still points at a file", () => {
     const missing = Object.keys(allow).filter((key) => key !== "_doc" && !fs.existsSync(path.join(root, key)));
     expect(missing).toEqual([]);

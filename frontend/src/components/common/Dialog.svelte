@@ -304,7 +304,6 @@
   }
 
   .dialog :global(input[type="text"]),
-  .dialog :global(input[type="search"]),
   .dialog :global(input[type="password"]) {
     width: 100%;
     max-width: 100%;

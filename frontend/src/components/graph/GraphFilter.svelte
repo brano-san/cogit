@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "$components/common/Icon.svelte";
+  import FilterField from "$components/common/FilterField.svelte";
   import { untrack } from "svelte";
   import { formatQuery, parseQuery, sameQuery } from "$lib/query";
   import type { CommitQuery } from "$lib/ipc";
@@ -75,34 +75,23 @@
   }
 </script>
 
-<div class={["filter", { active }]}>
+<div class="filter">
   {#if active}
     <span class="count tabular">{matches ?? 0}</span>
   {/if}
   <div class="box">
-    <FilterPatterns onpick={usePattern} />
-    <input
-      type="search"
+    <FilterField
+      {active}
       bind:value={graphFilter.text}
       {onkeydown}
       {oninput}
       onblur={apply}
-      placeholder="Filter"
-      aria-label="Filter commits"
+      placeholder="Filter commits"
+      label="Filter commits"
       title="Looks for the text in the fields switched on under the field. author:, path:, oid:, since: and until: take a value of their own."
-    />
-    {#if active}
-      <button
-        type="button"
-        class="clear"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={reset}
-        title="Clear filter (Esc)"
-        aria-label="Clear filter"
-      >
-        <Icon name="close" />
-      </button>
-    {/if}
+    >
+      <FilterPatterns onpick={usePattern} />
+    </FilterField>
   </div>
 </div>
 
@@ -113,67 +102,13 @@
     gap: var(--sp-3);
   }
 
-  /* The Remembered filters button sits inside the field. */
   .box {
     display: flex;
-    align-items: center;
-    width: 260px;
-    background: var(--surface-input);
-    border: 1px solid var(--field-border);
-    border-radius: var(--r-sm);
-  }
-
-  .box:focus-within {
-    outline: 1px solid var(--state-focus-ring);
-    outline-offset: -1px;
-  }
-
-  input {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: calc(var(--h-panel-field) - 2px);
-    padding: 0 var(--sp-3) 0 var(--sp-2);
-    background: none;
-    color: var(--text-primary);
-    border: 0;
-    font-size: var(--fs-dense);
-  }
-
-  input::-webkit-search-cancel-button {
-    display: none;
-  }
-
-  input:focus-visible {
-    outline: none;
-  }
-
-  .filter.active .box {
-    border-color: var(--status-ref);
+    width: var(--w-panel-filter-max);
   }
 
   .count {
     color: var(--status-ref);
     font-size: var(--fs-header);
-  }
-
-  .clear {
-    display: inline-flex;
-    align-items: center;
-    height: 16px;
-    padding: 0 var(--sp-2) 0 0;
-    background: none;
-    color: var(--text-secondary);
-    border: 0;
-    cursor: default;
-  }
-
-  .clear:hover {
-    color: var(--text-primary);
-  }
-
-  .clear :global(svg) {
-    width: 14px;
-    height: 14px;
-    stroke-width: 1.75;
   }
 </style>

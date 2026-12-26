@@ -3,6 +3,7 @@
   import Checkbox from "$components/common/Checkbox.svelte";
   import Dialog from "$components/common/Dialog.svelte";
   import EmptyState from "$components/common/EmptyState.svelte";
+  import FilterField from "$components/common/FilterField.svelte";
   import FileStateIcon from "$components/common/FileStateIcon.svelte";
   import VirtualList from "$components/common/VirtualList.svelte";
   import DiffView from "$components/diff/DiffView.svelte";
@@ -273,7 +274,7 @@
 {#if choosingBase}
   <Dialog title="Choose Base Branch" onclose={() => (choosingBase = false)} onconfirm={() => chooseBase(options[0])}>
     <div class="picker">
-      <input type="text" bind:value={baseQuery} data-autofocus aria-label="Search branches" placeholder="Search branches…" />
+      <div class="search"><FilterField size="dialog" bind:value={baseQuery} data-autofocus label="Search branches" placeholder="Search branches…" /></div>
       {#if options.length === 0}
         <EmptyState title="No matching branches" />
       {:else}
@@ -342,6 +343,11 @@
     min-width: 0;
     color: var(--text-secondary);
     white-space: nowrap;
+  }
+
+  .search {
+    display: flex;
+    flex: 0 0 auto;
   }
 
   .picker {

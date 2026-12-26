@@ -1,5 +1,6 @@
 <script lang="ts">
   import { prettyKeys } from "$lib/keymap";
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import { NO_PROMPT_ADVICE } from "$lib/credentials";
   import VirtualList from "$components/common/VirtualList.svelte";
@@ -72,7 +73,7 @@
   let finding = $state(false);
   let needle = $state("");
   let at = $state(0);
-  let findInput: HTMLInputElement | undefined = $state();
+  let findInput: ReturnType<typeof FilterField> | undefined = $state();
   let closer: HTMLButtonElement | undefined = $state();
   let frame: HTMLElement | undefined = $state();
 
@@ -248,10 +249,10 @@
 
       {#if finding}
         <div class="find">
-          <input
+          <FilterField
             bind:this={findInput}
             bind:value={needle}
-            type="search"
+            broken={needle !== "" && hits.length === 0}
             placeholder="Find in output"
             oninput={() => (at = 0)}
             onkeydown={(e) => e.key === "Enter" && step(e.shiftKey ? -1 : 1)}
@@ -446,18 +447,6 @@
     align-items: center;
     gap: var(--sp-2);
     margin: var(--sp-3) 0 var(--sp-2);
-  }
-
-  .find input {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: var(--h-button-sm);
-    padding: 0 var(--sp-3);
-    background: var(--surface-input);
-    color: var(--text-primary);
-    border: 1px solid var(--field-border);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-dense);
   }
 
   .count {

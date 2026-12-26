@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import { tick, untrack } from "svelte";
   import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
@@ -3946,13 +3947,9 @@ ${event.error}`,
         >
           {#snippet actions()}
             {#if repo}
-              <input
-                class="ref-filter"
-                type="search"
-                bind:value={refFilter}
-                placeholder="Filter refs or oid"
-                aria-label="Filter references"
-              />
+              <div class="panel-filter">
+                <FilterField bind:value={refFilter} placeholder="Filter refs or oid" label="Filter references" />
+              </div>
               <RefSortButtons />
             {/if}
           {/snippet}
@@ -4888,19 +4885,6 @@ ${event.error}`,
   }
 
   /* Shrinks before the sort buttons beside it are cut. */
-  .ref-filter {
-    flex: 0 1 var(--w-panel-filter);
-    width: var(--w-panel-filter);
-    min-width: var(--w-panel-filter-min);
-    height: var(--h-panel-field);
-    padding: 0 var(--sp-3);
-    background: var(--surface-input);
-    color: var(--text-primary);
-    border: 1px solid var(--field-border);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-dense);
-  }
-
   /* Raw Git output is never reformatted or truncated (INV-05). */
 
 </style>

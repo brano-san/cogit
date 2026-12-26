@@ -1,5 +1,6 @@
 <script lang="ts" generics="T">
   import { onMount, type Snippet } from "svelte";
+  import Icon from "$components/common/Icon.svelte";
   import { modalLayer, modals } from "$lib/modal-stack";
 
   /** One field over a list picked from with the arrows: Find Command and Find Object. The
@@ -84,20 +85,23 @@
 <div class="backdrop" onclick={onclose}></div>
 
 <div class="picker" role="dialog" aria-modal="true" aria-label={title} style:width>
-  <input
-    bind:this={field}
-    bind:value={query}
-    {onkeydown}
-    type="text"
-    role="combobox"
-    aria-label={label}
-    aria-expanded={rows.length > 0}
-    aria-controls="{id}-list"
-    aria-activedescendant={cursor < rows.length ? `${id}-${cursor}` : undefined}
-    aria-autocomplete="list"
-    autocomplete="off"
-    {placeholder}
-  />
+  <label class="field">
+    <Icon name="search" />
+    <input
+      bind:this={field}
+      bind:value={query}
+      {onkeydown}
+      type="text"
+      role="combobox"
+      aria-label={label}
+      aria-expanded={rows.length > 0}
+      aria-controls="{id}-list"
+      aria-activedescendant={cursor < rows.length ? `${id}-${cursor}` : undefined}
+      aria-autocomplete="list"
+      autocomplete="off"
+      {placeholder}
+    />
+  </label>
 
   <!-- Always there: a live region added together with its text is not read out. -->
   <p class="note" role="status">{rows.length === 0 ? note : ""}</p>
@@ -154,15 +158,38 @@
     animation: pop-in var(--t-dialog) var(--ease-out);
   }
 
-  input {
+  .field {
+    display: flex;
     flex: 0 0 auto;
+    align-items: center;
+    gap: var(--sp-4);
     height: 32px;
     padding: 0 var(--sp-5);
     background: var(--surface-input);
+    border-bottom: 1px solid var(--divider);
+    color: var(--text-secondary);
+  }
+
+  .field :global(svg) {
+    width: 14px;
+    height: 14px;
+    stroke-width: 1.4;
+  }
+
+  input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    background: none;
     color: var(--text-primary);
     border: 0;
-    border-bottom: 1px solid var(--divider);
     font-size: var(--fs-ui);
+  }
+
+  /* The palette's one focus never leaves it; the caret says so. */
+  input:focus-visible {
+    outline: none;
   }
 
   .list {

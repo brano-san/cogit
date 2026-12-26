@@ -1,5 +1,6 @@
 <script lang="ts">
   import { prettyKeys } from "$lib/keymap";
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import type { DiffSearch } from "$lib/diff-search.svelte";
 
@@ -12,7 +13,7 @@
     reveal: (index: number) => void;
   } = $props();
 
-  let box: HTMLInputElement | undefined = $state();
+  let box: ReturnType<typeof FilterField> | undefined = $state();
 
   export function focus() {
     box?.select();
@@ -28,15 +29,13 @@
 </script>
 
 <div class="find">
-  <input
+  <FilterField
     bind:this={box}
-    class={{ missing: find.missing }}
+    broken={find.missing}
     value={find.query}
     oninput={(event) => find.setQuery(event.currentTarget.value)}
-    type="search"
     placeholder="Find in shown lines"
-    spellcheck="false"
-    aria-label="Find in the lines shown"
+    label="Find in the lines shown"
     {onkeydown}
   />
   <span class="count tabular">
@@ -74,24 +73,6 @@
     padding: var(--sp-2) var(--sp-4);
     border-bottom: 1px solid var(--divider);
     background: var(--surface-raised);
-  }
-
-  .find input {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: 22px;
-    padding: 0 var(--sp-3);
-    background: var(--surface-input);
-    color: var(--text-primary);
-    border: 1px solid var(--field-border);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-dense);
-  }
-
-  /* Nothing found: a tint, not an error — the user is still typing (#12). */
-  .find input.missing {
-    border-color: var(--status-delete);
-    background: var(--diff-del-line);
   }
 
   .count {

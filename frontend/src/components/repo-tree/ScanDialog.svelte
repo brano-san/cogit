@@ -1,5 +1,6 @@
 <script lang="ts">
   import Dialog from "$components/common/Dialog.svelte";
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import { scanFilter, scanRows, scanSections, type ScanLayout } from "$lib/scan-groups";
   import { scan } from "$stores/scan.svelte";
@@ -14,7 +15,7 @@
 
   let { onbrowse, onadd, onclose }: Props = $props();
 
-  let input: HTMLInputElement | undefined = $state();
+  let input: ReturnType<typeof FilterField> | undefined = $state();
   let filter = $state("");
   let layout = $state<ScanLayout>("folders");
   let expansion = $state.raw<ReadonlyMap<string, boolean>>(new Map());
@@ -67,13 +68,13 @@
 
     <div class="controls">
       <div class="search">
-        <input
-          type="search"
+        <FilterField
+          bind:this={input}
+          size="dialog"
           value={filter}
           placeholder="Search repositories…"
-          aria-label="Search repositories"
+          label="Search repositories"
           data-autofocus
-          bind:this={input}
           oninput={(event) => setFilter(event.currentTarget.value)}
           onkeydown={(event) => {
             if (event.key !== "Escape" || !filter || event.isComposing) return;
@@ -81,11 +82,6 @@
             clearFilter();
           }}
         />
-        {#if filter}
-          <button type="button" class="clear-search" aria-label="Clear search" data-tip="Clear search (Esc)" onclick={clearFilter}>
-            <Icon name="close" />
-          </button>
-        {/if}
       </div>
       <div class="actions">
         <div class="view-switch" role="group" aria-label="Results view">
@@ -189,39 +185,9 @@
   }
 
   .search {
-    position: relative;
+    display: flex;
     flex: 1 1 12rem;
     min-width: 0;
-  }
-
-  .search input {
-    display: block;
-  }
-
-  .search input::-webkit-search-cancel-button {
-    display: none;
-  }
-
-  .search:has(.clear-search) input {
-    padding-inline-end: calc(var(--h-button-sm) + var(--sp-4));
-  }
-
-  .clear-search {
-    position: absolute;
-    inset-inline-end: var(--sp-2);
-    top: 50%;
-    transform: translateY(-50%);
-    display: grid;
-    place-content: center;
-    width: var(--h-button-sm);
-    height: var(--h-button-sm);
-    color: var(--text-secondary);
-    border-radius: var(--r-sm);
-  }
-
-  .clear-search:hover {
-    background: var(--state-hover);
-    color: var(--text-primary);
   }
 
   .view-switch {

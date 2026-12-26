@@ -1,6 +1,7 @@
 <script lang="ts">
   import { prettyKeys } from "$lib/keymap";
   import FileStateIcon from "$components/common/FileStateIcon.svelte";
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import MenuMark from "$components/common/MenuMark.svelte";
   import { GLYPHS } from "$lib/icons";
@@ -42,7 +43,7 @@
     context = "worktree",
   }: Props = $props();
 
-  let box: HTMLInputElement | undefined = $state();
+  let box: ReturnType<typeof FilterField> | undefined = $state();
   let columnsOpen = $state(false);
   let menuButton: HTMLButtonElement | undefined = $state();
   /** The bar clips what overflows it, so the menu is placed on the page, not in the bar. */
@@ -87,34 +88,37 @@
     </span>
   {/if}
 
-  <div class={["field", { broken }]}>
-    <input
+  <div class="field">
+    <FilterField
       bind:this={box}
-      type="search"
       value={filter}
-      placeholder="File Filter"
-      aria-label="Filter files by name or path"
+      {broken}
+      placeholder="Filter files"
+      label="Filter files by name or path"
       title="Filter files by name or path ({prettyKeys('CmdOrCtrl+F')})"
       {disabled}
       oninput={(event) => onfilter(event.currentTarget.value)}
-    />
-    <button
-      type="button"
-      class="chip"
-      aria-pressed={view.regex}
-      title="Use Regular Expressions"
-      {disabled}
-      onclick={() => set("regex", !view.regex)}>*</button
     >
-    <button
-      type="button"
-      class={["chip", { dead: contentsReason !== null }]}
-      aria-pressed={view.contents && contentsReason === null}
-      aria-disabled={contentsReason !== null}
-      title={contentsReason ?? "Search in file contents"}
-      {disabled}
-      onclick={() => contentsReason === null && set("contents", !view.contents)}>⌕</button
-    >
+      <button
+        type="button"
+        class="chip"
+        aria-pressed={view.regex}
+        aria-label="Use Regular Expressions"
+        title="Use Regular Expressions"
+        {disabled}
+        onclick={() => set("regex", !view.regex)}>*</button
+      >
+      <button
+        type="button"
+        class={["chip", { dead: contentsReason !== null }]}
+        aria-pressed={view.contents && contentsReason === null}
+        aria-disabled={contentsReason !== null}
+        aria-label="Search in file contents"
+        title={contentsReason ?? "Search in file contents"}
+        {disabled}
+        onclick={() => contentsReason === null && set("contents", !view.contents)}><Icon name="searchContents" /></button
+      >
+    </FilterField>
   </div>
 
   <span class="spacer"></span>
@@ -270,42 +274,19 @@
 
   .field {
     display: flex;
-    align-items: center;
-    gap: var(--sp-1);
     /* The field narrows first, so every switch stays on the bar. */
     flex: 1 1000 auto;
     min-width: 72px;
-    max-width: 260px;
-    height: var(--h-panel-field);
-    padding: 0 var(--sp-2) 0 var(--sp-3);
-    background: var(--surface-input);
-    border: 1px solid var(--field-border);
-    border-radius: var(--r-sm);
-  }
-
-  /* A half-typed expression is normal; the field says so without an error anywhere. */
-  .field.broken {
-    border-color: var(--status-delete);
-  }
-
-  .field input {
-    flex: 1 1 auto;
-    min-width: 0;
-    background: none;
-    border: 0;
-    color: var(--text-primary);
-    font: inherit;
-    font-size: var(--fs-dense);
-  }
-
-  .field input:focus {
-    outline: none;
+    max-width: var(--w-panel-filter-max);
   }
 
   .chip {
+    display: inline-flex;
     flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
     width: 16px;
-    height: 16px;
+    height: calc(var(--h-panel-field) - 4px);
     padding: 0;
     background: none;
     border: 0;
@@ -314,6 +295,17 @@
     font-size: var(--fs-dense);
     line-height: 1;
     cursor: default;
+  }
+
+  .chip :global(svg) {
+    width: 12px;
+    height: 12px;
+    stroke-width: 1.4;
+  }
+
+  .chip:not(:disabled, .dead):hover {
+    background: var(--state-hover);
+    color: var(--text-primary);
   }
 
   .chip:disabled,

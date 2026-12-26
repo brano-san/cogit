@@ -64,6 +64,7 @@
   /* A filter field in a panel header, and how far it gives way before the buttons beside it. */
   --w-panel-filter: 200px;
   --w-panel-filter-min: 48px;
+  --w-panel-filter-max: 260px;
   /* Wide enough to see and to hit; the grab zone widens further on top of it. */
   --w-splitter: 1px;
   /* Tree triangles and menu carets are SVG in CSS px, so 125% and 150% scale them whole. */
@@ -438,6 +439,13 @@ a {
 
 a:hover {
   text-decoration: underline;
+}
+
+/* The filter of a panel's header: it gives way to the title and the buttons beside it. */
+.panel-filter {
+  display: flex;
+  flex: 0 1 var(--w-panel-filter);
+  min-width: var(--w-panel-filter-min);
 }
 
 /* Numeric columns must not jitter when values update. */

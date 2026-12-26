@@ -36,6 +36,8 @@ export const GLYPHS = {
   symlink: g16(PAGE, "M6 12V9.5A1.5 1.5 0 0 1 7.5 8H10M8.5 6.5 10 8 8.5 9.5"),
   folder: g16(FOLDER),
   folderPlus: g16(FOLDER, "M8 6.5v5M5.5 9h5"),
+  search: g16(`${ring(7, 7, 4.5)}M10.4 10.4 14 14`),
+  searchContents: g16(PAGE, `${PAGE_FOLD}M5.5 7.5h5M5.5 10h5M5.5 12.2h3`),
   repository: g16(DISKS),
   scanRepositories: g16(
     `${disk(1.5, 1.5, 9)}${disk(1.5, 6.5, 5)}${disk(1.5, 11.5, 5)}`,

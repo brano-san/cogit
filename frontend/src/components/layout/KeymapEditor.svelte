@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import { canonicalShortcut, claimable, conflicts, effective, fixedMacCommand, prettyKeys, recordKeys, type Keymap } from "$lib/keymap";
   import type { UserCommand } from "$lib/user-commands";
@@ -99,12 +100,7 @@
 </script>
 
 <div class="keymap">
-  <input
-    type="search"
-    bind:value={filter}
-    placeholder="Filter commands"
-    aria-label="Filter commands"
-  />
+  <div class="search"><FilterField size="dialog" bind:value={filter} placeholder="Filter commands" /></div>
 
   <div class="rows">
     {#each shown as binding (binding.id)}
@@ -146,6 +142,11 @@
     flex-direction: column;
     gap: var(--sp-4);
     min-height: 0;
+  }
+
+  .search {
+    display: flex;
+    flex: 0 0 auto;
   }
 
   /* The one scroll area of the Keyboard page: it takes what the filter and the hint leave. */

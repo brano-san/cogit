@@ -154,8 +154,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: calc(var(--h-panel-field) - 2px);
-    height: calc(var(--h-panel-field) - 2px);
+    width: 16px;
+    height: calc(var(--h-panel-field) - 4px);
     padding: 0;
     background: none;
     color: var(--text-secondary);
@@ -171,8 +171,8 @@
   }
 
   .lens :global(svg) {
-    width: var(--panel-icon);
-    height: var(--panel-icon);
+    width: 12px;
+    height: 12px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.6;
@@ -189,7 +189,7 @@
   .menu {
     position: absolute;
     top: calc(100% + var(--sp-1));
-    left: 0;
+    right: 0;
     z-index: 31;
     display: flex;
     flex-direction: column;

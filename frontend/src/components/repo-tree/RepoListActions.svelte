@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import { showsFilter } from "$lib/repo-groups";
   import { repoList } from "$stores/repo-list.svelte";
@@ -19,13 +20,7 @@
 
 <!-- In the panel's header, as SmartGit keeps it: a toolbar row of its own cost the list a row (R-792). -->
 {#if showsFilter(repository.openRepos.length + repoList.list.closed.length, filter)}
-  <input
-    class="filter"
-    type="search"
-    bind:value={filter}
-    placeholder="Filter repositories"
-    aria-label="Filter repositories"
-  />
+  <div class="panel-filter"><FilterField bind:value={filter} placeholder="Filter repositories" /></div>
 {/if}
 <button
   type="button"
@@ -88,19 +83,5 @@
 
   .tool:disabled {
     opacity: 0.4;
-  }
-
-  /* The Branches header's filter field, so the two headers read alike. */
-  .filter {
-    flex: 0 1 var(--w-panel-filter);
-    width: var(--w-panel-filter);
-    min-width: var(--w-panel-filter-min);
-    height: var(--h-panel-field);
-    padding: 0 var(--sp-3);
-    background: var(--surface-input);
-    color: var(--text-primary);
-    border: 1px solid var(--field-border);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-dense);
   }
 </style>

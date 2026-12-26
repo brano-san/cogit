@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FilterField from "$components/common/FilterField.svelte";
   import Icon from "$components/common/Icon.svelte";
   import { tick } from "svelte";
   import Checkbox from "$components/common/Checkbox.svelte";
@@ -30,7 +31,7 @@
   let { dialog, rows, showAtStart, onshowchange, onrun, onforget, oncontext, onclose }: Props = $props();
 
   let list: HTMLDivElement | undefined = $state();
-  let field: HTMLInputElement | undefined = $state();
+  let field: ReturnType<typeof FilterField> | undefined = $state();
   const filtering = $derived(showsFilter(rows.length));
   const shown = $derived(filtering ? filterRows(rows, dialog.query) : [...rows]);
   const target = $derived(openTarget(shown, dialog.selected, dialog.availability));
@@ -102,16 +103,18 @@
     {:else}
       <h3 id="welcome-recent">Recent repositories</h3>
       {#if filtering}
-        <input
-          bind:this={field}
-          type="search"
-          value={dialog.query}
-          oninput={(event) => setFilter(event.currentTarget.value)}
-          onkeydown={onfieldkey}
-          placeholder="Filter repositories"
-          aria-label="Filter recent repositories"
-          aria-controls="welcome-list"
-        />
+        <div>
+          <FilterField
+            bind:this={field}
+            size="dialog"
+            value={dialog.query}
+            oninput={(event) => setFilter(event.currentTarget.value)}
+            onkeydown={onfieldkey}
+            placeholder="Filter repositories"
+            label="Filter recent repositories"
+            aria-controls="welcome-list"
+          />
+        </div>
       {/if}
       <div
         bind:this={list}
