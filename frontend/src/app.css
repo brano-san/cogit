@@ -219,6 +219,11 @@ body {
   user-select: none;
 }
 
+/* A menu lies on the raised surface, which `--bg-hover` nearly matches in the dark themes. */
+:where([role="menu"]) {
+  --state-hover: color-mix(in srgb, var(--bg-elevated), var(--fg-primary) 12%);
+}
+
 /* A row being dragged (lib/pointer-drag.ts): the cursor says so wherever it goes. */
 :root.pointer-dragging,
 :root.pointer-dragging * {
