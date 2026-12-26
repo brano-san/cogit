@@ -223,7 +223,7 @@ pub fn open_with_menu<R: tauri::Runtime>(
         kinds.push((label.clone(), kind.to_owned()));
         drop(kinds);
         let ready_first = READY_FIRST.contains(&kind);
-        let made = spare.become_window(app, url.clone(), &title, &shape, menu, !ready_first);
+        let made = spare.become_window(kind, url.clone(), &title, &shape, menu, !ready_first);
         if ready_first && made.is_ok() {
             hold(app, &label);
         }
@@ -257,8 +257,6 @@ pub fn open_with_menu<R: tauri::Runtime>(
         .center()
         .build()?;
     initialize_hidden(&window, || {
-        // Not shown yet, so the move is invisible. `.center()` alone picks the primary monitor.
-        crate::window_place::centre_on_monitor_of(&window, &require_main(app)?);
         #[cfg(target_os = "macos")]
         app.state::<crate::menu::macos_window::WindowMenus<R>>()
             .remember(&label, bar);
@@ -266,6 +264,8 @@ pub fn open_with_menu<R: tauri::Runtime>(
         if menu.is_empty() {
             window.remove_menu()?;
         }
+        // Not shown yet, so the move is invisible. `.center()` alone picks the primary monitor.
+        crate::child_geometry::apply(&window, &require_main(app)?, kind, &shape)?;
         #[cfg(windows)]
         {
             crate::webview2::harden(&window);

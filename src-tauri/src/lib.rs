@@ -2,6 +2,7 @@ mod accelerators;
 mod blame_window;
 #[cfg(windows)]
 mod callback;
+mod child_geometry;
 mod child_window;
 mod commands;
 mod commit_window;
@@ -648,6 +649,7 @@ pub unsafe fn run() -> anyhow::Result<()> {
             };
             let (guard, log_path) = logging::init(&log_dir, &config_dir)?;
             notify::register_identity(&config_dir);
+            child_geometry::load(&config_dir);
             logging::install_panic_hook(&log_dir);
             // After the log exists: it records what GTK had before (R-777).
             #[cfg(target_os = "linux")]

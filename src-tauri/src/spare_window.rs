@@ -95,7 +95,7 @@ impl<R: tauri::Runtime> Spare<R> {
 
     pub fn become_window(
         self,
-        app: &tauri::AppHandle<R>,
+        kind: &str,
         url: String,
         title: &str,
         shape: &Shape,
@@ -103,6 +103,7 @@ impl<R: tauri::Runtime> Spare<R> {
         show: bool,
     ) -> tauri::Result<()> {
         let Self { window, answer } = self;
+        let app = window.app_handle();
         window.set_title(title)?;
         crate::native_theme::set_window_theme(&window)?;
         window.set_background_color(Some(crate::native_theme::background()))?;
@@ -120,10 +121,8 @@ impl<R: tauri::Runtime> Spare<R> {
             shape.min_width,
             shape.min_height,
         )))?;
-        window.set_size(tauri::LogicalSize::new(shape.width, shape.height))?;
-        if let Some(main) = app.get_webview_window(MAIN) {
-            crate::window_place::centre_on_monitor_of(&window, &main);
-        }
+        let main = crate::child_window::require_main(app)?;
+        crate::child_geometry::apply(&window, &main, kind, shape)?;
         #[cfg(windows)]
         crate::webview2::install_child_accelerators(
             &window,
