@@ -17,7 +17,7 @@
   <div class="empty" role="status">
     {#if listed > 0}
       <h2>No repository selected</h2>
-      <p class="lead">Double-click a repository in Repositories, open another one, or clone one.</p>
+      <p class="lead">Click a repository in Repositories to open it, open another one, or clone one.</p>
     {:else}
       <h2>No repository open</h2>
       <p class="lead">Open a repository, clone one, or drop a folder on the window.</p>
