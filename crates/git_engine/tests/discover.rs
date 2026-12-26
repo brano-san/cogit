@@ -55,7 +55,7 @@ fn the_walk_runs_in_its_own_pool_not_the_global_one() {
     assert!(
         names
             .iter()
-            .all(|n| n.as_deref().is_some_and(|n| n.starts_with("repo-scan-"))),
+            .all(|n| n.as_deref().is_some_and(|n| n.starts_with("disk-scan-"))),
         "{names:?}"
     );
 }
