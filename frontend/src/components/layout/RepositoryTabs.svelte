@@ -4,6 +4,7 @@
   import RepositoryMarks from "$components/repo-tree/RepositoryMarks.svelte";
   import { pointerDrag } from "$lib/pointer-drag";
   import { listedName } from "$lib/repo-list";
+  import { slideTab } from "$lib/tab-slide";
   import { freshOverview, rowSync, syncTooltip } from "$lib/repo-sync";
   import { repoList } from "$stores/repo-list.svelte";
   import { repoPulse } from "$stores/repo-pulse.svelte";
@@ -26,9 +27,13 @@
   };
 
   $effect(() => {
-    if (active) strip?.querySelector<HTMLElement>(`[data-drop="${CSS.escape(active)}"]`)
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (active) show(active);
   });
+
+  function show(root: string) {
+    strip?.querySelector<HTMLElement>(`[data-drop="${CSS.escape(root)}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 
   function middleClick(event: MouseEvent, root: string) {
     if (event.button !== 1) return;
@@ -51,7 +56,11 @@
     {const tip = $derived(syncTooltip(sync))}
     <div class={["tab", { active: root === active, over: root === over, closed: !entry }]} data-drop={root}
       data-tip={tip || root} data-tip-context={tip ? root : undefined}
-      role="presentation" oncontextmenu={(event) => {
+      role="presentation" transition:slideTab
+      onintroend={() => {
+        // Scrolled to while it had no width yet.
+        if (root === active) show(root);
+      }} oncontextmenu={(event) => {
         event.preventDefault();
         oncontext(root, event.clientX, event.clientY);
       }}>
@@ -92,14 +101,16 @@
     width: 25ch;
     max-width: 90%;
     height: var(--h-panel-hdr);
-    border-inline-end: 1px solid var(--divider);
+    border-inline-end: 1px solid var(--splitter-track);
     padding-inline-end: var(--sp-2);
+    overflow: clip;
   }
 
   .tab.active {
-    background: var(--state-selected);
+    --tab-active: color-mix(in srgb, var(--state-selected) 45%, var(--surface-panel));
+    background: var(--tab-active);
     box-shadow: inset 0 -2px var(--selected-bar);
-    --mark-halo: var(--state-selected);
+    --mark-halo: var(--tab-active);
   }
 
   .tab.over {
@@ -140,6 +151,13 @@
     height: var(--h-button-sm);
     flex: none;
     padding: 0;
+    opacity: 0;
+    transition: opacity var(--t-fast) var(--ease-out);
+  }
+
+  /* Its room is always kept, so the name does not move when it shows. */
+  .tab:is(.active, :hover, :has(:focus-visible)) .close {
+    opacity: 1;
   }
 
   .close:hover {
