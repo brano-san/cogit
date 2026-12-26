@@ -90,7 +90,7 @@
   import { submoduleOp } from "$lib/ipc/remote-ops";
   import { branchPrefix, effectiveRule, headBranch } from "$lib/commit-prefix";
   import PromptDialog from "$components/layout/PromptDialog.svelte";
-  import OpenRepositoryDialog from "$components/repo-tree/OpenRepositoryDialog.svelte";
+  import AddRemoteRepositoryDialog from "$components/repo-tree/AddRemoteRepositoryDialog.svelte";
   import { backendLabels, desktopBlock, submoduleOutline, repositoryKeys } from "$lib/ipc/repo-rows";
   import { backendKey, retryHost, sshHost, trackDisconnected, WSL_RETRY_MS } from "$lib/ssh-repositories";
   import SignInDialog from "$components/layout/SignInDialog.svelte";
@@ -3113,29 +3113,28 @@ ${event.error}`,
     }
   }
 
-  let locationDialog = $state.raw<{
-    remote: boolean;
-    title: string;
-    settle: (path: string | null) => void;
-  } | null>(null);
+  let pickRemote = $state.raw<((path: string | null) => void) | null>(null);
 
-  function requestLocation(remote: boolean, title: string): Promise<string | null> {
-    locationDialog?.settle(null);
+  function requestRemote(): Promise<string | null> {
+    pickRemote?.(null);
     return new Promise((resolve) => {
       const settle = (path: string | null) => {
-        if (locationDialog?.settle === settle) locationDialog = null;
+        if (pickRemote === settle) pickRemote = null;
         resolve(path);
       };
-      locationDialog = { remote, title, settle };
+      pickRemote = settle;
     });
+  }
+
+  /** The system's folder dialog: a repository is opened, a plain folder may become one. */
+  async function pickLocal(title: string): Promise<string | null> {
+    const picked = await pickFolder(title);
+    return picked === null ? null : repositoryAt(picked, title);
   }
 
   /** The root opened, or null when the dialog was cancelled or the open did not win. */
   async function pickRepository(remote = false): Promise<string | null> {
-    const title = remote ? "Add Remote Repository" : "Open Repository";
-    const picked = await requestLocation(remote, title);
-    if (picked === null) return null;
-    const root = remote ? picked : await repositoryAt(picked, title);
+    const root = await (remote ? requestRemote() : pickLocal("Open Repository"));
     return root === null ? null : workbench.activate(root);
   }
 
@@ -3232,9 +3231,7 @@ ${event.error}`,
     // Clone opens over the Welcome dialog: Cancel comes back to it, Finish closes it.
     if (action.kind === "clone") return openCloneWizard();
 
-    const picked = await requestLocation(false, "Open or Create Repository");
-    if (picked === null) return;
-    const root = await repositoryAt(picked, "Open or Create Repository");
+    const root = await pickLocal("Open or Create Repository");
     if (root !== null) await openFromWelcome(root);
   }
 
@@ -4486,11 +4483,10 @@ ${event.error}`,
     />
   {/if}
 
-  {#if locationDialog}
-  <OpenRepositoryDialog remote={locationDialog.remote} title={locationDialog.title} onpick={locationDialog.settle}
-    onbrowse={() => pickFolder("Open Repository")} />
-{/if}
-<SignInDialog />
+  {#if pickRemote}
+    <AddRemoteRepositoryDialog onpick={pickRemote} />
+  {/if}
+  <SignInDialog />
   <HostingAccountDialog />
   <MasterPasswordDialog />
   <HostKeyDialog />

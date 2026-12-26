@@ -2,14 +2,11 @@ import { confirmation } from "$stores/confirm.svelte";
 import { errors } from "$stores/errors.svelte";
 import { notices } from "$stores/notices.svelte";
 import { folderKind, initRepository } from "./ipc/clone";
-import { backendLabels } from "./ipc/repo-rows";
-import { sshHost } from "./ssh-repositories";
 import { folderPlan } from "./welcome";
 
 /** What to open for a picked folder: a plain one becomes a repository first, once asked.
     Null opens nothing. */
 export async function repositoryAt(picked: string, title: string): Promise<string | null> {
-  if (sshHost((await backendLabels([picked]))[0])) return picked;
   const kind = await folderKind(picked).catch((err) => {
     errors.report(err, "Could not read the folder");
     return null;

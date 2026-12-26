@@ -2,8 +2,6 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { answers, called, calls } from "./test-ipc";
 
 vi.mock("$lib/ipc/bindings", async () => (await import("./test-ipc")).bindings);
-const labels = vi.hoisted(() => ({ of: "Windows" }));
-vi.mock("./ipc/repo-rows", () => ({ backendLabels: async () => [labels.of] }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
 
@@ -16,7 +14,6 @@ const ask = vi.spyOn(confirmation, "ask");
 beforeEach(() => {
   calls.length = 0;
   answers.clear();
-  labels.of = "Windows";
   answers.set("initRepository", (path) => `${path}/`);
   ask.mockReset().mockResolvedValue(true);
 });
@@ -45,11 +42,4 @@ it("says when the path is no folder", async () => {
   answers.set("folderKind", () => "file");
   expect(await repositoryAt("C:/a.txt", "Open Repository")).toBeNull();
   expect(inform).toHaveBeenCalledWith("Open Repository", "C:/a.txt is not a folder.");
-});
-
-// Its folder is on the server: `folderKind` would call it missing.
-it("opens a repository on a server as it is", async () => {
-  labels.of = "SSH: host";
-  expect(await repositoryAt("ssh://host/repo", "Open Repository")).toBe("ssh://host/repo");
-  expect(called("folderKind")).toEqual([]);
 });
