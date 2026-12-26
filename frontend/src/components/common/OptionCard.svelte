@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import Icon from "$components/common/Icon.svelte";
+  import type { GlyphName } from "$lib/icons";
 
   /** A choice shown as a card. The radio button underneath is a real one: Tab enters the
       group, the arrows move in it, Space picks. The whole card is its label. */
@@ -8,6 +9,8 @@
     name: string;
     checked: boolean;
     title: string;
+    /** A small sign before the title. */
+    icon?: GlyphName;
     hint?: string;
     /** Said in a tooltip and to a screen reader, not on the card. */
     tip?: string;
@@ -17,7 +20,7 @@
     row?: boolean;
   }
 
-  let { name, checked, title, hint, tip, onchange, picture, row = false }: Props = $props();
+  let { name, checked, title, icon, hint, tip, onchange, picture, row = false }: Props = $props();
   const id = $props.id();
 </script>
 
@@ -26,7 +29,7 @@
   <!-- The tip is not on the card: its radio button has the focus as the page opens, and that would show it. -->
   <span class="picture" aria-hidden="true" data-tip={tip}>{@render picture()}</span>
   <span class="text" data-tip={tip}>
-    <span class="title" id="{id}-title">{title}</span>
+    <span class="title">{#if icon}<Icon name={icon} />{/if}<span id="{id}-title">{title}</span></span>
     {#if hint}<span class="hint" id="{id}-hint">{hint}</span>{/if}
   </span>
   {#if tip}<span id="{id}-hint" hidden>{tip}</span>{/if}
@@ -40,13 +43,16 @@
     flex-direction: column;
     min-width: 0;
     background: var(--surface-raised);
-    border: 1px solid var(--divider);
+    border: 1px solid color-mix(in srgb, var(--divider) 75%, var(--surface-raised));
     border-radius: var(--r-lg);
+    /* The frame of the picked card. It lies over the border, so nothing inside moves. */
+    outline: 2px solid transparent;
+    outline-offset: -2px;
     overflow: hidden;
     cursor: default;
     transition:
       border-color var(--t-medium) var(--ease-out),
-      box-shadow var(--t-medium) var(--ease-out),
+      outline-color var(--t-medium) var(--ease-out),
       background-color var(--t-medium) var(--ease-out);
   }
 
@@ -55,16 +61,20 @@
     background: var(--state-hover);
   }
 
-  /* A second pixel by shadow: a thicker border would move what is inside. */
-  .card.checked {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+  .card:active {
+    background: var(--state-selected);
   }
 
-  /* Right around the border of the picked card, so the two read as one ring. */
+  .card.checked {
+    border-color: transparent;
+    outline-color: var(--accent);
+  }
+
+  /* The keyboard is here: a ring of its own, a gap away from the frame of the picked card. */
   .card:has(.native:focus-visible) {
-    outline: 3px solid var(--focus-ring);
-    outline-offset: 1px;
+    box-shadow:
+      0 0 0 2px var(--surface-panel),
+      0 0 0 4px var(--state-focus-ring);
   }
 
   .native {
@@ -96,6 +106,14 @@
     font-weight: 600;
   }
 
+  .title :global(svg) {
+    width: 14px;
+    height: 14px;
+    margin-right: var(--sp-3);
+    color: var(--text-secondary);
+    vertical-align: -0.15em;
+  }
+
   .hint {
     min-width: 0;
     color: var(--text-secondary);
@@ -124,6 +142,8 @@
     width: 10px;
     height: 10px;
     stroke-width: 2.4;
+    /* The tick spans 4.5 to 12 of its grid of 16: its middle is a quarter of a unit low. */
+    translate: 0 calc(-100% / 64);
   }
 
   .checked .mark {

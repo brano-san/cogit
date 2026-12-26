@@ -52,7 +52,7 @@
   let systemTheme = $state<FixedTheme>("light");
 
   onMount(() => {
-    void show(0);
+    void show(0, false);
     const media = matchMedia(SYSTEM_THEME_QUERY);
     const read = () => {
       if (choices.theme === "system") systemTheme = media.matches ? "dark" : "light";
@@ -72,12 +72,13 @@
   }
 
   /** What is chosen in the step takes the focus: the arrows pick at once, Enter goes on. On a
-      step of independent switches the heading does, or the first would look chosen. */
-  async function show(next: number) {
+      step of independent switches the heading does, or the first would look chosen. The ring
+      around it waits for the first key: a setup that has just opened was not reached by one. */
+  async function show(next: number, focusVisible?: boolean) {
     at = next;
     await tick();
     page?.scrollTo({ top: 0 });
-    page?.querySelector<HTMLElement>("input[type=radio]:checked, h2[tabindex]")?.focus({ preventScroll: true });
+    page?.querySelector<HTMLElement>("input[type=radio]:checked, h2[tabindex]")?.focus({ preventScroll: true, focusVisible });
   }
 
   function next() {
@@ -118,6 +119,7 @@
               <OptionCard
                 name="first-run-theme"
                 {title}
+                icon={id === "system" ? "monitor" : undefined}
                 tip={id === "system" ? "Matches your system" : undefined}
                 checked={choices.theme === id}
                 onchange={() => pickTheme(id)}

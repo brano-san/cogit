@@ -34,6 +34,7 @@ export const GLYPHS = {
 
   file: g16(PAGE, PAGE_FOLD),
   symlink: g16(PAGE, "M6 12V9.5A1.5 1.5 0 0 1 7.5 8H10M8.5 6.5 10 8 8.5 9.5"),
+  monitor: g16("M3 2.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1ZM8 10.5v3M5 13.5h6"),
   folder: g16(FOLDER),
   folderPlus: g16(FOLDER, "M8 6.5v5M5.5 9h5"),
   search: g16(`${ring(7, 7, 4.5)}M10.4 10.4 14 14`),
