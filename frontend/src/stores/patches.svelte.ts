@@ -74,7 +74,7 @@ class PatchStore {
     if (!target) return;
     try {
       const written = await saveCommitPatches(repo, commits, target, oneFile);
-      if (!oneFile) notices.inform("Patches saved", `${written.length} files in ${target}`);
+      if (!oneFile) notices.hint("Patches saved", `${written.length} files in ${target}`);
     } catch (err) {
       errors.report(err, "Could not save the patch");
     }

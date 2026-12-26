@@ -6,18 +6,18 @@ const ipc = vi.hoisted(() => ({
   worktreeLeftover: vi.fn(),
   toCogitError: (error: unknown) => error,
 }));
-const inform = vi.hoisted(() => vi.fn());
+const hint = vi.hoisted(() => vi.fn());
 const report = vi.hoisted(() => vi.fn());
 
 vi.mock("$lib/ipc", () => ({ CogitError: class extends Error {}, ...ipc }));
-vi.mock("$stores/notices.svelte", () => ({ notices: { inform, report } }));
+vi.mock("$stores/notices.svelte", () => ({ notices: { hint, report } }));
 
 const { worktrees } = await import("./worktrees.svelte");
 
 const A = 1 as never;
 
 beforeEach(async () => {
-  inform.mockReset();
+  hint.mockReset();
   report.mockReset();
   ipc.worktreeLeftover.mockReset();
   ipc.repairWorktree.mockReset();
@@ -48,7 +48,7 @@ describe("Repair", () => {
     await worktrees.repair("E:/Work2/dtv_device_master");
 
     expect(ipc.repairWorktree).toHaveBeenCalledWith(A, "E:/Work2/dtv_device_master");
-    expect(inform).toHaveBeenCalledWith(
+    expect(hint).toHaveBeenCalledWith(
       "Worktree repaired",
       "Git knows dtv_device_master is at E:/Work2/dtv_device_master again.",
     );
@@ -57,7 +57,7 @@ describe("Repair", () => {
   it("leaves a failure to the error notice and claims no success", async () => {
     ipc.repairWorktree.mockRejectedValue(new Error("fatal: not a valid path"));
     await expect(worktrees.repair("E:/nowhere")).rejects.toThrow("not a valid path");
-    expect(inform).not.toHaveBeenCalled();
+    expect(hint).not.toHaveBeenCalled();
   });
 });
 

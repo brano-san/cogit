@@ -413,7 +413,7 @@
       } else {
         // A submodule is detached by design: Push sent what could go, or nothing (F-710).
         const pushed = await network.push(id, remote, false);
-        if (nothingPushed(pushed)) notices.inform("Nothing to push", NOTHING_PUSHABLE);
+        if (nothingPushed(pushed)) notices.hint("Nothing to push", NOTHING_PUSHABLE);
       }
     } catch (err) {
       errors.report(err, `Could not ${kind}`);

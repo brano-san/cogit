@@ -433,7 +433,7 @@
   const runUpdateCheck = oneCheckAtATime(async (quiet) => {
     const note = noSelfUpdateNote(info);
     if (note) {
-      if (!quiet()) notices.inform("Check for Updates", note);
+      if (!quiet()) notices.hint("Check for Updates", note);
       return;
     }
     const { relaunch } = await import("@tauri-apps/plugin-process");
@@ -446,7 +446,7 @@
         report: (outcome) =>
           outcome.kind === "failed"
             ? notices.message(message(outcome), "Check for Updates")
-            : notices.inform("Check for Updates", message(outcome)),
+            : notices.hint("Check for Updates", message(outcome)),
         mayInstall: () => mayInstallUpdate(),
         resume: () => resumeProbes(true),
         progress: (label) => (updateProgress = label),
@@ -1613,7 +1613,7 @@ ${event.error}`,
     try {
       const question = undoRewriteQuestion(await undoRewriteInfo(id));
       if ("refused" in question) {
-        notices.inform("Undo Last Merge / Rebase / Reset", question.refused);
+        notices.hint("Undo Last Merge / Rebase / Reset", question.refused);
         return;
       }
       const go = await confirmation.ask({
@@ -2194,7 +2194,7 @@ ${event.error}`,
     if (!commitToolOutput("", stdout, false, false)) return;
     const target = repository.openRepos.find((entry) => entry.repo === id);
     if (!target) {
-      notices.inform("Commit message is unavailable", "The repository was closed. The command output is in the log.");
+      notices.inform("Commit message is unavailable", "The repository was closed. The command output is in the Output panel.");
       return;
     }
     const key = commitDraftKey(target.root);
@@ -2214,7 +2214,7 @@ ${event.error}`,
     })) return;
     const draft = read();
     if (replace && draft.text !== original) {
-      notices.inform("Commit message changed", "The command output is in the log.");
+      notices.inform("Commit message changed", "The command output is in the Output panel.");
       return;
     }
     draft.write(commitToolOutput(draft.text, stdout, replace, ask));
@@ -3000,7 +3000,7 @@ ${event.error}`,
     try {
       const reason = await splitCommitBlocked(id, rev);
       if (repository.epoch !== epoch) return;
-      if (reason) return notices.inform("Split Commit", reason);
+      if (reason) return notices.hint("Split Commit", reason);
       const request = await splitCommitRequest(rev, {
         preview: (oid) => splitPreview(id, oid),
         published: (oid) => publishedOrAssume(isPublished(id, oid)),
@@ -3387,7 +3387,7 @@ ${event.error}`,
     if (!(await askExit("command", false, true))) return false;
     const { getAllWindows } = await import("@tauri-apps/api/window");
     if (await hasOpenChild(await getAllWindows()) || unsavedWork() !== what) {
-      notices.inform("Update postponed", "Finish your work and close other Cogit windows, then check for updates again.");
+      notices.hint("Update postponed", "Finish your work and close other Cogit windows, then check for updates again.");
       return false;
     }
     return true;
@@ -3669,7 +3669,7 @@ ${event.error}`,
       if (!command) return;
       // A command that cannot run says why instead of doing nothing (Ctrl+K with no
       // repository open, R-772).
-      if (command.unavailable) return notices.inform(command.title, command.unavailable);
+      if (command.unavailable) return notices.hint(command.title, command.unavailable);
       runCommand(command, false);
     });
     return () => void pending.then((unlisten) => unlisten());

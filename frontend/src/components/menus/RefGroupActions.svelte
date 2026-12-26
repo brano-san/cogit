@@ -272,7 +272,7 @@
       }),
     );
     if (done && !changed) {
-      notices.inform("Nothing new", `Every branch and tag of ${remote} is here already.`);
+      notices.hint("Nothing new", `Every branch and tag of ${remote} is here already.`);
     }
     await workbench.afterFetch(id);
   }

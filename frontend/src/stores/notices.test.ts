@@ -16,6 +16,8 @@ const { errors } = await import("./errors.svelte");
 const { health } = await import("./health.svelte");
 const { noticeBlocker } = await import("$lib/notices");
 
+const HOUR = 3_600_000;
+
 const refusal = (text: string) => new CogitError({ kind: "invalidState", data: text });
 
 const run = (id: number, summary = "error: failed to push some refs") => ({
@@ -302,5 +304,42 @@ describe("a git command and the notification window", () => {
     expect(notices.all.map((notice) => notice.severity)).toEqual(["error", "warning", "info"]);
     notices.dismissAll();
     expect(notices.all.map((notice) => notice.severity)).toEqual(["warning"]);
+  });
+});
+
+describe("a hint", () => {
+  beforeEach(() => {
+    health.clear();
+    notices.dismissAll();
+  });
+
+  it("says how long it stays, longer for a longer text; a result stays until it is closed", () => {
+    notices.hint("Stage", "Select a file first.");
+    const short = notices.current?.fadesAfterMs ?? HOUR;
+    notices.dismissAll();
+    notices.hint("Stage", "Select the Working Tree to stage. ".repeat(4));
+    const long = notices.current?.fadesAfterMs ?? HOUR;
+    expect(short).toBeGreaterThanOrEqual(4_000);
+    expect(long).toBeGreaterThan(short);
+    expect(long).toBeLessThan(HOUR);
+
+    notices.dismissAll();
+    notices.inform("Why Ignored", "a.log: .gitignore:1: *.log");
+    expect(notices.current?.fadesAfterMs).toBeUndefined();
+  });
+
+  it("leaves alone what else is on screen when its time is up", () => {
+    notices.hint("Stage", "Select a file first.");
+    const key = notices.current?.key ?? "";
+    notices.inform("Why Ignored", "not ignored");
+    notices.step(1);
+    notices.expire(key);
+    expect(notices.all.map((each) => each.title)).toEqual(["Why Ignored"]);
+    expect(notices.current?.title).toBe("Why Ignored");
+
+    notices.hint("Stage", "Select a file first.");
+    notices.step(1);
+    notices.expire(notices.current?.key ?? "");
+    expect(notices.current?.title).toBe("Why Ignored");
   });
 });

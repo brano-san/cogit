@@ -220,10 +220,8 @@ class RemoteOpsStore {
       case "locks":
         try {
           const found = await this.readLocks(repo);
-          notices.inform(
-            "LFS Locks",
-            found.length === 0 ? "No file is locked." : found.map((lock) => `${lock.path} — ${lock.owner}`).join("\n"),
-          );
+          if (found.length === 0) notices.hint("LFS Locks", "No file is locked.");
+          else notices.inform("LFS Locks", found.map((lock) => `${lock.path} — ${lock.owner}`).join("\n"));
         } catch (err) {
           errors.report(err, "Could not read the LFS locks");
         }

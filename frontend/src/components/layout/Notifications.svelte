@@ -28,6 +28,15 @@
   const key = $derived(notice?.key);
   let panel = $state<HTMLElement>();
   let body = $state<HTMLDivElement>();
+  let hovered = $state(false);
+  let focused = $state(false);
+
+  $effect(() => {
+    if (notice?.fadesAfterMs === undefined || hovered || focused) return;
+    const { key, fadesAfterMs } = notice;
+    const timer = setTimeout(() => notices.expire(key), fadesAfterMs);
+    return () => clearTimeout(timer);
+  });
 
   $effect.pre(() => {
     if (!key) return;
@@ -72,7 +81,11 @@
     {@attach navigate}
     bind:this={panel}
     class="notice {notice.severity}"
-    role="alert"
+    role={notice.fadesAfterMs === undefined ? "alert" : "status"}
+    onpointerenter={() => (hovered = true)}
+    onpointerleave={() => (hovered = false)}
+    onfocusin={() => (focused = true)}
+    onfocusout={() => (focused = false)}
     tabindex="-1"
     aria-keyshortcuts="ArrowUp ArrowDown Escape"
     aria-label={notice.title}
@@ -155,6 +168,7 @@
     </div>
 
     {#if blocked}<div class="blocked" role="status">{blocked}</div>{/if}
+    {#if notice.fadesAfterMs === undefined}
     <footer>
       {#if notice.record !== undefined}
         {const record = $derived(notice.record)}
@@ -176,6 +190,7 @@
         <button type="button" class="btn sm primary" disabled={!!blocked} onclick={() => { retainFocus(); onaction?.(action); }}>{action.label}</button>
       {/if}
     </footer>
+    {/if}
   </section>
 {/if}
 

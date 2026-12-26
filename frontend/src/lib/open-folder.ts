@@ -15,7 +15,7 @@ export async function repositoryAt(picked: string, title: string): Promise<strin
   const plan = folderPlan(kind);
   if (plan === "open") return picked;
   if (plan === "gone") {
-    notices.inform(title, `${picked} is not a folder.`);
+    notices.hint(title, `${picked} is not a folder.`);
     return null;
   }
   const go = await confirmation.ask({

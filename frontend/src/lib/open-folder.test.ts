@@ -38,8 +38,8 @@ it("leaves a plain folder alone when the question is canceled", async () => {
 });
 
 it("says when the path is no folder", async () => {
-  const inform = vi.spyOn(notices, "inform");
+  const hint = vi.spyOn(notices, "hint");
   answers.set("folderKind", () => "file");
   expect(await repositoryAt("C:/a.txt", "Open Repository")).toBeNull();
-  expect(inform).toHaveBeenCalledWith("Open Repository", "C:/a.txt is not a folder.");
+  expect(hint).toHaveBeenCalledWith("Open Repository", "C:/a.txt is not a folder.");
 });

@@ -109,7 +109,7 @@ class WorktreesStore {
   /** Queued like every write, so the footer says so; how it ended is a notification. */
   async repair(path: string): Promise<void> {
     await this.#act((repo) => repairWorktree(repo, path));
-    notices.inform("Worktree repaired", `Git knows ${folderName(path)} is at ${path} again.`);
+    notices.hint("Worktree repaired", `Git knows ${folderName(path)} is at ${path} again.`);
   }
 
   async lock(path: string, reason: string | null): Promise<void> {

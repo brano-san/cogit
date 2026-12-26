@@ -995,7 +995,7 @@
       await attempt(id, "Could not delete the remote branch", async () => {
         // Someone else deleted it first: what was asked for is done (R-480).
         if ((await signedIn((credential) => deleteRemoteBranch(id, remote, ref.name, credential))) === "alreadyGone") {
-          notices.inform("Branch already deleted", `${ref.name} was no longer on ${remote}.`);
+          notices.hint("Branch already deleted", `${ref.name} was no longer on ${remote}.`);
         }
       });
       return;

@@ -4,6 +4,7 @@ import {
   pushError,
   queueOf,
   warningNotice,
+  readingMs,
   type Notice,
 } from "$lib/notices";
 import type { CommandNotice } from "$lib/ipc";
@@ -60,11 +61,21 @@ class NoticeStore {
   /** Set once: the Errors window hands a canceled sign-in back as a neutral notice. */
   constructor() {
     errorWindow.onSignInCanceled = (operation) =>
-      this.inform(`${operation || "The operation"} canceled`, "Sign-in was canceled; nothing was sent or fetched.");
+      this.hint(`${operation || "The operation"} canceled`, "Sign-in was canceled; nothing was sent or fetched.");
   }
 
-  /** How an operation ended, behind every error and warning; shown when nothing else is. */
+  /** Something to read or act on, behind every error and warning; stays until it is closed. */
   inform(title: string, body: string): void {
+    this.#queueResult(title, body);
+  }
+
+  /** A line that is only worth a glance — why a command did nothing, that it is done. It
+      leaves by itself. */
+  hint(title: string, body: string): void {
+    this.#queueResult(title, body, readingMs(`${title} ${body}`));
+  }
+
+  #queueResult(title: string, body: string, fadesAfterMs?: number): void {
     untrack(() => {
       // A key held down asks again on every repeat: one notice is enough.
       if (this.#results.some((held) => held.title === title && held.body === body)) return;
@@ -76,6 +87,7 @@ class NoticeStore {
         body,
         report: `${title}\n${body}`,
         repeats: 1,
+        fadesAfterMs,
       };
       const shown = this.current;
       this.#results = [...this.#results, notice];
@@ -125,6 +137,12 @@ class NoticeStore {
       health.remindLater(current.warning);
     }
     this.#follow(at);
+  }
+
+  /** The time of a hint is up. Another entry may be on screen by then; it keeps its place. */
+  expire(key: string): void {
+    if (this.current?.key === key) this.dismiss();
+    else this.#results = this.#results.filter((held) => held.key !== key);
   }
 
   async ignore(): Promise<void> {

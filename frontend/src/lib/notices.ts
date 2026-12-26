@@ -24,6 +24,13 @@ export interface Notice {
   warning?: string;
   action?: HealthAction;
   repeats: number;
+  /** A hint: it leaves by itself this long after it came up. */
+  fadesAfterMs?: number;
+}
+
+/** Long enough to read `text` at an easy pace, never a blink and never a fixture. */
+export function readingMs(text: string): number {
+  return Math.min(12_000, Math.max(4_000, 2_000 + text.length * 50));
 }
 
 /** Past this the output belongs in the output window, which is virtualized (R-90). */

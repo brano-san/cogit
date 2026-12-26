@@ -107,7 +107,7 @@ class UserToolsStore {
       ? this.commandsIn(file).find((command) => command.source?.hash === source.hash && command.source?.index === source.index)
       : settings.current.userCommands.find((command) => command.id === id);
     if (!command) {
-      notices.inform("Command changed", "Open the line menu again to review the available commands.");
+      notices.hint("Command changed", "Open the line menu again to review the available commands.");
       return;
     }
     if (command.confirm || (source && !file?.trusted) || command.output === "message" || command.output === "panel") {
@@ -196,7 +196,7 @@ class UserToolsStore {
   async #review(repo: RepoId, command: UserCommand): Promise<boolean> {
     const file = await this.load(repo);
     if (!file || file.hash !== command.source?.hash) {
-      notices.inform("Repository commands changed", "Open the menu again to review the current command file.");
+      notices.hint("Repository commands changed", "Open the menu again to review the current command file.");
       return false;
     }
     if (file.trusted) return true;
@@ -224,7 +224,8 @@ class UserToolsStore {
     }
     if (presentation === null) return;
     if (command.output === "message") await this.#message(repo, presentation, command.replaceMessage);
-    else notices.inform(command.name, presentation || "The command completed without output.");
+    else if (presentation) notices.inform(command.name, presentation);
+    else notices.hint(command.name, "The command completed without output.");
   }
 }
 

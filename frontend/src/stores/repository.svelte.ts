@@ -203,7 +203,7 @@ class RepositoryStore {
       // `invalidState`, not `internal`: a slow open is a normal state, not a bug of Cogit.
       this.#timedOut = new CogitError({
         kind: "invalidState",
-        data: `Opening ${root} is taking longer than ${Math.round(timeout / 1000)}s. It may still be running; the log says how far it got.`,
+        data: `Opening ${root} is taking longer than ${Math.round(timeout / 1000)}s. It may still be running.`,
       });
       this.phase = { kind: "failed", root, error: this.#timedOut, repo: this.current };
     }, timeout);
