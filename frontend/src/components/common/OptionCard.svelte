@@ -21,10 +21,11 @@
   const id = $props.id();
 </script>
 
-<label class={["card", { checked, row }]} data-tip={tip}>
+<label class={["card", { checked, row }]}>
   <input class="native" type="radio" {name} {checked} {onchange} aria-labelledby="{id}-title" aria-describedby={hint || tip ? `${id}-hint` : undefined} />
-  <span class="picture" aria-hidden="true">{@render picture()}</span>
-  <span class="text">
+  <!-- The tip is not on the card: its radio button has the focus as the page opens, and that would show it. -->
+  <span class="picture" aria-hidden="true" data-tip={tip}>{@render picture()}</span>
+  <span class="text" data-tip={tip}>
     <span class="title" id="{id}-title">{title}</span>
     {#if hint}<span class="hint" id="{id}-hint">{hint}</span>{/if}
   </span>
