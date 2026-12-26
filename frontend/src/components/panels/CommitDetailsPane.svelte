@@ -1,5 +1,6 @@
 <script lang="ts">
   import Avatar from "$components/common/Avatar.svelte";
+  import CopyValue from "$components/common/CopyValue.svelte";
   import Button from "$components/common/Button.svelte";
   import { dateTooltip, shortOid } from "$lib/format";
   import { commit } from "$stores/commit.svelte";
@@ -20,6 +21,7 @@
 
   const repo = $derived(repository.current);
   const details = $derived(commit.details);
+  const fullDate = $derived(details ? dateTooltip(details.author.timestamp, details.author.tzOffsetMinutes) : "");
   const commitNote = $derived(details?.notes.find((note) => note.namespace === "commits")?.text.trim() ?? "");
 
   async function openIssue(event: MouseEvent, href: string) {
@@ -50,7 +52,7 @@
   {#if commit.error}
     <p class="error">{commit.error.message}</p>
   {:else if details}
-    <p class="subject">{@render linked(details.summary)}</p>
+    <p class="subject"><CopyValue what="commit message" text={[details.summary, details.body].filter(Boolean).join("\n\n")}>{@render linked(details.summary)}</CopyValue></p>
     {#if details.body}<pre class="body">{@render linked(details.body)}</pre>{/if}
     {#each details.notes as note (note.namespace)}
       <p class="note-head">Notes ({note.namespace})</p>
@@ -66,20 +68,18 @@
         {#if commitNote}<span class="note-text" title={commitNote}>{commitNote}</span>{/if}
       </dd>
       <dt>Commit</dt>
-      <dd class="mono">{details.oid}</dd>
+      <dd class="mono"><CopyValue what="commit hash" text={details.oid}>{details.oid}</CopyValue></dd>
       <dt>Author</dt>
       <dd class="author">
         <Avatar name={details.author.name} email={details.author.email} size={20} />
         <span>
-          {details.author.name} &lt;{details.author.email}&gt; ·
-          <span title={dateTooltip(details.author.timestamp, details.author.tzOffsetMinutes)}
-            >{settings.formatDate(details.author.timestamp, details.author.tzOffsetMinutes)}</span
-          >
+          <CopyValue what="author" text={`${details.author.name} <${details.author.email}>`}>{details.author.name} &lt;{details.author.email}&gt;</CopyValue> ·
+          <CopyValue what="date" text={fullDate} title={`${fullDate}\nClick to copy`}>{settings.formatDate(details.author.timestamp, details.author.tzOffsetMinutes)}</CopyValue>
         </span>
       </dd>
       {#each details.trailers as trailer, at (at)}
         <dt>{trailer.key}</dt>
-        <dd>{@render linked(trailer.value)}</dd>
+        <dd><CopyValue what={trailer.key} text={trailer.value}>{@render linked(trailer.value)}</CopyValue></dd>
       {/each}
       {#if details.signed}
         <dt>Signature</dt>
@@ -97,17 +97,19 @@
       {/if}
       <dt>Parents</dt>
       <dd class="mono tabular">
-        {details.parents.length === 0
-          ? "none (root commit)"
-          : details.parents.map(shortOid).join(", ")}
+        {#each details.parents as parent, at (at)}
+          {#if at > 0}, {/if}<CopyValue what="parent's full hash" text={parent}>{shortOid(parent)}</CopyValue>
+        {:else}
+          none (root commit)
+        {/each}
       </dd>
     </dl>
   {:else if repo && commit.oid === null}
     <dl>
       <dt>Repository</dt>
-      <dd class="mono">{repo.root}</dd>
+      <dd class="mono"><CopyValue what="path" text={repo.root}>{repo.root}</CopyValue></dd>
       <dt>HEAD</dt>
-      <dd class="mono">{repository.headLabel}</dd>
+      <dd class="mono"><CopyValue what="name" text={repository.headLabel}>{repository.headLabel}</CopyValue></dd>
       <dt>Branches</dt>
       <dd class="mono tabular">
         {repository.localBranches.length} local, {repository.remoteBranches.length} remote
