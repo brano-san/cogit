@@ -39,7 +39,7 @@
   const LAYOUT_HINTS: Record<WindowLayout, string> = {
     standard: "History, working files, and diff.",
     log: "Commit history, changed files, and diff.",
-    workingTree: "Working files, diff, and commit message.",
+    workingTree: "Files, diff, and commit message.",
   };
 
   const PERSPECTIVES: [PerspectiveId, string, string][] = [
@@ -253,7 +253,7 @@
   }
 
   .lead {
-    margin: var(--sp-2) 0 var(--sp-6);
+    margin: var(--sp-2) 0 var(--sp-5);
     color: var(--text-secondary);
   }
 
@@ -275,12 +275,12 @@
   .choices {
     display: flex;
     flex-direction: column;
-    gap: var(--sp-5);
+    gap: var(--sp-4);
   }
 
   .layouts {
     display: grid;
-    gap: var(--sp-4);
+    gap: var(--sp-3);
   }
 
   .sign {
