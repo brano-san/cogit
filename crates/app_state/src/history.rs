@@ -1,7 +1,14 @@
 //! Reads of history: commits and their files, blame, the history of a file, a line or a
 //! fragment, content search and lookups.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use crate::{AppState, RepoId};
+
+/// Object stores whose scan is kept: the ones on screen lately, not every one ever opened.
+const SCANNED_STORES: usize = 8;
+pub(crate) type ScannedStore = (PathBuf, Arc<parking_lot::Mutex<git_engine::Reachable>>);
 
 #[derive(Default)]
 pub(crate) struct ProjectionCache {
@@ -111,15 +118,28 @@ impl AppState {
         limit: u32,
     ) -> Result<Vec<git_engine::CommitRow>, git_engine::GitError> {
         let handle = self.handle(repo)?;
-        // Taken out, not held: a slow walk must not block another repository's refresh.
-        let mut cache = self.reachable.lock().remove(&repo).unwrap_or_default();
-        let lost = handle.lost_commits_with(limit as usize, &mut cache);
-        // Checked under the lock close clears it with, after unregistering.
-        let mut reachable = self.reachable.lock();
-        if self.repos.read().contains_key(&repo) {
-            reachable.insert(repo, cache);
+        let store = handle.common_dir();
+        let store = store.canonicalize().unwrap_or_else(|_| store.to_path_buf());
+        let cache = self.scanned_store(&store);
+        // Held through the scan: another worktree of the store waits for it instead of opening
+        // the same objects a second time.
+        let mut cache = cache.lock();
+        handle.lost_commits_with(limit as usize, &mut cache)
+    }
+
+    /// What is known of the commits in the object store at `store`, newest used last.
+    fn scanned_store(&self, store: &Path) -> Arc<parking_lot::Mutex<git_engine::Reachable>> {
+        let mut stores = self.scanned_stores.lock();
+        let held = stores
+            .iter()
+            .position(|(path, _)| path == store)
+            .map(|at| stores.remove(at).1);
+        let cache = held.unwrap_or_default();
+        stores.push((store.to_path_buf(), Arc::clone(&cache)));
+        if stores.len() > SCANNED_STORES {
+            stores.remove(0);
         }
-        lost
+        cache
     }
 
     pub(crate) fn local_blame(

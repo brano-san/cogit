@@ -161,23 +161,23 @@ pub fn scan_cancellable(
         stopped: AtomicBool::new(false),
         cancelled,
     };
-    match pool() {
+    match disk_pool() {
         Some(pool) => pool.install(|| walk(root, 0, options, &sink, &[])),
         None => walk(root, 0, options, &sink, &[]),
     }
 }
 
-/// Folder scans have a pool of their own: a walk that waits on the disk would otherwise keep
-/// the global one from the short reads of the UI. `None` falls back to the global pool.
-fn pool() -> Option<&'static rayon::ThreadPool> {
+/// Long scans of the disk (folders, loose objects) have a pool of their own: waiting for the
+/// disk in the global one, they kept it from the short reads of the UI. `None` falls back to the global pool.
+pub(crate) fn disk_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         // ponytail: I/O-bound, more threads than this buys nothing on a local disk.
         rayon::ThreadPoolBuilder::new()
             .num_threads(4)
-            .thread_name(|i| format!("repo-scan-{i}"))
+            .thread_name(|i| format!("disk-scan-{i}"))
             .build()
-            .inspect_err(|err| tracing::error!(error = ?err, context = "repo scan pool"))
+            .inspect_err(|err| tracing::error!(error = ?err, context = "disk scan pool"))
             .ok()
     })
     .as_ref()

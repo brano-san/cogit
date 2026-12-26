@@ -146,7 +146,7 @@ pub async fn next_event(events: &mut broadcast::Receiver<AppEvent>) -> Option<Ap
 /// A call for a repository closed since, from a child window or the queue: a normal state,
 /// not "not a Git repository" (BE-013).
 fn not_open(repo: RepoId) -> git_engine::GitError {
-    tracing::info!(repo = repo.0, "a call for a repository no longer open");
+    tracing::debug!(repo = repo.0, "a call for a repository no longer open");
     git_engine::GitError::InvalidState(REPOSITORY_CLOSED.to_owned())
 }
 
@@ -338,12 +338,12 @@ pub struct AppState {
     graph: Arc<RwLock<graph_cache::GraphCache>>,
     topology: std::sync::OnceLock<topology::Store>,
     merge_store: std::sync::OnceLock<std::path::PathBuf>,
-    reachable: parking_lot::Mutex<HashMap<RepoId, git_engine::Reachable>>,
+    /// By object store, not by repository: worktrees share one, and it outlives a close.
+    scanned_stores: parking_lot::Mutex<Vec<history::ScannedStore>>,
     /// Merged-by-patch answers per repository (F-949); taken out while a scan runs.
     merges: parking_lot::Mutex<HashMap<RepoId, git_engine::MergeCache>>,
     /// The newest `branch_merges`; an older one stops when this moves on.
     merge_scan: AtomicU32,
-    parked_reachable: parking_lot::Mutex<Vec<(std::path::PathBuf, git_engine::Reachable)>>,
     handles: handles::HandleCache,
     /// The fetch, pull or push running as each queue operation, for `cancel_network`.
     network_runs: Arc<parking_lot::Mutex<HashMap<u32, git_engine::NetworkStop>>>,
@@ -413,10 +413,9 @@ impl AppState {
             graph: Arc::new(RwLock::new(graph_cache::GraphCache::default())),
             topology: std::sync::OnceLock::new(),
             merge_store: std::sync::OnceLock::new(),
-            reachable: parking_lot::Mutex::new(HashMap::new()),
+            scanned_stores: parking_lot::Mutex::new(Vec::new()),
             merges: parking_lot::Mutex::new(HashMap::new()),
             merge_scan: AtomicU32::new(0),
-            parked_reachable: parking_lot::Mutex::new(Vec::new()),
             handles: handles::HandleCache::default(),
             network_runs: Arc::default(),
             reads: reads::Cancellations::default(),

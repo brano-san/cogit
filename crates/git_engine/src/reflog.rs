@@ -183,7 +183,8 @@ impl RepoHandle {
             }
         }
         // A cold first scan opens every loose object: the log says which step took the time.
-        tracing::info!(
+        crate::log_timed!(
+            started.elapsed(),
             lost = lost.len(),
             objects = cache.seen.len(),
             listed = cache.listings > listings,
@@ -314,24 +315,29 @@ impl RepoHandle {
             .map_err(|err| GitError::Internal(format!("cannot list objects: {err}")))?;
         let fresh: Vec<gix::ObjectId> = ids.flatten().filter(|id| cache.seen.insert(*id)).collect();
         let shared = self.repo.clone().into_sync();
-        let found: Vec<gix::ObjectId> = fresh
-            .par_chunks(2048)
-            .flat_map_iter(|chunk| {
-                let repo = shared.to_thread_local();
-                chunk
-                    .iter()
-                    .filter(|id| match repo.find_header(**id) {
-                        Ok(header) => header.kind() == gix::object::Kind::Commit,
-                        Err(err) => {
-                            tracing::error!(error = ?err, context = "lost commits: unreadable object header");
-                            false
-                        }
-                    })
-                    .copied()
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        cache.commits.extend(found);
+        let read = || -> Vec<gix::ObjectId> {
+            fresh
+                .par_chunks(256)
+                .flat_map_iter(|chunk| {
+                    let repo = shared.to_thread_local();
+                    chunk
+                        .iter()
+                        .filter(|id| match repo.find_header(**id) {
+                            Ok(header) => header.kind() == gix::object::Kind::Commit,
+                            Err(err) => {
+                                tracing::error!(error = ?err, context = "lost commits: unreadable object header");
+                                false
+                            }
+                        })
+                        .copied()
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        cache.commits.extend(match crate::discover::disk_pool() {
+            Some(pool) => pool.install(read),
+            None => read(),
+        });
         Ok(())
     }
 

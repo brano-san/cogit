@@ -17,8 +17,6 @@ impl Scope {
     }
 }
 
-const PARKED_REACHABLE: usize = 4;
-
 #[derive(Debug, Default)]
 pub(crate) struct CloseHistory {
     count: u64,
@@ -388,7 +386,7 @@ impl AppState {
 
     fn close_family(&self, repo: RepoId, owner: Option<RepoId>) -> bool {
         let mut watch = Steps::new();
-        tracing::info!(repo = repo.0, "closing repository");
+        tracing::debug!(repo = repo.0, "closing repository");
 
         // First, so that nothing begun from here on reaches the id, nor fills a cache
         // for it after it is cleared below.
@@ -414,7 +412,7 @@ impl AppState {
     }
 
     /// Everything kept per repository besides its registration and its route goes here. The
-    /// graph and what is reachable wait by folder for the next open.
+    /// graph waits by folder for the next open.
     fn forget_repo(&self, repo: RepoId, root: PathBuf, watch: &mut Steps) {
         let projection = self
             .projection
@@ -439,13 +437,9 @@ impl AppState {
 
         self.newest_diff.write().remove(&repo);
         self.merges.lock().remove(&repo);
-        let reachable = self.reachable.lock().remove(&repo);
         if self.find_by_root(&root).is_some() {
             self.forget_graph(repo);
         } else {
-            if let Some(reachable) = reachable {
-                self.park_reachable(root.clone(), reachable);
-            }
             self.park_graph(repo, root);
         }
         watch.done("forget-state");
@@ -663,43 +657,8 @@ impl AppState {
         }
         drop(repos);
         self.adopt_graph(&root, id);
-        self.adopt_reachable(&root, id);
         self.emit(AppEvent::RepoOpened { repo: id });
         Ok(Some(id))
-    }
-
-    fn park_reachable(&self, root: PathBuf, reachable: git_engine::Reachable) {
-        let previous = self.parked_key(&root);
-        let mut parked = self.parked_reachable.lock();
-        parked.retain(|(other, _)| other != &root && Some(other) != previous.as_ref());
-        if parked.len() >= PARKED_REACHABLE {
-            parked.remove(0);
-        }
-        parked.push((root, reachable));
-    }
-
-    fn parked_key(&self, root: &Path) -> Option<PathBuf> {
-        let paths: Vec<_> = self
-            .parked_reachable
-            .lock()
-            .iter()
-            .map(|(path, _)| path.clone())
-            .collect();
-        let matches = root_matcher(root);
-        paths.into_iter().rev().find(|path| matches(path))
-    }
-
-    fn adopt_reachable(&self, root: &Path, id: RepoId) {
-        let Some(key) = self.parked_key(root) else {
-            return;
-        };
-        let mut parked = self.parked_reachable.lock();
-        let Some(at) = parked.iter().position(|(other, _)| *other == key) else {
-            return;
-        };
-        let (_, reachable) = parked.remove(at);
-        drop(parked);
-        self.reachable.lock().insert(id, reachable);
     }
 
     /// The folder it was at; `None` when it is gone already or stays open.
@@ -787,7 +746,8 @@ impl Steps {
             .iter()
             .map(|(what, ms)| format!("{what}={ms}ms"))
             .collect();
-        tracing::info!(
+        git_engine::log_timed!(
+            self.started.elapsed(),
             repo,
             total_ms = self.started.elapsed().as_millis(),
             steps = %breakdown.join(" "),
@@ -802,7 +762,8 @@ impl Steps {
             .iter()
             .map(|(what, ms)| format!("{what}={ms}ms"))
             .collect();
-        tracing::info!(
+        git_engine::log_timed!(
+            self.started.elapsed(),
             path = %path.display(),
             location = ?crate::location::RepoLocation::of(path),
             branches,
@@ -979,16 +940,22 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_opened_again_counts_its_lost_commits_from_what_it_had() {
-        let f = test_fixtures::linear(5).unwrap();
+    fn worktrees_and_a_later_open_count_lost_commits_from_one_scan_of_the_store() {
+        let f = test_fixtures::with_worktree().unwrap();
         let state = AppState::new();
-        let first = state.open_repository(f.path()).unwrap().repo;
-        state.local_lost_commits(first, 10).unwrap();
-        state.close_repository(first);
-
+        let parent = state.open_repository(f.path()).unwrap().repo;
+        let entries = state.worktrees(parent, false).unwrap();
+        let linked = entries.iter().find(|entry| !entry.is_main).unwrap();
+        let child = state.open_worktree(parent, &linked.path).unwrap().repo;
+        let lost = state.local_lost_commits(parent, 10).unwrap().len();
+        assert_eq!(state.local_lost_commits(child, 10).unwrap().len(), lost);
+        state.close_repository(parent);
         let again = state.open_repository(f.path()).unwrap().repo;
+        state.local_lost_commits(again, 10).unwrap();
 
-        assert!(state.reachable.lock().contains_key(&again));
+        let stores = state.scanned_stores.lock();
+        assert_eq!(stores.len(), 1);
+        assert_eq!(stores[0].1.lock().recounts(), 1);
     }
 
     #[test]
@@ -1020,7 +987,6 @@ mod tests {
         assert!(state.safety.read().is_empty());
         assert!(state.newest_diff.read().is_empty());
         assert!(state.cached_rows.read().get(parent).is_none());
-        assert!(state.reachable.lock().is_empty());
         assert!(state.merges.lock().is_empty());
         assert_eq!(state.handles.held(), 0);
         assert!(state.worktree_leftovers.lock().is_empty());
