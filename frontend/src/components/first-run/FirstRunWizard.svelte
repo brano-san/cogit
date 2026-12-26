@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import Dialog from "$components/common/Dialog.svelte";
-  import { FIRST_RUN_STEPS, firstRunChoices, type FirstRunChoices } from "$lib/first-run";
+  import { FIRST_RUN_STEPS, firstRunChoices, hasPerspectives, setupFacts, type FirstRunChoices } from "$lib/first-run";
   import { PERSPECTIVE_CHOICES, type PerspectiveId } from "$lib/perspectives";
   import { THEMES, type FixedTheme, type Settings, type Theme } from "$lib/settings";
   import { SYSTEM_THEME_QUERY } from "$lib/theme-cache";
@@ -11,6 +11,7 @@
   import OptionCard from "$components/common/OptionCard.svelte";
   import Segmented from "$components/common/Segmented.svelte";
   import SwitchRow from "$components/common/SwitchRow.svelte";
+  import SetupFacts from "./SetupFacts.svelte";
   import ThemePreview from "./ThemePreview.svelte";
   import WizardStepper from "./WizardStepper.svelte";
   import WorkspacePreview from "./WorkspacePreview.svelte";
@@ -143,7 +144,7 @@
                   </OptionCard>
                 {/each}
               </div>
-              {#if choices.activeLayout === "standard"}
+              {#if hasPerspectives(choices.activeLayout)}
                 <div class="perspective">
                   <span class="caption" id="first-run-perspective">Perspective</span>
                   <Segmented
@@ -186,6 +187,7 @@
               Load avatars from Gravatar using an MD5 hash of each author’s email address. The email address itself is not sent.
             </SwitchRow>
           </div>
+          <SetupFacts facts={setupFacts(choices)} />
         {/if}
       </section>
     {/key}

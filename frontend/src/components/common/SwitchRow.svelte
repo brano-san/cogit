@@ -41,7 +41,7 @@
     display: flex;
     align-items: center;
     gap: var(--sp-6);
-    padding: var(--sp-6);
+    padding: calc(var(--sp-6) + var(--sp-2)) var(--sp-6);
     background: var(--surface-raised);
     border: 1px solid var(--divider);
     border-radius: var(--r-lg);
@@ -56,10 +56,13 @@
     background: var(--state-hover);
   }
 
+  .row:active {
+    background: var(--state-selected);
+  }
+
   .row:has(.native:focus-visible) {
-    border-color: var(--accent);
-    outline: 3px solid var(--focus-ring);
-    outline-offset: 0;
+    outline: 2px solid var(--state-focus-ring);
+    outline-offset: 2px;
   }
 
   .icon {
@@ -70,7 +73,7 @@
     height: var(--sp-8);
     background: color-mix(in srgb, var(--accent) 14%, var(--surface-raised));
     border-radius: var(--r-lg);
-    color: var(--accent);
+    color: color-mix(in srgb, var(--accent) 65%, var(--text-primary));
   }
 
   .icon :global(svg) {
@@ -95,6 +98,7 @@
     color: var(--text-secondary);
     font-size: var(--fs-dense);
     line-height: 1.5;
+    text-wrap: pretty;
   }
 
   .native {
