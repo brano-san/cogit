@@ -68,7 +68,7 @@
   import ScanDialog from "$components/repo-tree/ScanDialog.svelte";
   import CloneDialog from "$components/repo-tree/CloneDialog.svelte";
   import WelcomeDialog from "$components/layout/WelcomeDialog.svelte";
-  import FirstRunWizard from "$components/layout/FirstRunWizard.svelte";
+  import FirstRunWizard from "$components/first-run/FirstRunWizard.svelte";
   import { finishFirstRun, type FirstRunChoices } from "$lib/first-run";
   import { welcome } from "$stores/welcome.svelte";
   import {
@@ -3167,11 +3167,11 @@ ${event.error}`,
     if (shouldShowAtStartup({ enabled: settings.current.startupShowWelcome, listed })) showWelcome();
   }
 
-  async function finishWizard(choices: FirstRunChoices) {
+  async function finishWizard(choices: FirstRunChoices | null) {
     firstRun = false;
     await settings.apply(finishFirstRun(settings.current, choices));
-    layout.switch(choices.startupPerspective);
-    if (choices.autoUpdate) void runUpdateCheck(true);
+    layout.switch(settings.current.startupPerspective);
+    if (settings.current.autoUpdate) void runUpdateCheck(true);
     welcomeAtStart();
   }
 

@@ -11,7 +11,11 @@ export function tabSlide(width: number, still: boolean) {
   } satisfies TransitionConfig;
 }
 
+export function reducedMotion(): boolean {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 /** A repository tab opening or, run backwards, closing. */
 export function slideTab(node: HTMLElement): TransitionConfig {
-  return tabSlide(node.offsetWidth, matchMedia("(prefers-reduced-motion: reduce)").matches);
+  return tabSlide(node.offsetWidth, reducedMotion());
 }

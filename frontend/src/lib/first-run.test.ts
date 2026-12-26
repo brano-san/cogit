@@ -3,8 +3,8 @@ import { DEFAULT_SETTINGS } from "./settings";
 import { FIRST_RUN_STEPS, finishFirstRun, firstRunChoices } from "./first-run";
 
 describe("the first-run wizard", () => {
-  it("asks about layout after the existing first-run choices", () => {
-    expect(FIRST_RUN_STEPS).toEqual(["theme", "avatars", "updates", "perspective", "layout"]);
+  it("takes three steps", () => {
+    expect(FIRST_RUN_STEPS.map((step) => step.title)).toEqual(["Appearance", "Workspace", "Preferences"]);
   });
 
   it("starts from the current settings, an undecided avatar choice as Gravatar", () => {
@@ -35,10 +35,8 @@ describe("the first-run wizard", () => {
     });
   });
 
-  it("keeps the original layout on Skip", () => {
-    const before = firstRunChoices(DEFAULT_SETTINGS);
-    const draft = { ...before, activeLayout: "workingTree" as const };
-    expect(finishFirstRun(DEFAULT_SETTINGS, before).activeLayout).toBe("standard");
-    expect(finishFirstRun(DEFAULT_SETTINGS, draft).activeLayout).toBe("workingTree");
+  it("changes nothing on Skip but the mark that it was shown", () => {
+    const undecided = { ...DEFAULT_SETTINGS, avatars: "ask" as const };
+    expect(finishFirstRun(undecided, null)).toEqual({ ...undecided, firstRunDone: true });
   });
 });

@@ -30,6 +30,10 @@
     flush?: boolean;
     /** Side padding of the title bar, body and footer (default `--sp-5`). */
     inset?: string;
+    /** Takes the place of the title in the title bar; `title` still names the dialog. */
+    heading?: Snippet;
+    /** A click beside the dialog leaves it open: too easy a way to lose a setup. */
+    keepOnScrim?: boolean;
     children: Snippet;
     footer?: Snippet;
   }
@@ -44,6 +48,8 @@
     height,
     flush = false,
     inset,
+    heading,
+    keepOnScrim = false,
     children,
     footer,
   }: Props = $props();
@@ -131,7 +137,7 @@
 <svelte:window {onkeydown} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" style:z-index={zIndex} onclick={() => requestClose("scrim")}></div>
+<div class="backdrop" style:z-index={zIndex} onclick={() => { if (!keepOnScrim) requestClose("scrim"); }}></div>
 
 <div
   bind:this={panel}
@@ -146,8 +152,8 @@
   style:--dialog-inset={inset}
   style:z-index={zIndex + 1}
 >
-  <header>
-    <h2 {title}>{title}</h2>
+  <header class={{ tall: heading }}>
+    {#if heading}{@render heading()}{:else}<h2 {title}>{title}</h2>{/if}
     <button type="button" class="close" onclick={() => requestClose("button")} aria-label="Close" title="Close (Esc)">
       <Icon name="close" />
     </button>
@@ -216,6 +222,10 @@
     padding: 0 var(--sp-3) 0 var(--dialog-inset);
     background: var(--chrome-bg);
     border-bottom: 1px solid var(--chrome-border);
+  }
+
+  header.tall {
+    height: calc(2 * var(--sp-8));
   }
 
   h2 {
