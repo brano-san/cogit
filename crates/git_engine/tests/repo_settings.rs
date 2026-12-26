@@ -188,6 +188,43 @@ fn a_camel_case_setting_says_where_it_comes_from() {
     assert_eq!(follow.scope.as_deref(), Some("local"));
 }
 
+// What git itself answers is the measure: an included file and the last of two values too.
+#[test]
+fn a_setting_names_the_place_git_names() {
+    let f = test_fixtures::linear(1).unwrap();
+    f.git(&["config", "user.name", "First"]).unwrap();
+    std::fs::write(
+        f.path().join(".git/extra.inc"),
+        "[fetch]\n\tprune = true\n[user]\n\tname = Included\n",
+    )
+    .unwrap();
+    f.git(&["config", "include.path", "extra.inc"]).unwrap();
+    f.git(&["config", "http.https://example.com/.proxy", "http://other"])
+        .unwrap();
+    let settings = open(&f).repo_settings();
+    for key in ["fetch.prune", "user.name", "user.email", "http.proxy"] {
+        let asked = f
+            .git(&[
+                "config",
+                "--show-scope",
+                "--show-origin",
+                "-z",
+                "--get",
+                key,
+            ])
+            .unwrap_or_default();
+        let mut fields = asked.split('\0');
+        let expected = fields.next().filter(|scope| !scope.is_empty());
+        let found = settings.iter().find(|each| each.key == key).unwrap();
+        assert_eq!(found.scope.as_deref(), expected, "{key}");
+        assert_eq!(
+            found.origin.as_deref(),
+            expected.and(fields.next()),
+            "{key}"
+        );
+    }
+}
+
 // F-942: the repository's own proxy and TLS keys, over what the user's config says.
 #[test]
 fn proxy_and_tls_are_set_and_unset_in_the_repository() {
