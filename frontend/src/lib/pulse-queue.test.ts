@@ -19,7 +19,7 @@ function harness(over: Partial<PulseDeps> = {}) {
   const asked: string[] = [];
   const answers = new Map<string, (pulse: RepoPulse) => void>();
   const pulses = new Map<string, RepoPulse>();
-  const fetched: [string, boolean][] = [];
+  const fetched: [string, string | null][] = [];
   const sleeps: number[] = [];
   let inFlight = 0;
   let widest = 0;
@@ -36,7 +36,7 @@ function harness(over: Partial<PulseDeps> = {}) {
         }),
       );
     },
-    fetch: async () => true,
+    fetch: async () => null,
     busy: () => state.busy,
     owned: (root) => state.owned.has(root),
     rank: (root) => state.ranks.get(root) ?? 1,
@@ -46,7 +46,7 @@ function harness(over: Partial<PulseDeps> = {}) {
       return new Promise((resolve) => setTimeout(resolve, 0));
     },
     onPulse: (root, pulse) => void pulses.set(root, pulse),
-    onFetch: (root, ok) => void fetched.push([root, ok]),
+    onFetch: (root, failure) => void fetched.push([root, failure]),
     ...over,
   });
   const settle = async () => {
@@ -95,7 +95,7 @@ describe("the status queue of the Repositories list", () => {
     const h = harness({
       fetch: async (root) => {
         asked.push(root);
-        return true;
+        return null;
       },
     });
     h.state.busy = true;
@@ -113,7 +113,7 @@ describe("the status queue of the Repositories list", () => {
   });
 
   it("asks the servers one at a time, pausing between two, and holds no read up meanwhile", async () => {
-    const replies = new Map<string, (ok: boolean) => void>();
+    const replies = new Map<string, (failure: string | null) => void>();
     const h = harness({ fetch: (root) => new Promise((resolve) => replies.set(root, resolve)) });
     h.queue.request("/a", { fetch: true });
     h.queue.request("/b", { fetch: true });
@@ -121,7 +121,7 @@ describe("the status queue of the Repositories list", () => {
     await h.settle();
     expect([...replies.keys()]).toEqual(["/a"]);
     expect(h.asked).toEqual(["/c"]);
-    replies.get("/a")?.(true);
+    replies.get("/a")?.(null);
     await h.settle();
     expect([...replies.keys()]).toEqual(["/a", "/b"]);
     expect(h.sleeps.filter((ms) => ms === GAP_MS)).toHaveLength(1);
@@ -178,15 +178,15 @@ describe("the status queue of the Repositories list", () => {
   });
 
   it("fetches before reading, and a failed fetch is reported, not thrown", async () => {
-    const h = harness({ fetch: async (root) => root !== "/b" });
+    const h = harness({ fetch: async (root) => (root === "/b" ? Promise.reject(new Error("offline")) : null) });
     h.queue.request("/a", { fetch: true });
     h.queue.request("/b", { fetch: true });
     await h.settle();
     await h.answer("/a");
     await h.answer("/b");
     expect(h.fetched).toEqual([
-      ["/a", true],
-      ["/b", false],
+      ["/a", null],
+      ["/b", "Error: offline"],
     ]);
     expect(h.pulses.has("/b")).toBe(true);
   });
@@ -197,7 +197,7 @@ describe("the status queue of the Repositories list", () => {
     h.queue.request("/a", { fetch: true });
     h.queue.request("/b");
     await h.settle();
-    expect(h.fetched).toEqual([["/a", true]]);
+    expect(h.fetched).toEqual([["/a", null]]);
     expect(h.asked).toEqual(["/b"]);
   });
 
@@ -252,14 +252,14 @@ describe("the status queue of the Repositories list", () => {
     });
 
     it("asks the server of an open repository before a closed one asked for earlier", async () => {
-      const replies = new Map<string, (ok: boolean) => void>();
+      const replies = new Map<string, (failure: string | null) => void>();
       const h = harness({ fetch: (root) => new Promise((resolve) => replies.set(root, resolve)) });
       h.state.ranks.set("/closed", 3);
       h.queue.request("/busy", { fetch: true });
       h.queue.request("/closed", { fetch: true });
       h.queue.request("/open", { fetch: true });
       await h.settle();
-      replies.get("/busy")?.(true);
+      replies.get("/busy")?.(null);
       await h.settle();
       expect([...replies.keys()]).toEqual(["/busy", "/open"]);
     });

@@ -3,6 +3,7 @@ import {
   repoPulse as readPulse,
   type RepoPulse,
 } from "$lib/ipc/repo-rows";
+import { NO_ANSWER, probeFailure } from "$lib/probe-failure";
 import { PulseQueue } from "$lib/pulse-queue";
 import { within } from "$lib/within";
 import { sameData } from "$lib/same-data";
@@ -34,8 +35,9 @@ const unfocused = () => typeof document !== "undefined" && !document.hasFocus();
     closed, kept fresh in the background (R-353). */
 class RepoPulseStore {
   pulses = $state.raw<ReadonlyMap<string, RepoPulse>>(new Map());
-  /** Roots whose last probe of the server failed: whether there is anything to pull is unknown. */
-  unknown = $state.raw<ReadonlySet<string>>(new Set());
+  /** Roots whose last probe of the server failed, with the reason: whether there is anything
+      to pull is unknown. */
+  unknown = $state.raw<ReadonlyMap<string, string>>(new Map());
   /** The server has commits HEAD lacks, whatever the local tracking ref says (R-354). */
   remoteAhead = $state.raw<ReadonlySet<string>>(new Set());
 
@@ -95,13 +97,12 @@ class RepoPulseStore {
       )
         this.#setAhead(root, false);
     },
-    onFetch: (root, ok) => {
-      if (ok === this.unknown.has(root)) {
-        const next = new Set(this.unknown);
-        if (ok) next.delete(root);
-        else next.add(root);
-        this.unknown = next;
-      }
+    onFetch: (root, failure) => {
+      if (failure === (this.unknown.get(root) ?? null)) return;
+      const next = new Map(this.unknown);
+      if (failure === null) next.delete(root);
+      else next.set(root, failure);
+      this.unknown = next;
     },
   });
 
@@ -247,10 +248,10 @@ class RepoPulseStore {
       this.#queue.request(root, { fetch: true, first: true });
   }
 
-  /** A quiet fetch of the remotes the background check may ask (R-922). `false`
+  /** A quiet fetch of the remotes the background check may ask (R-922). A failure too
       while the one before is still out: whether there is anything to pull is still unknown. */
-  #probe(root: string): Promise<boolean> {
-    if (this.#probing.has(root)) return Promise.resolve(false);
+  #probe(root: string): Promise<string | null> {
+    if (this.#probing.has(root)) return Promise.resolve(NO_ANSWER);
     this.#probing.add(root);
     let waiting = true;
     const asked = pullProbe(root)
@@ -262,12 +263,12 @@ class RepoPulseStore {
         );
         if (waiting && this.#seen.has(root) && this.#every > 0)
           this.#setAhead(root, ahead === true);
-        return true;
-      })
+        return null;
+      }, probeFailure)
       .finally(() => this.#probing.delete(root));
-    return within(asked, PROBE_TIMEOUT_MS, false).then((ok) => {
+    return within<string | null>(asked, PROBE_TIMEOUT_MS, NO_ANSWER).then((failure) => {
       waiting = false;
-      return ok;
+      return failure;
     });
   }
 
@@ -285,7 +286,7 @@ class RepoPulseStore {
     for (const each of new Set([
       ...this.#seen,
       ...this.pulses.keys(),
-      ...this.unknown,
+      ...this.unknown.keys(),
       ...this.remoteAhead,
     ])) {
       if (!gone(each)) continue;
@@ -296,8 +297,8 @@ class RepoPulseStore {
       this.#probesBeforeRead.delete(each);
       this.#setAhead(each, false);
     }
-    if ([...this.unknown].some(gone))
-      this.unknown = new Set([...this.unknown].filter((each) => !gone(each)));
+    if ([...this.unknown.keys()].some(gone))
+      this.unknown = new Map([...this.unknown].filter(([each]) => !gone(each)));
     if ([...this.pulses.keys()].some(gone)) {
       this.pulses = new Map([...this.pulses].filter(([each]) => !gone(each)));
     }
@@ -314,7 +315,7 @@ class RepoPulseStore {
     this.#firstFetch = null;
     if (minutes <= 0) {
       // What the servers said is no longer being kept current.
-      this.unknown = new Set();
+      this.unknown = new Map();
       this.remoteAhead = new Set();
       return;
     }

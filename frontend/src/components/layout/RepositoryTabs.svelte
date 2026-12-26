@@ -50,7 +50,7 @@
       overview: entry ? freshOverview(entry, repository.current, repository.statusKnown ? null : entry) : null,
       owned: !!entry && repository.current?.repo === entry.repo,
       pulse: repoPulse.pulses.get(root),
-      fetchFailed: repoPulse.unknown.has(root),
+      fetchFailure: repoPulse.unknown.get(root),
       remoteAhead: repoPulse.remoteAhead.has(root),
     }))}
     {const tip = $derived(syncTooltip(sync))}

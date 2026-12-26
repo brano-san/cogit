@@ -158,7 +158,7 @@
     return moduleSync({
       shown: owned && submodules.open === key && worktrees.ownerRoot === null ? repository.current : null,
       pulse: repoPulse.pulses.get(nodeRoot),
-      fetchFailed: repoPulse.unknown.has(nodeRoot),
+      fetchFailure: repoPulse.unknown.get(nodeRoot),
       remoteAhead: repoPulse.remoteAhead.has(nodeRoot),
       conflictedBelow: below,
     });
@@ -418,7 +418,7 @@
           overview: entry ?? null,
           owned: entry !== undefined && entry !== null && active?.valueOf() === entry.repo.valueOf(),
           pulse: repoPulse.pulses.get(row.root),
-          fetchFailed: repoPulse.unknown.has(row.root),
+          fetchFailure: repoPulse.unknown.get(row.root),
           remoteAhead: repoPulse.remoteAhead.has(row.root),
           conflictedBelow: conflictsIn(row.root, ownsTree(listed?.overview ?? null)).any,
         }))}

@@ -43,27 +43,27 @@ const pulse = (over: Partial<RepoPulse> = {}): RepoPulse => ({
 
 describe("the marks of a repository row", () => {
   it("reads the repository on screen from its full status", () => {
-    const sync = rowSync({ overview: overview(), owned: true, pulse: pulse(), fetchFailed: false });
+    const sync = rowSync({ overview: overview(), owned: true, pulse: pulse(), fetchFailure: undefined });
     expect(sync).toMatchObject({ dirty: true, ahead: 1, behind: 0 });
   });
 
   it("carries the size of a sparse checkout's set, from the list or the pulse", () => {
-    expect(rowSync({ overview: overview({ sparse: 2 }), owned: true, pulse: pulse(), fetchFailed: false }).sparse).toBe(2);
-    expect(rowSync({ overview: null, owned: false, pulse: pulse({ sparse: 0 }), fetchFailed: false }).sparse).toBe(0);
-    expect(rowSync({ overview: null, owned: false, pulse: pulse(), fetchFailed: false }).sparse).toBeNull();
+    expect(rowSync({ overview: overview({ sparse: 2 }), owned: true, pulse: pulse(), fetchFailure: undefined }).sparse).toBe(2);
+    expect(rowSync({ overview: null, owned: false, pulse: pulse({ sparse: 0 }), fetchFailure: undefined }).sparse).toBe(0);
+    expect(rowSync({ overview: null, owned: false, pulse: pulse(), fetchFailure: undefined }).sparse).toBeNull();
   });
 
   it("reads any other from its pulse, which is fresher than the list", () => {
-    const sync = rowSync({ overview: overview(), owned: false, pulse: pulse(), fetchFailed: false });
+    const sync = rowSync({ overview: overview(), owned: false, pulse: pulse(), fetchFailure: undefined });
     expect(sync).toMatchObject({ dirty: false, ahead: 0, behind: 3 });
   });
 
   it("claims nothing about a closed row not read yet", () => {
-    expect(rowSync({ overview: null, owned: false, pulse: undefined, fetchFailed: false })).toEqual({
+    expect(rowSync({ overview: null, owned: false, pulse: undefined, fetchFailure: undefined })).toEqual({
       dirty: null,
       ahead: 0,
       behind: 0,
-      unknown: false,
+      unknown: null,
       remoteAhead: false,
       missing: false,
       branch: null,
@@ -77,9 +77,9 @@ describe("the marks of a repository row", () => {
   // branch beside the new branch's arrows; a closed row named none at all.
   it("names the branch its pulse read, closed rows included", () => {
     const other = pulse({ branch: "other" });
-    expect(rowSync({ overview: overview(), owned: false, pulse: other, fetchFailed: false }).branch).toBe("other");
-    expect(rowSync({ overview: null, owned: false, pulse: other, fetchFailed: false }).branch).toBe("other");
-    expect(rowSync({ overview: overview(), owned: true, pulse: other, fetchFailed: false }).branch).toBe("main");
+    expect(rowSync({ overview: overview(), owned: false, pulse: other, fetchFailure: undefined }).branch).toBe("other");
+    expect(rowSync({ overview: null, owned: false, pulse: other, fetchFailure: undefined }).branch).toBe("other");
+    expect(rowSync({ overview: overview(), owned: true, pulse: other, fetchFailure: undefined }).branch).toBe("main");
   });
 
   it("offers a pull when the server moved on though the tracking ref is level", () => {
@@ -87,7 +87,7 @@ describe("the marks of a repository row", () => {
       overview: null,
       owned: false,
       pulse: pulse({ behind: 0 }),
-      fetchFailed: false,
+      fetchFailure: undefined,
       remoteAhead: true,
     });
     expect(canPull(sync)).toBe(true);
@@ -99,11 +99,11 @@ describe("the marks of a repository row", () => {
       overview: null,
       owned: false,
       pulse: pulse({ behind: 0 }),
-      fetchFailed: true,
+      fetchFailure: "The server did not answer.",
       remoteAhead: true,
     });
     expect(canPull(sync)).toBe(false);
-    expect(sync.unknown).toBe(true);
+    expect(sync.unknown).toBe("The server did not answer.");
   });
 
   it("says a closed row's folder is gone", () => {
@@ -111,36 +111,36 @@ describe("the marks of a repository row", () => {
       overview: null,
       owned: false,
       pulse: pulse({ missing: true }),
-      fetchFailed: false,
+      fetchFailure: undefined,
     });
     expect(sync.missing).toBe(true);
     expect(sync.dirty).toBeNull();
   });
 
   it("marks pull as unknown after a failed fetch, and says so in the tooltip", () => {
-    const sync = rowSync({ overview: null, owned: false, pulse: pulse(), fetchFailed: true });
-    expect(sync.unknown).toBe(true);
-    expect(syncTooltip(sync)).toContain(UNKNOWN_PULL);
+    const sync = rowSync({ overview: null, owned: false, pulse: pulse(), fetchFailure: "The server did not answer." });
+    expect(sync.unknown).toBe("The server did not answer.");
+    expect(syncTooltip(sync)).toContain(`${UNKNOWN_PULL} The server did not answer.`);
   });
 
   it("has no tooltip for a clean row in step with its upstream", () => {
-    const sync = rowSync({ overview: null, owned: false, pulse: pulse({ behind: 0 }), fetchFailed: false });
+    const sync = rowSync({ overview: null, owned: false, pulse: pulse({ behind: 0 }), fetchFailure: undefined });
     expect(syncTooltip(sync)).toBe("");
   });
 });
 
 describe("conflicts on a row", () => {
   it("reads one off screen from its pulse", () => {
-    const sync = rowSync({ overview: null, owned: false, pulse: pulse({ dirty: true, conflicted: true }), fetchFailed: false });
+    const sync = rowSync({ overview: null, owned: false, pulse: pulse({ dirty: true, conflicted: true }), fetchFailure: undefined });
     expect(sync.conflicted).toBe(true);
   });
 
   it("claims none for a row not read yet", () => {
-    expect(rowSync({ overview: null, owned: false, pulse: undefined, fetchFailed: false }).conflicted).toBe(false);
+    expect(rowSync({ overview: null, owned: false, pulse: undefined, fetchFailure: undefined }).conflicted).toBe(false);
   });
 
   it("takes one from a submodule below, even when the row itself has none", () => {
-    const sync = rowSync({ overview: null, owned: false, pulse: pulse(), fetchFailed: false, conflictedBelow: true });
+    const sync = rowSync({ overview: null, owned: false, pulse: pulse(), fetchFailure: undefined, conflictedBelow: true });
     expect(sync.conflicted).toBe(true);
   });
 
@@ -155,13 +155,13 @@ describe("conflicts on a row", () => {
       }) as unknown as RepoSummary;
     const base = overview({ repo: 1 as never });
     const conflicted = freshOverview(base, status(2));
-    expect(rowSync({ overview: conflicted, owned: true, pulse: undefined, fetchFailed: false }).conflicted).toBe(true);
+    expect(rowSync({ overview: conflicted, owned: true, pulse: undefined, fetchFailure: undefined }).conflicted).toBe(true);
     const resolved = freshOverview(base, status(0));
-    expect(rowSync({ overview: resolved, owned: true, pulse: undefined, fetchFailed: false }).conflicted).toBe(false);
+    expect(rowSync({ overview: resolved, owned: true, pulse: undefined, fetchFailure: undefined }).conflicted).toBe(false);
   });
 
   it("outranks Modified: no changes tooltip, only the conflict", () => {
-    const sync = rowSync({ overview: null, owned: false, pulse: pulse({ behind: 0, dirty: true, conflicted: true }), fetchFailed: false });
+    const sync = rowSync({ overview: null, owned: false, pulse: pulse({ behind: 0, dirty: true, conflicted: true }), fetchFailure: undefined });
     expect(syncTooltip(sync)).toBe(CONFLICTED_REPOSITORY);
   });
 });
@@ -225,7 +225,7 @@ describe("the row of the repository on screen", () => {
   it("keeps the changes it had while the opened repository's status is still being read", () => {
     const unread = summary();
     const kept = freshOverview(opened, unread, { dirty: true, conflicted: false });
-    expect(rowSync({ overview: kept, owned: true, pulse: undefined, fetchFailed: false }).dirty).toBe(true);
+    expect(rowSync({ overview: kept, owned: true, pulse: undefined, fetchFailure: undefined }).dirty).toBe(true);
   });
 
   it("leaves another repository's row as the list read it", () => {
@@ -263,23 +263,23 @@ describe("the marks of a submodule node", () => {
   } as unknown as RepoSummary;
 
   it("reads one off screen from its pulse", () => {
-    const sync = moduleSync({ shown: null, pulse: pulse({ dirty: true, ahead: 1 }), fetchFailed: false });
+    const sync = moduleSync({ shown: null, pulse: pulse({ dirty: true, ahead: 1 }), fetchFailure: undefined });
     expect(sync).toMatchObject({ dirty: true, ahead: 1, behind: 3 });
   });
 
   it("reads the one the panels show from what they keep fresh, not from a stale pulse", () => {
-    const sync = moduleSync({ shown, pulse: pulse({ dirty: false }), fetchFailed: false });
+    const sync = moduleSync({ shown, pulse: pulse({ dirty: false }), fetchFailure: undefined });
     expect(sync).toMatchObject({ dirty: true, ahead: 2, behind: 0, branch: "dev" });
   });
 
   it("claims nothing before its first pulse", () => {
-    expect(moduleSync({ shown: null, pulse: undefined, fetchFailed: false }).dirty).toBeNull();
+    expect(moduleSync({ shown: null, pulse: undefined, fetchFailure: undefined }).dirty).toBeNull();
   });
 
   it("keeps what the background check said of it", () => {
-    const sync = moduleSync({ shown: null, pulse: pulse({ behind: 0 }), fetchFailed: false, remoteAhead: true });
+    const sync = moduleSync({ shown: null, pulse: pulse({ behind: 0 }), fetchFailure: undefined, remoteAhead: true });
     expect(canPull(sync)).toBe(true);
-    expect(moduleSync({ shown: null, pulse: pulse(), fetchFailed: true }).unknown).toBe(true);
+    expect(moduleSync({ shown: null, pulse: pulse(), fetchFailure: "The server did not answer." }).unknown).toBe("The server did not answer.");
   });
 });
 

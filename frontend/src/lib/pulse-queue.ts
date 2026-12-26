@@ -11,8 +11,8 @@ const NONE: ReadonlySet<string> = new Set();
 
 export interface PulseDeps {
   pulse(root: string): Promise<RepoPulse>;
-  /** `false` when the fetch failed; it never throws for that. */
-  fetch(root: string): Promise<boolean>;
+  /** Why it failed, or `null`; it never throws for that. */
+  fetch(root: string): Promise<string | null>;
   /** The repository on screen is doing something; no server is asked until it is done. */
   busy(): boolean;
   /** The panels own this one and read its full status themselves: no pulse. */
@@ -20,7 +20,7 @@ export interface PulseDeps {
   rank(root: string): number;
   sleep(ms: number): Promise<void>;
   onPulse(root: string, pulse: RepoPulse): void;
-  onFetch(root: string, ok: boolean): void;
+  onFetch(root: string, failure: string | null): void;
 }
 
 /** The status of the rows of the Repositories list, in two lanes (R-353, R-913). Neither starts
@@ -142,11 +142,11 @@ export class PulseQueue {
       this.#fetches.delete(root);
       this.#asking = root;
       this.#askDropped = false;
-      const ok = await this.#deps.fetch(root).catch(() => false);
+      const failure = await this.#deps.fetch(root).catch((err: unknown) => String(err));
       this.#asking = null;
       if (!live()) return;
       if (this.#askDropped) continue;
-      this.#deps.onFetch(root, ok);
+      this.#deps.onFetch(root, failure);
       this.request(root, { first: true });
       await this.#deps.sleep(GAP_MS);
     }

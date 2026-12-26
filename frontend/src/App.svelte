@@ -2672,7 +2672,7 @@ ${event.error}`,
       overview: row.overview,
       owned: active,
       pulse: repoPulse.pulses.get(row.root),
-      fetchFailed: false,
+      fetchFailure: undefined,
     });
     const url = active ? network.url : repoPulse.pulses.get(row.root)?.url;
     const items = repoMenu(

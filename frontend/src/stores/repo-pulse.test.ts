@@ -52,7 +52,7 @@ describe("what the background check learnt of a row", () => {
   it("goes with the row", async () => {
     vi.resetModules();
     const { repoPulse } = await import("./repo-pulse.svelte");
-    repoPulse.unknown = new Set(["C:/repos/gone"]);
+    repoPulse.unknown = new Map([["C:/repos/gone", "gone"]]);
     repoPulse.remoteAhead = new Set(["C:/repos/gone"]);
 
     repoPulse.forget("C:/repos/gone");
@@ -65,7 +65,7 @@ describe("what the background check learnt of a row", () => {
     vi.resetModules();
     const { repoPulse } = await import("./repo-pulse.svelte");
     repoPulse.fetchEvery(5);
-    repoPulse.unknown = new Set(["C:/repos/one"]);
+    repoPulse.unknown = new Map([["C:/repos/one", "gone"]]);
     repoPulse.remoteAhead = new Set(["C:/repos/two"]);
 
     repoPulse.fetchEvery(0);
@@ -380,7 +380,7 @@ describe("a row removed from the list", () => {
       ["C:/repos/app/vendor/lib", node],
       ["C:/repos/application", node],
     ]);
-    repoPulse.unknown = new Set(["C:/repos/app/vendor/lib"]);
+    repoPulse.unknown = new Map([["C:/repos/app/vendor/lib", "gone"]]);
 
     repoPulse.forget("C:/repos/app");
 

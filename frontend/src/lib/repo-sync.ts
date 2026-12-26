@@ -9,8 +9,8 @@ export interface RowSync {
   dirty: boolean | null;
   ahead: number;
   behind: number;
-  /** The last background fetch failed, so whether there is anything to pull is unknown. */
-  unknown: boolean;
+  /** Why the last background fetch failed: whether there is anything to pull is unknown. */
+  unknown: string | null;
   /** The server has commits HEAD lacks that are not fetched yet (R-354). */
   remoteAhead: boolean;
   missing: boolean;
@@ -36,7 +36,7 @@ export interface RowSyncInput {
   /** The panels show it: its row reads the full status they keep fresh. */
   owned: boolean;
   pulse: RepoPulse | undefined;
-  fetchFailed: boolean;
+  fetchFailure: string | undefined;
   remoteAhead?: boolean;
   /** A submodule below this row has a conflict (`conflictedTree`). */
   conflictedBelow?: boolean;
@@ -45,15 +45,16 @@ export interface RowSyncInput {
 /** The repository on screen from its full status; any other from its latest pulse, which
     the watcher and the queue keep fresher than the list's last read. */
 export function rowSync(input: RowSyncInput): RowSync {
-  const { overview, owned, pulse, fetchFailed } = input;
-  const remoteAhead = input.remoteAhead === true && !fetchFailed;
+  const { overview, owned, pulse } = input;
+  const unknown = input.fetchFailure ?? null;
+  const remoteAhead = input.remoteAhead === true && unknown === null;
   const source = owned && overview ? overview : (pulse ?? overview);
   const below = input.conflictedBelow === true;
   const none = {
     dirty: null,
     ahead: 0,
     behind: 0,
-    unknown: false,
+    unknown: null,
     remoteAhead,
     missing: false,
     branch: null,
@@ -61,13 +62,13 @@ export function rowSync(input: RowSyncInput): RowSync {
     conflicted: below,
     sparse: null,
   };
-  if (!source) return { ...none, unknown: fetchFailed };
+  if (!source) return { ...none, unknown };
   if (source.missing) return { ...none, remoteAhead: false, missing: true };
   return {
     dirty: source.dirty,
     ahead: source.ahead,
     behind: source.behind,
-    unknown: fetchFailed,
+    unknown,
     remoteAhead,
     missing: false,
     branch: source.branch,
@@ -147,7 +148,7 @@ export interface ModuleSyncInput {
   /** What the panels show, when they show this very submodule. */
   shown: RepoSummary | null;
   pulse: RepoPulse | undefined;
-  fetchFailed: boolean;
+  fetchFailure: string | undefined;
   remoteAhead?: boolean;
   conflictedBelow?: boolean;
 }
@@ -163,8 +164,7 @@ export function canPull(sync: RowSync): boolean {
   return sync.behind > 0 || sync.remoteAhead;
 }
 
-export const UNKNOWN_PULL =
-  "The remote could not be asked, so whether there is anything to pull is unknown. The log says why.";
+export const UNKNOWN_PULL = "Could not check the remote for new commits.";
 
 export const REMOTE_AHEAD = "The remote has commits not fetched yet. Pull to get them.";
 
@@ -175,6 +175,6 @@ export function syncTooltip(sync: RowSync): string {
   const track = trackTooltip(sync.ahead, sync.behind);
   if (track) parts.push(track);
   if (sync.remoteAhead && sync.behind === 0) parts.push(REMOTE_AHEAD);
-  if (sync.unknown) parts.push(UNKNOWN_PULL);
+  if (sync.unknown !== null) parts.push(`${UNKNOWN_PULL} ${sync.unknown}`);
   return parts.join("\n");
 }

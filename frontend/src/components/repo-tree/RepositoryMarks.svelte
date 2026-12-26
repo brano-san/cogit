@@ -1,8 +1,8 @@
 <script lang="ts">
   import Icon from "$components/common/Icon.svelte";
   import FileStateIcon from "$components/common/FileStateIcon.svelte";
-  import KindIcon from "$components/common/KindIcon.svelte";
-  import { canPull, syncTooltip, type RowSync } from "$lib/repo-sync";
+  import KindIcon, { KIND_LABELS } from "$components/common/KindIcon.svelte";
+  import { canPull, syncTooltip, UNKNOWN_PULL, type RowSync } from "$lib/repo-sync";
 
   let {
     sync,
@@ -12,14 +12,15 @@
   }: { sync: RowSync; kind?: "repository" | "submodule"; gutter?: boolean; tooltip?: boolean } = $props();
 </script>
 
-<span class={["repo-icon", { gutter }]}>
-  <KindIcon {kind} title={tooltip ? syncTooltip(sync) || undefined : null} changed={sync.dirty === true} />
+<!-- The tip is the whole mark's: the question mark and the arrows lie outside the icon itself. -->
+<span class={["repo-icon", { gutter }]} title={tooltip ? syncTooltip(sync) || KIND_LABELS[kind] : undefined}>
+  <KindIcon {kind} title={null} changed={sync.dirty === true} />
   {#if sync.conflicted}<FileStateIcon state="conflicted" overlayOnly label="Unresolved merge conflicts" />{/if}
   {#if sync.ahead > 0}
     <Icon name="ahead" class="arrow push" label="Commits to push" />
   {/if}
-  {#if sync.unknown}
-    <span class="arrow unknown" role="img" aria-label="Unknown whether there is anything to pull"
+  {#if sync.unknown !== null}
+    <span class="arrow unknown" role="img" aria-label={UNKNOWN_PULL}
       >?</span
     >
   {:else if canPull(sync)}
