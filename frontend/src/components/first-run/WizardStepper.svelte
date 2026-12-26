@@ -22,7 +22,7 @@
         onclick={() => { if (index < at) onpick(index); }}
       >
         <span class="dot" aria-hidden="true">{#if index < at}<Icon name="check" />{:else}{index + 1}{/if}</span>
-        {step.title}
+        <span class="name" data-text={step.title}>{step.title}</span>
       </button>
     </li>
   {/each}
@@ -57,18 +57,18 @@
     height: var(--h-button);
     padding: 0 var(--sp-3);
     border-radius: var(--r-sm);
-    color: var(--text-secondary);
+    color: color-mix(in srgb, var(--text-primary) 35%, var(--text-secondary));
     font-size: var(--fs-dense);
+    line-height: 1;
     cursor: default;
   }
 
   .done button {
-    cursor: default;
+    color: var(--text-primary);
   }
 
   .done button:hover {
     background: var(--state-hover);
-    color: var(--text-primary);
   }
 
   .current button {
@@ -76,12 +76,25 @@
     font-weight: 600;
   }
 
+  /* As wide as when it is the current one, so the steps do not shift. */
+  .name {
+    display: inline-grid;
+  }
+
+  .name::after {
+    content: attr(data-text) / "";
+    height: 0;
+    font-weight: 600;
+    visibility: hidden;
+  }
+
   .dot {
     display: grid;
     place-items: center;
     width: 18px;
     height: 18px;
-    border: 1px solid var(--field-border);
+    box-sizing: border-box;
+    border: 1px solid var(--text-secondary);
     border-radius: 50%;
     font-size: var(--fs-tiny);
     font-weight: 600;

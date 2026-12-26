@@ -9,23 +9,26 @@
     checked: boolean;
     title: string;
     hint?: string;
+    /** Said in a tooltip and to a screen reader, not on the card. */
+    tip?: string;
     onchange: () => void;
     /** The picture above the text, or beside it in a `row` card. */
     picture: Snippet;
     row?: boolean;
   }
 
-  let { name, checked, title, hint, onchange, picture, row = false }: Props = $props();
+  let { name, checked, title, hint, tip, onchange, picture, row = false }: Props = $props();
   const id = $props.id();
 </script>
 
-<label class={["card", { checked, row }]}>
-  <input class="native" type="radio" {name} {checked} {onchange} aria-labelledby="{id}-title" aria-describedby={hint ? `${id}-hint` : undefined} />
+<label class={["card", { checked, row }]} data-tip={tip}>
+  <input class="native" type="radio" {name} {checked} {onchange} aria-labelledby="{id}-title" aria-describedby={hint || tip ? `${id}-hint` : undefined} />
   <span class="picture" aria-hidden="true">{@render picture()}</span>
   <span class="text">
     <span class="title" id="{id}-title">{title}</span>
     {#if hint}<span class="hint" id="{id}-hint">{hint}</span>{/if}
   </span>
+  {#if tip}<span id="{id}-hint" hidden>{tip}</span>{/if}
   <span class="mark" aria-hidden="true"><Icon name="check" /></span>
 </label>
 
@@ -37,7 +40,7 @@
     min-width: 0;
     background: var(--surface-raised);
     border: 1px solid var(--divider);
-    border-radius: var(--sp-3);
+    border-radius: var(--r-lg);
     overflow: hidden;
     cursor: default;
     transition:
@@ -57,9 +60,10 @@
     box-shadow: 0 0 0 1px var(--accent);
   }
 
+  /* Right around the border of the picked card, so the two read as one ring. */
   .card:has(.native:focus-visible) {
-    outline: 2px solid var(--state-focus-ring);
-    outline-offset: 2px;
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 1px;
   }
 
   .native {
@@ -74,7 +78,7 @@
     display: block;
     flex: 1 1 auto;
     min-height: 0;
-    border-bottom: 1px solid var(--divider);
+    padding: var(--sp-4) var(--sp-4) 0;
   }
 
   .text {
@@ -83,7 +87,7 @@
     align-items: baseline;
     gap: var(--sp-4);
     min-width: 0;
-    padding: var(--sp-4) calc(var(--sp-7) + var(--sp-4)) var(--sp-4) var(--sp-5);
+    padding: var(--sp-3) calc(var(--sp-7) + var(--sp-4)) var(--sp-3) var(--sp-4);
   }
 
   .title {
@@ -100,7 +104,7 @@
   .mark {
     position: absolute;
     right: var(--sp-4);
-    bottom: var(--sp-4);
+    bottom: calc(var(--sp-3) + (var(--lh-ui) - 16px) / 2);
     display: grid;
     place-items: center;
     width: 16px;
@@ -133,8 +137,7 @@
 
   .row .picture {
     flex: 0 0 auto;
-    margin: var(--sp-4) 0 var(--sp-4) var(--sp-4);
-    border: 0;
+    padding: var(--sp-4) 0 var(--sp-4) var(--sp-4);
   }
 
   .row .text {

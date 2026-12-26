@@ -57,6 +57,8 @@
   --h-button-sm: 20px;
   /* The ones in a dialog footer, where there is room and they carry the decision. */
   --h-button: 26px;
+  /* The two buttons that lead through a wizard. */
+  --h-button-lg: 30px;
   /* The name above each pane of the Conflict Solver; the bands between panes start below it. */
   --h-solver-pane-header: 22px;
   /* A filter field in a panel header, and how far it gives way before the buttons beside it. */
@@ -105,6 +107,8 @@
   /* ---- radii: nothing above 6px, a dense UI with big radii reads as mushy ---- */
   --r-sm: 3px;
   --r-md: 4px;
+  /* A card. */
+  --r-lg: 6px;
 
   /* ---- motion: anything over 150ms feels like lag in a developer tool ---- */
   --t-fast: 80ms;
@@ -317,6 +321,11 @@ body {
   padding: 0 var(--sp-3);
 }
 
+.btn.lg {
+  min-width: 104px;
+  height: var(--h-button-lg);
+}
+
 .btn:hover:not(:disabled) {
   border-color: var(--state-focus-ring);
 }
@@ -357,6 +366,13 @@ body {
 .btn.danger:hover:not(:disabled),
 .btn.warning:hover:not(:disabled) {
   filter: brightness(1.1);
+}
+
+.btn:active:not(:disabled),
+.btn.primary:active:not(:disabled),
+.btn.danger:active:not(:disabled),
+.btn.warning:active:not(:disabled) {
+  filter: brightness(0.92);
 }
 
 /* In a dense bar a destructive action is red text, outlined red under the pointer: a red

@@ -45,7 +45,7 @@ function addClasses(classes, value) {
 }
 
 /** Where each control kind may be written raw: the shared component that owns it. */
-export const OWNERS = { select: ["components/common/Select.svelte"], checkbox: ["components/common/Checkbox.svelte", "components/common/SwitchRow.svelte"], radio: ["components/common/Radio.svelte", "components/common/OptionCard.svelte"] };
+export const OWNERS = { select: ["components/common/Select.svelte"], checkbox: ["components/common/Checkbox.svelte", "components/common/SwitchRow.svelte"], radio: ["components/common/Radio.svelte", "components/common/OptionCard.svelte", "components/common/Segmented.svelte"] };
 
 export function audit(root) {
   const found = [];

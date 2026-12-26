@@ -1,16 +1,16 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import Dialog from "$components/common/Dialog.svelte";
-  import Radio from "$components/common/Radio.svelte";
   import { PANEL_TITLES } from "$lib/app-commands";
   import { FIRST_RUN_STEPS, firstRunChoices, type FirstRunChoices } from "$lib/first-run";
-  import { PANELS, type PerspectiveId } from "$lib/perspectives";
+  import { PANELS, PERSPECTIVE_CHOICES, type PerspectiveId } from "$lib/perspectives";
   import { THEMES, type FixedTheme, type Settings, type Theme } from "$lib/settings";
   import { SYSTEM_THEME_QUERY } from "$lib/theme-cache";
   import { panelBoxes, WINDOW_LAYOUT_CHOICES, type WindowLayout } from "$lib/window-layout";
   import { themeStore } from "$stores/theme.svelte";
   import icon from "../../../../src-tauri/icons/64x64.png";
   import OptionCard from "$components/common/OptionCard.svelte";
+  import Segmented from "$components/common/Segmented.svelte";
   import SwitchRow from "$components/common/SwitchRow.svelte";
   import ThemePreview from "./ThemePreview.svelte";
   import WizardStepper from "./WizardStepper.svelte";
@@ -42,10 +42,10 @@
     workingTree: "Files, diff, and commit message.",
   };
 
-  const PERSPECTIVES: [PerspectiveId, string, string][] = [
-    ["main", "Main", "Full workspace with all panels."],
-    ["review", "Review", "More space for commit history and diff."],
-  ];
+  const PERSPECTIVE_HINTS: Record<PerspectiveId, string> = {
+    main: "Full workspace with all panels.",
+    review: "More space for commit history and diff.",
+  };
 
   /** The palette System stands for. The web view reports the theme of the window, so once a
       fixed theme is previewed its answer says nothing about the system. */
@@ -71,13 +71,13 @@
     preview(theme);
   }
 
-  /** The step's first choice takes the focus: the arrows pick at once, Enter goes on, and a
-      screen reader names the step and what is chosen in it. */
+  /** What is chosen in the step takes the focus: the arrows pick at once, Enter goes on. On a
+      step of independent switches the heading does, or the first would look chosen. */
   async function show(next: number) {
     at = next;
     await tick();
     page?.scrollTo({ top: 0 });
-    page?.querySelector<HTMLElement>("input:checked, input")?.focus({ preventScroll: true });
+    page?.querySelector<HTMLElement>("input[type=radio]:checked, h2[tabindex]")?.focus({ preventScroll: true });
   }
 
   function next() {
@@ -118,7 +118,7 @@
               <OptionCard
                 name="first-run-theme"
                 {title}
-                hint={id === "system" ? "Matches your system" : undefined}
+                tip={id === "system" ? "Matches your system" : undefined}
                 checked={choices.theme === id}
                 onchange={() => pickTheme(id)}
               >
@@ -148,17 +148,17 @@
                 {/each}
               </div>
               {#if choices.activeLayout === "standard"}
-                <div class="perspective" role="radiogroup" aria-labelledby="first-run-perspective">
+                <div class="perspective">
                   <span class="caption" id="first-run-perspective">Perspective</span>
-                  {#each PERSPECTIVES as [id, title, hint] (id)}
-                    <Radio
-                      name="first-run-perspective"
-                      checked={choices.startupPerspective === id}
-                      onchange={() => (choices.startupPerspective = id)}
-                    >
-                      <span class="option">{title}<span class="note">{hint}</span></span>
-                    </Radio>
-                  {/each}
+                  <Segmented
+                    name="first-run-perspective"
+                    options={PERSPECTIVE_CHOICES}
+                    value={choices.startupPerspective}
+                    labelledby="first-run-perspective"
+                    describedby="first-run-perspective-hint"
+                    onchange={(id) => (choices.startupPerspective = id)}
+                  />
+                  <p class="note" id="first-run-perspective-hint">{PERSPECTIVE_HINTS[choices.startupPerspective]}</p>
                 </div>
               {/if}
             </div>
@@ -173,13 +173,12 @@
             </div>
           </div>
         {:else}
-          <h2 id="first-run-title">A few final preferences</h2>
+          <h2 id="first-run-title" tabindex="-1">A few final preferences</h2>
           <p class="lead">You can change these settings anytime in Preferences.</p>
           <div class="preferences">
             <SwitchRow
               icon="sync"
-              title="Automatic updates"
-              label="Check for updates on startup"
+              title="Check for updates on startup"
               checked={choices.autoUpdate}
               onchange={(checked) => (choices.autoUpdate = checked)}
             >
@@ -187,13 +186,11 @@
             </SwitchRow>
             <SwitchRow
               icon="person"
-              title="Author avatars"
-              label="Show author avatars"
+              title="Show author avatars"
               checked={choices.avatars === "gravatar"}
               onchange={(checked) => (choices.avatars = checked ? "gravatar" : "off")}
             >
-              Load author avatars from Gravatar using a hash of each author’s email address.<br />
-              Gravatar receives an MD5 hash of the email address, not the email address itself.
+              Load avatars from Gravatar using an MD5 hash of each author’s email address. The email address itself is not sent.
             </SwitchRow>
           </div>
         {/if}
@@ -203,8 +200,8 @@
 
   {#snippet footer()}
     <button type="button" class="skip" onclick={skip}>Skip setup</button>
-    <button type="button" class={["btn", { gone: at === 0 }]} disabled={at === 0} onclick={() => void show(at - 1)}>Back</button>
-    <button type="button" class="btn primary go" onclick={next}>{last ? "Get started" : "Continue"}</button>
+    <button type="button" class={["btn lg", { gone: at === 0 }]} disabled={at === 0} onclick={() => void show(at - 1)}>Back</button>
+    <button type="button" class="btn lg primary" onclick={next}>{last ? "Get started" : "Continue"}</button>
   {/snippet}
 </Dialog>
 
@@ -250,6 +247,10 @@
     font-size: calc(var(--fs-ui) + 5px);
     font-weight: 600;
     line-height: 1.3;
+  }
+
+  h2:focus {
+    outline: none;
   }
 
   .lead {
@@ -298,19 +299,20 @@
   }
 
   .perspective {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-3);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: var(--sp-3) var(--sp-5);
+    margin-top: var(--sp-3);
+  }
+
+  .perspective .note {
+    grid-column: 1 / -1;
   }
 
   .caption {
     color: var(--text-primary);
     font-weight: 600;
-  }
-
-  .option {
-    display: flex;
-    flex-direction: column;
   }
 
   .note {
@@ -326,7 +328,7 @@
 
   .skip {
     margin-right: auto;
-    height: var(--h-button);
+    height: var(--h-button-lg);
     padding: 0 var(--sp-4);
     margin-left: calc(-1 * var(--sp-4));
     border-radius: var(--r-sm);
@@ -340,12 +342,11 @@
     color: var(--text-primary);
   }
 
-  .gone {
-    visibility: hidden;
+  .skip:active {
+    background: var(--state-selected);
   }
 
-  .go {
-    min-width: 104px;
-    justify-content: center;
+  .gone {
+    visibility: hidden;
   }
 </style>
