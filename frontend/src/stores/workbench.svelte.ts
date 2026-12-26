@@ -782,7 +782,7 @@ class Workbench {
     moduleMemory.setOpen(target.root, false);
     this.#closeModulesOf(target.root);
     const neighbor = neighborAfterClose(session.repositories, target.root);
-    const last = wasActive && repository.openRepos.every((entry) => entry.repo === overview.repo);
+    if (wasActive && neighbor) return this.#closeFor(neighbor, overview);
     if (wasActive) {
       commit.clear();
       diff.clear();
@@ -796,7 +796,7 @@ class Workbench {
       repository.close();
     }
     // In the frame the other panels empty in, not a round trip after them.
-    if (last) graph.clear();
+    if (wasActive) graph.clear();
     const failure = await repository.closeOne(overview.repo);
     if (failure) {
       errors.report(failure, "Could not close the repository");
@@ -805,11 +805,25 @@ class Workbench {
       }
       return false;
     }
-    if (!wasActive || repository.phase.kind !== "closed") return true;
-    const next = neighbor && session.repositories.includes(neighbor) ? neighbor : session.repositories[0];
-    if (next) await this.activate(next);
-    else if (!last) graph.clear();
     return true;
+  }
+
+  /** Closes the repository on screen as a switch to the tab beside it: emptied first, the
+      toolbar, the graph and the tabs all flashed on the way. */
+  async #closeFor(neighbor: string, closed: RepoOverview): Promise<boolean> {
+    const shown = repository.current?.repo;
+    repository.retire(closed.repo);
+    const [failure] = await Promise.all([repository.closeOne(closed.repo, true), this.activate(neighbor)]);
+    // The neighbor did not open: nothing of the closed one may stay under the error.
+    if (shown !== undefined && repository.current?.repo === shown) {
+      this.#forgetPanels();
+      health.clear();
+      graph.clear();
+      repository.release(shown);
+    }
+    if (!failure) return true;
+    errors.report(failure, "Could not close the repository");
+    return false;
   }
 
   selectTab(root: string) {

@@ -16,6 +16,8 @@ const { diffEdit } = await import("./diff-edit.svelte");
 const { errors } = await import("./errors.svelte");
 const { issueLinks } = await import("./issue-links.svelte");
 const { recovery } = await import("./recovery.svelte");
+const { repoList } = await import("./repo-list.svelte");
+const { session } = await import("./session.svelte");
 const { stashes } = await import("./stashes.svelte");
 const { submodules } = await import("./submodules.svelte");
 const { worktree } = await import("./worktree.svelte");
@@ -488,6 +490,43 @@ describe("going to another repository", () => {
     expect(submodules.open).toBeNull();
     // Kept when it was left, so it is checked, not opened again.
     expect(called("openRepository")).toEqual([]);
+  });
+
+  it("goes straight to the next tab when the one on screen closes", async () => {
+    await workbench.activate("/B");
+    await workbench.activate("/A");
+    await settled();
+    const release = hold("closeRepository", A);
+    const seen: string[] = [];
+    const leave = repository.onLeave(() => seen.push(repository.phase.kind));
+
+    const closing = workbench.closeTabs("/A", "this");
+    await vi.waitFor(() => expect(repository.current?.root).toBe("/B"));
+    // The backend still holds A: neither a list read now nor the tabs may show it.
+    await repository.refreshList();
+    expect(session.repositories).toEqual(["/B"]);
+    expect(repository.openRepos.map((entry) => entry.root)).toEqual(["/B"]);
+    release();
+    await closing;
+    leave();
+
+    expect(seen).toEqual(["open"]);
+    expect(called("closeRepository")).toEqual([[A]]);
+    expect(repository.current?.root).toBe("/B");
+  });
+
+  it("leaves nothing of a closed repository when the next one cannot open", async () => {
+    repoList.closed("/B");
+    session.remember(["/A"], ["/B"]);
+    session.opened("/B");
+    answers.set("openRepository", () => Promise.reject({ kind: "internal", data: "gone" }));
+
+    await workbench.closeTabs("/A", "this");
+
+    expect(called("closeRepository")).toEqual([[A]]);
+    expect(repository.current).toBeNull();
+    expect(repository.phase.kind).toBe("failed");
+    expect(rows()).toEqual([]);
   });
 
   it("empties the panels when the repository of the worktree on screen is closed", async () => {

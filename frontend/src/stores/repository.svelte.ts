@@ -402,29 +402,51 @@ class RepositoryStore {
     this.#takeList(asked, await listRepositories());
   }
 
-  #takeList(asked: number, list: RepoOverview[]): void {
+  #takeList(asked: number, answer: RepoOverview[]): void {
     if (asked !== this.#listed) return;
+    const list = answer.filter((entry) => asked > (this.#closing.get(entry.repo) ?? 0));
     this.openRepos = keptIfSame(this.openRepos, list);
     for (const entry of list) repoList.opened(entry.root);
     session.remember(list.map((entry) => entry.root), repoList.list.closed);
   }
 
-  async closeOne(repo: RepoId): Promise<CogitError | null> {
-    trace("close", `asked to close repository ${repo}`);
-    const root = this.openRepos.find((entry) => entry.repo === repo)?.root;
-    if (this.current?.repo === repo) this.close();
+  /** Closed here before the backend says so: a list asked for meanwhile still names it, and
+      brought its row and its tab back for a frame. Kept with the last list asked for by the
+      time the close was done. */
+  #closing = new Map<RepoId, number>();
+
+  /** Takes the row and the tab away at once. The panels keep the repository until another one
+      takes them, or `release` empties them. */
+  retire(repo: RepoId): void {
+    this.#closing.set(repo, Infinity);
     for (const [root, kept] of this.#kept) if (kept.repo === repo) this.#kept.delete(root);
+    const root = this.openRepos.find((entry) => entry.repo === repo)?.root;
     this.openRepos = this.openRepos.filter((entry) => entry.repo !== repo);
+    if (root) session.closeTab(root);
+  }
+
+  /** The panels let `repo` go; the open that was to replace it keeps its outcome. */
+  release(repo: RepoId): void {
+    if (this.current?.repo !== repo) return;
+    this.#left();
+    this.phase = this.phase.kind === "failed" ? { ...this.phase, repo: null } : { kind: "closed" };
+  }
+
+  async closeOne(repo: RepoId, replaced = false): Promise<CogitError | null> {
+    trace("close", `asked to close repository ${repo}`);
+    if (!replaced && this.current?.repo === repo) this.close();
+    this.retire(repo);
     // The close answers with the list that is left: a second call for it was one more
     // round trip, and one more frame, after the panels had already settled.
     const asked = ++this.#listed;
     try {
       const left = await closeRepository(repo);
       trace("close", `backend released repository ${repo}, ${left.length} left open`);
+      this.#closing.set(repo, this.#listed);
       this.#takeList(asked, left);
-      if (root && !this.openRepos.some((entry) => entry.root === root)) session.closeTab(root);
       return null;
     } catch (err) {
+      this.#closing.delete(repo);
       trace("close", `backend refused to close ${repo}: ${String(err)}`);
       await this.refreshList();
       return toCogitError(err);
