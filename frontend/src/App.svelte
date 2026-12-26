@@ -120,7 +120,7 @@
   import { fileFormat, shortOid } from "$lib/format";
   import { checkedIds, disabledIds, rememberCommand, type PaletteCommand } from "$lib/palette";
   import type { Context } from "$lib/availability";
-  import { localRevision, reasonOf, refAt, splitMarked, targetsOf, commitWindowPaths, type MenuContext, type ToolbarFacts } from "$lib/toolbar";
+  import { localRevision, reasonOf, refAt, splitMarked, targetsOf, commitWindowPaths, type MenuContext, type ToolbarFacts, type Unread } from "$lib/toolbar";
   import { toolbar } from "$stores/toolbar.svelte";
   import { stashDialog } from "$stores/stash-dialog.svelte";
   import { focusPanel, panelOf, settle, step } from "$lib/panel-focus";
@@ -766,6 +766,13 @@
     merged: toolbar.merged,
     stashes: stashes.entries.length,
     undo: lastUndo !== null,
+  });
+
+  const toolbarUnread = $derived<Unread>({
+    remotes: !network.read,
+    files: !worktree.loaded && worktree.error === null,
+    stashes: !stashes.read,
+    merged: toolbar.merged === undefined && commit.oid !== null && commit.oid !== headOid,
   });
 
   let networkActions = $state<ReturnType<typeof NetworkActions>>();
@@ -3736,6 +3743,7 @@ ${event.error}`,
 <div class="app">
   <Toolbar
     facts={toolbarFacts}
+    unread={toolbarUnread}
     menus={toolbarMenus}
     layout={toolbar.layout}
     oncontext={(x, y) =>

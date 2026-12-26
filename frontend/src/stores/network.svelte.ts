@@ -22,6 +22,8 @@ type Running = { id: number; repo: RepoId | null; label: string; progress: strin
 class NetworkStore {
   remotes = $state.raw<string[]>([]);
   url = $state<string | null>(null);
+  /** An answer, or a failure, came since `clear()`: until then no remotes means nothing. */
+  read = $state(false);
   /** Every operation on the network now, newest last. Each keeps its own line: the first
       to finish must not blank the status of one still running. */
   #running = $state.raw<Running[]>([]);
@@ -52,7 +54,12 @@ class NetworkStore {
 
   async refresh(repo: RepoId): Promise<void> {
     const generation = ++this.#generation;
-    const remotes = await listRemotes(repo);
+    let remotes;
+    try {
+      remotes = await listRemotes(repo);
+    } finally {
+      if (generation === this.#generation) this.read = true;
+    }
     if (generation !== this.#generation) return;
     this.remotes = remotes;
     const url = this.primary ? await remoteUrl(repo, this.primary) : null;
@@ -123,6 +130,7 @@ class NetworkStore {
     this.#generation += 1;
     this.remotes = [];
     this.url = null;
+    this.read = false;
     this.#running = this.#running.filter((entry) => entry.repo === null);
   }
 }

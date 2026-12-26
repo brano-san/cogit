@@ -7,6 +7,8 @@
   import { ON_MAC } from "$lib/platform";
   import { menuKey } from "$lib/menu-keys";
   import {
+    ALL_READ,
+    buttonsOff,
     DEFAULT_LAYOUT,
     groupsOf,
     hintOf,
@@ -18,6 +20,7 @@
     type MenuEntry,
     type ToolbarAction,
     type ToolbarFacts,
+    type Unread,
   } from "$lib/toolbar";
   import { settings } from "$stores/settings.svelte";
 
@@ -28,6 +31,7 @@
     handlers?: Partial<Record<string, (arg?: string) => unknown>>;
     /** The selection and repository state the rules read (task #31). */
     facts: ToolbarFacts;
+    unread?: Unread;
     layout?: readonly string[];
     /** Remotes and remembered choices the dropdowns are built from. */
     menus?: MenuContext;
@@ -39,6 +43,7 @@
     undoable,
     handlers = {},
     facts,
+    unread = ALL_READ,
     layout = DEFAULT_LAYOUT,
     menus = NO_MENU_CONTEXT,
     oncontext,
@@ -58,12 +63,16 @@
     return reasonOf(id, facts) ?? (handlerOf(id) ? undefined : "Not built yet");
   }
 
+  const buttons = $derived(groups.flat().map((action) => action.id));
+  let offBefore: ReadonlySet<string> = new Set();
+  const offNow = $derived.by(() => (offBefore = buttonsOff(buttons, facts, unread, offBefore)));
+
   /** One state for the whole button: icon, label and caret are never out of step (#32). */
-  const off = (action: ToolbarAction) => why(action.id) !== undefined;
+  const off = (action: ToolbarAction) => offNow.has(action.id) || !handlerOf(action.id);
 
   function tipOf(action: ToolbarAction): string {
     const reason = why(action.id);
-    if (reason) return reason;
+    if (reason && off(action)) return reason;
     return action.id === "undo" && undoable ? `Undo: ${undoable}` : hintOf(action, menus);
   }
 
@@ -172,7 +181,8 @@
 
   /** `owner` is the button the action belongs to: a menu entry busies its own button. */
   function run(id: string, owner = id) {
-    if (busy.has(owner)) return;
+    // The last: a button still drawn on for a repository whose answer is not in yet.
+    if (busy.has(owner) || why(id) !== undefined) return;
     open = null;
     const at = id.indexOf(":");
     const result = handlerOf(id)?.(at < 0 ? undefined : id.slice(at + 1));

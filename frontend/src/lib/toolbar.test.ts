@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ACTIONS,
+  ALL_READ,
+  buttonsOff,
   DEFAULT_LAYOUT,
   DETACHED_HINTS,
   actionOf,
@@ -586,6 +588,25 @@ describe("detached HEAD", () => {
     expect(pushDoneText({ branches: [] })).toBeNull();
     expect(syncDoneText({ branches: ["topic"] })).toBe("Fetched only; pushed topic — HEAD is detached");
     expect(syncDoneText({ branches: [] })).toBe("Fetched only, nothing to push — HEAD is detached");
+  });
+});
+
+describe("buttonsOff", () => {
+  const ids = ["pull", "stage", "apply-stash", "merge", "tag"];
+  const leaving = { ...NO_FACTS, repository: true, onWorkingTree: true, branch: true, head: HEAD };
+  const waiting = { remotes: true, files: true, stashes: true, merged: false };
+
+  it("keeps the look of a button until the next repository's answer for it is in", () => {
+    const before = new Set(["apply-stash", "merge"]);
+    expect(buttonsOff(ids, leaving, waiting, before)).toEqual(before);
+
+    const read = { ...leaving, remote: true };
+    expect(buttonsOff(ids, read, { ...waiting, remotes: false }, before).has("pull")).toBe(false);
+    expect(buttonsOff(ids, read, ALL_READ, before)).toEqual(new Set(["stage", "apply-stash", "merge"]));
+  });
+
+  it("turns everything off when no repository is left", () => {
+    expect(buttonsOff(ids, NO_FACTS, waiting, new Set())).toEqual(new Set(ids));
   });
 });
 

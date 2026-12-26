@@ -544,6 +544,43 @@ export function reasonOf(id: string, facts: ToolbarFacts): string | undefined {
   return rule ? rule(facts) : "Not built yet";
 }
 
+/** What the panels have not read yet since they came to this repository. */
+export interface Unread {
+  remotes: boolean;
+  files: boolean;
+  stashes: boolean;
+  merged: boolean;
+}
+
+export const ALL_READ: Unread = { remotes: false, files: false, stashes: false, merged: false };
+
+const NEEDS: Readonly<Record<string, keyof Unread>> = {
+  pull: "remotes",
+  push: "remotes",
+  sync: "remotes",
+  stage: "files",
+  unstage: "files",
+  discard: "files",
+  stash: "files",
+  "apply-stash": "stashes",
+  merge: "merged",
+};
+
+/** The buttons drawn off. One whose answer is still being read keeps the look it had: going
+    from one repository to another turned Pull, Push and Stage off and on again. */
+export function buttonsOff(
+  ids: readonly string[],
+  facts: ToolbarFacts,
+  unread: Unread,
+  before: ReadonlySet<string>,
+): Set<string> {
+  return new Set(ids.filter((id) => {
+    const needs = NEEDS[id];
+    if (facts.repository && needs && unread[needs]) return before.has(id);
+    return reasonOf(id, facts) !== undefined;
+  }));
+}
+
 /** The files an action on the working tree applies to: the selection, or every file of
     the list when nothing is selected. */
 export function targetsOf(
