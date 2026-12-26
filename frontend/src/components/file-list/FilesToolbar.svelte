@@ -251,10 +251,10 @@
     overflow: hidden;
   }
 
-  /* Gives way after the field has, down to its count and an ellipsis: the title says the rest. */
+  /* Gives way first, down to its count and an ellipsis: the title says the rest. */
   .note {
     display: flex;
-    flex: 0 1 auto;
+    flex: 0 1000 auto;
     min-width: 0;
     line-height: 20px;
     height: 20px;
@@ -274,8 +274,8 @@
 
   .field {
     display: flex;
-    /* The field narrows first, so every switch stays on the bar. */
-    flex: 1 1000 auto;
+    /* Gives way once the note beside it is down to its count: every switch stays on the bar. */
+    flex: 1000 1 120px;
     min-width: 72px;
     max-width: var(--w-panel-filter-max);
   }

@@ -100,7 +100,7 @@
     gap: var(--sp-3);
   }
 
-  label > :global(svg) {
+  .panel label > :global(svg) {
     width: 12px;
     height: 12px;
     stroke-width: 1.6;
