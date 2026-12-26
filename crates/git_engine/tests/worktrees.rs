@@ -751,7 +751,7 @@ fn listing_logs_how_many_trees_it_walked_and_the_slowest() {
     let f = test_fixtures::with_worktree().unwrap();
     let repo = git_engine::RepoHandle::open(f.path()).unwrap();
     let main = git_engine::slash_path(&portable::real_path(repo.root()));
-    let text = test_fixtures::captured_logs(|| {
+    let text = test_fixtures::captured_debug_logs(|| {
         repo.worktrees_known(&|path| (path == main).then_some((0, 0)))
             .unwrap();
     });

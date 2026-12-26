@@ -41,13 +41,49 @@ export function format(entry: TraceLine): string {
   return `+${entry.at}ms ${entry.message}`;
 }
 
+/** Steps of a story still going, by its context. `null`: it took too long already, so each
+    step is written as it comes. */
+const stories = new Map<string, { lines: WebviewLogLine[] | null; timer: ReturnType<typeof setTimeout> }>();
+export const STORY_HOLD_MS = 1000;
+
+/** A step on the way somewhere, worth reading only when it is not reached: kept back until
+    `settled` drops it, and written when the story is still going a second later or something
+    in it goes wrong. Nine such lines for every repository that opened at once were a third
+    of a log. */
+export function step(context: string, message: string): void {
+  const entry: WebviewLogLine = { level: "info", message: format(line(context, message)), context };
+  const story = stories.get(context);
+  if (!story) stories.set(context, { lines: [entry], timer: setTimeout(() => tell(context), STORY_HOLD_MS) });
+  else if (story.lines) story.lines.push(entry);
+  else queue(entry);
+}
+
+/** The story ended well: its steps are of no interest. */
+export function settled(context: string): void {
+  clearTimeout(stories.get(context)?.timer);
+  stories.delete(context);
+}
+
+function tell(context: string): void {
+  const story = stories.get(context);
+  if (!story?.lines) return;
+  clearTimeout(story.timer);
+  const { lines } = story;
+  story.lines = null;
+  for (const entry of lines) queue(entry);
+}
+
+function queue(entry: WebviewLogLine): void {
+  pending.push(entry);
+  if (entry.level === "error" || pending.length >= TRACE_BATCH_LINES) flushTrace();
+  else timer ??= setTimeout(flushTrace, TRACE_BATCH_MS);
+}
+
 /** Fire and forget. An error goes out at once, with the lines queued before it: the
     renderer may not live to the timer. */
 export function trace(context: string, message: string, level: Level = "info"): void {
-  const entry = line(context, message);
-  pending.push({ level, message: format(entry), context: entry.context });
-  if (level === "error" || pending.length >= TRACE_BATCH_LINES) flushTrace();
-  else timer ??= setTimeout(flushTrace, TRACE_BATCH_MS);
+  if (level !== "info") tell(context);
+  queue({ level, message: format(line(context, message)), context });
 }
 
 /** Sends what waits now; the exit path calls it before the window goes. It swallows
@@ -65,12 +101,12 @@ export function flushTrace(): void {
   }
 }
 
-/** Times a step and writes one line when it ends, whichever way it ends. */
+/** Times a `step`; one that fails is written at once, with the steps before it. */
 export async function timed<T>(context: string, what: string, run: () => Promise<T>): Promise<T> {
   const started = performance.now();
   try {
     const value = await run();
-    trace(context, `${what} ok in ${Math.round(performance.now() - started)}ms`);
+    step(context, `${what} ok in ${Math.round(performance.now() - started)}ms`);
     return value;
   } catch (err) {
     trace(context, `${what} failed in ${Math.round(performance.now() - started)}ms: ${String(err)}`, "error");

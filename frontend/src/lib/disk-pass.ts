@@ -24,6 +24,9 @@ export interface DiskPassContext {
   now?: () => number;
 }
 
+/** A faster pass answered a change on disk before anyone could notice, and is not written. */
+const SLOW_PASS_MS = 200;
+
 /** Steps in the order they ran, each with its milliseconds. */
 class Steps {
   readonly #now: () => number;
@@ -46,8 +49,12 @@ class Steps {
     this.#at = this.#now();
   }
 
+  total(): number {
+    return Math.round(this.#now() - this.#started);
+  }
+
   line(kinds: ReadonlySet<ChangeKind>, finished: boolean): string {
-    const total = Math.round(this.#now() - this.#started);
+    const total = this.total();
     const what = [...kinds].join(",");
     const how = finished ? `in ${total}ms` : `left after ${total}ms`;
     return `disk pass ${what} ${how}: ${this.#done.join(", ")}`;
@@ -69,7 +76,7 @@ export async function runDiskPass(context: DiskPassContext, kinds: ReadonlySet<C
 
   const steps = new Steps(context.now ?? (() => performance.now()));
   const finished = await cascade(context, id, kinds, plan, steps);
-  context.report?.(steps.line(kinds, finished));
+  if (!finished || steps.total() >= SLOW_PASS_MS) context.report?.(steps.line(kinds, finished));
 }
 
 async function cascade(

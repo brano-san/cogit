@@ -39,7 +39,7 @@ import { keptIfSameFields, sameGraphRefs } from "$lib/same-data";
 import { withTracked } from "$lib/selected-refs";
 import { clear as freshen, mark as markStale } from "$lib/staleness";
 import { measurer } from "$lib/timing";
-import { timed, trace } from "$lib/trace";
+import { settled, step, timed, trace } from "$lib/trace";
 import { workingTreeFiles } from "$lib/window-layout";
 import { commit } from "$stores/commit.svelte";
 import { commitReach } from "$stores/commit-reach.svelte";
@@ -402,8 +402,7 @@ class Workbench {
     watch.stop(`${graph.walkedTotal} commits`);
   }
 
-  /** Read on opening a repository and after its settings are saved, not on every refresh:
-      it runs `git config` twice. */
+  /** Read on opening a repository and after its settings are saved, not on every refresh. */
   async loadPrefixRule(): Promise<void> {
     const id = repository.current?.repo;
     if (!id) return;
@@ -479,8 +478,11 @@ class Workbench {
 
   async #openInPanels(root: string): Promise<string | null> {
     const story = `open:${root}`;
-    trace(story, "activate: panels cleared");
-    if (!(await this.leaveEditors())) return null;
+    step(story, "activate: panels cleared");
+    if (!(await this.leaveEditors())) {
+      settled(story);
+      return null;
+    }
     const shownBefore = repository.current?.repo;
     this.#forgetPanels();
     worktrees.ownerRoot = null;
@@ -488,10 +490,11 @@ class Workbench {
     const wasOpen = new Set(repository.openRepos.map((entry) => entry.root));
     if (!(await repository.open(root))) {
       trace(story, "activate: overtaken by a newer open, leaving the panels to it");
+      settled(story);
       return null;
     }
     const opened = repository.current;
-    trace(story, `activate: repository.current is ${opened ? opened.name : "null"}`);
+    step(story, `activate: repository.current is ${opened ? opened.name : "null"}`);
     if (opened) {
       // One opened anew shows its submodules (R-546).
       if (!wasOpen.has(opened.root)) moduleMemory.opened(opened.root);
@@ -506,7 +509,7 @@ class Workbench {
         timed(story, "repository list", () => repository.refreshList()),
         timed(story, "everything else", async () => this.afterMutation([], await files, true, graphShown, true, activation)),
       ]);
-      trace(story, "activate: done");
+      settled(story);
     } else {
       trace(story, "activate: nothing opened, graph cleared");
       graph.clear();
@@ -533,10 +536,11 @@ class Workbench {
       of the submodule or worktree on screen comes back from what was kept, keeping its
       submodule tree, and only another repository goes through a full open. */
   async selectRepository(entry: RepoOverview): Promise<string | null> {
-    const step = repoClick(entry, { ...this.#panelsNow(), kept: repository.kept(entry.root) });
-    trace(`open:${entry.root}`, `repository click: ${step}`);
-    if (step === "open") return this.#openInPanels(entry.root);
-    else if (step === "return") await this.#comeBack(entry.root);
+    const click = repoClick(entry, { ...this.#panelsNow(), kept: repository.kept(entry.root) });
+    step(`open:${entry.root}`, `repository click: ${click}`);
+    if (click === "open") return this.#openInPanels(entry.root);
+    settled(`open:${entry.root}`);
+    if (click === "return") await this.#comeBack(entry.root);
     return repository.current?.root === entry.root ? entry.root : null;
   }
 
@@ -560,7 +564,6 @@ class Workbench {
     submodules.open = null;
     const watch = measure("switch-repository");
     if (!repository.switchTo(root)) {
-      trace(story, "switch: nothing kept, opening");
       await this.#openInPanels(root);
       return;
     }
@@ -568,7 +571,7 @@ class Workbench {
     if (!opened) return;
     worktree.restore(opened.repo);
     const epoch = repository.epoch;
-    trace(story, "switch: showing what was kept, checking it");
+    step(story, "switch: showing what was kept, checking it");
     const activation = ownTree ? undefined : submodules.own(opened.repo, opened.root);
     this.#checkHealth(opened);
     session.setActive(opened.root);
@@ -586,7 +589,7 @@ class Workbench {
       await this.afterMutation([], state, true, graphShown, true, activation);
     });
     watch.stop(`${repository.current?.branches.length ?? 0} refs`);
-    trace(story, "switch: done");
+    settled(story);
   }
 
   /** Like a submodule: the panels switch to it, the Repositories tree stays (R-184). */

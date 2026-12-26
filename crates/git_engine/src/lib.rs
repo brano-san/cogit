@@ -44,6 +44,7 @@ mod lfs;
 mod line_history;
 mod line_match;
 mod listing;
+mod log_timed;
 mod loose_refs;
 mod mailmap;
 mod maintenance;
@@ -172,6 +173,7 @@ pub use line_history::LineVersion;
 pub use listing::{
     BATCH, ContentMatch, MAX_SEARCH_BYTES, PREVIEW_CHARS, SearchRequest, SearchScope,
 };
+pub use log_timed::NOTABLE;
 pub use mailmap::Mailmap;
 pub use merged_by_patch::{BranchMerge, MERGE_SCAN_CAP, MergeCache, MergeKind};
 pub use merging::{MergeOptions, OctopusOptions};

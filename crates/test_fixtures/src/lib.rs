@@ -26,6 +26,15 @@ pub type Result<T> = std::result::Result<T, FixtureError>;
 /// What `run` logged on this thread, as the log file would hold it, without the time.
 #[must_use]
 pub fn captured_logs(run: impl FnOnce()) -> String {
+    captured_logs_at(tracing::Level::INFO, run)
+}
+
+/// The same with `debug`, for a line that is only written at `info` when the work was slow.
+pub fn captured_debug_logs(run: impl FnOnce()) -> String {
+    captured_logs_at(tracing::Level::DEBUG, run)
+}
+
+fn captured_logs_at(level: tracing::Level, run: impl FnOnce()) -> String {
     use std::sync::{Arc, Mutex};
     #[derive(Clone, Default)]
     struct Sink(Arc<Mutex<Vec<u8>>>);
@@ -40,6 +49,7 @@ pub fn captured_logs(run: impl FnOnce()) -> String {
     let sink = Sink::default();
     let writer = sink.clone();
     let subscriber = tracing_subscriber::fmt()
+        .with_max_level(level)
         .with_writer(move || writer.clone())
         .without_time()
         .with_ansi(false)

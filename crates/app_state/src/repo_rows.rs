@@ -85,8 +85,9 @@ impl crate::AppState {
                 RepoHandle::open_root(root)
                     .and_then(|handle| handle.pull_probe_until(self.stored(), stop))
             });
+        // The runner wrote git's whole answer already; the row says it to the user.
         if let Err(err) = &probed {
-            tracing::warn!(root = %root.display(), error = %err, "pull probe failed");
+            tracing::debug!(root = %root.display(), error = %err, "pull probe failed");
         }
         probed
     }

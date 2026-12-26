@@ -28,7 +28,8 @@ pub async fn load_commits(
     })
     .await?;
 
-    tracing::info!(
+    git_engine::log_timed!(
+        started.elapsed(),
         repo = repo.0,
         commits = sent,
         skipped = skipped.len(),

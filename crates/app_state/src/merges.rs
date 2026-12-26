@@ -24,7 +24,7 @@ impl AppState {
         let cancelled = || self.merge_scan.load(Ordering::Relaxed) != mine;
         let started = std::time::Instant::now();
         let found = self.with_merge_cache(repo, |cache| handle.branch_merges(cache, &cancelled));
-        tracing::info!(elapsed = ?started.elapsed(), cancelled = cancelled(), "branch merges");
+        git_engine::log_timed!(started.elapsed(), elapsed = ?started.elapsed(), cancelled = cancelled(), "branch merges");
         found
     }
 

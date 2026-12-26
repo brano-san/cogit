@@ -15,7 +15,7 @@ import {
   type WorkingState,
 } from "$lib/ipc";
 import { openedOverview } from "$lib/repo-sync";
-import { trace } from "$lib/trace";
+import { settled, step, trace } from "$lib/trace";
 import { repoList } from "$stores/repo-list.svelte";
 import { repoPulse } from "$stores/repo-pulse.svelte";
 import { session } from "$stores/session.svelte";
@@ -165,15 +165,17 @@ class RepositoryStore {
     const ticket = this.#begin(path);
     try {
       const repo = await read();
-      trace(`open:${path}`, `backend answered, ticket ${ticket}, ${repo.branches.length} refs`);
-      const settled = this.#settle(ticket, { kind: "open", repo });
-      if (settled) {
+      step(`open:${path}`, `backend answered, ticket ${ticket}, ${repo.branches.length} refs`);
+      const current = this.#settle(ticket, { kind: "open", repo });
+      if (current) {
+        settled(`open:${path}`);
         this.statusKnown = false;
         onShown?.(repo);
       }
-      return settled;
+      return current;
     } catch (err) {
-      trace(`open:${path}`, `backend refused, ticket ${ticket}: ${String(err)}`);
+      trace(`open:${path}`, `backend refused, ticket ${ticket}: ${String(err)}`, "warn");
+      settled(`open:${path}`);
       return this.#settle(ticket, {
         kind: "failed",
         root: path,
@@ -188,7 +190,7 @@ class RepositoryStore {
     this.#timedOut = null;
     this.#leaving(root);
     this.phase = { kind: "opening", root, repo: this.current };
-    trace(`open:${root}`, `phase → opening, ticket ${ticket}`);
+    step(`open:${root}`, `phase → opening, ticket ${ticket}`);
     this.#arm(root, ticket, OPEN_TIMEOUT_MS);
     return ticket;
   }
@@ -199,7 +201,7 @@ class RepositoryStore {
     // "still working" for ever. A real answer arriving later still wins.
     this.#timer = setTimeout(() => {
       if (this.#ticket !== ticket || this.phase.kind !== "opening") return;
-      trace(`open:${root}`, `phase → failed, timed out after ${timeout}ms`);
+      trace(`open:${root}`, `phase → failed, timed out after ${timeout}ms`, "warn");
       // `invalidState`, not `internal`: a slow open is a normal state, not a bug of Cogit.
       this.#timedOut = new CogitError({
         kind: "invalidState",
@@ -219,7 +221,6 @@ class RepositoryStore {
     if (phase.kind === "open" && this.#timedOut) this.recovered = this.#timedOut;
     this.#timedOut = null;
     this.phase = phase;
-    trace("open", `phase → ${phase.kind}, ticket ${ticket}`);
     return true;
   }
 
@@ -433,7 +434,8 @@ class RepositoryStore {
   }
 
   async closeOne(repo: RepoId, replaced = false): Promise<CogitError | null> {
-    trace("close", `asked to close repository ${repo}`);
+    const story = `close:${repo}`;
+    step(story, `asked to close repository ${repo}`);
     if (!replaced && this.current?.repo === repo) this.close();
     this.retire(repo);
     // The close answers with the list that is left: a second call for it was one more
@@ -441,13 +443,14 @@ class RepositoryStore {
     const asked = ++this.#listed;
     try {
       const left = await closeRepository(repo);
-      trace("close", `backend released repository ${repo}, ${left.length} left open`);
+      settled(story);
       this.#closing.set(repo, this.#listed);
       this.#takeList(asked, left);
       return null;
     } catch (err) {
       this.#closing.delete(repo);
-      trace("close", `backend refused to close ${repo}: ${String(err)}`);
+      trace(story, `backend refused to close ${repo}: ${String(err)}`, "warn");
+      settled(story);
       await this.refreshList();
       return toCogitError(err);
     }

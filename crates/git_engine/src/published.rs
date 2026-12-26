@@ -113,7 +113,7 @@ impl RepoHandle {
             .iter()
             .map(ToString::to_string)
             .collect();
-        tracing::info!(elapsed = ?started.elapsed(), count = found.len(), "unpushed commits");
+        crate::log_timed!(started.elapsed(), elapsed = ?started.elapsed(), count = found.len(), "unpushed commits");
         Ok(found)
     }
 

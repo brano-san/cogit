@@ -4,7 +4,7 @@ const commands = { logFromFrontend: vi.fn() };
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("$lib/ipc/bindings", () => ({ commands, events: {} }));
 
-const { TRACE_BATCH_LINES, TRACE_BATCH_MS, flushTrace, format, line, startTracing, timed, trace } =
+const { STORY_HOLD_MS, TRACE_BATCH_LINES, TRACE_BATCH_MS, flushTrace, format, line, settled, startTracing, step, timed, trace } =
   await import("./trace");
 
 type Sent = { level: string; message: string; context: string };
@@ -39,6 +39,33 @@ describe("trace lines", () => {
     ]);
   });
 
+  // 40 opens of a user wrote 360 lines that said an open had gone as it should.
+  it("keeps the steps of a story that ended soon to itself", () => {
+    step("open:/a", "opening");
+    step("open:/a", "answered");
+    settled("open:/a");
+    vi.advanceTimersByTime(5 * STORY_HOLD_MS);
+    expect(sent()).toEqual([]);
+  });
+
+  it("writes the steps of a story that hangs, and each later one as it comes", () => {
+    step("open:/a", "opening");
+    vi.advanceTimersByTime(STORY_HOLD_MS + 1);
+    expect(sent().map((each) => each.message)).toEqual([expect.stringContaining("opening")]);
+    step("open:/a", "answered");
+    vi.advanceTimersByTime(1);
+    expect(sent()).toHaveLength(2);
+    settled("open:/a");
+  });
+
+  it("writes the steps before a failure, in order", () => {
+    step("open:/a", "opening");
+    trace("open:/a", "refused", "warn");
+    flushTrace();
+    expect(sent().map((each) => each.message.replace(/^\S+ /, ""))).toEqual(["opening", "refused"]);
+    settled("open:/a");
+  });
+
   // Tracing that can break what it traces is worse than no tracing.
   it("survives a backend that refuses the call", async () => {
     commands.logFromFrontend.mockRejectedValue(new Error("no"));
@@ -56,8 +83,10 @@ describe("trace lines", () => {
 
   it("times a step that works and returns its value", async () => {
     await expect(timed("open", "read branches", () => Promise.resolve(9))).resolves.toBe(9);
+    vi.advanceTimersByTime(STORY_HOLD_MS);
     flushTrace();
     expect(sent()[0]?.message).toContain("read branches ok");
+    settled("open");
   });
 
   it("times a step that fails, says so, and still throws", async () => {

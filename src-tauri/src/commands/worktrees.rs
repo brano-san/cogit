@@ -12,9 +12,7 @@ pub async fn worktrees(
     paced: bool,
 ) -> Result<Vec<git_engine::WorktreeEntry>, GitError> {
     let app_state = state.state.clone();
-    let found = blocking("worktrees", move || app_state.worktrees(repo, paced)).await?;
-    tracing::info!(repo = repo.0, worktrees = found.len(), "worktrees listed");
-    Ok(found)
+    blocking("worktrees", move || app_state.worktrees(repo, paced)).await
 }
 
 #[tauri::command]

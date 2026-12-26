@@ -57,7 +57,8 @@ impl AppState {
         let watch = step.elapsed();
         let step = std::time::Instant::now();
         self.show_on_agents();
-        tracing::info!(
+        git_engine::log_timed!(
+            started.elapsed(),
             repo = repo.map(|repo| repo.0),
             stopped,
             watched_again,

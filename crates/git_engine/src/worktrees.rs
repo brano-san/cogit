@@ -162,7 +162,8 @@ impl RepoHandle {
                 .filter_map(|(entry, walk)| walk.map(|walk| (walk, entry.path.as_str())))
                 .max_by_key(|(walk, _)| *walk);
             // Per call, not per tree: which tree is slow, and whether the counts were kept (R-1016).
-            tracing::info!(
+            crate::log_timed!(
+                started.elapsed(),
                 listed = described.len(),
                 walked,
                 slowest_ms = slowest.map_or(0, |(walk, _)| walk.as_millis()),

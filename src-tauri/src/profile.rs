@@ -6,15 +6,18 @@ use parking_lot::Mutex;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// Below this an entry says nothing a human would act on, and a scroll produces hundreds.
-const FLOOR: Duration = Duration::from_millis(5);
+/// Below this an entry says nothing a human would act on, and a scroll produces hundreds: at
+/// 5 ms, four lines of a user's log in ten were answers nobody waited for.
+const FLOOR: Duration = git_engine::NOTABLE;
 
 /// Half a second is where a click stops feeling answered. Anything past it earns a warning
 /// of its own, so "the interface hung" has something to point at.
 const SLOW: Duration = Duration::from_millis(500);
 
-/// Read in the background all day (R-353): one line each was 72 % of a user's logs.
-const ROUTINE: &str = "repo_pulse";
+/// Read in the background all day (R-353): one line each was 72 % of a user's logs. A probe
+/// also waits for a server, so its time is no fault of the window.
+const ROUTINE: [&str; 2] = ["repo_pulse", "pull_probe"];
+const PROBE: &str = "pull_probe";
 const ROUTINE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 struct Routine {
@@ -47,8 +50,8 @@ impl Routine {
     }
 }
 
-static PULSES: LazyLock<Mutex<Routine>> =
-    LazyLock::new(|| Mutex::new(Routine::new(Instant::now())));
+static ROUTINES: LazyLock<Mutex<[Routine; 2]>> =
+    LazyLock::new(|| Mutex::new(ROUTINE.map(|_| Routine::new(Instant::now()))));
 
 fn millis(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
@@ -59,8 +62,8 @@ pub fn call(label: &str, elapsed: Duration, failed: Option<&git_engine::GitError
     if let Some(err) = failed {
         // What the page was told, so an `ok=false` below can be read on its own (R-1014).
         if app_state::is_repository_closed(err) {
-            tracing::info!(op = label, "the repository was closed meanwhile");
-        } else {
+            tracing::debug!(op = label, "the repository was closed meanwhile");
+        } else if label != PROBE {
             tracing::warn!(op = label, ms = millis(elapsed), error = %err, "ipc command failed");
         }
     }
@@ -70,23 +73,24 @@ pub fn call(label: &str, elapsed: Duration, failed: Option<&git_engine::GitError
     // just as much as the one that did not. Default target, so `Log level` governs it.
     tracing::debug!(op = label, ms = millis(elapsed), ok, "ipc");
 
-    if elapsed >= SLOW {
-        tracing::warn!(op = label, ms = millis(elapsed), ok, "slow ipc command");
-    }
-
-    if label == ROUTINE {
-        let ended = PULSES.lock().add(elapsed, Instant::now());
+    if let Some(at) = ROUTINE.iter().position(|routine| *routine == label) {
+        let ended = ROUTINES.lock()[at].add(elapsed, Instant::now());
         if let Some((calls, total, max)) = ended {
             tracing::info!(target: "cogit::profile", kind = "routine", op = label, calls, ms = millis(total), max_ms = millis(max));
         }
-        if ok && elapsed < SLOW {
+        if label == PROBE || (ok && elapsed < SLOW) {
             return;
         }
     }
     if elapsed < FLOOR && ok {
         return;
     }
-    tracing::info!(target: "cogit::profile", kind = "ipc", op = label, ms = millis(elapsed), ok);
+    let ms = millis(elapsed);
+    if elapsed >= SLOW {
+        tracing::warn!(target: "cogit::profile", kind = "ipc", op = label, ms, ok, "slow ipc command");
+    } else {
+        tracing::info!(target: "cogit::profile", kind = "ipc", op = label, ms, ok);
+    }
 }
 
 /// A write waited this long for the writes before it in its repository's lane (R-1016).
@@ -212,7 +216,9 @@ mod tests {
         let text = test_fixtures::captured_logs(|| {
             super::call("repo_pulse", ms(40), None);
             super::call("repo_pulse", ms(900), None);
-            super::call("worktrees", ms(40), None);
+            super::call("worktrees", ms(80), None);
+            super::call("worktrees", ms(20), None);
+            super::call("pull_probe", ms(2_000), None);
         });
         let lines: Vec<_> = text
             .lines()

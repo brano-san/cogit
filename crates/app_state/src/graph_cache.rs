@@ -567,7 +567,8 @@ impl Prefill {
             drop(evicted);
         }
         match read {
-            Ok(rows) => tracing::info!(
+            Ok(rows) => git_engine::log_timed!(
+                started.elapsed(),
                 rows,
                 elapsed_ms = started.elapsed().as_millis(),
                 "graph texts read ahead"
@@ -824,7 +825,7 @@ impl AppState {
                     let skipped = graph.skipped.clone();
                     let prefill = prefill_of(&graph.shown, &walks, Arc::downgrade(&self.graph));
                     self.settle(cache, repo, prefill, (renamed, list));
-                    tracing::info!(
+                    tracing::debug!(
                         repo = repo.0,
                         rows = progress.total,
                         "commit graph from the cache"
