@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { forgeOverride, forgeSetting, needsPush, parseRemote, pullRequestFor, pullRequestUrl } from "./pull-request";
+import { forgeOverride, forgeSetting, httpsUrl, needsPush, parseRemote, pullRequestFor, pullRequestUrl } from "./pull-request";
+
+describe("httpsUrl", () => {
+  it.each([
+    ["git@github.com:brano-san/Aster.git", "https://github.com/brano-san/Aster.git"],
+    ["https://github.com/brano-san/Aster.git", "https://github.com/brano-san/Aster.git"],
+    ["ssh://git@git.example.org:2222/team/sub/app", "https://git.example.org/team/sub/app"],
+    ["git@ssh.dev.azure.com:v3/fabrikam/Fiber/Web", "https://dev.azure.com/fabrikam/Fiber/_git/Web"],
+    ["ssh://git@stash.example.com:7999/prj/app.git", "https://stash.example.com/scm/prj/app.git"],
+    ["https://anna:secret@git.example.org:8443/app.git", "https://git.example.org:8443/app.git"],
+    ["http://git.example.org/app.git", "http://git.example.org/app.git"],
+  ])("%s", (url, copied) => {
+    expect(httpsUrl(url)).toBe(copied);
+  });
+
+  it.each(["git@work:app.git", "D:/repos/app", "/srv/app.git", "file:///srv/app.git"])("leaves %s alone", (url) => {
+    expect(httpsUrl(url)).toBe(url);
+  });
+});
 
 describe("parseRemote", () => {
   it("reads an ssh GitHub remote", () => {

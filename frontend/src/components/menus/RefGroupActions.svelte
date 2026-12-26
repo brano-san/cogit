@@ -21,6 +21,7 @@
   import { prefetcher } from "$lib/prefetch";
   import { branchNameProblem } from "$lib/names";
   import { splitUpstream } from "$lib/push-to";
+  import { httpsUrl } from "$lib/pull-request";
   import { headPushSource } from "$lib/toolbar";
   import {
     GROUP_MENU_PREFIX,
@@ -193,7 +194,7 @@
       case "delete":
         return remove(id, remote, at.info?.url ?? null);
       case "copy-url":
-        return copyText(at.info?.url ?? "");
+        return copyText(httpsUrl(at.info?.url ?? ""));
       case "set-depth":
         return setDepth(id, remote);
       case "unshallow":

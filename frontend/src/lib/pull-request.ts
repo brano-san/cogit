@@ -148,6 +148,18 @@ export function parseRemote(url: string, host: Forge | null = null): Remote | nu
   return base ? { host: forge, base } : null;
 }
 
+/** The https address of a remote, for Copy URL: an ssh one copied from a repository opens
+    neither in a browser nor for someone without a key. A server that names no forge keeps its
+    path; an ssh alias (`git@work:app.git`) and a local path name no site and stay as they are. */
+export function httpsUrl(url: string): string {
+  const place = locate(url);
+  if (!place?.host.includes(".")) return url;
+  if (!place.ssh) return url.trim().replace(/^(https?:\/\/)[^@/]+@/i, "$1");
+  if (isAzure(place)) return azureBase(place) ?? url;
+  const path = isStash(place) ? ["scm", ...place.segments] : place.segments;
+  return `https://${place.host}/${path.join("/")}${/\.git\/*$/i.test(url.trim()) ? ".git" : ""}`;
+}
+
 /** `base` null leaves the target to the forge, which knows its own default branch. */
 export function pullRequestUrl(
   remoteUrl: string,

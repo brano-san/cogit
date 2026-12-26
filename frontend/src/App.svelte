@@ -127,7 +127,7 @@
   import { onMenuAction } from "$lib/child-window";
   import { editContext, installMacEditContext } from "$lib/mac-edit-context";
   import { installSelectAll, selectAllFromMenu } from "$lib/select-all";
-  import { needsPush, neverPushed, pullRequestFor } from "$lib/pull-request";
+  import { httpsUrl, needsPush, neverPushed, pullRequestFor } from "$lib/pull-request";
   import { commitScope, confirmScope } from "$lib/commit-scope";
   import { activity, applyOperation, cancellable, trackCancellable, trackStarting, restartsLost } from "$lib/operations";
   import { measurer } from "$lib/timing";
@@ -2780,7 +2780,7 @@ ${event.error}`,
         void copyText(root, "Could not copy the path");
         return true;
       case "repo-copy-url":
-        if (target.url) void copyText(target.url, "Could not copy the URL");
+        if (target.url) void copyText(httpsUrl(target.url), "Could not copy the URL");
         return true;
       case "repo-terminal":
         shell(openInTerminal(root, settings.current.terminal), "Could not open a terminal");
