@@ -3,6 +3,7 @@
   import MenuMark from "$components/common/MenuMark.svelte";
   import { graphOptions, type GraphOptionEntry } from "$lib/graph-options";
   import { menuKey } from "$lib/menu-keys";
+  import { placePopup, type Placed } from "$lib/popup-place";
   import { settings } from "$stores/settings.svelte";
 
   /** The graph's options, beside its filter (F-561): a hamburger menu. */
@@ -15,8 +16,22 @@
   let open = $state(false);
   let root: HTMLDivElement | undefined = $state();
   let button: HTMLButtonElement | undefined = $state();
+  let menu: HTMLDivElement | undefined = $state();
+  let placed = $state<Placed | null>(null);
 
   const entries = $derived(graphOptions(settings.current));
+
+  /** Against the window: inside the panel, a low graph cut the last options off. */
+  function place() {
+    if (!menu || !button) return;
+    const size = { width: menu.offsetWidth, height: menu.scrollHeight + 2 };
+    placed = placePopup(button.getBoundingClientRect(), size, { width: innerWidth, height: innerHeight });
+  }
+
+  $effect(() => {
+    if (menu) place();
+    else placed = null;
+  });
 
   function toggle(event: MouseEvent) {
     open = !open;
@@ -57,7 +72,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onwindowkey} />
+<svelte:window onkeydown={onwindowkey} onresize={place} />
 
 <div class="options" bind:this={root}>
   <button
@@ -75,7 +90,9 @@
   {#if open}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="backdrop" onclick={() => close(false)}></div>
-    <div class="menu" role="menu" aria-label="Graph options">
+    <div class="menu" role="menu" aria-label="Graph options" bind:this={menu}
+      style:left="{placed?.left ?? 0}px" style:top="{placed?.top ?? 0}px"
+      style:max-height={placed ? `${placed.maxHeight}px` : undefined}>
       {#each entries as entry, index (index)}
         {#if entry.kind === "separator"}
           <div class="separator" role="separator"></div>
@@ -143,9 +160,7 @@
   }
 
   .menu {
-    position: absolute;
-    top: calc(100% + var(--sp-1));
-    right: 0;
+    position: fixed;
     z-index: 31;
     display: flex;
     flex-direction: column;
@@ -155,10 +170,12 @@
     border: 1px solid var(--field-border);
     border-radius: var(--r-sm);
     box-shadow: var(--shadow-popover);
+    overflow-y: auto;
   }
 
   [role^="menuitem"] {
     display: flex;
+    flex: none;
     align-items: center;
     height: var(--h-row);
     padding: 0 var(--sp-5) 0 var(--sp-3);
@@ -186,6 +203,7 @@
   }
 
   .separator {
+    flex: none;
     height: 1px;
     margin: var(--sp-2) 0;
     background: var(--divider);
