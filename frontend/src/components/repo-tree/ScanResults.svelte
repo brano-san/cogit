@@ -22,7 +22,7 @@
   let { rows, layout, search, scope, onexpand }: Props = $props();
   const id = $props.id();
   const rowId = (at: number) => id + "-result-" + at;
-  const statuses = { bare: "Bare", open: "Already open" };
+  const statuses = { bare: "Bare", open: "Already added" };
 
   let list: HTMLDivElement | undefined = $state();
   let cursor = $state<string | null>(null);

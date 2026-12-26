@@ -379,7 +379,6 @@
   let lastUpdate = $state.raw<UpdateOutcome | null>(null);
   let updateProgress = $state<string | null>(null);
   /** Open on the search dialog: several repositories are opened, one after another. */
-  let openingScanned = $state(false);
   let scanOpen = $state(false);
   let markedFiles = $state.raw<string[]>([]);
   /** The same ticks by the title of the list they are in: Unstaged, Staged. */
@@ -3056,23 +3055,16 @@ ${event.error}`,
     watch.stop(`${scan.hits.length} repositories`);
   }
 
-  /** Opens every chosen hit, then activates the first so the window is not left empty. */
-  async function openScanned(roots: string[]) {
-    openingScanned = true;
-    try {
-      for (const root of roots) {
-        await openRepository(root)
-          .then((opened) => moduleMemory.opened(opened.root))
-          .catch((err) => errors.report(err, "Could not open the repository"));
-      }
-      await repository.refreshList();
-      const first = roots[0];
-      if (first) await workbench.activate(first);
-    } finally {
-      openingScanned = false;
-      scanOpen = false;
-      scan.clear();
-    }
+  /** Closed rows: which of them to open is the user's next choice. */
+  function addScanned(roots: string[]) {
+    for (const root of roots) repoList.closed(root);
+    closeScan();
+    successToast.show(roots.length === 1 ? "Repository added" : `${roots.length} repositories added`);
+  }
+
+  function closeScan() {
+    scanOpen = false;
+    scan.clear();
   }
 
   /** The profile log is the answer to "why was that slow?": it has to be reachable. */
@@ -4559,13 +4551,9 @@ ${event.error}`,
 
   {#if scanOpen}
     <ScanDialog
-      busy={openingScanned}
       onbrowse={() => void browseForScan()}
-      onopen={(roots) => void openScanned(roots)}
-      onclose={() => {
-        scanOpen = false;
-        scan.clear();
-      }}
+      onadd={addScanned}
+      onclose={closeScan}
     />
   {/if}
 

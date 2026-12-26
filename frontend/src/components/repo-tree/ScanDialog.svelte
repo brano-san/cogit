@@ -7,13 +7,12 @@
   import ScanResults from "./ScanResults.svelte";
 
   interface Props {
-    busy: boolean;
     onbrowse: () => void;
-    onopen: (roots: string[]) => void;
+    onadd: (roots: string[]) => void;
     onclose: () => void;
   }
 
-  let { busy, onbrowse, onopen, onclose }: Props = $props();
+  let { onbrowse, onadd, onclose }: Props = $props();
 
   let input: HTMLInputElement | undefined = $state();
   let filter = $state("");
@@ -49,15 +48,15 @@
     else expansion = new Map(expansion).set(group, expanded);
   }
 
-  function open() {
-    if (chosen.length > 0 && !busy) onopen(chosen);
+  function add() {
+    if (chosen.length > 0) onadd(chosen);
   }
 </script>
 
-<Dialog title="Search for repositories" width="720px" height="min(520px, 90vh)" flush {onclose} onconfirm={open}>
+<Dialog title="Search for repositories" width="720px" height="min(520px, 90vh)" flush {onclose} onconfirm={add}>
   <div class="toolbar">
     <div class="location">
-      <button class="btn" type="button" onclick={onbrowse} disabled={busy}>
+      <button class="btn" type="button" onclick={onbrowse}>
         <Icon name="folder" />
         Choose Folder…
       </button>
@@ -154,8 +153,8 @@
       }}>Stop scan</button>
     {/if}
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn primary" disabled={chosen.length === 0 || busy} onclick={open}>
-      {busy ? "Opening…" : "Open (" + chosen.length + ")"}
+    <button type="button" class="btn primary" disabled={chosen.length === 0} onclick={add}>
+      Add ({chosen.length})
     </button>
   {/snippet}
 </Dialog>
