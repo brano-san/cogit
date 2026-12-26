@@ -359,7 +359,7 @@
     width: 1px;
     height: 26px;
     background: var(--divider);
-    margin-inline: var(--sp-3);
+    margin-inline: var(--sp-5);
   }
 
   /* Icon above, label and caret below: the two click targets of a split button.
