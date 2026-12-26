@@ -93,7 +93,7 @@
       bind:this={box}
       value={filter}
       {broken}
-      placeholder="Filter files"
+      placeholder="Filter"
       label="Filter files by name or path"
       title="Filter files by name or path ({prettyKeys('CmdOrCtrl+F')})"
       {disabled}

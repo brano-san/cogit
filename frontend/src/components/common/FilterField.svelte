@@ -122,6 +122,7 @@
     color: var(--text-primary);
     font: inherit;
     font-size: var(--fs-dense);
+    text-overflow: ellipsis;
   }
 
   input:focus-visible {
