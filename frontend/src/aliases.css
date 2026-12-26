@@ -23,7 +23,8 @@
   --state-pressed-text: var(--toggle-on-fg);
 
   --divider: var(--border);
-  --splitter-track: var(--border);
+  /* The one line between two panels. */
+  --splitter-track: color-mix(in srgb, var(--border) 70%, var(--bg-panel));
   --splitter-active: var(--accent);
   --field-border: var(--border-strong);
   --chrome-bg: var(--bg-app);

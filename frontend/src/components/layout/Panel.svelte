@@ -79,7 +79,6 @@
     line-height: 1;
   }
 
-  /* An outline of its own, so a panel is a block even where no splitter borders it. */
   .panel {
     display: flex;
     flex-direction: column;
@@ -92,7 +91,6 @@
        it vanished (Light and Light gray: one step off the panel), and Files and Repositories showed no banding.
        Taken from the panel itself, it stands out as far as the graph's does in every theme. */
     --row-stripe: color-mix(in srgb, var(--bg-panel), var(--fg-primary) 3%);
-    border: 1px solid var(--divider);
     overflow: hidden;
   }
 
